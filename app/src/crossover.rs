@@ -337,6 +337,10 @@ impl Runtime {
                 }
             }
         }
+        if let Some(t4) = game.t4.as_mut().filter(|_| ai[0]) {
+            // Tekken 4's own CPU plays its seat, at VS BATTLE's level with the default GAME DIFFICULTY (t4front's cpu_level)
+            t4.set_cpu([true, false], kumite_sim::t4::cpu::Level { mode: 2, difficulty: 1, stage: 7 });
+        }
         let p1 = arg(args, "--p1").map(|s| kumite_game::parse_script(&s)).transpose()?.unwrap_or_default();
         let p2 = arg(args, "--p2").map(|s| vf_script(&s)).transpose()?.unwrap_or_default();
         let mut audio = if args.iter().any(|a| a == "--mute") {
@@ -396,6 +400,9 @@ impl Runtime {
         let frame = self.input_frame;
         if self.game.phase == CrossPhase::Fight {
             self.input_frame += 1;
+        }
+        if let Some(t4) = &mut self.game.t4 {
+            t4.fight.cpu_control = self.ai[0] && self.scripts.0.get(frame).is_none() && self.game.phase == CrossPhase::Fight;
         }
         let automated = self.sparring.step(&self.game);
         if self.ai[0] {
@@ -621,9 +628,16 @@ impl Runtime {
                 cam.eye = eye;
                 cam.target = eye + forward;
                 cam.fov_y = fov;
+            } else if let (Some(x), None) = (game.doa2.as_ref(), intro) {
+                // a DOA2 win: the game's own win pose view (camera mode 11, kumite_doa2's Cross::victory)
+                // (no roll, as DOA2's own mode draws it: doa2play)
+                let (eye, target, fov) = x.camera();
+                cam.eye = eye;
+                cam.target = target;
+                cam.fov_y = fov;
             } else if game.doa2.is_some() {
-                // a DOA2 entrance or win: a front view of the fighter as her motion turns her (the game's own camera is
-                // not crossed), head to feet
+                // a DOA2 entrance: a front view of the fighter as her motion turns her (the game's own camera is not
+                // crossed), head to feet
                 let at = pair[1] + Vec3::Y * 0.9;
                 let front = self.doa2.as_ref().zip(game.doa2.as_ref()).and_then(|(b, x)| b.facing(x)).unwrap_or(game.views[1].forward);
                 cam.eye = at + front * 3.3 + Vec3::Y * 0.2 + front.cross(Vec3::Y) * 0.5;

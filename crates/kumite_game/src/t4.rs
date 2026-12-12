@@ -909,7 +909,10 @@ impl T4Fight {
         let mut local = other.clone();
         local.position /= self.crossover_scale;
         local.position.y -= self.crossover_floor / crate::UNITS;
-        self.fight.crossover_step(&self.lists[0], pad, &local, axis);
+        local.head = local.head.map(|h| h / self.crossover_scale - Vec3::Y * (self.crossover_floor / crate::UNITS));
+        self.fight.crossover_step(&self.lists[0], &self.lists[1], pad, &local, axis);
+        // (the CPU's stand-in is silent: the foreign fighter's sounds are its own game's)
+        self.heard[1] = (self.fight.p[1].mv, self.fight.p[1].frame);
         self.move_sounds();
         self.step_shot();
     }
@@ -1000,7 +1003,7 @@ impl T4Fight {
         self.phase = Phase::Fight;
         self.voice_wait = [0; 2];
         self.history.clear();
-        self.shot = None;
+        (self.shot, self.result_cam) = (None, None);
         self.fight = self.start_at([position.x * crate::UNITS / self.crossover_scale, position.z * crate::UNITS / self.crossover_scale], facing, START);
         for s in &mut self.swing {
             s.reset();
@@ -1018,6 +1021,7 @@ impl T4Fight {
         if f.frame < frames {
             self.crossover_step(Pad::default(), other, axis);
             self.step_chains();
+            self.step_camera();
             if let Phase::Result(_, n) = &mut self.phase {
                 *n += 1;
             }
@@ -1033,6 +1037,7 @@ impl T4Fight {
         if f.frame < frames {
             self.crossover_pair_step([Pad::default(); 2]);
             self.step_shot();
+            self.step_camera();
             if let Phase::Result(_, n) = &mut self.phase {
                 *n += 1;
             }
@@ -1073,6 +1078,8 @@ impl T4Fight {
         self.fight.p[1] = kumite_sim::t4::Fighter::new(&self.lists[1], [other.position.x * crate::UNITS / self.crossover_scale, other.position.z * crate::UNITS / self.crossover_scale], yaw, false);
         self.fight.p[1].health = 0;
         let paired = self.fight.crossover_link_victory([&self.lists[0], &self.lists[1]]);
+        // the match won's result camera (case 7, shot 6), as the round's flow picks it
+        self.result_cam = kumite_sim::t4::ResultCamera::pick(7, &self.fight, [&*self.lists[0], &*self.lists[1]], self.stage, self.area, None, Some(0));
         if paired {
             self.crossover_pair_step([Pad::default(); 2]);
             self.place_shot();

@@ -274,6 +274,7 @@ impl Fight {
             invulnerable: matches!(f.state, State::Thrown | State::Escape | State::Ko),
             hurt: (0..26).filter(|&i| f.r[i] > 0.0).map(|i| Sweep { from: f.prev[i], to: f.cur[i], radius: f.r[i] }).collect(),
             attack,
+            head: None,
         }
     }
 

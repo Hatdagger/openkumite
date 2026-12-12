@@ -449,7 +449,7 @@ fn t4_crossover_preserves_native_command_timing() {
         for frame in 0..180 {
             let other = original.p[1].crossover_view(l[1], 0.0);
             let pad = command.input(frame, true).0;
-            mixed.crossover_step(l[0], pad, &other, Vec3::X);
+            mixed.crossover_step(l[0], l[1], pad, &other, Vec3::X);
             original.step(l, [kumite_sim::t4::pad_bits(pad, true), 0]);
             assert_eq!((mixed.p[0].mv, mixed.p[0].frame), (original.p[0].mv, original.p[0].frame), "{} at {frame}", command.command);
             assert!((mixed.p[0].hips[0] - original.p[0].hips[0]).abs() < 1.0, "root drift {} at {frame}", command.command);
@@ -1224,7 +1224,7 @@ fn hwoarang_kick_strings_and_goh_throws_use_native_commands() {
         let mut fight = t4.fight.clone();
         let mut moves = std::collections::BTreeSet::new();
         for frame in 0..180 {
-            fight.crossover_step(&t4.lists[0], technique.input(frame, true).0, &other, Vec3::X);
+            fight.crossover_step(&t4.lists[0], &t4.lists[1], technique.input(frame, true).0, &other, Vec3::X);
             moves.insert(fight.p[0].mv);
         }
         eprintln!("Hwoarang {command}: {moves:?}");
@@ -1297,7 +1297,7 @@ fn goh_finishing_punch_collapses_hwoarang_without_lifting_his_hips() {
     for counter in [false, true] {
         let mut fight = t4.fight.clone();
         for _ in 0..12 {
-            fight.crossover_step(list, Pad::default(), &other, Vec3::X);
+            fight.crossover_step(list, list, Pad::default(), &other, Vec3::X);
         }
         let start = fight.p[0].hips[1];
         fight.p[0].health = 1;
@@ -1311,7 +1311,7 @@ fn goh_finishing_punch_collapses_hwoarang_without_lifting_his_hips() {
         let (mut highest, mut lowest) = (start, start);
         let mut moves = Vec::new();
         for _ in 0..150 {
-            fight.crossover_step(list, Pad::default(), &other, Vec3::X);
+            fight.crossover_step(list, list, Pad::default(), &other, Vec3::X);
             highest = highest.max(fight.p[0].hips[1]);
             lowest = lowest.min(fight.p[0].hips[1]);
             if moves.last() != Some(&fight.p[0].mv) {
@@ -1370,7 +1370,7 @@ fn vf4_impulses_limit_tekken_push_without_changing_damage_or_launch_height() {
             let mut heights = [0.0_f32; 2];
             for _ in 0..120 {
                 for (i, fight) in [&mut native, &mut balanced].iter_mut().enumerate() {
-                    fight.crossover_step(list, Pad::default(), &other, Vec3::X);
+                    fight.crossover_step(list, list, Pad::default(), &other, Vec3::X);
                     let p = &fight.p[0];
                     distances[i] = distances[i].max(((p.root[0] - start[0]).powi(2) + (p.root[1] - start[1]).powi(2)).sqrt());
                     heights[i] = heights[i].max(p.hips[1]);
@@ -1662,23 +1662,46 @@ fn t4_jin_and_doa2_kasumi_fight_a_match_on_a_vf4_arena() {
     m.t4 = Some(kumite_game::t4::T4Fight::load(&root.join("packs/t4/assets"), [9, 9], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
     m.doa2 = Some(kumite_doa2::action::crossover::Cross::load(&root.join("packs/doa2/assets"), "kasumi", 5, 0, m.spawn[1].y).unwrap());
     m.reset_round();
+    // Jin played by Tekken 4's own CPU, as the app's `--ai 1`
+    m.t4.as_mut().unwrap().set_cpu([true, false], kumite_sim::t4::cpu::Level { mode: 2, difficulty: 1, stage: 7 });
     let mut ai = Sparring::default();
     let mut replay = false;
+    let (mut facing, mut looks, mut standing) = (0, 0, 0);
     for _ in 0..20000 {
         let pads = ai.step(&m);
+        m.t4.as_mut().unwrap().fight.cpu_control = m.phase == Phase::Fight;
+        // (her frame reads Jin's head as the match saw it before this step)
+        let jin_head = m.views[0].head.unwrap();
         m.step(pads);
         replay |= m.phase == Phase::Replay;
         assert!(m.views.iter().all(|v| v.position.is_finite()));
         // Kasumi's root stays on the arena floor (her ankles: kumite_doa2's crossover test)
         let y = m.views[1].position.y;
-        assert!(m.ring_out.is_some() || (y - m.spawn[1].y).abs() < 0.01 || m.views[1].air, "root {y}");
+        // (or falling knocked, DOA2's state 9: a launch's fall reaches the floor after her pelvis is low; a replay
+        // shows the live frames checked here, with the flags of its end)
+        let s = &m.doa2.as_ref().unwrap().f.sides[0];
+        assert!(m.ring_out.is_some() || m.phase == Phase::Replay || (y - m.spawn[1].y).abs() < 0.01 || m.views[1].air || s.state == 9, "root {y}");
+        // standing free in the fight, she faces Jin and her head looks at 0.1 over his head bone (0x295BB8)
+        if m.phase == Phase::Fight && s.state == 0 && !m.views[0].down && !m.views[0].air && m.grappling().is_none() {
+            standing += 1;
+            let to = (m.views[0].position - m.views[1].position).with_y(0.0).normalize();
+            facing += usize::from(m.views[1].forward.dot(to) > 30f32.to_radians().cos());
+            // (0x297010 keeps the point at least 1 away from her head, along the same line)
+            let hd = Vec3::from_slice(&s.sk.bones[1].0[3][..3]);
+            let way = |p: Vec3| (p - hd).normalize();
+            looks += usize::from(way(Vec3::from(s.sk.look.target)).dot(way(jin_head + Vec3::Y * 0.1)) > 2f32.to_radians().cos());
+        }
         if m.phase == Phase::Over {
             break;
         }
     }
     eprintln!("T4 Jin / DOA2 Kasumi: {:?}, hits {:?}, blocks {:?}, throws {:?}, attacks {:?}", m.wins, m.hit_count, m.blocked_count, m.throws, m.attacks_seen);
+    eprintln!("Kasumi standing {standing} frames: facing Jin {facing}, looking at his head {looks}");
     assert!(m.hit_count.iter().all(|&n| n >= 3));
     assert!(m.attacks_seen[1].len() >= 3);
+    // T4's CPU picks its own strings and follow-ups (the exhibition's basic Tekken inputs gave three motions)
+    assert!(m.attacks_seen[0].len() >= 10, "{:?}", m.attacks_seen[0]);
+    assert!(standing > 300 && facing * 10 >= standing * 9 && looks * 10 >= standing * 9);
     assert_eq!(m.phase, Phase::Over);
     assert!(replay);
 }

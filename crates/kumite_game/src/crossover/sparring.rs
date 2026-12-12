@@ -402,6 +402,10 @@ impl Sparring {
             if game.setup.fighters[0].dir == "JDK" { Style::Grappler } else { Style::Balanced },
         ];
         for (k, d) in self.drivers.iter_mut().enumerate() {
+            // a T4 seat with its own CPU (T4Fight::set_cpu) is not this exhibition's
+            if k == 0 && game.t4.as_ref().is_some_and(|t| t.fight.cpu.is_some()) {
+                continue;
+            }
             let (me, other) = (&game.views[k], &game.views[1 - k]);
             let toward = (other.position - me.position).with_y(0.0);
             let right = toward.dot(game.screen_right) > 0.0;

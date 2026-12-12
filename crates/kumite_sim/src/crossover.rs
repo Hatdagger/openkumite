@@ -77,6 +77,8 @@ pub struct View {
     pub invulnerable: bool,
     pub hurt: Vec<Sweep>,
     pub attack: Option<Attack>,
+    /// The head bone's place, where the other fighter's head looks (None: not given by this game's adapter).
+    pub head: Option<Vec3>,
 }
 
 #[derive(Clone, Debug)]
@@ -300,6 +302,8 @@ impl Fight {
                 unblockable: m.attack_mask.mask & posture::GUARDS == 0,
                 volumes: segments.into_iter().map(|(from, to)| Sweep { from: from / 1000.0, to: to / 1000.0, radius: 0.0 }).collect(),
             }),
+            // the first push sphere is the head's
+            head: body.push.first().map(|s| s.centre / 1000.0),
         }
     }
 

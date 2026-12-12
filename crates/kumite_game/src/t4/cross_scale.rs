@@ -63,6 +63,7 @@ impl T4Fight {
     pub fn crossover_view(&self, seat: usize) -> View {
         let mut v = self.fight.p[seat].crossover_view(self.list(seat), self.crossover_floor / crate::UNITS);
         v.position *= self.crossover_scale;
+        v.head = v.head.map(|h| h * self.crossover_scale);
         sweeps(&mut v.hurt, self.crossover_scale);
         if let Some(a) = &mut v.attack {
             sweeps(&mut a.volumes, self.crossover_scale);
@@ -92,7 +93,8 @@ impl T4Fight {
         self.fight.p[seat].crossover_shift([delta.x, delta.z]);
     }
 
-    pub(crate) fn crossover_hit(&mut self, contact: &Contact) {
+    /// `contact` on side `seat`: 0 the fighter, 1 the CPU's stand-in for the foreign fighter.
+    pub(crate) fn crossover_hit(&mut self, seat: usize, contact: &Contact) {
         let mut local = contact.clone();
         local.point /= self.crossover_scale;
         if let Some(impulses) = &mut local.attack.impulses {
@@ -101,6 +103,10 @@ impl T4Fight {
                 i.travel /= self.crossover_scale;
             }
         }
-        self.fight.p[0].crossover_hit(&self.lists[0], &local);
+        if seat == 1 {
+            self.fight.crossover_stand_in_hit(&self.lists[1], &local);
+        } else {
+            self.fight.p[0].crossover_hit(&self.lists[0], &local);
+        }
     }
 }

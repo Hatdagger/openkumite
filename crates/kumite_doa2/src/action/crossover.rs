@@ -154,6 +154,11 @@ impl Cross {
         s.pos = other.position.with_y(self.floor).to_array();
         (s.b14, s.b18, s.b1c) = (way, way, way);
         s.place = [[s.pos[0], s.pos[1] + 1.0, s.pos[2]]; 2];
+        // 0x295BB8 reads the foe's head bone before this frame poses it: the foreign head, not the round start's
+        if let Some(h) = other.head {
+            s.sk.bones[1] = crate::vmath::Mat::IDENTITY;
+            s.sk.bones[1].translate(h.to_array());
+        }
         self.f.sides[1] = s;
     }
 
@@ -382,6 +387,7 @@ impl Cross {
             invulnerable: (0xA..=0xB).contains(&s.state) && s.b4b == 1 || s.state == 0xF || s.b32 == 1,
             hurt: self.hurt(p),
             attack,
+            head: Some(Vec3::from_slice(&s.sk.bones[1].0[3][..3])),
         }
     }
 
@@ -424,7 +430,25 @@ impl Cross {
     pub fn victory(&mut self, pick: usize) -> u32 {
         let chr = self.f.sides[0].chr;
         let list = self.c.fight.win_lists.iter().find(|r| r.0 == chr).map_or(self.c.fight.win_none, |r| r.2);
-        self.pose(list[pick % 3])
+        let a = list[pick % 3];
+        // 0x2C7648 without its push off the walls (the match's arena keeps her place): turned to the point her pose's
+        // view faces (0x21EBE0, [x2a84] its record), +0x3A 0, [64FB68] 3; then that view (camera mode 11, 0x219E7C)
+        if let Some(e) = crate::camera::win_eye(&mut self.f, &self.c, &self.tiers[0], 0, a) {
+            let s = &mut self.f.sides[0];
+            let w = u32::from(atan2(-(e[2] - s.pos[2]), e[0] - s.pos[0]));
+            (s.b14, s.b1c, s.b3a, s.fb68) = (w, w, 0, 3);
+        }
+        let frames = self.pose(a);
+        if (self.f.cam.x2a84 as i8) >= 0 {
+            self.f.cam.request(0xB, Some([1 << 16, 3, 0, u32::from(self.f.cam.x2a84), 0, 0]));
+        }
+        frames
+    }
+
+    /// The game's camera (eye, target, vertical field of view in radians) as its last frame left it.
+    pub fn camera(&self) -> (Vec3, Vec3, f32) {
+        let k = &self.f.cam;
+        (Vec3::from(k.e480), Vec3::from(k.e490), k.e4a0.to_radians())
     }
 
     fn pose(&mut self, a: u16) -> u32 {

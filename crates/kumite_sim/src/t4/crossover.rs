@@ -77,13 +77,18 @@ impl Fight {
         self.cam.step((a, lists[0]), (b, lists[1]), true, None);
     }
 
-    pub fn crossover_step(&mut self, l: &MoveList, pad: crate::input::Pad, other: &View, axis: Vec3) {
+    /// `lo`: side 1's list, the stand-in the CPU (when on) reads as its opponent ([`Self::crossover_stand_in`]).
+    pub fn crossover_step(&mut self, l: &MoveList, lo: &MoveList, pad: crate::input::Pad, other: &View, axis: Vec3) {
         self.count = self.count.wrapping_add(1);
+        if self.cpu.is_some() {
+            self.crossover_stand_in(lo, other);
+        }
         let f = &mut self.p[0];
         let at = other.position * 1000.0;
         let hips = [at.x, at.y + 900.0, at.z];
         f.opp_hips = hips;
-        f.opp_head = [at.x, at.y + 1650.0, at.z];
+        // the opponent's head as it stands (0x1B0E78's bone 3); an adapter without one: 1650 mm over its root
+        f.opp_head = other.head.map_or([at.x, at.y + 1650.0, at.z], |h| (h * 1000.0).to_array());
         f.opp_place.0 = [at.x, at.z];
         f.opp_place.1 = [at.x, at.z];
         f.dist = ((f.hips[0] - at.x).powi(2) + (f.hips[2] - at.z).powi(2)).sqrt();
@@ -116,7 +121,66 @@ impl Fight {
         f.look(l, hips);
         f.struck_now = false;
         f.throw_dmg = (0, 0);
-        f.step(l, pad_bits(pad, !f.right));
+        let mut bits = pad_bits(pad, !f.right);
+        // the CPU's pad (0x1C3D90, run at the frame's end before the walks as in Fight::step_lent), taken while
+        // `cpu_control`
+        if let (Some(cpu), true) = (self.cpu.as_mut(), self.cpu_sides[0]) {
+            let pad = cpu.pad(&mut self.rand, 0, [&self.p[0], &self.p[1]], [l, lo], self.count, self.cpu_mode);
+            if self.cpu_control {
+                bits = pad;
+            }
+        }
+        self.p[0].step(l, bits);
+    }
+
+    /// The CPU's opponent (crossover-v1, OpenKumite's own): side 1 a fighter of list `lo` standing where the foreign
+    /// fighter stands, its health; down when it is down, back in the stance when it stands again, a blow of `lo` of the
+    /// same level and nearest damage at its first active frame when the foreign strike is live, and the reactions of
+    /// side 0's blows ([`Self::crossover_stand_in_hit`]). The CPU reads its move, frame and posture as a T4 fighter's.
+    fn crossover_stand_in(&mut self, lo: &MoveList, other: &View) {
+        let at = other.position * 1000.0;
+        let jin = self.p[0].hips;
+        let head = self.p[0].bone(3);
+        let b = &mut self.p[1];
+        let paired = b.crossover_paired(lo);
+        if !paired {
+            if other.down && b.state() & 4 == 0 {
+                b.crossover_down(lo);
+            } else if !other.down && !other.air && (b.state() & 4 != 0 || b.air) {
+                *b = Fighter::new(lo, [at.x, at.z], b.yaw, true);
+            } else if let Some(a) = other.attack.as_ref().filter(|_| b.dmg == 0) {
+                let damage = a.damage * HEALTH / 10000;
+                let proxy = (0..lo.moves.moves.len() as u32)
+                    .filter_map(|m| {
+                        let (d, ..) = lo.hit_record(m, |_, _| false)?;
+                        (d & 0x3fff != 0 && d & 0x4000 == 0 && level(lo.word(m, 2).unwrap_or(0) as u16) == a.level).then_some((((d & 0x3fff) as i32 - damage).abs(), m))
+                    })
+                    .min();
+                if let Some((_, m)) = proxy {
+                    b.play(lo, m);
+                    b.at_frame((lo.word(m, 12).unwrap_or(0) & 0xFF).max(1));
+                }
+            }
+        }
+        (b.opp_hips, b.opp_head, b.health) = (jin, head, other.health * HEALTH / 10000);
+        b.start_points(lo);
+        b.advance(lo, None);
+        b.timed_effects(lo);
+        b.update(lo, jin);
+        b.end_points(lo);
+        b.look(lo, jin);
+        b.struck_now = false;
+        b.step(lo, 0);
+        if !paired {
+            b.crossover_shift([at.x - b.hips[0], at.z - b.hips[2]]);
+        }
+    }
+
+    /// Side 0's blow `hit` on the foreign fighter, taken by the CPU's stand-in as T4's reaction to it.
+    pub fn crossover_stand_in_hit(&mut self, lo: &MoveList, hit: &Contact) {
+        if self.cpu.is_some() && !self.p[1].crossover_paired(lo) {
+            self.p[1].crossover_hit(lo, hit);
+        }
     }
 }
 
@@ -224,6 +288,8 @@ impl Fighter {
             invulnerable: self.thrown,
             hurt: self.hurt.iter().zip(HURT_RADII[self.body.min(2)]).map(|(&p, r)| Sweep { from: world(p), to: world(p), radius: r as f32 / 1000.0 }).collect(),
             attack,
+            // game bone 3, the head the native look-at turns to (0x1B0E78)
+            head: Some(Vec3::from(self.bone(3)) / 1000.0 + Vec3::Y * floor),
         }
     }
 

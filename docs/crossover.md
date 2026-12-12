@@ -46,6 +46,15 @@ to striking range, leaves recovery intervals and sometimes guards. Directional
 inputs follow the opponent when the fighters exchange sides. A hit interruption
 clears the pending sequence. Other fighters use basic punch/kick/low inputs.
 
+A T4 fighter under `--ai` is not driven by this exhibition: Tekken 4's own CPU (`kumite_sim::t4::cpu`, 0x1C3D90)
+plays it at VS BATTLE's level with the default GAME DIFFICULTY (mode 2, MEDIUM, ARCADE's last stage), picking its
+own strings, juggles and follow-ups from its cancel lists. Its opponent is a stand-in (crossover decision): side 1 of
+the T4 fight, a fighter of the same move list standing where the foreign fighter stands, with its health. It lies
+down when the foreign fighter is down and stands again when it does; while a foreign strike is live it plays the
+list's blow of the same level and nearest damage from that blow's first active frame; the T4 fighter's own blows give
+it T4's reaction (the same native reaction choice a foreign blow on the T4 fighter takes). The stand-in is never
+drawn, heard or hit-tested.
+
 | Fighter | Exhibition commands |
 | --- | --- |
 | Paul | `qcf+2`, `d/f+2`, `d+4`, `qcb+4`, `u/f+4`, `1,2` |
@@ -132,14 +141,22 @@ foreign fighter stands. Crossover decisions for DOA2 rules with no counterpart:
 - The fighter stands on a flat floor at the arena's height: no DOA2 danger zones, falls or tiers;
   the VF4 arena's walls and ring-out decide for both seats.
 - DOA2 health 240 maps to the match's 10000. A time-up loser has no DOA2 motion and keeps standing.
-- Throw and hold cameras stay the match's; DOA2's entrance and win play its own motions with a
-  front camera that follows the way her hips turn. Sounds are the fighter's move-script sounds.
+- Throw and hold cameras stay the match's; DOA2's entrance plays its own motion with a front camera
+  that follows the way her hips turn. Her win is DOA2's own: 0x2C7648 turns her to the point her win
+  pose's view faces (0x21EBE0; without its push off the walls, as the match keeps her place) and the
+  camera's mode 11 (0x224F40) plays that view record's distance, height and field of view (without its
+  roll, as OpenKumite's DOA2 mode draws it). A T4 winner gets T4's match-won result camera (mode 7,
+  shot 6) under its win move's own camera. Sounds are the fighter's move-script sounds.
+- Her head looks 0.1 over the foreign fighter's head bone (0x295BB8 reads the foe's bone 1): the
+  stand-in's head is put there each frame, as the game reads it before it poses the stand-in. A T4
+  fighter's look-at (0x18B5E8) turns to the other fighter's head (DOA2 bone 1, TTT's head push
+  sphere); a VF4 opponent gives none and keeps the 1650 mm over its root.
 - Her parts keep DOA2's own lighting formula but take the VF4 arena's lights; the arena's ambient
   counts by half, as VF4 materials take a share of it. Her drop shadow is the VF4 fighters' kind
   (her opaque triangles flattened on the floor). She raises no TTT landing dust.
 - The exhibition AI drives her with DOA2 inputs (FREE guards, back + FREE holds), but its guard
   only starts when she is free to act, so in CPU-versus-CPU play she seldom guards or holds; DOA2's
-  own CPU is not bridged (known limit).
+  own CPU is not bridged (known limit). A T4 opponent plays with Tekken 4's own CPU (above).
 
 ## Crossover rules
 

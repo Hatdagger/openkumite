@@ -463,7 +463,7 @@ impl Match {
                     d.hit(&hit, &self.views[0]);
                 }
             } else if let Some(t4) = &mut self.t4 {
-                t4.crossover_hit(&hit);
+                t4.crossover_hit(0, &hit);
             } else {
                 self.tekken.fight.crossover_hit(&hit, self.views[1].position);
             }
@@ -632,6 +632,9 @@ impl Match {
                 for h in &self.hits {
                     let at = self.views[h.attacker].position;
                     if h.attacker == 0 {
+                        if let Some(t4) = &mut self.t4 {
+                            t4.crossover_hit(1, h);
+                        }
                         if let Some(d) = &mut self.doa2 {
                             d.hit(h, &self.views[0]);
                         } else {
@@ -643,7 +646,7 @@ impl Match {
                             self.fence_break_window = if h.attack.knockdown && breaks { 20 } else { 0 };
                         }
                         if let Some(t4) = &mut self.t4 {
-                            t4.crossover_hit(h);
+                            t4.crossover_hit(0, h);
                         } else {
                             self.tekken.fight.crossover_hit(h, at);
                         }

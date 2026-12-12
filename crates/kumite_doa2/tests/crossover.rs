@@ -159,3 +159,19 @@ fn her_throw_lands_on_a_standing_partner() {
     let h = x.view_of(1).health;
     assert!(h < 6000 && h > 0, "partner health {h}");
 }
+
+#[test]
+fn her_win_plays_the_games_win_pose_view() {
+    let Some(mut x) = kasumi() else { return };
+    idle(&mut x, 10, [false; 3], [false; 4]);
+    x.victory(0);
+    for _ in 0..60 {
+        let f = foe(&x);
+        x.pose_step(&f);
+    }
+    // camera mode 11 (0x224F40) on her win pose's view record, looking at her
+    let (eye, target, _) = x.camera();
+    eprintln!("mode {:x}, eye {eye}, target {target}, her {}", x.f.cam.x7cb, x.position());
+    assert_eq!(x.f.cam.x7cb, 0xB);
+    assert!(target.with_y(0.0).distance(x.position().with_y(0.0)) < 0.01 && eye.distance(target) < 4.0);
+}
