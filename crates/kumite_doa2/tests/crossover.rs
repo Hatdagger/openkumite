@@ -198,3 +198,42 @@ fn a_lethal_foreign_blow_knocks_her_out_and_she_stays_down() {
     assert_eq!((x.health, x.f.e4e1), (0, 2));
     assert!(first.is_some_and(|k| k < 200) && up == 0 && x.view().down);
 }
+
+/// Her hold's spheres (state 5, +0x39 1) meet the foreign body while the stand-in plays the coming blow's proxy: the
+/// game's hold test (0x2C1A68, her +0x3E) takes it, with no contact of the blow on her, and the hold plays to its end
+/// on the partner.
+#[test]
+fn her_hold_catches_a_foreign_blow_that_meets_it() {
+    let Some(mut x) = kasumi() else { return };
+    idle(&mut x, 10, [false; 3], [false; 4]);
+    let attack = blow(Level::High, false).attack;
+    let mut f = foe(&x);
+    f.hurt = (0..5).map(|k| f.position + Vec3::Y * (0.3 + 0.3 * k as f32)).map(|c| kumite_sim::crossover::Sweep { from: c, to: c, radius: 0.25 }).collect();
+    let (mut caught, mut frames) = (None, 0);
+    for k in 0..40 {
+        // the blow's first live frame 12 frames on (a T4 blow's View::windup), then live 4 frames
+        (f.windup, f.attack) = match k {
+            0..12 => (Some((attack.clone(), 12 - k)), None),
+            12..16 => (None, Some(attack.clone())),
+            _ => (None, None),
+        };
+        // 7 + FREE together, 6 frames before the blow is live: her high hold
+        let hold = (6..8).contains(&k);
+        x.step([hold, false, false], [hold, false, hold, false], &f, Vec3::NEG_X);
+        if x.held {
+            caught = Some(k);
+            break;
+        }
+    }
+    eprintln!("caught at {caught:?}: her state {:x} action {:x}", x.f.sides[0].state, x.f.sides[0].action);
+    assert!(caught.is_some() && x.paired, "her hold takes the blow");
+    while x.paired && frames < 400 {
+        x.step([false; 3], [false; 4], &f, Vec3::NEG_X);
+        frames += 1;
+        if x.pair_recovered() {
+            break;
+        }
+    }
+    eprintln!("hold over after {frames} frames: partner health {}", x.partner_health);
+    assert!(frames > 40 && x.partner_health < 10000 && x.health == 10000);
+}

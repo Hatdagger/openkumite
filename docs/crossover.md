@@ -133,13 +133,23 @@ is the fighter, side 1 a stand-in with the same fighter's tables that each frame
 foreign fighter stands. Crossover decisions for DOA2 rules with no counterpart:
 
 - A foreign blow is replayed by the stand-in as one of the fighter's own attacks of the same level
-  (high, mid, low) and knockdown, with the damage nearest the foreign one. DOA2's own hit code
-  then picks the reaction, the guard or a hold (back + FREE). The match's damage, not the proxy's, is taken.
+  (high, mid, low) and knockdown, one her holds catch (hold kind 0..5, not DOA2's "miss" codes
+  0xFFEB.. / 0xFFF5..), of the same limb (a T4 blow's volume ends at a hand or a foot: move word 11
+  byte 0), with the damage nearest the foreign one. A proxy knocks down when DOA2's own reaction to it
+  landing is knocked or down (state 9 / 0xC) within 40 frames. DOA2's own hit code then picks the
+  reaction, the guard or a hold (back + FREE). The match's damage, not the proxy's, is taken. Each
+  blow of a foreign string gets its own proxy (a new move, or a windup again after live frames).
+- A hold catches as in DOA2: the hit task (0x278790) tests her hold's spheres (state 5, +0x39 1)
+  against the foreign fighter's hurt volumes, and the next frame's hold test (0x2C1A68) takes the
+  stand-in's blow (its holdable window, +0x49 1). A blow already held is not also judged as a hit.
 - A hold that catches a foreign blow, and a throw (FREE+P) that reaches the foreign fighter, play
   DOA2's paired action against the stand-in; its pose is retargeted onto the foreign fighter, the
   damage is the stand-in's.
 - The fighter stands on a flat floor at the arena's height: no DOA2 danger zones, falls or tiers;
-  the VF4 arena's walls and ring-out decide for both seats.
+  the VF4 arena's walls and ring-out decide for both seats. VF4's Arena (ARE) has four enabled
+  walls 10 m tall at 5.0 m (as Aquarium's glass): no ring-outs there, in VF4 itself as here. Open
+  stages such as NOH ring out either fighter.
+- In entrances and results (frames with the pad idle) her CPU takes no turn either (+0 1).
 - DOA2 health 240 maps to the match's 10000 (rounded up, so only the match's 0 is DOA2's 0). At 0 the game's own
   K.O. runs: 0x2D51E0 ends its round, scene 2 (0x2C7A8C) takes the loser down and lets only the winner act, and her
   reaction ends in the K.O. fall. The match owns the K.O.'s length, replay and win, so DOA2's K.O. scene is held

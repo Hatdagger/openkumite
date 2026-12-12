@@ -81,3 +81,31 @@ fn knockdown_breaks_a_fence_then_the_gap_allows_ringout() {
     assert_eq!(f.round, 2);
     assert!(!f.fence_broken(glam::Vec3::new(6.0, 0.0, 1.0)));
 }
+
+/// VF4's own CPU on both seats on the Arena (ARE): the disc's collision has four enabled walls (state 0, 6 m tall, at
+/// 5.0 m, as Aquarium's glass) over the low railing, so its knockdowns end against them and nobody leaves the ring.
+#[test]
+fn cpu_fights_on_the_arena_stay_inside_its_walls() {
+    let Some(root) = std::env::var_os("OK_VF4_ASSETS") else { return };
+    let root = std::path::Path::new(&root);
+    let s = kumite_vf4::setup(root, ["JAK", "WOL"], "ARE").unwrap();
+    let ai: serde_json::Value = serde_json::from_slice(&std::fs::read(root.join("gameplay/cpu_ai.json")).unwrap()).unwrap();
+    let mut cpus = [0, 1].map(|i| kumite_vf4::cpu::Cpu::new(&ai, s.fighters[i].char_id, 1 + i as u32).unwrap());
+    let mut f = Fight::new(&s);
+    let (mut far, mut rounds) = (0f32, 0);
+    for _ in 0..20000 {
+        let pads = [0, 1].map(|i| {
+            let p = cpus[i].pad(&kumite_vf4::cpu::Cpu::seen(&s, &f, i));
+            let (fw, bk, right) = (p & kumite_vf4::cpu::FWD != 0, p & 0x20 != 0, f.toward_right(i));
+            Buttons { left: if right { bk } else { fw }, right: if right { fw } else { bk }, up: p & 0x80 != 0, down: p & 0x40 != 0, g: p & kumite_vf4::cpu::G != 0, p: p & 2 != 0, k: p & 4 != 0 }
+        });
+        let round = f.round;
+        f.step(&s, pads);
+        rounds += usize::from(f.round != round);
+        assert!(f.f.iter().all(|x| !x.out), "a ring-out on ARE: {}", f.log.join("; "));
+        far = f.f.iter().fold(far, |m, x| m.max(x.pos.x.abs()).max(x.pos.z.abs()));
+    }
+    eprintln!("ARE: {rounds} rounds, farthest root {far} m");
+    // they did reach the walls (the roots stop a body's radius inside 5.0 m)
+    assert!(rounds >= 3 && far > 4.4 && far < 5.0, "{rounds} {far}");
+}

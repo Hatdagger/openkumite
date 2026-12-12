@@ -30,9 +30,10 @@ pub struct Cross {
     pub health: i32,
     before: u16,
     hits_was: [[f32; 4]; 15],
-    /// Per level (b4e: 0/1 high, 2 mid, 3 low) and knockdown: an action of this fighter's own attacks, its damage and
-    /// its frames to its first active frame (+0x39 1).
-    proxies: Vec<(u16, bool, u16, u8, u32)>,
+    /// Per level (b4e: 0/1 high, 2 mid, 3 low) and knockdown: an action of this fighter's own attacks, its damage,
+    /// its frames to its first active frame (+0x39 1) and its hold kind (the attack record's +0x18: 0..5 a hold of its
+    /// height catches it, even a punch, odd a kick; 0xFFEB.. a miss, 0x2C1A68).
+    proxies: Vec<(u16, bool, u16, u8, u32, i16)>,
     down: u16,
     /// A hold or throw this side started against the stand-in: the stand-in is the partner until both recover.
     pub paired: bool,
@@ -43,10 +44,14 @@ pub struct Cross {
     /// The foreign blow to resolve in the next frame: the stand-in's action, lethal, blocked, the damage.
     blow: Option<(u16, bool, bool, i32)>,
     throw: bool,
+    /// This side's hold (state 5, +0x39 1) touched the foreign body: in the next frame the game's hold test (0x2C1A68)
+    /// takes the stand-in's blow.
+    touched: bool,
     /// This side's blow connected on the foreign fighter: in the next frame the stand-in takes it by the game's hit code.
     struck: bool,
-    /// The stand-in strikes the foreign blow begun or live (its proxy, Self::stand_in).
-    live: bool,
+    /// The stand-in strikes the foreign blow begun or live (its proxy, Self::stand_in): its name, and whether it was
+    /// live since.
+    live: Option<(String, bool)>,
     /// The stand-in's pad bits of the last frame.
     before_in: u16,
 }
@@ -86,17 +91,21 @@ impl Cross {
         anyhow::ensure!(f.e4e1 == 1, "the Dead or Alive 2 fight did not start");
         let mut proxies = Vec::new();
         let down = (0..d[0].actions.len() as u16).find(|&a| d[0].actions[usize::from(a)][2] == 0xC).unwrap_or(0);
-        {
-            let a = Ac { f: &mut f, d: [&d[0], &d[1]], c: &c };
-            for (k, r) in d[0].actions.iter().enumerate() {
-                let Some(at) = d[0].attacks.get(usize::from(r[3])) else { continue };
-                if !(2..=3).contains(&r[2]) || at.damage == 0 {
-                    continue;
-                }
-                let react = at.react[0] as u16;
-                let knocks = (6..=7).contains(&a.record16(1, react)[2]) || c.fight.move_ends.get(usize::from(a.record16(1, react)[2])).is_some_and(|e| e.0 == 1);
-                proxies.push((u16::from(at.level & 3), knocks, k as u16, at.damage, 0));
+        for (k, r) in d[0].actions.iter().enumerate() {
+            let Some(at) = d[0].attacks.get(usize::from(r[3])) else { continue };
+            if !(2..=3).contains(&r[2]) || at.damage == 0 {
+                continue;
             }
+            // a knockdown: the game's own reaction to it landing (as Self::step lands a blow) is knocked or down (state
+            // 9 / 0xC) within 40 frames
+            let mut g = f.clone();
+            land(&mut Ac { f: &mut g, d: [&d[0], &d[1]], c: &c }, k as u16, false);
+            let knocks = (0..40).any(|n| {
+                (g.fdab, g.e5a6, g.fbba) = (1, 5, if n == 0 { 0 } else { 2 });
+                crate::frame(&mut g, [&d[0], &d[1]], &c, &tiers, [Pad::default(); 2], None);
+                matches!(g.sides[0].state, 9 | 0xC)
+            });
+            proxies.push((u16::from(at.level & 3), knocks, k as u16, at.damage, 0, at.hold));
         }
         for p in &mut proxies {
             let mut g = f.clone();
@@ -125,8 +134,9 @@ impl Cross {
             held: false,
             blow: None,
             throw: false,
+            touched: false,
             struck: false,
-            live: false,
+            live: None,
             before_in: 0,
         };
         x.reset(Vec3::new(0.8, floor, 0.0), Vec3::new(-0.8, floor, 0.0));
@@ -141,7 +151,7 @@ impl Cross {
     pub fn reset(&mut self, at: Vec3, opponent: Vec3) {
         self.f = self.start.clone();
         self.health = 10000;
-        (self.paired, self.blow, self.throw, self.held, self.struck, self.live, self.before_in) = (false, None, false, false, false, false, 0);
+        (self.paired, self.blow, self.throw, self.held, self.struck, self.live, self.before_in, self.touched) = (false, None, false, false, false, None, 0, false);
         self.set_floor(at.y);
         self.place(at, opponent);
     }
@@ -175,18 +185,24 @@ impl Cross {
         let me = self.view_of(1);
         // the foreign blow coming (the frames to its first live frame) or live (0)
         let blow = other.windup.as_ref().map(|(a, n)| (a, *n)).or(other.attack.as_ref().map(|a| (a, 0)));
-        self.live &= blow.is_some();
+        // the next foreign blow: another move, or a windup after the live frames (a string's next blow)
+        if blow.is_none_or(|(a, left)| self.live.as_ref().is_some_and(|(name, was)| *name != a.name || left > 0 && *was)) {
+            self.live = None;
+        }
+        if let Some((_, was)) = &mut self.live {
+            *was |= other.attack.is_some();
+        }
         if other.down && !me.down && !me.air {
             let down = self.down;
             self.a().set_action(down, 1, 0);
             super::move_start(&mut self.f, [&self.d[0], &self.d[1]], &self.c);
         } else if !other.down && !other.air && (me.down || me.air) {
             self.f.sides[1] = self.start.sides[1];
-        } else if let Some((a, left)) = blow.filter(|_| !self.live && !me.down && !me.air) {
+        } else if let Some((a, left)) = blow.filter(|_| self.live.is_none() && !me.down && !me.air) {
             // its first active frame with the foreign blow's: begun as many frames before it, else run ahead
             if let Some((action, startup)) = self.proxy(a).filter(|p| left <= p.1) {
                 self.strike(action, startup - left);
-                self.live = true;
+                self.live = Some((a.name.clone(), false));
             }
         }
         let way = u32::from(way(other.forward));
@@ -202,18 +218,24 @@ impl Cross {
         }
     }
 
-    /// This fighter's attack of `attack`'s level (a knockdown one for a knockdown) and nearest damage, its startup.
+    /// This fighter's attack of `attack`'s level (a knockdown one for a knockdown), a strike its holds catch (hold kind
+    /// 0..5), of the same limb (a T4 blow's volume ends at a hand, bones 5..12, or a foot: its word 11 byte 0) and
+    /// nearest damage; its startup.
     fn proxy(&self, attack: &Attack) -> Option<(u16, u32)> {
         let level = match attack.level {
             Level::High => 0,
             Level::Mid | Level::Ground => 2,
             Level::Low | Level::SpecialLow => 3,
         };
+        let kick = attack.name.starts_with("t4_").then_some(attack.limb > 12);
         let best = |knock: Option<bool>| {
             self.proxies
                 .iter()
                 .filter(|x| (x.0 == level || (level == 0 && x.0 == 1)) && knock.is_none_or(|k| x.1 == k))
-                .min_by_key(|x| (i32::from(x.3) * 10000 / HEALTH - attack.damage).abs())
+                .min_by_key(|x| {
+                    let holdable = (0..6).contains(&x.5);
+                    (!holdable, holdable && kick.is_some_and(|k| (x.5 & 1 == 1) != k), (i32::from(x.3) * 10000 / HEALTH - attack.damage).abs())
+                })
                 .map(|x| (x.2, x.4))
         };
         best(Some(attack.knockdown)).or(best(None))
@@ -236,8 +258,9 @@ impl Cross {
         }
     }
 
-    /// One fight frame: `pad` this side's and the stand-in's PS2 pad bits; `hits` the game's hit code on.
-    fn frame(&mut self, pad: [u16; 2], hits: bool) {
+    /// One fight frame: `pad` this side's and the stand-in's PS2 pad bits; `hits` the game's hit code on; `foreign` the
+    /// foreign fighter's body.
+    fn frame(&mut self, pad: [u16; 2], hits: bool, foreign: &[Sweep]) {
         let pads = [Pad::from_pad(pad[0], self.before), Pad::from_pad(pad[1], self.before_in)];
         (self.before, self.before_in) = (pad[0], pad[1]);
         // no damage taken off ([64FDAB] 1), the round clock held ([64E5A6] 5), no hits unless asked ([64FBBA] 2)
@@ -249,10 +272,21 @@ impl Cross {
         // the counters rise by the damage and drain back afterwards: only a rise is damage
         let dealt = (taken(&self.f.sides[1]).wrapping_sub(was) as i32).max(0);
         self.partner_health = (self.partner_health - dealt * 10000 / HEALTH).max(0);
-        // the stand-in's body is not the foreign one: a touch on it is not a hit
-        let s = &mut self.f.sides[0];
-        if !self.paired && s.b3e == 1 {
-            (s.b3e, s.sc.e438) = (0, 0);
+        // the stand-in's body is not the foreign one: a touch on it is not a hit, either side's; a hold's spheres (state
+        // 5, +0x39 1) are tested on the foreign body as the hit task (0x278790) tests them on the foe's shapes
+        if !self.paired && self.f.sides[1].b32 == 0 {
+            let s = &mut self.f.sides[0];
+            let holding = s.state == 5 && s.b39 == 1;
+            let touch = holding
+                && (0..15).any(|i| {
+                    let slot = if s.sc.e440 == -1 { usize::from(crate::skeleton::PAIRS[i]) } else { i };
+                    s.sc.hp19[slot][0] == 1 && foreign.iter().any(|b| crate::skeleton::touch_sphere(s.sk.hits[i], [b.to.x, b.to.y, b.to.z, 0.0], s.sk.hit_radius[i] + b.radius))
+                });
+            if s.b3e == 1 || touch {
+                (s.b3e, s.sc.e438) = (u8::from(touch), 0);
+            }
+            self.touched = touch;
+            self.f.sides[1].b3e = 0;
         }
         self.f.sides[1].health = self.f.sides[1].e4e8;
     }
@@ -277,22 +311,21 @@ impl Cross {
         self.held = false;
         let blow = self.blow.take();
         if let Some((action, lethal, _, _)) = blow {
-            let state = self.d[1].actions.get(usize::from(action)).map_or(3, |r| r[2] as u8);
-            let mut a = self.a();
-            let s = a.me(1);
-            (s.action, s.next, s.state, s.b39, s.b3e, s.b49, s.b32, s.b3c) = (action, crate::commands::NONE, state, 1, 1, 1, 0, 0);
-            a.throw_kind(1);
-            // the bridge already marked this side's own blow; the stand-in's is the one that lands here
-            a.me(0).b3e = 0;
-            // a lethal blow knocks out (0x2CB3B8: the health under the damage)
-            a.me(0).health = if lethal { 1 } else { a.s(0).e4e8 };
+            land(&mut self.a(), action, lethal);
         }
         let throw = std::mem::take(&mut self.throw);
         // a paired action runs the game's hits phase as the original does: its throws advance and deal damage there
         let paired = self.paired;
         let struck = std::mem::take(&mut self.struck);
-        self.frame([pad, stand_in], blow.is_some() || throw || paired || struck);
+        let touched = std::mem::take(&mut self.touched);
+        if touched {
+            self.partner_health = other.health;
+        }
+        self.frame([pad, stand_in], blow.is_some() || throw || paired || struck || touched, &other.hurt);
         let thrown = self.f.sides[1].b32 == 1 && self.f.sides[0].b32 == 0;
+        if touched && thrown && !self.paired {
+            (self.held, self.paired) = (true, true);
+        }
         if let Some((_, _, blocked, damage)) = blow {
             self.held = thrown;
             if thrown {
@@ -313,9 +346,11 @@ impl Cross {
         }
     }
 
-    /// A frame with the pad idle (entrances, results).
+    /// A frame with the pad idle (entrances, results): the CPU (+0 0) takes no turn either.
     pub fn pose_step(&mut self, other: &View) {
+        let cpu = std::mem::replace(&mut self.f.sides[0].b0, 1);
         self.step([false; 3], [false; 4], other, Vec3::X);
+        self.f.sides[0].b0 = cpu;
     }
 
     /// This side's throw reaching (state 0x10, +0x39 1: 0x2CF490).
@@ -488,6 +523,10 @@ impl Cross {
     /// one for a knockdown) and the game's hit code picks the reaction, guard or hold. The damage is the match's (none
     /// when a hold takes it).
     pub fn hit(&mut self, hit: &Contact, attacker: &View) {
+        // (her hold took this blow in this frame already)
+        if self.paired {
+            return;
+        }
         let Some((action, _)) = self.proxy(&hit.attack) else { return };
         self.stand_in(attacker);
         self.partner_health = attacker.health;
@@ -545,6 +584,18 @@ impl Cross {
             .unwrap_or(600)
             .max(60)
     }
+}
+
+/// The stand-in's blow `action` lands on this side in the next frame's hits, `lethal` knocking out.
+fn land(a: &mut Ac, action: u16, lethal: bool) {
+    let state = a.d[1].actions.get(usize::from(action)).map_or(3, |r| r[2] as u8);
+    let s = a.me(1);
+    (s.action, s.next, s.state, s.b39, s.b3e, s.b49, s.b32, s.b3c) = (action, crate::commands::NONE, state, 1, 1, 1, 0, 0);
+    a.throw_kind(1);
+    // the bridge already marked this side's own blow; the stand-in's is the one that lands here
+    a.me(0).b3e = 0;
+    // a lethal blow knocks out (0x2CB3B8: the health under the damage)
+    a.me(0).health = if lethal { 1 } else { a.s(0).e4e8 };
 }
 
 /// The way (u16 angle) of direction `d`: 0 along +x, a quarter turn toward -z.
