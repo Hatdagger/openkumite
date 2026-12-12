@@ -1673,6 +1673,8 @@ fn t4_jin_and_doa2_kasumi_fight_a_match_on_a_vf4_arena() {
     let (mut was, mut strings, mut holds, mut actions) = ((0u16, 0u8), 0, 0, std::collections::BTreeSet::new());
     // Jin's K.O.s of her: the K.O. frames, those she attacked in, the result's frames she lay (state 0xC), rose again
     let (mut kos, mut acting, mut ko_down, mut ko_up, mut fell) = (0, 0, 0, 0, false);
+    // her mouth's weights as each replay shows them (her voices' faces play back with her), the most in one
+    let (mut replay_mouths, mut mouths_moved) = (std::collections::BTreeSet::new(), 0);
     for _ in 0..20000 {
         let pads = ai.step(&m);
         m.t4.as_mut().unwrap().fight.cpu_control = m.phase == Phase::Fight;
@@ -1680,6 +1682,12 @@ fn t4_jin_and_doa2_kasumi_fight_a_match_on_a_vf4_arena() {
         let jin_head = m.views[0].head.unwrap();
         m.step(pads);
         replay |= m.phase == Phase::Replay;
+        if m.phase == Phase::Replay {
+            replay_mouths.insert(m.doa2.as_ref().unwrap().f.faces[0][1].weights.map(f32::to_bits));
+            mouths_moved = mouths_moved.max(replay_mouths.len());
+        } else {
+            replay_mouths.clear();
+        }
         assert!(m.views.iter().all(|v| v.position.is_finite()));
         // Kasumi's root stays on the arena floor (her ankles: kumite_doa2's crossover test)
         let y = m.views[1].position.y;
@@ -1742,6 +1750,7 @@ fn t4_jin_and_doa2_kasumi_fight_a_match_on_a_vf4_arena() {
     assert!(standing > 300 && facing * 10 >= standing * 9 && looks * 10 >= standing * 9);
     assert_eq!(m.phase, Phase::Over);
     assert!(replay);
+    assert!(mouths_moved > 1, "her mouth moves in a replay");
 }
 
 #[test]

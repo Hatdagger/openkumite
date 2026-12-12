@@ -264,3 +264,32 @@ fn her_hold_catches_a_foreign_blow_that_meets_it() {
     eprintln!("hold over after {frames} frames: partner health {}", x.partner_health);
     assert!(frames > 40 && x.partner_health < 10000 && x.health == 10000);
 }
+
+/// Her voices start her mouth's keys (crate::face): a kiai (0x2F05, with her voice sound 0x10xx) eases the mouth's
+/// slot 2 to whole over 8 frames, and the win pose's line (stream 0x8047) plays its voice 0x1A's mouth keys.
+#[test]
+fn her_voices_move_her_mouth() {
+    let Some(mut x) = kasumi() else { return };
+    let mouth = |x: &Cross| x.f.faces[0][1].weights[1..].iter().sum::<f32>();
+    let (mut kiai, mut peak) = (None, 0.0f32);
+    for k in 0..600 {
+        let f = foe(&x);
+        x.step([false, k % 20 < 2, false], [false; 4], &f, Vec3::NEG_X);
+        if kiai.is_none() && x.f.faces[0][1].keys.is_some_and(|v| v.0 == 0x2F05) {
+            kiai = Some(k);
+        }
+        if kiai.is_some_and(|at| k < at + 12) {
+            peak = peak.max(x.f.faces[0][1].weights[2]);
+        }
+    }
+    assert!(kiai.is_some(), "a kiai's face in 600 frames of P");
+    assert_eq!(peak, 1.0, "the kiai opens her mouth whole");
+    x.victory(0);
+    let mut line = 0.0f32;
+    for _ in 0..150 {
+        let f = foe(&x);
+        x.step([false; 3], [false; 4], &f, Vec3::NEG_X);
+        line = line.max(mouth(&x));
+    }
+    assert!(line > 0.3, "the win line moves her mouth: {line}");
+}

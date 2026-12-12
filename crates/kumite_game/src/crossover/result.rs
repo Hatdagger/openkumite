@@ -43,8 +43,8 @@ impl Match {
         if let Some(f) = self.after_replay.take() {
             self.virtua.f[0] = f;
         }
-        if let (Some(d), Some(sides)) = (&mut self.doa2, self.doa2_after_replay.take()) {
-            d.f.sides = sides;
+        if let (Some(d), Some(shown)) = (&mut self.doa2, self.doa2_after_replay.take()) {
+            super::doa2_show(&mut d.f, shown);
         }
         if let (Some(t), Some(f)) = (&mut self.t4, self.t4_after_replay.take()) {
             t.crossover_restore(&f);
