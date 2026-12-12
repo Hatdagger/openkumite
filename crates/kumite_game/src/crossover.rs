@@ -85,8 +85,9 @@ pub struct Match {
     fence_break_window: u32,
     fence_rebound: bool,
     after_fences: Option<[bool; 24]>,
-    out_drop: f32,
-    out_speed: f32,
+    /// Per seat: how far below the ring floor its body has dropped off the ring, and its fall speed.
+    out_drop: [f32; 2],
+    out_speed: [f32; 2],
     pub spawn: [Vec3; 2],
     pub screen_right: Vec3,
     replay: std::collections::VecDeque<ReplayFrame>,
@@ -170,8 +171,8 @@ impl Match {
             fence_break_window: 0,
             fence_rebound: false,
             after_fences: None,
-            out_drop: 0.0,
-            out_speed: 0.0,
+            out_drop: [0.0; 2],
+            out_speed: [0.0; 2],
             screen_right: Vec3::X,
             replay: Default::default(),
             replay_start: 0,
@@ -220,8 +221,8 @@ impl Match {
         self.fence_break_window = 0;
         self.fence_rebound = false;
         self.after_fences = None;
-        self.out_drop = 0.0;
-        self.out_speed = 0.0;
+        self.out_drop = [0.0; 2];
+        self.out_speed = [0.0; 2];
         let f = &mut self.tekken.fight.fighters[0];
         // Tekken adds floor separately in Fighter::root; VF4 anchors include it.
         f.position = self.spawn[0].with_y(0.0) * 1000.0;
@@ -451,6 +452,7 @@ impl Match {
                     stun: 0,
                     knockdown: true,
                     counter_knockdown: true,
+                    rise: None,
                     counter_stun: 0,
                     guard_stun: 0,
                     counter_percent: 100,
@@ -471,21 +473,32 @@ impl Match {
         log::info!("crossover ring out P{}: winner P{}, score {:?}", loser + 1, 2 - loser, self.wins);
     }
 
+    /// A foreign body off the ring floor falls to the floor outside (out_floor_y): the ring-out's loser, and after the
+    /// fight's end either foreign seat whose root left the ring (VF4 judges ring-outs in the fight only, 0x11c3b0).
     fn step_ringout_drop(&mut self) {
-        let Some(loser) = self.ring_out.filter(|&l| l == 0 || self.doa2.is_some()) else {
-            return;
-        };
-        self.out_speed += self.setup.common.gravity;
-        self.out_drop = (self.out_drop - self.out_speed).max(self.setup.stage.out_floor_y - self.spawn[loser].y);
-        let floor = self.spawn[loser].y + self.out_drop;
-        if loser == 1 {
-            if let Some(d) = &mut self.doa2 {
-                d.set_floor(floor);
+        for k in 0..2 {
+            // (a native VF4 seat falls by its own fight)
+            if k == 1 && self.doa2.is_none() {
+                continue;
             }
-        } else if let Some(t4) = &mut self.t4 {
-            t4.crossover_set_floor(floor);
-        } else {
-            self.tekken.fight.fighters[0].floor = floor * 1000.0;
+            // (its root off the ring floor: a limb over a walled edge is not)
+            let p = self.views[k].position;
+            let off = self.setup.stage.ring.is_some_and(|[x0, x1, z0, z1]| p.x < x0 || p.x > x1 || p.z < z0 || p.z > z1);
+            if self.ring_out != Some(k) && (self.phase == Phase::Fight || !off) {
+                continue;
+            }
+            self.out_speed[k] += self.setup.common.gravity;
+            self.out_drop[k] = (self.out_drop[k] - self.out_speed[k]).max(self.setup.stage.out_floor_y - self.spawn[k].y);
+            let floor = self.spawn[k].y + self.out_drop[k];
+            if k == 1 {
+                if let Some(d) = &mut self.doa2 {
+                    d.set_floor(floor);
+                }
+            } else if let Some(t4) = &mut self.t4 {
+                t4.crossover_set_floor(floor);
+            } else {
+                self.tekken.fight.fighters[0].floor = floor * 1000.0;
+            }
         }
     }
 

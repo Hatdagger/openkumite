@@ -136,7 +136,9 @@ foreign fighter stands. Crossover decisions for DOA2 rules with no counterpart:
   (high, mid, low) and knockdown, one her holds catch (hold kind 0..5, not DOA2's "miss" codes
   0xFFEB.. / 0xFFF5..), of the same limb (a T4 blow's volume ends at a hand or a foot: move word 11
   byte 0), with the damage nearest the foreign one. A proxy knocks down when DOA2's own reaction to it
-  landing is knocked or down (state 9 / 0xC) within 40 frames. DOA2's own hit code then picks the
+  landing lays her down (state 0xC; a crumple staggers first) before she stands again. A knockdown takes
+  the proxy whose reaction lifts her hips (bone 2) by the share nearest the foreign reaction's own (a T4
+  reaction motion's hips, track 4): a launch for a launch, a blow down or a crumple for one. DOA2's own hit code then picks the
   reaction, the guard or a hold (back + FREE). The match's damage, not the proxy's, is taken. Each
   blow of a foreign string gets its own proxy (a new move, or a windup again after live frames).
 - A hold catches as in DOA2: the hit task (0x278790) tests her hold's spheres (state 5, +0x39 1)
@@ -148,7 +150,9 @@ foreign fighter stands. Crossover decisions for DOA2 rules with no counterpart:
 - The fighter stands on a flat floor at the arena's height: no DOA2 danger zones, falls or tiers;
   the VF4 arena's walls and ring-out decide for both seats. VF4's Arena (ARE) has four enabled
   walls 10 m tall at 5.0 m (as Aquarium's glass): no ring-outs there, in VF4 itself as here. Open
-  stages such as NOH ring out either fighter.
+  stages such as NOH ring out either fighter. VF4 judges ring-outs in the fight only; after it, a
+  foreign fighter whose root walks off the ring floor (a winner in the K.O.) falls to the floor
+  outside, as the loser does.
 - In entrances and results (frames with the pad idle) her CPU takes no turn either (+0 1).
 - DOA2 health 240 maps to the match's 10000 (rounded up, so only the match's 0 is DOA2's 0). At 0 the game's own
   K.O. runs: 0x2D51E0 ends its round, scene 2 (0x2C7A8C) takes the loser down and lets only the winner act, and her

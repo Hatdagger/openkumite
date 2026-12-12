@@ -32,8 +32,8 @@ pub struct Cross {
     hits_was: [[f32; 4]; 15],
     /// Per level (b4e: 0/1 high, 2 mid, 3 low) and knockdown: an action of this fighter's own attacks, its damage,
     /// its frames to its first active frame (+0x39 1) and its hold kind (the attack record's +0x18: 0..5 a hold of its
-    /// height catches it, even a punch, odd a kick; 0xFFEB.. a miss, 0x2C1A68).
-    proxies: Vec<(u16, bool, u16, u8, u32, i16)>,
+    /// height catches it, even a punch, odd a kick; 0xFFEB.. a miss, 0x2C1A68) and its reaction's rise (Attack::rise).
+    proxies: Vec<(u16, bool, u16, u8, u32, i16, f32)>,
     down: u16,
     /// A hold or throw this side started against the stand-in: the stand-in is the partner until both recover.
     pub paired: bool,
@@ -96,16 +96,24 @@ impl Cross {
             if !(2..=3).contains(&r[2]) || at.damage == 0 {
                 continue;
             }
-            // a knockdown: the game's own reaction to it landing (as Self::step lands a blow) is knocked or down (state
-            // 9 / 0xC) within 40 frames
+            // a knockdown: the game's own reaction to it landing (as Self::step lands a blow) lays her down (state 0xC)
+            // before she stands again; its rise: her hips' (bone 2) highest over their first height until then
             let mut g = f.clone();
             land(&mut Ac { f: &mut g, d: [&d[0], &d[1]], c: &c }, k as u16, false);
-            let knocks = (0..40).any(|n| {
+            let ground = g.sides[0].pos[1];
+            let hips = |g: &crate::commands::Fight| g.sides[0].sk.bones[2].0[3][1] - ground;
+            let (first, mut top, mut struck) = (hips(&g), hips(&g), false);
+            // (a bound only: a reaction ends well within it)
+            for n in 0..240 {
                 (g.fdab, g.e5a6, g.fbba) = (1, 5, if n == 0 { 0 } else { 2 });
                 crate::frame(&mut g, [&d[0], &d[1]], &c, &tiers, [Pad::default(); 2], None);
-                matches!(g.sides[0].state, 9 | 0xC)
-            });
-            proxies.push((u16::from(at.level & 3), knocks, k as u16, at.damage, 0, at.hold));
+                top = top.max(hips(&g));
+                struck |= g.sides[0].state != 0;
+                if struck && matches!(g.sides[0].state, 0 | 0xC) {
+                    break;
+                }
+            }
+            proxies.push((u16::from(at.level & 3), g.sides[0].state == 0xC, k as u16, at.damage, 0, at.hold, top / first - 1.0));
         }
         for p in &mut proxies {
             let mut g = f.clone();
@@ -218,7 +226,8 @@ impl Cross {
         }
     }
 
-    /// This fighter's attack of `attack`'s level (a knockdown one for a knockdown), a strike its holds catch (hold kind
+    /// This fighter's attack of `attack`'s level (a knockdown one for a knockdown, its reaction's rise nearest the foreign
+    /// one's), a strike its holds catch (hold kind
     /// 0..5), of the same limb (a T4 blow's volume ends at a hand, bones 5..12, or a foot: its word 11 byte 0) and
     /// nearest damage; its startup.
     fn proxy(&self, attack: &Attack) -> Option<(u16, u32)> {
@@ -234,7 +243,9 @@ impl Cross {
                 .filter(|x| (x.0 == level || (level == 0 && x.0 == 1)) && knock.is_none_or(|k| x.1 == k))
                 .min_by_key(|x| {
                     let holdable = (0..6).contains(&x.5);
-                    (!holdable, holdable && kick.is_some_and(|k| (x.5 & 1 == 1) != k), (i32::from(x.3) * 10000 / HEALTH - attack.damage).abs())
+                    // a knockdown's reaction as its own game's: the nearest rise (a launch for a launch, never for a blow down)
+                    let rise = attack.rise.filter(|_| x.1).map_or(0, |r| ((x.6 - r).abs() * 1000.0) as i32);
+                    (rise, !holdable, holdable && kick.is_some_and(|k| (x.5 & 1 == 1) != k), (i32::from(x.3) * 10000 / HEALTH - attack.damage).abs())
                 })
                 .map(|x| (x.2, x.4))
         };
@@ -479,6 +490,7 @@ impl Cross {
                 stun: 0,
                 knockdown: knocks,
                 counter_knockdown: knocks,
+                rise: None,
                 counter_stun: 0,
                 guard_stun: 0,
                 // the counter blows' 1.25 (0x2CDBD0)

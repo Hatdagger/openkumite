@@ -36,6 +36,7 @@ fn blow(level: Level, knockdown: bool) -> Contact {
         stun: 0,
         knockdown,
         counter_knockdown: knockdown,
+        rise: None,
         counter_stun: 0,
         guard_stun: 0,
         counter_percent: 100,
@@ -93,10 +94,36 @@ fn a_foreign_blow_takes_her_own_reaction_and_the_damage() {
     assert_eq!(x.f.sides[0].state, 0, "she recovers");
     let f = foe(&x);
     x.hit(&blow(Level::Mid, true), &f);
-    idle(&mut x, 40, [false; 3], [false; 4]);
-    let v = x.view();
-    eprintln!("after a knockdown: state {:x} down {} air {}", x.f.sides[0].state, v.down, v.air);
-    assert!(v.down || v.air);
+    // (a crumple staggers first: she lies down within its reaction)
+    let mut down = 0;
+    for _ in 0..240 {
+        idle(&mut x, 1, [false; 3], [false; 4]);
+        down += usize::from(x.view().down);
+    }
+    eprintln!("after a knockdown: down {down} frames");
+    assert!(down > 0, "a knockdown lays her down");
+}
+
+/// A knockdown takes her own reaction of its kind (Attack::rise): a blow down (T4 Jin's 0x4085, its hips never over
+/// 0.05 of their height) drops her to the floor, a launch (0x4070, 0.87) throws her up.
+#[test]
+fn a_foreign_knockdown_down_or_up_takes_her_reaction_of_its_kind() {
+    for (rise, up) in [(0.044, false), (0.87, true)] {
+        let Some(mut x) = kasumi() else { return };
+        idle(&mut x, 10, [false; 3], [false; 4]);
+        let f = foe(&x);
+        x.hit(&Contact { attack: Attack { rise: Some(rise), ..blow(Level::Mid, true).attack }, ..blow(Level::Mid, true) }, &f);
+        let pelvis = |x: &Cross| x.f.sides[0].sk.bones[2].0[3][1] - 0.25;
+        let (first, mut top, mut down) = (pelvis(&x), pelvis(&x), false);
+        for _ in 0..120 {
+            idle(&mut x, 1, [false; 3], [false; 4]);
+            top = top.max(pelvis(&x));
+            down |= x.f.sides[0].state == 0xC;
+        }
+        eprintln!("rise {rise}: her pelvis {first} -> highest {top}, down {down}");
+        assert!(down, "the knockdown takes her down");
+        assert_eq!(top / first - 1.0 > 0.5, up, "{rise}: her pelvis rose to {top} from {first}");
+    }
 }
 
 #[test]

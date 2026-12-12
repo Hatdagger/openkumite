@@ -56,6 +56,9 @@ pub struct Attack {
     pub stun: u32,
     pub knockdown: bool,
     pub counter_knockdown: bool,
+    /// A knockdown's own reaction in its game: how far the hips rise over their first height, as a share of it (a
+    /// launch high, a blow down to the floor or a crumple near 0); `None` when that game does not say.
+    pub rise: Option<f32>,
     pub counter_stun: u32,
     pub guard_stun: u32,
     pub counter_percent: i32,
@@ -299,6 +302,7 @@ impl Fight {
                 stun: lock(crouched),
                 knockdown,
                 counter_knockdown: falls(reaction(2 + crouched)),
+                rise: None,
                 counter_stun: lock(2 + crouched),
                 guard_stun: lock(10 + crouched),
                 counter_percent: 120,
@@ -454,6 +458,7 @@ mod tests {
             stun: 12,
             knockdown: false,
             counter_knockdown: false,
+            rise: None,
             counter_stun: 12,
             guard_stun: 12,
             counter_percent: 120,

@@ -332,6 +332,7 @@ impl Match {
                     stun: 0,
                     knockdown: victim.down,
                     counter_knockdown: false,
+                    rise: None,
                     counter_stun: 0,
                     guard_stun: 0,
                     counter_percent: 100,

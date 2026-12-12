@@ -19,6 +19,14 @@ fn falls(l: &MoveList, r: u16) -> bool {
     l.word(m, 1).unwrap_or(0) & 4 != 0 || l.word(m, 7).unwrap_or(0) >> 8 & 0xff != 0
 }
 
+/// Reaction `r`'s rise (Attack::rise): its motion's hips' height over the floor (track 4), the highest over the first.
+fn rise(l: &MoveList, r: u16) -> Option<f32> {
+    let m = l.dest(u32::from(r));
+    let hips = |k: u32| l.sample_at(m, k as f32).0[4];
+    let first = hips(0);
+    (first > 0.0).then(|| (0..l.len(m)).map(hips).fold(first, f32::max) / first - 1.0)
+}
+
 pub(super) fn quadrant(l: &MoveList, off: u16) -> u16 {
     let b = |k: usize| l.moves.bounds.get(k).copied().unwrap_or(0);
     let a = off.wrapping_add(b(0));
@@ -257,6 +265,7 @@ impl Fighter {
         let blow = hit.filter(|h| !self.done && h.0 & 0x3fff != 0 && h.0 & 0x4000 == 0).map(|(damage, rx, cr, _)| {
             let rec = l.moves.reactions.get(rx as usize).map(Vec::as_slice).unwrap_or_default();
             let down = |strong| reaction(rec, false, strong, false, self.opp_state, 0, cr).is_some_and(|(r, _)| falls(l, r));
+            let rise = reaction(rec, false, false, false, self.opp_state, 0, cr).filter(|&(r, _)| falls(l, r)).and_then(|(r, _)| rise(l, r));
             Attack {
                 name: format!("t4_{:04x}", l.motion_of(self.mv)),
                 level: level(self.level),
@@ -270,6 +279,7 @@ impl Fighter {
                 counter_percent: 120,
                 knockdown: down(false),
                 counter_knockdown: down(true),
+                rise,
                 unblockable: self.level & 0x18 == 0,
                 volumes: self.attack.iter().take(self.live.min(2)).map(|s| Sweep { from: world([s[0], s[1], s[2]]), to: world([s[3], s[4], s[5]]), radius: 0.0 }).collect(),
             }

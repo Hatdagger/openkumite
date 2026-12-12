@@ -1658,11 +1658,11 @@ fn paired_victory_legs_clear_the_foreign_mesh_without_snapping() {
 fn t4_jin_and_doa2_kasumi_fight_a_match_on_a_vf4_arena() {
     use kumite_game::crossover::sparring::Sparring;
     let root = std::path::PathBuf::from(std::env::var_os("OK_CROSSOVER_ROOT").unwrap());
-    let mut m = pair("jin", "AKI", Some("NOH"));
+    // (VF4's Arena is walled: its rounds end by K.O.s, Jin's of her among them, five to win; ring-outs: NOH below)
+    let mut m = pair("jin", "AKI", Some("ARE"));
     m.t4 = Some(kumite_game::t4::T4Fight::load(&root.join("packs/t4/assets"), [9, 9], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
     m.doa2 = Some(kumite_doa2::action::crossover::Cross::load(&root.join("packs/doa2/assets"), "kasumi", 5, 0, m.spawn[1].y, true).unwrap());
-    // (NOH rings out: four rounds to win, so that Jin's K.O.s of her are in the match)
-    m.rounds = 4;
+    m.rounds = 5;
     m.reset_round();
     // Jin played by Tekken 4's own CPU, as the app's `--ai 1`
     m.t4.as_mut().unwrap().set_cpu([true, false], kumite_sim::t4::cpu::Level { mode: 2, difficulty: 1, stage: 7 });
@@ -1871,4 +1871,65 @@ fn t4_jin_and_doa2_kasumi_ring_each_other_out_on_an_open_vf4_stage() {
         let low = m.views[loser].hurt.iter().map(|b| b.to.y - b.radius).fold(f32::INFINITY, f32::min);
         assert!(low < y - 0.1, "seat {loser} must fall below the ring: {low}");
     }
+}
+
+#[test]
+#[ignore = "requires converted TTT, T4, VF4 and DOA2 packs; run with OK_CROSSOVER_ROOT"]
+fn a_winner_off_the_ring_after_the_fight_falls_to_the_floor_outside() {
+    use kumite_game::crossover::sparring::Sparring;
+    let root = std::path::PathBuf::from(std::env::var_os("OK_CROSSOVER_ROOT").unwrap());
+    // (Castle's ring floor ends at its low railing: in this match Jin, the winner, walks over it after her ring-outs)
+    let mut m = pair("jin", "AKI", Some("CAS"));
+    m.t4 = Some(kumite_game::t4::T4Fight::load(&root.join("packs/t4/assets"), [9, 9], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
+    m.doa2 = Some(kumite_doa2::action::crossover::Cross::load(&root.join("packs/doa2/assets"), "kasumi", 5, 0, m.spawn[1].y, true).unwrap());
+    m.rounds = 5;
+    m.reset_round();
+    m.t4.as_mut().unwrap().set_cpu([true, false], kumite_sim::t4::cpu::Level { mode: 2, difficulty: 1, stage: 7 });
+    let mut ai = Sparring::default();
+    // per seat: frames off the ring after the fight as the winner
+    let (mut off, mut fallen) = ([0; 2], 0);
+    for _ in 0..30000 {
+        let pads = ai.step(&m);
+        m.t4.as_mut().unwrap().fight.cpu_control = m.phase == Phase::Fight;
+        m.step(pads);
+        for k in 0..2 {
+            let winner_off = m.phase == Phase::Ko && m.winner == Some(k) && m.setup.stage.crossover_ringout(&m.views[k].hurt);
+            off[k] = if winner_off { off[k] + 1 } else { 0 };
+            if off[k] == 40 {
+                let low = m.views[k].hurt.iter().map(|b| b.to.y - b.radius).fold(f32::INFINITY, f32::min);
+                eprintln!("seat {k} won and left the ring at {:?}: its lowest sphere {low}", m.views[k].position);
+                assert!(low < m.spawn[k].y - 0.5, "the winner stands in the air over the floor outside: {low}");
+                fallen += 1;
+            }
+        }
+        if m.phase == Phase::Over {
+            break;
+        }
+    }
+    assert!(fallen >= 1, "no winner left the ring");
+}
+
+#[test]
+#[ignore = "requires converted TTT, T4, VF4 and DOA2 packs; run with OK_CROSSOVER_ROOT"]
+fn doa2_kasumis_combos_on_t4_jin_end_with_him_down() {
+    // T4 Jin standing idle; DOA2's own CPU plays Kasumi, its follow-ups reading the stand-in's DOA2 reactions
+    let mut m = jin_and_kasumi("VIP", [false, true]);
+    // her hits landing on Jin before he stands free again (back in T4's stance move), and whether he went down
+    let (mut hits, mut fell, mut best) = (0, false, (0, false));
+    for _ in 0..20000 {
+        jin_cpu_step(&mut m, Buttons::default());
+        hits += m.hits.iter().filter(|h| h.attacker == 1 && !h.blocked).count();
+        fell |= hits > 0 && m.views[0].down;
+        let t4 = m.t4.as_ref().unwrap();
+        if t4.fight.p[0].mv == t4.lists[0].stance() && hits > 0 {
+            eprintln!("a combo of {hits} hits, Jin down {fell}");
+            best = best.max((hits, fell));
+            (hits, fell) = (0, false);
+        }
+        if m.phase == Phase::Over {
+            break;
+        }
+    }
+    eprintln!("longest: {best:?}; score {:?}", m.wins);
+    assert!(best.0 >= 3 && best.1, "{best:?}");
 }

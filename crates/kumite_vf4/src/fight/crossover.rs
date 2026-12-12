@@ -258,6 +258,7 @@ impl Fight {
             guard_stun: self.guard_lock(i, m, a.hit_level, a.damage).max(0) as u32,
             counter_percent: 150,
             counter_knockdown: a.flags & 0x4000_0000 == 0 && (a.flags & (0x400 | 0x800 | 0x1000) != 0 || (a.damage * 3 / 2 >= 30 && a.flags & 0x8000 == 0)),
+            rise: None,
             knockdown: a.flags & (0x400 | 0x800) != 0 || (a.damage >= 30 && a.flags & 0x8000 == 0),
             unblockable: a.flags & 0x10000 != 0,
             volumes: (0..26).filter(|i| f.atk & (1 << i) != 0).map(|i| Sweep { from: f.cur[i], to: f.acur[i], radius: f.r[i] }).collect(),
