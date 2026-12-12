@@ -154,9 +154,30 @@ foreign fighter stands. Crossover decisions for DOA2 rules with no counterpart:
 - Her parts keep DOA2's own lighting formula but take the VF4 arena's lights; the arena's ambient
   counts by half, as VF4 materials take a share of it. Her drop shadow is the VF4 fighters' kind
   (her opaque triangles flattened on the floor). She raises no TTT landing dust.
-- The exhibition AI drives her with DOA2 inputs (FREE guards, back + FREE holds), but its guard
-  only starts when she is free to act, so in CPU-versus-CPU play she seldom guards or holds; DOA2's
-  own CPU is not bridged (known limit). A T4 opponent plays with Tekken 4's own CPU (above).
+- Under `--ai 2` DOA2's own CPU plays her (`kumite_doa2::cpu`, 0x2040C8, VS at NORMAL as
+  `round::start` sets a CPU side): it picks her strings, follow-ups, guards and holds itself and
+  learns the opponent's habits from the stand-in's actions. Without `--ai 2` the pad drives her.
+  A T4 opponent plays with Tekken 4's own CPU (above).
+- DOA2's own CPU: what it reads of its foe is the stand-in, kept in step with the foreign
+  fighter each frame (crossover decisions):
+  - place and facing: the foreign root and forward (so the distance [64E45C] is theirs); its
+    height is the stand-in's own (the foreign view gives no root height);
+  - health: the foreign health in DOA2's 240;
+  - guard and crouch: the stand-in's pad holds FREE while the foreign fighter guards and down
+    while it crouches, so the game's input code sets its guard and crouch fields;
+  - an attack (state 2 / 3, its action, level +0x4E, phase +0x39): a foreign blow is played by
+    its proxy (the fighter's attack of the same level and knockdown with the nearest damage, as
+    above), timed so the proxy's first active frame (+0x39 1) is the foreign blow's first live
+    frame: a T4 blow is seen from its first frame (`View::windup`, the frames left to word 12's
+    first live frame) and the proxy begins when as many frames remain as its own startup, or is
+    run ahead on a copy when fewer remain; a blow seen only when live (TTT, VF4) starts its proxy
+    at its first active frame. The proxy then runs to its end (its recovery, +0x39 2);
+  - down (state 0xC): the stand-in goes down (the fighter's first action of state 0xC) when the
+    foreign fighter is down, and stands as the round started when it is up again;
+  - her blows that land on the foreign fighter land on the stand-in too, in the next frame, by
+    the game's hit code: it plays DOA2's reaction to that blow (a stagger, a launch, state 9 in
+    the air, a fall), or its guard while the foreign fighter guards; the CPU's juggles and
+    follow-ups read it.
 
 ## Crossover rules
 
@@ -245,6 +266,19 @@ geometry and VF4 fighter keep their existing metre coordinates. Owned tests
 cover Hwoarang/Goh and Nina/Sarah, including a translated raised floor, contact
 volumes, native command timing and paired throws. The capture report records
 `t4_body_scale` so videos can be traced to their actual calibration.
+
+DOA2 needs no calibration: its unit is the metre. Against the profile heights of the
+[Dreamcast manual](https://archive.org/download/Dead_or_Alive_2_2000_Tecmo_US/Dead_or_Alive_2_2000_Tecmo_US.pdf#page=11)
+(Kasumi and Ayane 5'2", Lei Fang 5'4", Jann Lee 5'8", Tina 5'9", Hayabusa 5'10", Zack
+5'11", Bass 6'5"), the converted models' standing opaque meshes (sole to crown; the hair is
+painted on the head) measure 0.940 to 1.065 of them, 1.007 on average: DOA2 draws its cast
+closer in height than the profiles (Bass 1.838, Kasumi 1.651), not in another unit. Kasumi's
+head joint stands 1.387 m over her soles, the crossover's T4 Jin's (TTT-calibrated, above)
+1.553 m: 1.120 against the profiles' 180 / 157.5 = 1.143. Their full meshes, Jin's hair
+spikes included, are 1.816 m and 1.651 m. In the fight Jin looks taller still because
+Kasumi's DOA2 stance is deep (bent knees) and his T4 stance is upright; both are their
+games' own motions. `t4_jin_and_doa2_kasumi_stand_at_their_profile_ratio` checks these
+heights.
 
 Foreign grapple poses also solve T4 procedural shoulder, elbow and wrist helpers
 after retargeting and during the return to native motion. Without that solve,

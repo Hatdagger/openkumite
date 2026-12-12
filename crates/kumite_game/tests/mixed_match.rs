@@ -1660,13 +1660,15 @@ fn t4_jin_and_doa2_kasumi_fight_a_match_on_a_vf4_arena() {
     let root = std::path::PathBuf::from(std::env::var_os("OK_CROSSOVER_ROOT").unwrap());
     let mut m = pair("jin", "AKI", Some("NOH"));
     m.t4 = Some(kumite_game::t4::T4Fight::load(&root.join("packs/t4/assets"), [9, 9], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
-    m.doa2 = Some(kumite_doa2::action::crossover::Cross::load(&root.join("packs/doa2/assets"), "kasumi", 5, 0, m.spawn[1].y).unwrap());
+    m.doa2 = Some(kumite_doa2::action::crossover::Cross::load(&root.join("packs/doa2/assets"), "kasumi", 5, 0, m.spawn[1].y, true).unwrap());
     m.reset_round();
     // Jin played by Tekken 4's own CPU, as the app's `--ai 1`
     m.t4.as_mut().unwrap().set_cpu([true, false], kumite_sim::t4::cpu::Level { mode: 2, difficulty: 1, stage: 7 });
     let mut ai = Sparring::default();
     let mut replay = false;
     let (mut facing, mut looks, mut standing) = (0, 0, 0);
+    // her strings (an attack action straight into another), holds that took Jin's blow, distinct actions
+    let (mut was, mut strings, mut holds, mut actions) = ((0u16, 0u8), 0, 0, std::collections::BTreeSet::new());
     for _ in 0..20000 {
         let pads = ai.step(&m);
         m.t4.as_mut().unwrap().fight.cpu_control = m.phase == Phase::Fight;
@@ -1681,6 +1683,15 @@ fn t4_jin_and_doa2_kasumi_fight_a_match_on_a_vf4_arena() {
         // shows the live frames checked here, with the flags of its end)
         let s = &m.doa2.as_ref().unwrap().f.sides[0];
         assert!(m.ring_out.is_some() || m.phase == Phase::Replay || (y - m.spawn[1].y).abs() < 0.01 || m.views[1].air || s.state == 9, "root {y}");
+        if m.phase == Phase::Fight {
+            let now = (s.action, s.state);
+            strings += usize::from(now.0 != was.0 && (2..=3).contains(&was.1) && (2..=3).contains(&now.1));
+            holds += usize::from(m.doa2.as_ref().unwrap().held);
+            if (2..=3).contains(&now.1) {
+                actions.insert(now.0);
+            }
+            was = now;
+        }
         // standing free in the fight, she faces Jin and her head looks at 0.1 over his head bone (0x295BB8)
         if m.phase == Phase::Fight && s.state == 0 && !m.views[0].down && !m.views[0].air && m.grappling().is_none() {
             standing += 1;
@@ -1697,11 +1708,40 @@ fn t4_jin_and_doa2_kasumi_fight_a_match_on_a_vf4_arena() {
     }
     eprintln!("T4 Jin / DOA2 Kasumi: {:?}, hits {:?}, blocks {:?}, throws {:?}, attacks {:?}", m.wins, m.hit_count, m.blocked_count, m.throws, m.attacks_seen);
     eprintln!("Kasumi standing {standing} frames: facing Jin {facing}, looking at his head {looks}");
+    eprintln!("Kasumi: {} distinct attack actions {actions:x?}, {strings} strings, {holds} holds", actions.len());
     assert!(m.hit_count.iter().all(|&n| n >= 3));
     assert!(m.attacks_seen[1].len() >= 3);
     // T4's CPU picks its own strings and follow-ups (the exhibition's basic Tekken inputs gave three motions)
     assert!(m.attacks_seen[0].len() >= 10, "{:?}", m.attacks_seen[0]);
+    // so does DOA2's own CPU for Kasumi (the exhibition's DOA2 inputs gave 7 attacks, 8 strings and no hold)
+    assert!(actions.len() >= 15 && strings >= 14 && holds >= 1, "{actions:x?} {strings} {holds}");
     assert!(standing > 300 && facing * 10 >= standing * 9 && looks * 10 >= standing * 9);
     assert_eq!(m.phase, Phase::Over);
     assert!(replay);
+}
+
+#[test]
+#[ignore = "requires converted TTT, T4, VF4 and DOA2 packs; run with OK_CROSSOVER_ROOT"]
+fn t4_jin_and_doa2_kasumi_stand_at_their_profile_ratio() {
+    let root = std::path::PathBuf::from(std::env::var_os("OK_CROSSOVER_ROOT").unwrap());
+    let mut m = pair("jin", "AKI", Some("NOH"));
+    m.t4 = Some(kumite_game::t4::T4Fight::load(&root.join("packs/t4/assets"), [9, 9], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
+    m.reset_round();
+    let kasumi = kumite_assets::Character::load(&root.join("packs/doa2/assets/models/char/kas00.glb")).unwrap();
+    let t4 = m.t4.as_ref().unwrap();
+    // standing (bind) sole to head joint and to the mesh's top, in the match's metres: T4's at its crossover scale,
+    // DOA2's units as they are (its models against the DC manual's profiles average 1.007 m a unit)
+    let measure = |c: &kumite_assets::Character, head: &str, unit: f32| {
+        let j = c.joints.iter().position(|&n| c.nodes[n].name == head).unwrap();
+        let ys = c.vertices.iter().map(|v| v.pos[1]);
+        let (sole, top) = (ys.clone().fold(f32::MAX, f32::min), ys.fold(f32::MIN, f32::max));
+        ((c.inverse_bind[j].inverse().w_axis.y - sole) * unit, (top - sole) * unit)
+    };
+    let jin = measure(&t4.characters[0], "bone_003", t4.crossover_scale() / 1000.0);
+    let kas = measure(&kasumi, "head", 1.0);
+    eprintln!("Jin head joint {:.3} m, top {:.3} m; Kasumi head joint {:.3} m, top {:.3} m", jin.0, jin.1, kas.0, kas.1);
+    // the manuals: Jin 180 cm (TTT), Kasumi 5'2" (DOA2): 1.143; the head joints, free of hair and stance, keep it
+    // within DOA2's own spread of its models about their profiles (0.94..1.065)
+    assert!((jin.0 / kas.0 / (1.8 / 1.575) - 1.0).abs() < 0.03, "{}", jin.0 / kas.0);
+    assert!((1.80..1.87).contains(&jin.1) && (1.60..1.68).contains(&kas.1));
 }

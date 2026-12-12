@@ -254,7 +254,7 @@ impl Fighter {
     pub fn crossover_view(&self, l: &MoveList, floor: f32) -> View {
         let world = |p: [i32; 3]| Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32) / 1000.0 + Vec3::Y * floor;
         let hit = l.hit_record(self.mv, |c, p| self.test(l, c, p));
-        let attack = hit.filter(|h| !self.done && self.live > 0 && h.0 & 0x3fff != 0 && h.0 & 0x4000 == 0).map(|(damage, rx, cr, _)| {
+        let blow = hit.filter(|h| !self.done && h.0 & 0x3fff != 0 && h.0 & 0x4000 == 0).map(|(damage, rx, cr, _)| {
             let rec = l.moves.reactions.get(rx as usize).map(Vec::as_slice).unwrap_or_default();
             let down = |strong| reaction(rec, false, strong, false, self.opp_state, 0, cr).is_some_and(|(r, _)| falls(l, r));
             Attack {
@@ -274,6 +274,13 @@ impl Fighter {
                 volumes: self.attack.iter().take(self.live.min(2)).map(|s| Sweep { from: world([s[0], s[1], s[2]]), to: world([s[3], s[4], s[5]]), radius: 0.0 }).collect(),
             }
         });
+        // its first live frame: word 12's low byte (as crossover_stand_in starts a blow there)
+        let first = (l.word(self.mv, 12).unwrap_or(0) & 0xFF).max(1);
+        let (attack, windup) = match blow {
+            Some(a) if self.live > 0 => (Some(a), None),
+            Some(a) if self.dmg > 0 && self.frame < first => (None, Some((a, first - self.frame))),
+            _ => (None, None),
+        };
         let yaw = f32::from(self.yaw) * std::f32::consts::TAU / 65536.0;
         let state = self.state();
         View {
@@ -290,6 +297,7 @@ impl Fighter {
             attack,
             // game bone 3, the head the native look-at turns to (0x1B0E78)
             head: Some(Vec3::from(self.bone(3)) / 1000.0 + Vec3::Y * floor),
+            windup,
         }
     }
 

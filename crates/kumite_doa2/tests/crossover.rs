@@ -9,7 +9,7 @@ use kumite_sim::crossover::{Attack, Contact, Level, View};
 
 fn kasumi() -> Option<Cross> {
     let root = std::path::PathBuf::from(std::env::var_os("OK_DOA2_ASSETS")?);
-    Some(Cross::load(&root, "kasumi", 5, 0, 0.25).unwrap())
+    Some(Cross::load(&root, "kasumi", 5, 0, 0.25, false).unwrap())
 }
 
 /// A foreign fighter standing 0.9 m in front of her, facing her.

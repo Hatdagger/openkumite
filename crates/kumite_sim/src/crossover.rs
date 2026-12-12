@@ -79,6 +79,9 @@ pub struct View {
     pub attack: Option<Attack>,
     /// The head bone's place, where the other fighter's head looks (None: not given by this game's adapter).
     pub head: Option<Vec3>,
+    /// A blow begun but not live yet: its attack (no volumes) and the frames until its first live frame (None: none, or
+    /// not given by this game's adapter).
+    pub windup: Option<(Attack, u32)>,
 }
 
 #[derive(Clone, Debug)]
@@ -304,6 +307,7 @@ impl Fight {
             }),
             // the first push sphere is the head's
             head: body.push.first().map(|s| s.centre / 1000.0),
+            windup: None,
         }
     }
 

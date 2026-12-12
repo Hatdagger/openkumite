@@ -30,8 +30,9 @@ pub struct Cross {
     pub health: i32,
     before: u16,
     hits_was: [[f32; 4]; 15],
-    /// Per level (b4e: 0/1 high, 2 mid, 3 low) and knockdown: an action of this fighter's own attacks and its damage.
-    proxies: Vec<(u16, bool, u16, u8)>,
+    /// Per level (b4e: 0/1 high, 2 mid, 3 low) and knockdown: an action of this fighter's own attacks, its damage and
+    /// its frames to its first active frame (+0x39 1).
+    proxies: Vec<(u16, bool, u16, u8, u32)>,
     down: u16,
     /// A hold or throw this side started against the stand-in: the stand-in is the partner until both recover.
     pub paired: bool,
@@ -42,6 +43,12 @@ pub struct Cross {
     /// The foreign blow to resolve in the next frame: the stand-in's action, lethal, blocked, the damage.
     blow: Option<(u16, bool, bool, i32)>,
     throw: bool,
+    /// This side's blow connected on the foreign fighter: in the next frame the stand-in takes it by the game's hit code.
+    struck: bool,
+    /// The stand-in strikes the foreign blow begun or live (its proxy, Self::stand_in).
+    live: bool,
+    /// The stand-in's pad bits of the last frame.
+    before_in: u16,
 }
 
 fn json(root: &Path, name: &str) -> Result<serde_json::Value> {
@@ -50,8 +57,8 @@ fn json(root: &Path, name: &str) -> Result<serde_json::Value> {
 
 impl Cross {
     /// Fighter `name` (the pack's gameplay name: `kasumi`), character id `chr` (5 Kasumi), costume `costume`, from the
-    /// pack's game root, standing on a flat floor at `floor` metres.
-    pub fn load(root: &Path, name: &str, chr: u8, costume: u8, floor: f32) -> Result<Self> {
+    /// pack's game root, standing on a flat floor at `floor` metres; `cpu`: the game's own CPU plays it (crate::cpu).
+    pub fn load(root: &Path, name: &str, chr: u8, costume: u8, floor: f32, cpu: bool) -> Result<Self> {
         let index = json(root, "motion/index.json")?;
         let mot = |n: &str| -> Result<crate::mot::Mot> {
             let file = index[n].as_str().with_context(|| format!("motion/index.json: no {n}"))?;
@@ -67,7 +74,7 @@ impl Cross {
         c.mot = mot("common")?;
         c.camera.bytes = kumite_fs::read(&root.join("gameplay/camera.bin"))?;
         let tiers = vec![flat(floor)?];
-        let m = crate::round::Match { chr: [chr; 2], costume: [costume; 2], stage: STAGE, seed: 0xE3FB_C9E7, blink: [54, 120], cpu: [false; 2] };
+        let m = crate::round::Match { chr: [chr; 2], costume: [costume; 2], stage: STAGE, seed: 0xE3FB_C9E7, blink: [54, 120], cpu: [cpu, false] };
         let mut f = crate::round::start(&m, &c, &tiers[0]);
         // the intro and GET READY, both sides idle, until the fight's first frame with both standing
         for _ in 0..3000 {
@@ -88,7 +95,17 @@ impl Cross {
                 }
                 let react = at.react[0] as u16;
                 let knocks = (6..=7).contains(&a.record16(1, react)[2]) || c.fight.move_ends.get(usize::from(a.record16(1, react)[2])).is_some_and(|e| e.0 == 1);
-                proxies.push((u16::from(at.level & 3), knocks, k as u16, at.damage));
+                proxies.push((u16::from(at.level & 3), knocks, k as u16, at.damage, 0));
+            }
+        }
+        for p in &mut proxies {
+            let mut g = f.clone();
+            Ac { f: &mut g, d: [&d[0], &d[1]], c: &c }.set_action(p.2, 1, 0);
+            super::move_start(&mut g, [&d[0], &d[1]], &c);
+            while p.4 < 60 && g.sides[1].b39 == 0 && g.sides[1].action == p.2 {
+                (g.fdab, g.e5a6, g.fbba) = (1, 5, 2);
+                crate::frame(&mut g, [&d[0], &d[1]], &c, &tiers, [Pad::default(); 2], None);
+                p.4 += 1;
             }
         }
         let mut x = Self {
@@ -108,6 +125,9 @@ impl Cross {
             held: false,
             blow: None,
             throw: false,
+            struck: false,
+            live: false,
+            before_in: 0,
         };
         x.reset(Vec3::new(0.8, floor, 0.0), Vec3::new(-0.8, floor, 0.0));
         Ok(x)
@@ -121,7 +141,7 @@ impl Cross {
     pub fn reset(&mut self, at: Vec3, opponent: Vec3) {
         self.f = self.start.clone();
         self.health = 10000;
-        (self.paired, self.blow, self.throw, self.held) = (false, None, false, false);
+        (self.paired, self.blow, self.throw, self.held, self.struck, self.live, self.before_in) = (false, None, false, false, false, false, 0);
         self.set_floor(at.y);
         self.place(at, opponent);
     }
@@ -147,25 +167,79 @@ impl Cross {
         Vec3::from(self.f.sides[0].pos)
     }
 
-    /// The stand-in at `other`'s place and facing, standing as the round started.
+    /// The stand-in at `other`'s place and facing, with its health, playing what the foreign fighter does as this
+    /// fighter's own actions (crossover decision, docs/crossover.md "DOA2's own CPU"): down when it is down, standing as
+    /// the round started when it stands again, the proxy of a foreign blow (Self::proxy) from its first active frame
+    /// when one goes live; the reactions to this side's blows are the game's (Self::connected).
     fn stand_in(&mut self, other: &View) {
+        let me = self.view_of(1);
+        // the foreign blow coming (the frames to its first live frame) or live (0)
+        let blow = other.windup.as_ref().map(|(a, n)| (a, *n)).or(other.attack.as_ref().map(|a| (a, 0)));
+        self.live &= blow.is_some();
+        if other.down && !me.down && !me.air {
+            let down = self.down;
+            self.a().set_action(down, 1, 0);
+            super::move_start(&mut self.f, [&self.d[0], &self.d[1]], &self.c);
+        } else if !other.down && !other.air && (me.down || me.air) {
+            self.f.sides[1] = self.start.sides[1];
+        } else if let Some((a, left)) = blow.filter(|_| !self.live && !me.down && !me.air) {
+            // its first active frame with the foreign blow's: begun as many frames before it, else run ahead
+            if let Some((action, startup)) = self.proxy(a).filter(|p| left <= p.1) {
+                self.strike(action, startup - left);
+                self.live = true;
+            }
+        }
         let way = u32::from(way(other.forward));
-        let mut s: Side = self.start.sides[1];
-        s.pos = other.position.with_y(self.floor).to_array();
-        (s.b14, s.b18, s.b1c) = (way, way, way);
+        let health = (other.health * HEALTH / 10000).clamp(0, HEALTH) as u16;
+        let s = &mut self.f.sides[1];
+        s.pos = [other.position.x, s.pos[1].max(self.floor), other.position.z];
+        (s.b14, s.b18, s.b1c, s.health) = (way, way, way, health);
         s.place = [[s.pos[0], s.pos[1] + 1.0, s.pos[2]]; 2];
         // 0x295BB8 reads the foe's head bone before this frame poses it: the foreign head, not the round start's
         if let Some(h) = other.head {
             s.sk.bones[1] = crate::vmath::Mat::IDENTITY;
             s.sk.bones[1].translate(h.to_array());
         }
-        self.f.sides[1] = s;
     }
 
-    /// One fight frame: `pad` this side's PS2 pad bits; `hits` the game's hit code on.
-    fn frame(&mut self, pad: u16, hits: bool) {
-        let pads = [Pad::from_pad(pad, self.before), Pad::default()];
-        self.before = pad;
+    /// This fighter's attack of `attack`'s level (a knockdown one for a knockdown) and nearest damage, its startup.
+    fn proxy(&self, attack: &Attack) -> Option<(u16, u32)> {
+        let level = match attack.level {
+            Level::High => 0,
+            Level::Mid | Level::Ground => 2,
+            Level::Low | Level::SpecialLow => 3,
+        };
+        let best = |knock: Option<bool>| {
+            self.proxies
+                .iter()
+                .filter(|x| (x.0 == level || (level == 0 && x.0 == 1)) && knock.is_none_or(|k| x.1 == k))
+                .min_by_key(|x| (i32::from(x.3) * 10000 / HEALTH - attack.damage).abs())
+                .map(|x| (x.2, x.4))
+        };
+        best(Some(attack.knockdown)).or(best(None))
+    }
+
+    /// The stand-in strikes with `action`, `skip` frames into it (run on a copy of the fight).
+    fn strike(&mut self, action: u16, skip: u32) {
+        self.a().set_action(action, 1, 0);
+        super::move_start(&mut self.f, [&self.d[0], &self.d[1]], &self.c);
+        if skip == 0 {
+            return;
+        }
+        let mut f = self.f.clone();
+        for _ in 0..skip {
+            (f.fdab, f.e5a6, f.fbba) = (1, 5, 2);
+            crate::frame(&mut f, [&self.d[0], &self.d[1]], &self.c, &self.tiers, [Pad::default(); 2], None);
+        }
+        if f.sides[1].action == action {
+            self.f.sides[1] = f.sides[1];
+        }
+    }
+
+    /// One fight frame: `pad` this side's and the stand-in's PS2 pad bits; `hits` the game's hit code on.
+    fn frame(&mut self, pad: [u16; 2], hits: bool) {
+        let pads = [Pad::from_pad(pad[0], self.before), Pad::from_pad(pad[1], self.before_in)];
+        (self.before, self.before_in) = (pad[0], pad[1]);
         // no damage taken off ([64FDAB] 1), the round clock held ([64E5A6] 5), no hits unless asked ([64FBBA] 2)
         (self.f.fdab, self.f.e5a6, self.f.fbba) = (1, 5, if hits { 0 } else { 2 });
         self.hits_was = self.f.sides[0].sk.hits;
@@ -197,7 +271,11 @@ impl Cross {
         // the game's forward is left when [64DCA8] is 1
         let (l, r) = if self.f.sides[0].facing == 1 { (forward, back) } else { (back, forward) };
         let bit = |on: bool, b: u16| if on { b } else { 0 };
-        let pad = bit(l, 0x8000) | bit(down, 0x4000) | bit(r, 0x2000) | bit(up, 0x1000) | bit(buttons[0], 0x80) | bit(buttons[1], 0x10) | bit(buttons[2], 0x20);
+        // (the CPU's side takes no pad: it picks its actions itself, 0x2040C8)
+        let cpu = self.f.sides[0].b0 == 0;
+        let pad = if cpu { 0 } else { bit(l, 0x8000) | bit(down, 0x4000) | bit(r, 0x2000) | bit(up, 0x1000) | bit(buttons[0], 0x80) | bit(buttons[1], 0x10) | bit(buttons[2], 0x20) };
+        // the stand-in guards (FREE) while the foreign fighter guards, crouches (down) while it crouches
+        let stand_in = bit(other.guard && !self.paired, 0x80) | bit(other.crouch && !self.paired, 0x4000);
         self.held = false;
         let blow = self.blow.take();
         if let Some((action, lethal, _, _)) = blow {
@@ -214,7 +292,8 @@ impl Cross {
         let throw = std::mem::take(&mut self.throw);
         // a paired action runs the game's hits phase as the original does: its throws advance and deal damage there
         let paired = self.paired;
-        self.frame(pad, blow.is_some() || throw || paired);
+        let struck = std::mem::take(&mut self.struck);
+        self.frame([pad, stand_in], blow.is_some() || throw || paired || struck);
         let thrown = self.f.sides[1].b32 == 1 && self.f.sides[0].b32 == 0;
         if let Some((_, _, blocked, damage)) = blow {
             self.held = thrown;
@@ -388,31 +467,23 @@ impl Cross {
             hurt: self.hurt(p),
             attack,
             head: Some(Vec3::from_slice(&s.sk.bones[1].0[3][..3])),
+            windup: None,
         }
     }
 
+    /// This side's blow connected on the foreign fighter: the stand-in takes it in the next frame (the game's reaction,
+    /// or its guard while the foreign fighter guards), as the game's CPU sees its blows land.
     pub fn connected(&mut self) {
         let s = &mut self.f.sides[0];
         (s.b3e, s.sc.e438) = (1, 1);
+        self.struck = true;
     }
 
     /// A foreign blow: in the next frame the stand-in strikes with this fighter's own attack of its level (a knockdown
     /// one for a knockdown) and the game's hit code picks the reaction, guard or hold. The damage is the match's (none
     /// when a hold takes it).
     pub fn hit(&mut self, hit: &Contact, attacker: &View) {
-        let level = match hit.attack.level {
-            Level::High => 0,
-            Level::Mid | Level::Ground => 2,
-            Level::Low | Level::SpecialLow => 3,
-        };
-        let best = |knock: Option<bool>| {
-            self.proxies
-                .iter()
-                .filter(|x| (x.0 == level || (level == 0 && x.0 == 1)) && knock.is_none_or(|k| x.1 == k))
-                .min_by_key(|x| (i32::from(x.3) * 10000 / HEALTH - hit.attack.damage).abs())
-                .map(|x| x.2)
-        };
-        let Some(action) = best(Some(hit.attack.knockdown)).or(best(None)) else { return };
+        let Some((action, _)) = self.proxy(&hit.attack) else { return };
         self.stand_in(attacker);
         self.partner_health = attacker.health;
         let lethal = !hit.blocked && self.health - hit.attack.damage <= 0;

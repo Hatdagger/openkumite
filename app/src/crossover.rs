@@ -263,7 +263,7 @@ impl Runtime {
                     let st = m["stages"][0].as_str().context("DOA2 pack has no stages")?.to_string();
                     kumite_doa2::setup(&doa2_root, [&folder, &folder], &st)
                 })?;
-                game.doa2 = Some(kumite_doa2::action::crossover::Cross::load(&doa2_root, fighter, chr, nn, game.spawn[1].y)?);
+                game.doa2 = Some(kumite_doa2::action::crossover::Cross::load(&doa2_root, fighter, chr, nn, game.spawn[1].y, arg(args, "--ai").is_some_and(|l| l.split(',').any(|s| s == "2")))?);
                 let ch = kumite_assets::Character::load(&setup.fighters[0])?;
                 let mut bodies = doa2front::body(&renderer, &ch);
                 // her drop shadow as the VF4 fighters' (make_shadow_mesh 0x2b4d20): her opaque triangles on the floor,
