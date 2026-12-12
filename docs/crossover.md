@@ -284,6 +284,14 @@ cover Hwoarang/Goh and Nina/Sarah, including a translated raised floor, contact
 volumes, native command timing and paired throws. The capture report records
 `t4_body_scale` so videos can be traced to their actual calibration.
 
+Tekken 4's EXTRA FIGHTERS (TTT fighters in T4's own fights) go the other way:
+the TTT fighter is drawn and hit at `kumite_game::t4::TTT_SCALE`, 1.0293, about
+its feet. That is the median, over the 14 fighters both packs have, of T4's
+head-to-ankle span over TTT's (0.984 .. 1.073 by fighter); TTT's
+models stand at their profile heights, so every TTT fighter keeps its own size
+relative to the others. The owned-pack test `ttt_scale_is_the_packs_median`
+checks the constant.
+
 DOA2 needs no calibration: its unit is the metre. Against the profile heights of the
 [Dreamcast manual](https://archive.org/download/Dead_or_Alive_2_2000_Tecmo_US/Dead_or_Alive_2_2000_Tecmo_US.pdf#page=11)
 (Kasumi and Ayane 5'2", Lei Fang 5'4", Jann Lee 5'8", Tina 5'9", Hayabusa 5'10", Zack

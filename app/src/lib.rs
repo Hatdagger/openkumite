@@ -388,9 +388,11 @@ struct EmbuRun {
 struct T4Run {
     fight: kumite_game::t4::T4Fight,
     models: Vec<SkinnedModel>,
-    /// The HUD's pictures (`t4/ui/hud.json`) and each side's name plate in them.
+    /// The HUD's pictures (`t4/ui/hud.json`) and each side's name plate in them; a side with none (a Tekken Tag
+    /// Tournament fighter's) its name.
     hud: Option<serde_json::Value>,
     plates: [Option<usize>; 2],
+    names: [Option<String>; 2],
     /// Its steps so far (where `--p1` / `--p2`'s scripts are), and since the won match's result line (`T4Fight::match_won`).
     frame: usize,
     won: u32,
@@ -3125,7 +3127,14 @@ impl App {
                 return;
             }
             if practice && p1.start && !self.t4.as_ref().is_some_and(|r| r.start_held) {
-                let (rows, roster) = self.t4.as_ref().map_or((Vec::new(), None), |r| (t4_command_rows(&r.fight.lists[0]), r.fight.lists[0].roster));
+                let (rows, roster) = self.t4.as_ref().map_or((Vec::new(), None), |r| {
+                    // shortcut: an EXTRA FIGHTERS P1 (Tekken Tag Tournament's) has no command list here; upgrade from its own
+                    if r.fight.is_extra(0) {
+                        (Vec::new(), None)
+                    } else {
+                        (t4_command_rows(&r.fight.lists[0]), r.fight.lists[0].roster)
+                    }
+                });
                 if let Some(f) = self.t4front.as_mut() {
                     f.open_pause(rows, roster, self.t4.as_ref().is_some_and(|r| r.fight.drill.is_some()));
                     if let Some(a) = self.audio.as_mut() {
@@ -3200,6 +3209,13 @@ impl App {
                 run.frame += 1;
                 if let Some(a) = self.audio.as_mut() {
                     run.fight.sounds.iter().for_each(|s| a.sound(s));
+                    // (EXTRA FIGHTERS: a Tekken Tag Tournament fighter's by its own game's sound player)
+                    for x in run.fight.extra.iter_mut().flatten() {
+                        let x = &mut **x;
+                        if let Some(d) = self.sound.as_ref() {
+                            d.crossover(&x.game, &x.hits, &mut x.sound).iter().for_each(|s| a.sound(s));
+                        }
+                    }
                 }
             }
             return;
@@ -5365,7 +5381,8 @@ impl App {
     /// Tekken 4's front end as the main game starts (MODE SELECT), or its fight at once when the pack has none.
     fn start_t4_front(&mut self) -> Result<()> {
         match t4front::Front::load(&self.assets.root, self.records.t4.as_ref()) {
-            Some(f) => {
+            Some(mut f) => {
+                f.extras = t4front::extras_of(&self.roster);
                 (self.t4front, self.t4, self.scene, self.screen, self.fight) = (Some(f), None, None, None, None);
                 Ok(())
             }
@@ -5391,7 +5408,11 @@ impl App {
             let arg: Option<Vec<usize>> = std::env::args().skip_while(|a| a != "--fighters").nth(1).map(|v| v.split(',').filter_map(|x| x.parse().ok()).collect());
             let sandbox = arg.and_then(|v| Some([*v.first()?, *v.get(1)?])).or(self.t4_models).unwrap_or(T4_FIGHTERS);
             let (ids, buttons) = choice.as_ref().map_or((sandbox, self.t4_buttons.unwrap_or([1, 1])), |c| (c.fighters, c.buttons));
-            let mut fight = kumite_game::t4::T4Fight::load(&self.assets.root, ids, buttons, scene.floor.clone(), scene.ground.clone())?;
+            // (EXTRA FIGHTERS: a Tekken Tag Tournament fighter's side stands in on a T4 fighter's data, the other side's or the
+            // pack's first)
+            let ttt = ids.map(|id| id.checked_sub(kumite_game::t4::TTT));
+            let donor = |k: usize| if ttt[k].is_some() { ttt[1 - k].map_or(ids[1 - k], |_| 0) } else { ids[k] };
+            let mut fight = kumite_game::t4::T4Fight::load(&self.assets.root, [donor(0), donor(1)], buttons, scene.floor.clone(), scene.ground.clone())?;
             fight.set_walls(scene.t4_quads.clone());
             for &(kind, at, out) in &scene.t4_emitters {
                 fight.effects.start(kind, at * kumite_game::UNITS, out);
@@ -5433,12 +5454,21 @@ impl App {
                 let carry = self.t4front.as_ref().map_or([None; 2], |f| f.carry());
                 fight.start_health = carry.map(|h| h.unwrap_or(fight.max_health));
             }
-            let models = fight.characters.iter().map(|c| skinned_character(&r, c, usize::MAX, true)).collect();
-            log::info!("Tekken 4: {} vs {} on stage {stage}", fight.lists[0].name, fight.lists[1].name);
+            let mut names = [None, None];
+            for (k, record) in ttt.iter().enumerate().filter_map(|(k, r)| Some((k, (*r)?))) {
+                let mut g = kumite_game::Game::load(&self.assets, [record, record]).with_context(|| format!("Tekken Tag Tournament's fighter {record}"))?;
+                (g.fight.walls, g.fight.floor, g.ground) = (scene.walls.clone(), scene.floor.clone(), scene.ground.clone());
+                names[k] = Some(self.roster.model_name(record).to_uppercase());
+                fight.set_extra(k, g, names[k].clone().unwrap_or_default(), kumite_game::ai_data(&self.assets).map_err(|e| log::warn!("Tekken Tag Tournament's CPU: {e:#}")).ok());
+            }
+            let record = |k: usize| ttt[k].unwrap_or(usize::MAX);
+            let models = (0..2).map(|k| skinned_character(&r, fight.character(k), record(k), true)).collect();
+            let name = |k: usize| names[k].clone().unwrap_or_else(|| fight.lists[k].name.clone());
+            log::info!("Tekken 4: {} vs {} on stage {stage}", name(0), name(1));
             self.scene = Some(scene);
             let hud: Option<serde_json::Value> = kumite_sim::data::load(&self.assets.root.join("t4/ui/hud.json")).map_err(|e| log::warn!("Tekken 4 HUD: {e:#}")).ok();
             let plates = [0, 1].map(|k| {
-                let r = fight.lists[k].roster?;
+                let r = fight.lists[k].roster.filter(|_| !fight.is_extra(k))?;
                 hud.as_ref()?.get("plate_of_roster")?.get(r)?.as_u64().map(|p| p as usize)
             });
             let atlas = |p: Option<&String>| p.and_then(|p| effect_atlas(&r, &self.assets.root.join(p), true));
@@ -5458,6 +5488,7 @@ impl App {
                 fought: 0,
                 effects,
                 practice_hud,
+                names,
                 brawl: None,
                 mate_effects: Default::default(),
                 mate_plates: [None; 2],
@@ -7782,7 +7813,7 @@ impl App {
                 for (m, model) in run.models.iter().enumerate() {
                     let Some((f, k)) = run.fight.body(m) else { continue };
                     let (pose, place) = f.pose(k);
-                    let skin = f.characters[k].skin_matrices(&pose, place);
+                    let skin = f.character(k).skin_matrices(&pose, place);
                     r.update_bones(model, &skin);
                     if let Some((first, v)) = f.cloth_vertices(k, &skin) {
                         let v: Vec<SkinVertex> = v.iter().map(|v| SkinVertex { pos: v.pos, uv: v.uv, joints: v.joints, weights: v.weights, normal: v.normal, look: v.look }).collect();
@@ -8305,7 +8336,17 @@ impl App {
                     let f = &r.fight;
                     // (TEAM BATTLE: a mark a member, lit for each battle won)
                     let (wins, rounds) = self.t4front.as_ref().and_then(|f| f.team_marks()).unwrap_or((f.wins, f.rounds_to_win));
-                    let mut h = hud::T4Hud { health: [0, 1].map(|k| f.fight.p[k].health.max(0)), max: f.max_health, clock: f.clock, wins, rounds, practice: f.practice, brawl: None, force: None };
+                    let mut h = hud::T4Hud {
+                        health: [0, 1].map(|k| f.fight.p[k].health.max(0)),
+                        max: f.max_health,
+                        clock: f.clock,
+                        wins,
+                        rounds,
+                        practice: f.practice,
+                        brawl: None,
+                        force: None,
+                        names: r.names.clone(),
+                    };
                     if let Some(fo) = &f.force {
                         let more = fo.players.iter().skip(1).map(|&a| fo.melee.actors.get(a).map_or(0, |x| x.health.max(0))).collect();
                         // (under STAGE n CLEAR the score and the clock as its bonuses count)
@@ -10660,10 +10701,10 @@ fn export_video(app: &mut App, id: &str, frames: u64, out: &Path, (width, height
 
 /// [`export_video`]'s steps, pictures and sound, the match loaded.
 #[cfg(not(target_arch = "wasm32"))]
-fn record_video(app: &mut App, total: u64, out: &Path, width: u32, height: u32, free_cam: Option<debug::FreeCam>) -> Result<()> {
+fn record_video(app: &mut App, mut total: u64, out: &Path, width: u32, height: u32, free_cam: Option<debug::FreeCam>) -> Result<()> {
     use std::io::Write;
     app.debug.free_cam = free_cam;
-    let all = total + video::FPS;
+    let mut all = total + video::FPS;
     // a long video in parts of [`video::PART`] frames, `NAME_partK.mp4` (the MP4's media box is 32-bit: a file stays
     // under 4 GB at the full rate)
     let parts = all.div_ceil(video::PART);
@@ -10682,7 +10723,8 @@ fn record_video(app: &mut App, total: u64, out: &Path, width: u32, height: u32, 
             }
         })
     };
-    for step in 0..all {
+    let mut step = 0;
+    while step < all {
         // (a part's end: its sound cut from the mix so far, so what rings over the cut goes on in the next)
         if step > 0 && step % video::PART == 0 {
             let events = app.audio.as_ref().and_then(|a| a.capture.as_ref()).map_or_else(Vec::new, |c| c.events.clone());
@@ -10698,6 +10740,11 @@ fn record_video(app: &mut App, total: u64, out: &Path, width: u32, height: u32, 
                 c.step = step;
             }
             app.step();
+            // `--frames` at most: a Tekken 4 fight with no front end to go back to ends with its match (where the front
+            // end's select comes, 5 s after the WINS), then the second more
+            if app.t4front.is_none() && app.t4.as_ref().is_some_and(|r| r.won > 300) {
+                (total, all) = (step + 1, step + 1 + video::FPS);
+            }
             // (a Tekken 4 wall reaction's first frame, by the video's frame: where a cut finds it)
             for f in app.fight.iter().flat_map(|f| &f.bout.game.fight.fighters) {
                 if let Some(h) = f.t4wall.hit.filter(|h| h.frame == 0) {
@@ -10711,6 +10758,7 @@ fn record_video(app: &mut App, total: u64, out: &Path, width: u32, height: u32, 
         let img = app.renderer.as_ref().context("renderer")?.capture()?;
         writer.frame(img.rgba)?;
         encoded.store(step + 1, std::sync::atomic::Ordering::Relaxed);
+        step += 1;
     }
     let (events, music) = app.audio.as_ref().map_or((Vec::new(), 0.55), |a| (a.capture.as_ref().map_or_else(Vec::new, |c| c.events.clone()), a.music_volume));
     let sound = video::mix(&events, all, music);
@@ -10988,7 +11036,18 @@ fn screenshot(app: &mut App, path: &str, frames: u64, ui: bool, screen: Option<&
             } else {
                 app.start_t4_front()?;
             }
-            for _ in 0..frames {
+            // (--keys at their steps, as the other screens' shots take them)
+            for i in 0..frames {
+                // (its pads read the keyboard: the key the player's layout has for it, held this step; the menus take it too)
+                app.keys.clear();
+                while app.key_script.first().is_some_and(|(f, _, _)| *f <= i) {
+                    if let (_, p, Some(k)) = app.key_script.remove(0) {
+                        let layout = app.records.controls.keyboard.get(p.min(1)).map(|l| l.keys.clone()).unwrap_or_default();
+                        app.keys.extend(layout.iter().filter(|(c, _)| c.menu_key() == Some(k)).filter_map(|(_, codes)| codes.first().copied()).take(1));
+                        // (a movie's skip is the menu key's)
+                        app.input_key(p, k);
+                    }
+                }
                 app.step();
             }
             for _ in 0..13 {

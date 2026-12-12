@@ -264,6 +264,28 @@ impl Fight {
         (f.struck, f.whiffed, f.pushed, f.grabbed) = (false, false, false, None);
     }
 
+    /// A Tekken 4 arena (TTT fighters in Tekken 4, OpenKumite's own): seat zero's root kept off the walk grid's cells it
+    /// moved into from `before`, on the floor under it, and a reaction against a wall played as Tekken 4's wall
+    /// reaction (`struck`: the damage of a hit taken this frame), as [`Fight::step_with`] does both.
+    /// shortcut: its walls break no breakable object; upgrade with the T4 fight's breaks.
+    pub fn crossover_arena(&mut self, before: Vec3, struck: Option<i32>, anim: &dyn Animations) {
+        if let Some(w) = self.walls.clone() {
+            let f = &mut self.fighters[0];
+            let now = f.root();
+            if w.blocked(now) && !w.blocked(before) {
+                f.position += Vec3::new(before.x - now.x, 0.0, before.z - now.z);
+            }
+        }
+        if let Some(floor) = self.floor.clone() {
+            let f = &mut self.fighters[0];
+            f.floor = floor.under(f.position + f.offset, f.floor);
+        }
+        if let Some(w) = self.walls.clone().filter(|w| !w.segments.is_empty()) {
+            let frame = self.frame;
+            self.fighters[0].t4_wall(&w, struck.is_some(), struck.unwrap_or(0), &|_| false, frame, &|n, f| anim.root(n, f, false, false));
+        }
+    }
+
     pub fn crossover_view(&mut self, body: &BodyVolumes) -> View {
         self.crossover_view_at(body, 0)
     }

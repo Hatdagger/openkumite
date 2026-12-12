@@ -1050,6 +1050,8 @@ pub struct T4Hud {
     pub brawl: Option<T4Brawl>,
     /// TEKKEN FORCE ([`t4_force`] draws the HUD).
     pub force: Option<T4Force>,
+    /// A side with no name plate (a Tekken Tag Tournament fighter, EXTRA FIGHTERS): its name in the glyph font there.
+    pub names: [Option<String>; 2],
 }
 
 /// TEKKEN FORCE's HUD this frame: the score, 2P..4P's health, the soldiers felled (FM+0x79C), the CHAIN line while
@@ -1227,6 +1229,8 @@ pub fn t4(painter: &egui::Painter, v: &View, art: &Art, root: &std::path::Path, 
         for (p, x) in [(0, 1376.0), (1, 8912.0)] {
             if let Some(k) = plates[p] {
                 sprite(pic("plates", k), 1, x, 912.0 + dy * 16.0);
+            } else if let Some(name) = h.names[p].as_deref().filter(|_| dy == 0.0) {
+                crate::t4front::glyphs(painter, v, art, root, doc, name, 23, (Some(x / 16.0), 57.0), 0.6, Color32::WHITE);
             }
         }
     }

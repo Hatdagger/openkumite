@@ -193,6 +193,8 @@ pub fn costume(list: &MoveList, c: usize, button: u8, other: Option<usize>) -> u
 
 pub mod brawl;
 mod cross_scale;
+mod extra;
+pub use extra::{Extra, TTT, TTT_SCALE};
 pub mod force;
 
 pub struct T4Fight {
@@ -318,6 +320,8 @@ pub struct T4Fight {
     pub force: Option<Box<force::Force>>,
     /// The sides not drawn (TEKKEN FORCE's bodies waiting off the stage).
     pub hidden: [bool; 2],
+    /// The sides Tekken Tag Tournament's fighters play (EXTRA FIGHTERS, [`extra`]).
+    pub extra: [Option<Box<extra::Extra>>; 2],
 }
 
 /// The floor under the fight camera's eye `p` over the lower one under `f`'s fighters (the camera's frame: its view is
@@ -538,6 +542,7 @@ impl T4Fight {
             brawl: None,
             force: None,
             hidden: [false; 2],
+            extra: Default::default(),
         };
         f.fight = f.start_fight();
         f
@@ -710,6 +715,7 @@ impl T4Fight {
         if self.cpu == Some((sides, level)) {
             return;
         }
+        self.set_extra_cpu(sides, level);
         self.cpu = (sides != [false; 2]).then_some((sides, level));
         if self.fight.cpu.is_none() && self.cpu.is_some() {
             let l = [&*self.lists[0], &*self.lists[1]];
@@ -772,6 +778,9 @@ impl T4Fight {
 
     /// Side `k`'s node pose and placement this frame (its feet on the arena's ground), its attachments swung.
     pub fn pose(&self, k: usize) -> (Vec<Mat4>, Mat4) {
+        if let Some(p) = self.extra_pose(k) {
+            return p;
+        }
         let (mut pose, place) = self.rigid_pose(k);
         if let Some(s) = self.swing.get(k) {
             s.apply(&self.bones[k], &mut pose, Mat4::from_scale(Vec3::splat(crate::UNITS)) * place);
@@ -1133,12 +1142,17 @@ impl T4Fight {
             fight.cpu_control = control;
             fight.eye_floor(eye_floor(self.floor.as_deref(), &fight));
             let hits;
-            {
-                let this = &*self;
-                let l = [&*this.lists[0], &*this.lists[1]];
-                hits = fight.step_lent(l, [&*this.lent[0], &*this.lent[1]], bits);
+            if self.extra.iter().any(Option::is_some) {
+                self.fight = fight;
+                hits = self.step_extra(pads, control);
+            } else {
+                {
+                    let this = &*self;
+                    let l = [&*this.lists[0], &*this.lists[1]];
+                    hits = fight.step_lent(l, [&*this.lent[0], &*this.lent[1]], bits);
+                }
+                self.fight = fight;
             }
-            self.fight = fight;
             if self.practice {
                 // (0x1AAC20) a name takes a free slot for 120 frames, the others cut to 84 at most
                 for i in 0..self.fight.p[0].named.len() {
@@ -1162,6 +1176,7 @@ impl T4Fight {
                     self.history.pop_front();
                 }
                 self.history.push_back(self.fight.clone());
+                self.keep_extras(true);
             }
         }
         if self.drill.is_some() {
@@ -1184,6 +1199,7 @@ impl T4Fight {
         } else {
             self.step_round();
         }
+        self.keep_extras(false);
         self.step_camera();
         self.step_shot();
         self.step_chains();
@@ -1534,6 +1550,9 @@ impl T4Fight {
     /// Side `k`'s round move of outcome `key` (intro, round_win, win, lose): one of its chains by their odds, its first
     /// move (the move list goes on to the rest).
     fn play(&mut self, k: usize, key: &str) {
+        if self.is_extra(k) {
+            return self.play_extra(k, key);
+        }
         let r = self.random() as f64 / 32768.0;
         let Some(outcomes) = self.data[k].rounds[key].as_array() else { return };
         let mut sum = 0.0;
@@ -1575,13 +1594,20 @@ impl T4Fight {
                     let (h, off) = (p.hips, if j == k { 0.0 } else { 50_000.0 });
                     p.shift([mid[0] - h[0] + off, mid[1] - h[2]]);
                 }
+                if self.extra.iter().any(Option::is_some) {
+                    self.seat_extras();
+                    if self.is_extra(k) {
+                        self.play(k, "intro");
+                    }
+                }
                 self.place_shot();
                 Phase::Intro(k, 1)
             }
-            Phase::Intro(k, n) if n < 900 && (n < 2 || self.fight.p[k].mv != self.lists[k].stance()) => Phase::Intro(k, n + 1),
+            Phase::Intro(k, n) if n < 900 && (n < 2 || if self.is_extra(k) { self.extra_busy(k) } else { self.fight.p[k].mv != self.lists[k].stance() }) => Phase::Intro(k, n + 1),
             Phase::Intro(0, _) => Phase::Intro(1, 0),
             Phase::Intro(..) => {
                 self.fight = self.start_fight();
+                self.seat_extras();
                 Phase::Start(0)
             }
             Phase::Start(n) => {
@@ -1668,6 +1694,7 @@ impl T4Fight {
                     // (on the round's start spots again, where the next round starts: PCSX2 VS t4eng7 match3, both
                     // rounds' results put the roots back on the area's record, the loser's from where it lay)
                     self.fight = self.start_fight();
+                    self.seat_extras();
                     if let Some(w) = w {
                         self.play(w, if won.is_some() { "win" } else { "round_win" });
                         self.play(1 - w, if won.is_some() { "lose" } else { "round_lose" });
@@ -1678,7 +1705,9 @@ impl T4Fight {
                     self.result_cam = kumite_sim::t4::ResultCamera::pick(case, &self.fight, [&*self.lists[0], &*self.lists[1]], self.stage, self.area, self.solo.then_some(0), w);
                 }
                 // (the winner's roster row: its short name, name voice, the frames to the "wins" sound)
-                let r = w.and_then(|w| self.lists[w].roster).map(|r| self.ui["roster"][r].clone()).unwrap_or_default();
+                // (a TTT fighter's: its own name, no name voice)
+                let r = w.filter(|&w| !self.is_extra(w)).and_then(|w| self.lists[w].roster).map(|r| self.ui["roster"][r].clone()).unwrap_or_default();
+                let short = w.and_then(|w| self.extra[w].as_ref()).map_or_else(|| r["short"].as_str().unwrap_or("").to_string(), |x| x.name.clone());
                 if n == t("result_text") {
                     // (0x1BBAB8: both +0x90 = -1 DRAW, SE 0xD2; one player against the CPU (0x2A9878 +0x27) YOU WIN / YOU
                     // LOSE by the player's side +0x29, SE 0xC6 / 0xC7, no name: PCSX2 story, t4eng11 and t4eng15's arc)
@@ -1697,7 +1726,7 @@ impl T4Fight {
                         None => {
                             r["voice"].as_u64().into_iter().for_each(|v| self.say(v));
                             let (y, pal) = (self.ui["banners"]["wins"]["y"].clone(), res["palette_win"].as_u64());
-                            self.banner("wins", r["short"].as_str().unwrap_or("").into(), pal, y[0].as_f64());
+                            self.banner("wins", short, pal, y[0].as_f64());
                             self.banner("wins", "WINS".into(), pal, y[1].as_f64());
                         }
                     }
@@ -1712,6 +1741,7 @@ impl T4Fight {
                         self.round += 1;
                         self.clock = self.round_frames;
                         self.fight = self.start_fight();
+                        self.seat_extras();
                         Phase::Start(0)
                     }
                 }

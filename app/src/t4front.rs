@@ -520,14 +520,28 @@ impl PracticeHud {
 
 /// The middle of node `id`'s rectangle on the 640 x 448 screen.
 fn centre(l: &Layout, id: i32) -> [f32; 2] {
-    let Some(n) = l.nodes.get(&id) else { return [320.0, 224.0] };
+    let [x0, y0, x1, y1] = corners(l, id);
+    [(x0 + x1) / 2.0, (y0 + y1) / 2.0]
+}
+
+/// A node's picture's rectangle on the screen (x0, y0, x1, y1), top left first.
+fn corners(l: &Layout, id: i32) -> [f32; 4] {
+    let Some(n) = l.nodes.get(&id) else { return [320.0, 224.0, 320.0, 224.0] };
     let m = n.m;
     let p = n.verts.map(|c| [320.0 + c.x * m[0][0] + c.y * m[1][0] + m[3][0], 224.0 - (c.x * m[0][1] + c.y * m[1][1] + m[3][1])]);
-    [(p[0][0] + p[1][0]) / 2.0, (p[0][1] + p[1][1]) / 2.0]
+    [p[0][0].min(p[1][0]), p[0][1].min(p[1][1]), p[0][0].max(p[1][0]), p[0][1].max(p[1][1])]
+}
+
+/// A whole picture (pictures/: EXTRA FIGHTERS' faces) on the rectangle [x0, y0, x1, y1], its colour `rgb` (128 = 1).
+fn picture(painter: &egui::Painter, v: &art::Screen, art: &Art, root: &Path, file: &str, [x0, y0, x1, y1]: [f32; 4], rgb: f32) {
+    quad(painter, v, art, root, Some((file, [1.0; 2])), [[x0, y0], [x1, y0], [x0, y1], [x1, y1]], [0.0, 0.0, 1.0, 1.0], [rgb; 3], 1.0, "alpha");
 }
 
 /// The roster index cell `cell` shows (RANDOM: the pack's open fighters in turn, by the frame).
 fn roster_of(fighters: &[Option<usize>], open: u32, cell: usize, frame: u32) -> usize {
+    if cell >= 20 {
+        return EXTRA_ROSTER + cell - 20;
+    }
     CELL_ROSTER.get(cell).copied().flatten().unwrap_or_else(|| {
         let all: Vec<usize> = CELL_ROSTER.iter().flatten().copied().filter(|&r| open & 1 << r != 0 && fighters.get(r).copied().flatten().is_some()).collect();
         all.get(frame as usize / 3 % all.len().max(1)).copied().unwrap_or(0)
@@ -535,6 +549,12 @@ fn roster_of(fighters: &[Option<usize>], open: u32, cell: usize, frame: u32) -> 
 }
 
 /// Is cell `cell` a fighter not open yet?
+/// EXTRA FIGHTERS' page is on in `mode`'s select.
+/// shortcut: VS and PRACTICE only; the other modes come with their CPU's and runs' support of them
+fn extras_on(p: &Progress, mode: Mode) -> bool {
+    p.options.extra_fighters && matches!(mode, Mode::Vs | Mode::Practice)
+}
+
 fn locked(open: u32, cell: usize) -> bool {
     CELL_ROSTER.get(cell).copied().flatten().is_some_and(|r| open & 1 << r == 0)
 }
@@ -1281,12 +1301,15 @@ pub struct Options {
     pub auto_save: bool,
     pub soft: bool,
     pub display: [i32; 2],
+    /// EXTRA FIGHTERS (OpenKumite's own, GAME OPTIONS' last row with the Tekken Tag Tournament pack): its fighters on the
+    /// select's second page.
+    pub extra_fighters: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
         // shortcut: AUTO SAVE on (a fresh PS2 card's is off) so that nothing is lost by default; SOFT has no picture filter
-        Options { rounds: 2, time: 2, guard_damage: false, cursor_hold: false, quick: false, mono: false, bgm: 10, se: 10, auto_save: true, soft: true, display: [0, 0] }
+        Options { rounds: 2, time: 2, guard_damage: false, cursor_hold: false, quick: false, mono: false, bgm: 10, se: 10, auto_save: true, soft: true, display: [0, 0], extra_fighters: false }
     }
 }
 
@@ -1303,6 +1326,7 @@ fn option_change(p: &mut Progress, page: usize, row: usize, d: i32) -> bool {
         (1, 3) => o.guard_damage = !o.guard_damage,
         (1, 4) => o.cursor_hold = !o.cursor_hold,
         (1, 5) => o.quick = !o.quick,
+        (1, EXTRA_ROW) => o.extra_fighters = !o.extra_fighters,
         (2, 0) => o.mono = !o.mono,
         (2, 1) => o.bgm = o.bgm.saturating_add_signed(d).min(10),
         (2, 2) => o.se = o.se.saturating_add_signed(d).min(10),
@@ -1317,7 +1341,7 @@ fn option_defaults(p: &mut Progress, page: usize) {
     let o = &mut p.options;
     if page == 1 {
         p.difficulty = DIFFICULTY_DEFAULT;
-        (o.rounds, o.time, o.guard_damage, o.cursor_hold, o.quick) = (d.rounds, d.time, d.guard_damage, d.cursor_hold, d.quick);
+        (o.rounds, o.time, o.guard_damage, o.cursor_hold, o.quick, o.extra_fighters) = (d.rounds, d.time, d.guard_damage, d.cursor_hold, d.quick, d.extra_fighters);
     } else {
         (o.mono, o.bgm, o.se) = (d.mono, d.bgm, d.se);
     }
@@ -1329,6 +1353,56 @@ const ROUND_TIMES: [u32; 6] = [30, 40, 60, 80, 99, u32::MAX];
 const DIFFICULTY_DEFAULT: usize = 1;
 /// The OPTIONS pages' rows: OPTIONS, GAME OPTIONS, SOUND OPTIONS (their layouts' nodes 100 / 200 / 400 + row).
 const OPTION_ROWS: [usize; 3] = [7, 8, 5];
+/// GAME OPTIONS' EXTRA FIGHTERS, a row after EXIT (there with the Tekken Tag Tournament pack only).
+const EXTRA_ROW: usize = 8;
+
+/// A Tekken Tag Tournament fighter of EXTRA FIGHTERS: its model record, name, select face and portrait (under the root).
+pub struct ExtraFighter {
+    pub record: usize,
+    pub name: String,
+    pub face: String,
+    pub portrait: String,
+}
+
+/// EXTRA FIGHTERS' roster indexes: the first's (the select's cell 20 + i, its second page's).
+const EXTRA_ROSTER: usize = 64;
+/// Tekken Tag Tournament's fighters EXTRA FIGHTERS brings (character, its costume's name; the T4 cast's own left out),
+/// then Tekken 3's two when their pack is in.
+const EXTRAS: [(&str, Option<&str>); 19] = [
+    ("Anna", None),
+    ("Ogre", None),
+    ("True Ogre", None),
+    ("Unknown", None),
+    ("Eddy / Tiger", Some("TIGER")),
+    ("Jack-2", None),
+    ("P.Jack", None),
+    ("Kunimitsu", None),
+    ("Bruce", None),
+    ("Baek", None),
+    ("Michelle", None),
+    ("Jun", None),
+    ("Roger / Alex", Some("ROGER")),
+    ("Roger / Alex", Some("ALEX")),
+    ("Ganryu", None),
+    ("Wang", None),
+    ("Armor King", None),
+    ("Gon", None),
+    ("Doctor B.", None),
+];
+
+/// EXTRA FIGHTERS' list from the Tekken Tag Tournament roster (none without its front end).
+pub fn extras_of(roster: &crate::menu::Roster) -> Vec<ExtraFighter> {
+    let Some(d) = roster.ttt.as_ref() else { return Vec::new() };
+    EXTRAS
+        .iter()
+        .filter_map(|&(name, costume)| {
+            let c = roster.characters.iter().find(|c| c.name == name)?;
+            let record = *c.costumes.iter().find(|&&r| costume.is_none_or(|n| d.name(r).as_deref() == Some(n)))?;
+            let [face, portrait] = d.face_and_portrait(record, c.id).map(|f| format!("pictures/{f}"));
+            Some(ExtraFighter { record, name: roster.model_name(record).to_uppercase(), face, portrait })
+        })
+        .collect()
+}
 /// OPTIONS > RECORDS' headings in right's order (PCSX2 t4eng34): CHARACTER USAGE, GREATEST SURVIVORS, TIME ATTACK,
 /// TRAINING; each its title (file 1409's picture), its rows ([`Front::record_rows`]' page), its names' tint (TIME
 /// ATTACK's measured on PCSX2 r4, the others by eye) and plates' tint, its help lines all and by character (OPTIONS'
@@ -1555,6 +1629,8 @@ pub struct Front {
     pub brawl: Option<crate::tagrun::TagSetup>,
     pub more: [Pad; 2],
     more_prev: [Pad; 2],
+    /// EXTRA FIGHTERS' fighters (the app's, from the Tekken Tag Tournament pack; none: no such row nor page).
+    pub extras: Vec<ExtraFighter>,
 }
 
 /// What THEATER's command list shows next: a page set (0 / 1), a movie (2).
@@ -1773,6 +1849,7 @@ impl Front {
             brawl: None,
             more: [Pad::default(); 2],
             more_prev: [Pad::default(); 2],
+            extras: Vec::new(),
         };
         f.mode_select();
         if progress.is_none() {
@@ -2078,7 +2155,7 @@ impl Front {
         if mode == Mode::Vs {
             self.wins[winner.unwrap_or(2)] += 1;
         }
-        let cell = |r: usize| CELL_ROSTER.iter().position(|&c| c == Some(r)).unwrap_or(9);
+        let cell = |r: usize| r.checked_sub(EXTRA_ROSTER).map_or_else(|| CELL_ROSTER.iter().position(|&c| c == Some(r)).unwrap_or(9), |i| 20 + i);
         self.select(mode, [cell(last[0]), cell(last[1])]);
     }
 
@@ -3018,6 +3095,9 @@ impl Front {
     }
 
     fn select(&mut self, mode: Mode, cells: [usize; 2]) {
+        // (a held cell of EXTRA FIGHTERS' page with the page gone: the start's)
+        let extras = if extras_on(&self.progress, mode) { self.extras.len() } else { 0 };
+        let cells = std::array::from_fn(|k| if cells[k] < 20 + extras { cells[k] } else { [9, 10][k] });
         self.screen = Screen::Select { mode, sides: cells.map(|cell| Side { cell, phase: 0, since: 0, button: 1 }), stage: None, frame: 0, exit: None };
         self.team_pick = [(mode == Mode::Team).then_some(TeamPick { count: 4, counted: false, picks: Vec::new() }), None];
         // (the 3D select's sky: file 246's IPU movie)
@@ -3327,7 +3407,8 @@ impl Front {
                         let rosters = sides.map(|s| dressed(roster_of(&self.fighters, self.open, s.cell, *frame), s.button));
                         let st = STAGES[stage.map_or(0, |s| shown_stage(s.0, *frame))].0;
                         let buttons = rosters.map(button_of);
-                        let fighters = rosters.map(|r| self.fighters.get(r).copied().flatten().unwrap_or(0));
+                        let extra = |r: usize| self.extras.get(r.checked_sub(EXTRA_ROSTER)?).map(|e| kumite_game::t4::TTT + e.record);
+                        let fighters = rosters.map(|r| self.fighters.get(r).copied().flatten().or_else(|| extra(r)).unwrap_or(0));
                         // shortcut: the picker has no areas (its first, the pack's start); upgrade with its up / down
                         self.picked = Some(Choice { mode: *mode, rosters, fighters, buttons, stage: 200 + st, area: None });
                         // (TEKKEN FORCE: its run from the first stage)
@@ -3385,6 +3466,7 @@ impl Front {
                 // PRACTICE / TRAINING (one path at 0x1E44B8 for modes 7 / 8; PCSX2 t4eng28 shots t0 / t1): P1 picks the CPU's too, once its own is
                 // set, the CPU's cursor starting on P1's pick
                 let by_p1 = matches!(mode, Mode::Practice | Mode::Training);
+                let extras = if extras_on(&self.progress, *mode) { self.extras.len() } else { 0 };
                 let p1 = |a: [bool; 2]| if by_p1 { [a[0]; 2] } else { a };
                 let (up, down, left, right, ok, alt, rk, back) = (p1(up), p1(down), p1(left), p1(right), p1(ok), p1(alt), p1(rk), p1(back));
                 for k in (0..sides_on).filter(|&k| !held[k]) {
@@ -3396,22 +3478,24 @@ impl Front {
                     s.since += 1;
                     match s.phase {
                         0 if *frame > 36 => {
-                            // (one step on the 4 x 5 grid, wrapping; a locked cell is passed over in the same direction)
+                            // (one step on the 4 x 5 grid, wrapping; a locked cell is passed over in the same direction; EXTRA
+                            // FIGHTERS: left of the first column and right of the last the other page, cells 20 on)
                             let step = |cell: usize| {
-                                let (c, r) = (cell % 4, cell / 4);
+                                let (page, c, r) = (cell / 20 * 20, cell % 4, cell % 20 / 4);
+                                let other = if extras > 0 { 20 - page } else { page };
                                 if up[k] {
-                                    c + (r + 4) % 5 * 4
+                                    page + c + (r + 4) % 5 * 4
                                 } else if down[k] {
-                                    c + (r + 1) % 5 * 4
+                                    page + c + (r + 1) % 5 * 4
                                 } else if left[k] {
-                                    (c + 3) % 4 + r * 4
+                                    (if c == 0 { other } else { page }) + (c + 3) % 4 + r * 4
                                 } else {
-                                    (c + 1) % 4 + r * 4
+                                    (if c == 3 { other } else { page }) + (c + 1) % 4 + r * 4
                                 }
                             };
                             let to = (up[k] || down[k] || left[k] || right[k]).then(|| {
                                 let mut t = step(s.cell);
-                                while locked(self.open, t) && t != s.cell {
+                                while (locked(self.open, t) || t >= 20 + extras) && t != s.cell {
                                     t = step(t);
                                 }
                                 t
@@ -3485,6 +3569,8 @@ impl Front {
                 *frame += 1;
                 *open = open.saturating_sub(1);
                 let n = OPTION_ROWS[*page];
+                // (EXTRA FIGHTERS: GAME OPTIONS' row after EXIT, the cursor's last)
+                let rows = n + usize::from(*page == 1 && !self.extras.is_empty());
                 if let Some(yes) = ask {
                     // (DEFAULT's question: left / right YES or NO, a button answers)
                     if left[0] || right[0] {
@@ -3498,7 +3584,7 @@ impl Front {
                         se.push(8);
                     }
                 } else if up[0] || down[0] {
-                    *cursor = (*cursor + if up[0] { n - 1 } else { 1 }) % n;
+                    *cursor = (*cursor + if up[0] { rows - 1 } else { 1 }) % rows;
                     se.push(11);
                 } else if (left[0] || right[0]) && *page > 0 {
                     if option_change(&mut self.progress, *page, *cursor, if right[0] { 1 } else { -1 }) {
@@ -4298,7 +4384,15 @@ impl Front {
             }
             _ => Some(cursor),
         };
-        // (DEFAULT's question over its help line: YES and NO, the answer's lit)
+        // EXTRA FIGHTERS (OpenKumite's own): a row under EXIT in the help line's font, its value at the values' column
+        let own = page == 1 && !self.extras.is_empty();
+        if own && open == 0 {
+            let ([x, y, _, _], [_, _, vx, _]) = (corners(l, 207), corners(l, 550));
+            self.text(painter, v, art, "EXTRA FIGHTERS", x, y + 24.0);
+            let value = if o.extra_fighters { "ON" } else { "OFF" };
+            self.text(painter, v, art, value, vx - self.text_width(value), y + 24.0);
+        }
+        let help = if own && cursor == EXTRA_ROW && ask.is_none() { None } else { help };
         let help = match ask {
             Some(yes) => {
                 let [y, no] = if page == 1 { [560, 561] } else { [710, 711] };
@@ -4308,7 +4402,9 @@ impl Front {
             }
             None => help,
         };
-        if open == 0 {
+        if open == 0 && own && cursor == EXTRA_ROW && ask.is_none() {
+            self.text(painter, v, art, "Tekken Tag Tournament's fighters on a second page.", 36.0, 361.0);
+        } else if open == 0 {
             self.text(painter, v, art, help.and_then(|k| a.options_messages.get(k)).map_or("", String::as_str), 36.0, 361.0);
         }
     }
@@ -4993,11 +5089,20 @@ impl Front {
         // (the title; TIME ATTACK's picture is node 9's, a node the code places, at ARCADE's)
         let title = (*mode == Mode::TimeAttack).then(|| l.nodes.get(&9).map(|n| n.image)).flatten();
         sprite(painter, v, art, &a.root, l, 5, Look { image: title, ..Look::default() });
-        // the grid: frames (additive) and pictures, a cell under a choosing cursor lighter
+        // the grid: frames (additive) and pictures, a cell under a choosing cursor lighter (EXTRA FIGHTERS: the page of
+        // the first side still choosing, cells 20 on its second's, their faces)
+        // shortcut: one page shown, the other side's cursor hidden while on the other; upgrade to a grid a side
+        let page = sides.iter().find(|sd| sd.phase == 0).unwrap_or(&sides[0]).cell / 20 * 20;
         for k in 0..20 {
             s(100 + k, Look::default());
-            let lit = sides.iter().any(|sd| sd.cell == k as usize && sd.phase == 0);
+            let lit = sides.iter().any(|sd| sd.cell == page + k as usize && sd.phase == 0);
             let c = if lit { 0.66 } else { 0.5 };
+            if page > 0 {
+                if let Some(e) = self.extras.get(k as usize) {
+                    picture(painter, v, art, &a.root, &e.face, corners(l, 120 + k), 256.0 * c);
+                }
+                continue;
+            }
             let image = locked(self.open, k as usize).then_some(LOCKED_PICTURE);
             s(120 + k, Look { image, color: Some([c, c, c, 0.5]), ..Look::default() });
         }
@@ -5007,19 +5112,28 @@ impl Front {
             let team = self.team_pick[k].as_ref().filter(|_| *mode == Mode::Team);
             let (picked, counting) = (team.and_then(|t| t.picks.last().copied()), team.is_some_and(|t| !t.counted));
             let image = 3 + sd.cell as i32;
-            // the side's picture and name (its cell's picture; the names 30.. in the roster's cell order)
+            // the side's picture and name (its cell's picture; the names 30.. in the roster's cell order; EXTRA FIGHTERS'
+            // face and name in the glyph font)
             s([200, 202][k], Look::default());
-            s([201, 203][k], Look { image: Some(image), ..Look::default() });
+            match sd.cell.checked_sub(20).and_then(|i| self.extras.get(i)) {
+                Some(e) => {
+                    picture(painter, v, art, &a.root, &e.face, corners(l, [201, 203][k]), 128.0);
+                    let [x, y] = centre(l, [260, 261][k]);
+                    glyphs(painter, v, art, &a.root, &self.hud, &e.name, 23, (Some(x), y), 0.5, Color32::WHITE);
+                }
+                None => s([201, 203][k], Look { image: Some(image), ..Look::default() }),
+            }
             let cell = picked.and_then(|r| CELL_ROSTER.iter().position(|&c| c == Some(r))).unwrap_or(sd.cell);
             let name = CELL_ROSTER.get(cell).copied().flatten().map(|_| 30 + if cell > 8 { cell - 1 } else { cell } as i32);
             if let Some(n) = name.filter(|_| !counting) {
                 s([260, 261][k], Look { image: Some(n), ..Look::default() });
             }
             // the cursor's ring over its cell and its 1P / 2P, while choosing
-            if sd.phase == 0 && *frame > 36 && !counting {
-                let [cx, cy] = cell_at(120 + sd.cell as i32);
+            if sd.phase == 0 && *frame > 36 && !counting && sd.cell / 20 * 20 == page {
+                let cell = 120 + (sd.cell % 20) as i32;
+                let [cx, cy] = cell_at(cell);
                 let spin = *frame as f32 * 5.625_f32.to_radians() + k as f32;
-                self.ring(painter, v, art, centre(l, 120 + sd.cell as i32), spin, k);
+                self.ring(painter, v, art, centre(l, cell), spin, k);
                 // (1P's label over the first cell, 2P's under the second: moved with the cursor's cell)
                 let [ox, oy] = cell_at(120 + k as i32);
                 s([161, 163][k], Look { dx: cx - ox, dy: -(cy - oy), ..Look::default() });
@@ -5170,6 +5284,13 @@ impl Front {
             }
             let m = obj_zyx([0.0, if k == 1 { -3.534_282_7 } else { -BAR_YAW }, 0.0], [x, -43.0, z]);
             let q = quad3(244.0, 306.0).map(|p| project(xf(&m, p)));
+            // (EXTRA FIGHTERS: its own portrait, plain)
+            if let Some(e) = shown(sd).checked_sub(EXTRA_ROSTER).and_then(|i| self.extras.get(i)) {
+                if f >= 30 && k < n_sides {
+                    draw(e.portrait.clone(), q, None, grey, 1.0, false);
+                }
+                continue;
+            }
             let img = ROSTER_IMG.get(shown(sd)).copied().unwrap_or(0);
             // (P2's own pictures of three, drawn mirrored)
             let (img, flip) = match (k, img) {
@@ -5189,24 +5310,32 @@ impl Front {
         let tk = fe - 20.0;
         if tk >= 0.0 {
             let (scale, alpha) = (2.0 - ease(tk, 16.0), ease(tk, 16.0) * fade_out);
+            // (EXTRA FIGHTERS' page: P1's cursor's)
+            let page = sides[0].cell / 20 * 20;
             for c in 0..20 {
                 draw("t4/front/f241_26.png".into(), tile(c, 54.0 * scale, 56.0 * scale), Some([0.5, 0.5, 54.0, 56.0]), grey, alpha, true);
+                let lit = sides.iter().take(n_sides).any(|sd| sd.cell == page + c && sd.phase == 0);
+                let col = if lit { 168.0 } else { 128.0 };
+                if page > 0 {
+                    if let Some(e) = self.extras.get(c) {
+                        draw(e.face.clone(), tile(c, 48.0 * scale, 50.0 * scale), None, [col; 3], alpha, false);
+                    }
+                    continue;
+                }
                 let img = match CELL_ROSTER.get(c).copied().flatten() {
                     None => 25,
                     Some(r) if self.open & 1 << r == 0 => 24,
                     Some(r) => ROSTER_IMG.get(r).copied().unwrap_or(24),
                 };
-                let lit = sides.iter().take(n_sides).any(|sd| sd.cell == c && sd.phase == 0);
-                let col = if lit { 168.0 } else { 128.0 };
                 draw(format!("t4/front/f241_{img:02}.png"), tile(c, 48.0 * scale, 50.0 * scale), Some([0.5, 0.5, 48.0, 50.0]), [col; 3], alpha, false);
             }
         }
         // the cursors' rings (72 breathing by 4, turning 5.625 degrees a frame) and their 1P / CPU marks
         let rings = f >= 36 && exit.is_none();
-        for (k, sd) in sides.iter().take(n_sides).enumerate().filter(|(_, sd)| rings && sd.phase == 0) {
+        for (k, sd) in sides.iter().take(n_sides).enumerate().filter(|(_, sd)| rings && sd.phase == 0 && sd.cell / 20 == sides[0].cell / 20) {
             let size = 72.0 + 4.0 * ((fe * 7.5).to_radians().sin() - 1.0);
             let spin = (fe * 5.625 + 60.0 * k as f32).to_radians();
-            let [cx, cy] = cell_pos(sd.cell);
+            let [cx, cy] = cell_pos(sd.cell % 20);
             let m = mul4(&obj_zyx([0.0, 0.0, spin], [cx, cy, 0.0]), &grid());
             draw("t4/front/f239_00.png".into(), quad3(size, size).map(|p| project(xf(&m, p))), Some([0.5, 0.5, 72.0, 72.0]), RING_COL[k], 1.0, true);
             let c = project(xf(&mul4(&translate([cx, cy, 0.0]), &grid()), [0.0; 3]));
@@ -5218,6 +5347,11 @@ impl Front {
             for (k, sd) in sides.iter().take(n_sides).enumerate() {
                 let r = shown(sd);
                 if sd.cell == RANDOM_CELL && sd.phase == 0 {
+                    continue;
+                }
+                // shortcut: EXTRA FIGHTERS' name in the glyph font under its portrait, no bar; upgrade to a plate of its own
+                if let Some(e) = r.checked_sub(EXTRA_ROSTER).and_then(|i| self.extras.get(i)) {
+                    glyphs(painter, v, art, root, &self.hud, &e.name, 23, (Some(if k == 0 { 130.0 } else { 510.0 }), 330.0), 0.6, Color32::from_white_alpha((255.0 * fade_out) as u8));
                     continue;
                 }
                 let Some(&img) = ROSTER_IMG.get(r) else { continue };
@@ -5340,7 +5474,9 @@ impl Front {
         for (i, &r) in rosters.iter().enumerate() {
             let p = d["pic_of_roster"][r].as_i64().unwrap_or(0).max(0) as usize;
             let alt = (i == 1).then(|| [(14, 24), (18, 25), (12, 26)].iter().find(|x| x.0 == p).map(|x| x.1)).flatten();
-            let Some(file) = d["portraits"][alt.unwrap_or(p)]["file"].as_str() else { continue };
+            // (EXTRA FIGHTERS: its own portrait, whole)
+            let extra = r.checked_sub(EXTRA_ROSTER).and_then(|i| self.extras.get(i));
+            let Some(file) = extra.map(|e| e.portrait.as_str()).or(d["portraits"][alt.unwrap_or(p)]["file"].as_str()) else { continue };
             let s = if i == 0 { -1.0 } else { 1.0 };
             let x = -s * 522.0 + s * (522.0 + 178.0) * ease(31.0, 30.0);
             let k2 = ease(57.0, 20.0);
@@ -5360,7 +5496,7 @@ impl Front {
             // pictures for 12 / 14 / 18, U-flipped by their flag, so show unmirrored)
             let uv = if (i == 1) != alt.is_some() { [248.0, 0.0, 0.0, 307.0] } else { [0.0, 0.0, 248.0, 307.0] };
             quad(painter, v, art, &self.a.root, Some((file, [248.0, 307.0])), q, uv, [128.0; 3], a, "alpha");
-            if let Some(glow) = d["portraits"][27]["file"].as_str() {
+            if let Some(glow) = d["portraits"][27]["file"].as_str().filter(|_| extra.is_none()) {
                 let t = d["tint"][p].as_array().map_or([128.0; 3], |t| [0, 1, 2].map(|k| t.get(k).and_then(Value::as_f64).unwrap_or(128.0) as f32));
                 quad(painter, v, art, &self.a.root, Some((glow, [248.0, 307.0])), q, uv, t, a, "additive");
             }
@@ -5674,6 +5810,40 @@ mod tests {
             let fight = kumite_game::t4::T4Fight::load(&root, [id, id], [button, button], None, Default::default()).expect("the fighter");
             assert_eq!(fight.lists[0].roster, Some(ch.id), "{} spawned as roster {:?}", ch.name, fight.lists[0].roster);
         }
+    }
+
+    #[test]
+    fn extra_fighters_are_the_selects_second_page() {
+        let Some(pack) = std::env::var_os("OK_T4_PACK") else { return eprintln!("skipped: OK_T4_PACK unset") };
+        let mut f = Front::load(&Path::new(&pack).join("assets"), Some(&Progress::default())).expect("the pack's front end");
+        f.boot = BOOT;
+        f.extras = (0..3).map(|i| ExtraFighter { record: 573 + i, name: String::new(), face: String::new(), portrait: String::new() }).collect();
+        let right = Pad { right: true, ..Pad::default() };
+        let press = |f: &mut Front, p: Pad| {
+            f.step([p, Pad::default()], false);
+            f.step([Pad::default(); 2], false);
+        };
+        let cell = |f: &Front| if let Screen::Select { sides, .. } = &f.screen { sides[0].cell } else { usize::MAX };
+        // (off: right of the last column wraps on its page; on: the extras' page, its empty cells passed over)
+        f.select(Mode::Vs, [11, 10]);
+        (0..40).for_each(|_| f.step([Pad::default(); 2], false));
+        press(&mut f, right);
+        assert_eq!(cell(&f), 8);
+        f.progress.options.extra_fighters = true;
+        f.select(Mode::Vs, [3, 10]);
+        (0..40).for_each(|_| f.step([Pad::default(); 2], false));
+        press(&mut f, right);
+        assert_eq!(cell(&f), 20);
+        press(&mut f, right);
+        press(&mut f, right);
+        press(&mut f, right);
+        assert_eq!(cell(&f), 0, "past the extras' last: back to the first page");
+        // (picked: its fighter Tekken Tag Tournament's record, held cells kept only while the page is there)
+        f.select(Mode::Vs, [22, 10]);
+        assert_eq!(cell(&f), 22);
+        assert_eq!(roster_of(&f.fighters, f.open, 22, 0), EXTRA_ROSTER + 2);
+        f.select(Mode::Arcade, [22, 10]);
+        assert_eq!(cell(&f), 9);
     }
 
     #[test]

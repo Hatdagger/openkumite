@@ -1711,6 +1711,13 @@ impl Game {
         self.step_springs();
     }
 
+    /// [`kumite_sim::Fight::crossover_arena`] by fighter 0's motions (Tekken Tag's fighters in Tekken 4).
+    pub fn crossover_arena(&mut self, before: Vec3, struck: Option<i32>) {
+        let [b0, b1] = &self.bodies;
+        let anim = FighterAnims { own: b0, other: b1, springs: &self.springs[0], flap: self.flaps[0] };
+        self.fight.crossover_arena(before, struck, &anim);
+    }
+
     /// One 60 Hz step with both players' pads.
     pub fn step(&mut self, pads: [Pad; 2]) {
         self.step_fight(pads);

@@ -203,6 +203,12 @@ impl Data {
         self.selections.get(&model).and_then(|&s| self.raw["select"]["quick"]["names"]["bodies"][s].as_u64()).map_or(character, |b| b as usize)
     }
 
+    /// Model record `model`'s select face and portrait (pictures/ files), as its body's.
+    pub fn face_and_portrait(&self, model: usize, character: usize) -> [String; 2] {
+        let body = self.body(model, character).to_string();
+        ["faces", "portraits"].map(|list| self.picture(&["select", list, &body]))
+    }
+
     /// Model record `model`'s name as the PS2 writes it (its record's, 0x415840: PANDA, not Kuma's).
     pub fn name(&self, model: usize) -> Option<String> {
         self.selections.get(&model).and_then(|&s| self.raw["select"]["quick"]["names"]["texts"][s].as_str()).map(str::to_string)
