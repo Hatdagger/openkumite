@@ -1924,16 +1924,25 @@ fn a_winner_off_the_ring_after_the_fight_falls_to_the_floor_outside() {
 #[test]
 #[ignore = "requires converted TTT, T4, VF4 and DOA2 packs; run with OK_CROSSOVER_ROOT"]
 fn doa2_kasumis_combos_on_t4_jin_end_with_him_down() {
-    // T4 Jin standing idle; DOA2's own CPU plays Kasumi, its follow-ups reading the stand-in's DOA2 reactions
-    let mut m = jin_and_kasumi("VIP", [false, true]);
-    // her hits landing on Jin before he stands free again (back in T4's stance move), and whether he went down
+    // both games' CPUs on the Arena: a standing T4 fighter guards high and mid by itself, so her combo opens as a DOA2
+    // combo does, with a hit while Jin is not guarding (his attack's recovery, or her own string's counter or stagger);
+    // her follow-ups read the stand-in's DOA2 reactions
+    let mut m = jin_and_kasumi("ARE", [true, true]);
+    // her hits landing on Jin since one landed on him unguarded, before he stands free again (back in T4's stance move)
+    // or blocks or strikes her, and whether he went down
     let (mut hits, mut fell, mut best) = (0, false, (0, false));
-    for _ in 0..20000 {
+    for _ in 0..30000 {
+        let open = !m.views[0].guard;
         jin_cpu_step(&mut m, Buttons::default());
-        hits += m.hits.iter().filter(|h| h.attacker == 1 && !h.blocked).count();
+        let landed = m.hits.iter().filter(|h| h.attacker == 1 && !h.blocked).count();
+        let broken = m.hits.iter().any(|h| h.attacker == 0 || h.blocked);
+        if hits == 0 && !open {
+            continue;
+        }
+        hits += landed;
         fell |= hits > 0 && m.views[0].down;
         let t4 = m.t4.as_ref().unwrap();
-        if t4.fight.p[0].mv == t4.lists[0].stance() && hits > 0 {
+        if hits > 0 && (broken || landed == 0 && t4.fight.p[0].mv == t4.lists[0].stance()) {
             eprintln!("a combo of {hits} hits, Jin down {fell}");
             best = best.max((hits, fell));
             (hits, fell) = (0, false);

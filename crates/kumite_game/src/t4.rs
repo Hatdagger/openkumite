@@ -1093,7 +1093,8 @@ impl T4Fight {
             self.crossover_pair_step([Pad::default(); 2]);
             self.place_shot();
         }
-        (self.lists[0].motions.get(&self.lists[0].motion_of(self.fight.p[0].mv)).map_or(180, |m| m.frames).clamp(180, 600), paired)
+        // (its win move's length: T4 holds its last frame after it, 4152 runs under 180 frames)
+        (self.lists[0].motions.get(&self.lists[0].motion_of(self.fight.p[0].mv)).map_or(180, |m| m.frames).min(600), paired)
     }
 
     pub fn step(&mut self, pads: [Pad; 2]) {

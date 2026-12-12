@@ -305,6 +305,15 @@ Kasumi's DOA2 stance is deep (bent knees) and his T4 stance is upright; both are
 games' own motions. `t4_jin_and_doa2_kasumi_stand_at_their_profile_ratio` checks these
 heights.
 
+Scaling each DOA2 fighter to its profile height was tried (#585) and dropped; DOA2 keeps its own size.
+Rendered at the fight's first frame on ARE, after every transform, both fighters stand 4.82 m from the
+camera, so perspective does not favour either. Jin's top is 1.700 m and Kasumi's 1.388 m: DOA2's stance
+holds her at 0.84 of her standing height, T4's holds him at 0.94. Their heads differ in the models
+themselves: chin to crown, Jin's is 0.240 m and Kasumi's 0.200 m (both about 0.154 m wide). Jin's hair
+spikes add about 0.28 m of depth around his head. Shrinking Kasumi to 5'2" (0.954) did not make her
+miss more (85% of her live attacks still made contact, against 83%), but it cut her longest combo
+opened on an unguarded Jin from 6 hits to 2.
+
 Foreign grapple poses also solve T4 procedural shoulder, elbow and wrist helpers
 after retargeting and during the return to native motion. Without that solve,
 forearm skin retained the upper arm's direction while its elbow bent; the owned
