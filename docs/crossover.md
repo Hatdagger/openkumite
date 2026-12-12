@@ -140,7 +140,10 @@ foreign fighter stands. Crossover decisions for DOA2 rules with no counterpart:
   damage is the stand-in's.
 - The fighter stands on a flat floor at the arena's height: no DOA2 danger zones, falls or tiers;
   the VF4 arena's walls and ring-out decide for both seats.
-- DOA2 health 240 maps to the match's 10000. A time-up loser has no DOA2 motion and keeps standing.
+- DOA2 health 240 maps to the match's 10000 (rounded up, so only the match's 0 is DOA2's 0). At 0 the game's own
+  K.O. runs: 0x2D51E0 ends its round, scene 2 (0x2C7A8C) takes the loser down and lets only the winner act, and her
+  reaction ends in the K.O. fall. The match owns the K.O.'s length, replay and win, so DOA2's K.O. scene is held
+  there. A time-up loser has no DOA2 motion and keeps standing.
 - Throw and hold cameras stay the match's; DOA2's entrance plays its own motion with a front camera
   that follows the way her hips turn. Her win is DOA2's own: 0x2C7648 turns her to the point her win
   pose's view faces (0x21EBE0; without its push off the walls, as the match keeps her place) and the

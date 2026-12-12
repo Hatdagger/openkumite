@@ -175,3 +175,26 @@ fn her_win_plays_the_games_win_pose_view() {
     assert_eq!(x.f.cam.x7cb, 0xB);
     assert!(target.with_y(0.0).distance(x.position().with_y(0.0)) < 0.01 && eye.distance(target) < 4.0);
 }
+
+#[test]
+fn a_lethal_foreign_blow_knocks_her_out_and_she_stays_down() {
+    let Some(mut x) = kasumi() else { return };
+    idle(&mut x, 10, [false; 3], [false; 4]);
+    x.health = 1000;
+    let f = foe(&x);
+    x.hit(&blow(Level::Mid, false), &f);
+    // the game's K.O. (0x2D51E0, scene 2): her reaction, the collapse, then down (state 0xC) to stay; her pad acts no more
+    let (mut first, mut up) = (None, 0);
+    for k in 0..600 {
+        idle(&mut x, 1, [false, k % 7 == 0, false], [false; 4]);
+        let s = x.f.sides[0];
+        if s.state == 0xC {
+            first.get_or_insert(k);
+        } else if first.is_some() {
+            up += 1;
+        }
+    }
+    eprintln!("down from frame {first:?}, up again {up} frames");
+    assert_eq!((x.health, x.f.e4e1), (0, 2));
+    assert!(first.is_some_and(|k| k < 200) && up == 0 && x.view().down);
+}

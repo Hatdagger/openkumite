@@ -254,9 +254,7 @@ impl Cross {
         if !self.paired && s.b3e == 1 {
             (s.b3e, s.sc.e438) = (0, 0);
         }
-        for s in &mut self.f.sides {
-            s.health = s.e4e8;
-        }
+        self.f.sides[1].health = self.f.sides[1].e4e8;
     }
 
     /// A frame against `other`: `buttons` FREE / P / K and the directions on the screen (`right` toward `screen_right`).
@@ -305,6 +303,13 @@ impl Cross {
         }
         if throw && thrown {
             self.paired = true;
+        }
+        // her health is the match's: at 0 the game's own K.O. runs (0x2D51E0, then scene 2's 0x2C7A8C: the loser goes
+        // down, only the winner acts) and her reaction ends in the K.O. fall (0x1A6 / 0x1A7)
+        self.f.sides[0].health = ((self.health * HEALTH + 9999) / 10000).clamp(0, HEALTH) as u16;
+        // the match owns the K.O.'s length, its replay and the win: the game's K.O. scene (0x267E88) never ends here
+        if self.f.ed14 == 2 {
+            self.f.ed78 = self.f.ed78.max(2);
         }
     }
 

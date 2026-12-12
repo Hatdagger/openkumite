@@ -1669,6 +1669,8 @@ fn t4_jin_and_doa2_kasumi_fight_a_match_on_a_vf4_arena() {
     let (mut facing, mut looks, mut standing) = (0, 0, 0);
     // her strings (an attack action straight into another), holds that took Jin's blow, distinct actions
     let (mut was, mut strings, mut holds, mut actions) = ((0u16, 0u8), 0, 0, std::collections::BTreeSet::new());
+    // Jin's K.O.s of her: the K.O. frames, those she attacked in, the result's frames she lay (state 0xC), rose again
+    let (mut kos, mut acting, mut ko_down, mut ko_up, mut fell) = (0, 0, 0, 0, false);
     for _ in 0..20000 {
         let pads = ai.step(&m);
         m.t4.as_mut().unwrap().fight.cpu_control = m.phase == Phase::Fight;
@@ -1683,6 +1685,23 @@ fn t4_jin_and_doa2_kasumi_fight_a_match_on_a_vf4_arena() {
         // shows the live frames checked here, with the flags of its end)
         let s = &m.doa2.as_ref().unwrap().f.sides[0];
         assert!(m.ring_out.is_some() || m.phase == Phase::Replay || (y - m.spawn[1].y).abs() < 0.01 || m.views[1].air || s.state == 9, "root {y}");
+        if m.ring_out.is_none() && m.views[1].health == 0 {
+            // DOA2's K.O. scene (0x2C7A8C): she acts no more (no attack), collapses, and lies on through the result
+            if m.phase == Phase::Ko {
+                kos += 1;
+                acting += usize::from(m.phase_frame > 1 && (2..=3).contains(&s.state));
+            }
+            if m.phase == Phase::Result {
+                if s.state == 0xC {
+                    (ko_down, fell) = (ko_down + 1, true);
+                } else if fell {
+                    ko_up += 1;
+                }
+            }
+        }
+        if m.phase != Phase::Result {
+            fell = false;
+        }
         if m.phase == Phase::Fight {
             let now = (s.action, s.state);
             strings += usize::from(now.0 != was.0 && (2..=3).contains(&was.1) && (2..=3).contains(&now.1));
@@ -1709,6 +1728,9 @@ fn t4_jin_and_doa2_kasumi_fight_a_match_on_a_vf4_arena() {
     eprintln!("T4 Jin / DOA2 Kasumi: {:?}, hits {:?}, blocks {:?}, throws {:?}, attacks {:?}", m.wins, m.hit_count, m.blocked_count, m.throws, m.attacks_seen);
     eprintln!("Kasumi standing {standing} frames: facing Jin {facing}, looking at his head {looks}");
     eprintln!("Kasumi: {} distinct attack actions {actions:x?}, {strings} strings, {holds} holds", actions.len());
+    eprintln!("Jin's K.O.s of Kasumi: {kos} frames, attacking {acting}, down {ko_down}, up again {ko_up}");
+    // a T4 K.O. takes her down by DOA2's own K.O. (0x2D51E0, 0x2C7A8C) and she stays down
+    assert!(kos >= 90 && acting == 0 && ko_down >= 60 && ko_up == 0);
     assert!(m.hit_count.iter().all(|&n| n >= 3));
     assert!(m.attacks_seen[1].len() >= 3);
     // T4's CPU picks its own strings and follow-ups (the exhibition's basic Tekken inputs gave three motions)

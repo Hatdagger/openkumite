@@ -196,6 +196,12 @@ impl Match {
         }
         if let Some(focus) = self.result_focus() {
             self.step_result_pose(focus);
+            // a knocked-out DOA2 fighter goes on with the game's K.O. scene: she ends her collapse and lies
+            if let (0, Some(d)) = (focus, &mut self.doa2) {
+                if self.views[1].health == 0 {
+                    d.pose_step(&self.views[0]);
+                }
+            }
             if self.phase_frame < self.timeout_loser_frames {
                 self.update_loser_camera(focus);
             } else if focus == 0 && self.t4.is_none() {
