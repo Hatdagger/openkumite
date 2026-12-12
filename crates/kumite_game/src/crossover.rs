@@ -495,7 +495,14 @@ impl Match {
             // (its root off the ring floor: a limb over a walled edge is not)
             let p = self.views[k].position;
             let off = self.setup.stage.ring.is_some_and(|[x0, x1, z0, z1]| p.x < x0 || p.x > x1 || p.z < z0 || p.z > z1);
-            if self.ring_out != Some(k) && (self.phase == Phase::Fight || !off) {
+            if self.ring_out == Some(k) && !off {
+                // VF4's ring-out carries the loser over the edge before it falls (0x11c3b0: launched out by its ring-out
+                // speed, 0.03 a frame): a body still over the ring floor never drops through it
+                let out = if p.x.abs() > p.z.abs() { Vec3::new(p.x.signum(), 0.0, 0.0) } else { Vec3::new(0.0, 0.0, p.z.signum()) };
+                self.shift(k, out * 0.03);
+                continue;
+            }
+            if self.phase == Phase::Fight || !off {
                 continue;
             }
             self.out_speed[k] += self.setup.common.gravity;

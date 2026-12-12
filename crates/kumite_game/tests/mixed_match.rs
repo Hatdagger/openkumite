@@ -1853,13 +1853,14 @@ fn doa2_kasumis_holds_catch_t4_jins_blows_and_play_out_on_him() {
 #[test]
 #[ignore = "requires converted TTT, T4, VF4 and DOA2 packs; run with OK_CROSSOVER_ROOT"]
 fn t4_jin_and_doa2_kasumi_ring_each_other_out_on_an_open_vf4_stage() {
-    // NOH's ring floor ends at 8.2 m with no wall (VF4's own collision: its edge walls disabled); each seat's own CPU
-    // against the other standing near the edge
-    for loser in 0..2 {
-        let mut m = jin_and_kasumi("NOH", [loser == 1, loser == 0]);
+    // NOH's ring floor ends at 8.2 m with no wall (VF4's own collision: its edge walls disabled), the Library's (VIP)
+    // at 7.2 m over a floor 12 m below; each seat's own CPU against the other standing near the edge
+    for (stage, loser) in [("NOH", 0), ("NOH", 1), ("VIP", 1)] {
+        let mut m = jin_and_kasumi(stage, [loser == 1, loser == 0]);
+        let edge = m.setup.stage.ring.unwrap()[1];
         let y = m.spawn[0].y;
-        m.spawn[loser] = Vec3::new(7.3, y, 0.0);
-        m.spawn[1 - loser] = Vec3::new(6.3, y, 0.0);
+        m.spawn[loser] = Vec3::new(edge - 0.9, y, 0.0);
+        m.spawn[1 - loser] = Vec3::new(edge - 1.9, y, 0.0);
         m.reset_round();
         // the winner's blows, landed, guarded (their pushback) or lunging into the idle loser
         let mut pushed = false;
@@ -1870,12 +1871,14 @@ fn t4_jin_and_doa2_kasumi_ring_each_other_out_on_an_open_vf4_stage() {
                 break;
             }
         }
-        eprintln!("seat {loser} near the edge: ring out {:?}, winner {:?}, health {:?}, root {:?}", m.ring_out, m.winner, m.views.each_ref().map(|v| v.health), m.views[loser].position);
+        eprintln!("{stage}: seat {loser} near the edge: ring out {:?}, winner {:?}, health {:?}, root {:?}", m.ring_out, m.winner, m.views.each_ref().map(|v| v.health), m.views[loser].position);
         assert_eq!((m.ring_out, m.winner), (Some(loser), Some(1 - loser)));
         assert!(pushed && m.views[loser].health > 0, "driven out of the ring by blows, not a K.O.");
-        // the loser falls below the ring
+        // the loser falls below the ring, once carried over its edge: while its root is over the ring floor it stays on it
         for _ in 0..65 {
             jin_cpu_step(&mut m, Buttons::default());
+            let p = m.views[loser].position;
+            assert!(p.x > edge || p.y > y - 0.01, "seat {loser} sinks through {stage}'s ring floor at {p:?}");
         }
         let low = m.views[loser].hurt.iter().map(|b| b.to.y - b.radius).fold(f32::INFINITY, f32::min);
         assert!(low < y - 0.1, "seat {loser} must fall below the ring: {low}");
@@ -1941,4 +1944,148 @@ fn doa2_kasumis_combos_on_t4_jin_end_with_him_down() {
     }
     eprintln!("longest: {best:?}; score {:?}", m.wins);
     assert!(best.0 >= 3 && best.1, "{best:?}");
+}
+
+#[test]
+#[ignore = "requires converted TTT, T4, VF4 and DOA2 packs; run with OK_CROSSOVER_ROOT"]
+fn a_ring_out_loser_still_over_the_ring_floor_stays_on_it() {
+    // both CPUs on the Library (VIP: open, the floor outside 12 m below), as the app's `--ai 1,2 --positions
+    // -1.2,0,1.2,0`: a loser judged out by a limb over the edge (lying there) must not sink through the ring floor
+    let mut m = jin_and_kasumi("VIP", [true, true]);
+    let y = m.spawn[0].y;
+    m.spawn = [Vec3::new(-1.2, y, 0.0), Vec3::new(1.2, y, 0.0)];
+    m.rounds = 7;
+    m.reset_round();
+    let [x0, x1, z0, z1] = m.setup.stage.ring.unwrap();
+    // (`left`: the loser's root has been off the ring floor this round: from there it falls past the edge)
+    let (mut outs, mut inside, mut left) = (0, 0, false);
+    for _ in 0..30000 {
+        jin_cpu_step(&mut m, Buttons::default());
+        if let Some(k) = m.ring_out.filter(|_| m.phase == Phase::Ko) {
+            let p = m.views[k].position;
+            left |= !((x0..=x1).contains(&p.x) && (z0..=z1).contains(&p.z));
+            if !left {
+                inside += 1;
+                assert!(p.y > y - 0.01, "the ring-out's loser sinks through the ring floor at {p:?}");
+            }
+        }
+        left &= m.ring_out.is_some();
+        outs = m.ring_outs.iter().sum::<u32>();
+        if m.phase == Phase::Over {
+            break;
+        }
+    }
+    eprintln!("{outs} ring outs, {inside} K.O. frames with the loser's root over the ring floor, score {:?}", m.wins);
+    assert!(outs >= 3 && inside > 0);
+}
+
+#[test]
+#[ignore = "requires converted TTT, T4, VF4 and DOA2 packs; run with OK_CROSSOVER_ROOT"]
+fn ring_outs_count_one_round_each_and_two_end_the_match() {
+    // Kasumi's CPU against an idle Jin at NOH's edge every round: the match is the default first to two
+    let mut m = jin_and_kasumi("NOH", [false, true]);
+    assert_eq!(m.rounds, 2);
+    let y = m.spawn[0].y;
+    m.spawn = [Vec3::new(7.3, y, 0.0), Vec3::new(6.3, y, 0.0)];
+    m.reset_round();
+    for _ in 0..30000 {
+        jin_cpu_step(&mut m, Buttons::default());
+        if m.phase == Phase::Over {
+            break;
+        }
+    }
+    eprintln!("score {:?}, ring outs {:?}", m.wins, m.ring_outs);
+    assert_eq!((m.phase, m.wins, m.ring_outs), (Phase::Over, [0, 2], [2, 0]));
+}
+
+#[test]
+#[ignore = "requires converted TTT, T4, VF4 and DOA2 packs; run with OK_CROSSOVER_ROOT"]
+fn doa2_holds_place_t4_jin_where_doa2_places_the_held_side() {
+    // the app's rig: Kasumi's own costume nodes (the paired pose is retargeted from them onto Jin)
+    let root = std::path::PathBuf::from(std::env::var_os("OK_CROSSOVER_ROOT").unwrap());
+    let mut m = jin_and_kasumi("ARE", [true, false]);
+    let kasumi = kumite_assets::Character::load(&root.join("packs/doa2/assets/models/char/kas00.glb")).unwrap();
+    let node = |c: &kumite_assets::Character, n: &str| c.nodes.iter().position(|x| x.name == n).unwrap();
+    let (pelvis, head) = (node(&kasumi, "pelvis"), node(&kasumi, "head"));
+    m.doa2_character = Some(kasumi);
+    let jin = &m.t4.as_ref().unwrap().characters[0];
+    let (hips, jin_head) = (node(jin, "bone_012"), node(jin, "bone_003"));
+    // per hold: its frames, the farthest Jin's hips and head were from the held side's pelvis and head in DOA2's fight
+    let (mut holds, mut worst) = (0, [0f32; 2]);
+    for _ in 0..20000 {
+        let pad = hold_for(&m, 4);
+        jin_cpu_step(&mut m, pad);
+        if !m.doa2.as_ref().unwrap().held {
+            if m.phase == Phase::Over {
+                break;
+            }
+            continue;
+        }
+        holds += 1;
+        let mut frames = 0;
+        while m.grappling() == Some(1) && frames < 600 {
+            jin_cpu_step(&mut m, Buttons::default());
+            frames += 1;
+            let Some(pose) = &m.pose_override[0] else { continue };
+            let held = &m.doa2.as_ref().unwrap().f.sides[1].sk.bones;
+            let at = |b: usize| Vec3::from_slice(&held[b].0[3][..3]);
+            worst[0] = worst[0].max(pose[hips].w_axis.truncate().distance(at(pelvis)));
+            worst[1] = worst[1].max(pose[jin_head].w_axis.truncate().distance(at(head)));
+        }
+        eprintln!("hold {holds}: {frames} frames, Jin's hips / head at most {worst:?} m from the held side's");
+    }
+    assert!(holds >= 3, "{holds} holds");
+    // (his hips on hers; his head by his own, longer spine: about 10 cm from hers, never a turned body)
+    assert!(worst[0] < 0.02 && worst[1] < 0.12, "{worst:?}");
+}
+
+#[test]
+#[ignore = "requires converted TTT, T4, VF4 and DOA2 packs; run with OK_CROSSOVER_ROOT"]
+fn the_match_result_ends_with_the_win_pose_not_a_still_tail() {
+    // both CPUs on the Arena: each match's last result (Jin's T4 win, Kasumi's DOA2 win) ends while the winner still moves
+    let mut checked = 0;
+    for (x, z) in [(1.0, 0.0), (0.8, 0.0), (1.2, 0.0), (1.0, 1.0)] {
+        let mut m = jin_and_kasumi("ARE", [true, true]);
+        let y = m.spawn[0].y;
+        m.spawn = [Vec3::new(-x, y, -z), Vec3::new(x, y, z)];
+        m.reset_round();
+        // the winner's pose the frame before, and the result frames since it last changed
+        let (mut was, mut still) = (Vec::new(), 0);
+        for _ in 0..30000 {
+            jin_cpu_step(&mut m, Buttons::default());
+            if matches!(m.phase, Phase::Result | Phase::Over) {
+                let pose: Vec<f32> = match m.winner {
+                    Some(0) => {
+                        let (p, place) = m.t4.as_ref().unwrap().crossover_pose(0);
+                        p.iter().flat_map(|b| (place * *b).to_cols_array()).collect()
+                    }
+                    _ => m.doa2.as_ref().unwrap().f.sides[0].sk.bones.iter().flat_map(|b| b.0.concat()).collect(),
+                };
+                still = if pose == was { still + 1 } else { 0 };
+                was = pose;
+            }
+            if m.phase == Phase::Over {
+                break;
+            }
+        }
+        // (the measure sees a still pose: Over holds the last frame, as the app's recorder no longer shows)
+        let last = still;
+        for _ in 0..30 {
+            jin_cpu_step(&mut m, Buttons::default());
+        }
+        let after = match m.winner {
+            Some(0) => {
+                let (p, place) = m.t4.as_ref().unwrap().crossover_pose(0);
+                p.iter().flat_map(|b| (place * *b).to_cols_array()).collect::<Vec<f32>>()
+            }
+            _ => m.doa2.as_ref().unwrap().f.sides[0].sk.bones.iter().flat_map(|b| b.0.concat()).collect(),
+        };
+        assert_eq!(after, was, "Over holds the result's last pose");
+        let still = last;
+        eprintln!("spawn {x},{z}: winner {:?} score {:?}: the last {still} result frames still", m.winner, m.wins);
+        assert_eq!(m.phase, Phase::Over);
+        assert!(still < 10, "the winner stood still for the last {still} frames of the result");
+        checked |= 1 << m.winner.unwrap();
+    }
+    assert_eq!(checked, 3, "both seats' wins checked");
 }

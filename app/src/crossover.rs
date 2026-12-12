@@ -794,11 +794,13 @@ pub fn run(root: PathBuf, args: Vec<String>) -> Result<()> {
     if let Some(path) = arg(&args, "--video") {
         let mut run = Runtime::load(&root, &args, Renderer::headless(w, h)?)?;
         let mut writer = video::Writer::new(Path::new(&path), w, h)?;
-        let frames = number(&args, "--frames", 1800)?;
-        for _ in 0..frames {
+        // `--frames` at most: the recording ends with the match (no still tail after its result)
+        let (most, mut frames) = (number(&args, "--frames", 1800)?, 0);
+        while frames < most && run.game.phase != CrossPhase::Over {
             run.step((Pad::default(), Buttons::default()));
             run.draw()?;
             writer.frame(run.renderer.capture()?.rgba)?;
+            frames += 1;
         }
         let samples = run.audio.as_ref().and_then(|a| a.capture.as_ref().map(|c| video::mix(&c.events, u64::from(frames), a.music_volume))).unwrap_or_default();
         writer.finish(&samples)?;
