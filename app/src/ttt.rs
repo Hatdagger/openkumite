@@ -209,6 +209,12 @@ impl Data {
         ["faces", "portraits"].map(|list| self.picture(&["select", list, &body]))
     }
 
+    /// Character `body`'s COMMAND LIST moves (`command_list.lists`): each name and its text (0x3DFA00's codes).
+    pub fn commands(&self, body: usize) -> Vec<(String, String)> {
+        let moves = self.raw["command_list"]["lists"][body]["moves"].as_array().map_or(&[][..], Vec::as_slice);
+        moves.iter().filter_map(|m| Some((m[1].as_str()?.to_string(), m[2].as_str()?.to_string()))).collect()
+    }
+
     /// Model record `model`'s name as the PS2 writes it (its record's, 0x415840: PANDA, not Kuma's).
     pub fn name(&self, model: usize) -> Option<String> {
         self.selections.get(&model).and_then(|&s| self.raw["select"]["quick"]["names"]["texts"][s].as_str()).map(str::to_string)

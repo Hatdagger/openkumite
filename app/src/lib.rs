@@ -3128,9 +3128,11 @@ impl App {
             }
             if practice && p1.start && !self.t4.as_ref().is_some_and(|r| r.start_held) {
                 let (rows, roster) = self.t4.as_ref().map_or((Vec::new(), None), |r| {
-                    // shortcut: an EXTRA FIGHTERS P1 (Tekken Tag Tournament's) has no command list here; upgrade from its own
-                    if r.fight.is_extra(0) {
-                        (Vec::new(), None)
+                    // (an EXTRA FIGHTERS P1: its Tekken Tag Tournament command list, no T4 face or plate)
+                    if let Some(x) = &r.fight.extra[0] {
+                        let body = x.game.fight.fighters[0].character.unwrap_or(0).max(0) as usize;
+                        let moves = self.roster.ttt.as_ref().map(|d| d.commands(body)).unwrap_or_default();
+                        (moves.into_iter().map(|(name, text)| (name, ttt_command(&text))).collect(), None)
                     } else {
                         (t4_command_rows(&r.fight.lists[0]), r.fight.lists[0].roster)
                     }
@@ -9764,6 +9766,32 @@ fn t4_command_rows(l: &kumite_sim::t4::MoveList) -> Vec<(String, String)> {
     l.rows.iter().filter(|w| w.name != "Dummy" && !matches!(w.kind, 8 | 10)).map(|w| (w.name.clone(), if w.icons.is_empty() { w.command.clone() } else { w.icons.clone() })).collect()
 }
 
+/// A Tekken Tag Tournament command list text (0x3DFA00's codes) in Tekken 4's (0xF0 xx icons): its arrows 0xDC-0xEB
+/// T4's 0x40-0x4F (the same directions' order, tapped then held), its buttons 0xEC-0xFB T4's 0x54-0x63 (both the
+/// buttons' bits), the star T4's (Shift JIS 0x8199), its line breaks spaces, its right alignment dropped.
+fn ttt_command(text: &str) -> String {
+    let mut out = String::new();
+    let mut it = text.chars().peekable();
+    while let Some(c) = it.next() {
+        match u32::from(c) {
+            0xfc => {
+                it.next_if_eq(&'\u{ff}');
+            }
+            0xff => {
+                it.next_if_eq(&'n');
+                out.push(' ');
+            }
+            0xdb => out.push_str("\u{81}\u{99}"),
+            k @ 0xdc..=0xfb => {
+                out.push('\u{f0}');
+                out.extend(char::from_u32(if k < 0xec { 0x40 + k - 0xdc } else { 0x54 + k - 0xec }));
+            }
+            _ => out.push(c),
+        }
+    }
+    out.split(' ').filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
 /// `--play "40:2:common_162,90:1:motion_020"`: fight step, player (1/2), animation name of the move to start.
 fn parse_play(s: &str) -> Result<Vec<(u64, usize, String)>> {
     let mut out = Vec::new();
@@ -12184,6 +12212,15 @@ fn run(data: std::path::PathBuf, root: std::path::PathBuf, args: Vec<String>) ->
 
 #[cfg(test)]
 mod tests {
+    /// Tekken Tag Tournament's Paul's command texts read as Tekken 4's Paul's (its rows' `icons`).
+    #[test]
+    fn a_ttt_command_reads_as_t4s() {
+        // (Rubber Band Attack: d d/b b, the star, 2; Down Strike's line break; Hammer of the Gods: f 1+2)
+        assert_eq!(super::ttt_command("\u{fc}\u{ff}\u{dd}\u{dc}\u{df}\u{db}\u{ee}"), "\u{f0}A\u{f0}@\u{f0}C\u{81}\u{99}\u{f0}V");
+        assert_eq!(super::ttt_command("\u{fc}\u{ff}While enemy is down\u{ff}n \u{dd}\u{ee}"), "While enemy is down \u{f0}A\u{f0}V");
+        assert_eq!(super::ttt_command("\u{fc}\u{ff}\u{e0}\u{ef}\u{e8}"), "\u{f0}D\u{f0}W\u{f0}L");
+    }
+
     /// A step's tread on the collision floor is a floor, a crate's top a metre over it is not.
     #[test]
     fn a_face_on_the_collision_floor_is_a_floor() {

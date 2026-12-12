@@ -1429,6 +1429,51 @@ fn records_char(c: char) -> Option<(i32, f32)> {
         _ => None,
     }
 }
+/// A GAME OPTIONS label of OpenKumite's own (EXTRA FIGHTERS) as file 1404's label pictures draw theirs: the records'
+/// italic font (their face, [`records_char`]) at 0.75, each glyph's middle 15 on from the last (an I's 8, a space's 8),
+/// in a grey glow, shaded from white at the top to 60 % at the bottom, times the label's colour `c` (0.5 = 1), from
+/// (`x`, `y`) its strip's top left.
+/// shortcut: the size, advance, glow and shading by eye against EXIT's picture; upgrade with the labels' own glyphs
+fn label_text(painter: &egui::Painter, v: &art::Screen, art: &Art, root: &Path, font: &[Pic], text: &str, (x, y): (f32, f32), c: [f32; 4]) {
+    const SIZE: f32 = 24.0 * 0.75;
+    const GLOW: [[f32; 2]; 12] = [[-1.0, -1.0], [0.0, -1.0], [1.0, -1.0], [-1.0, 0.0], [1.0, 0.0], [-1.0, 1.0], [0.0, 1.0], [1.0, 1.0], [-2.0, 0.0], [2.0, 0.0], [0.0, -2.0], [0.0, 2.0]];
+    let mut glyphs = Vec::new();
+    let mut pen = x + 1.5;
+    for ch in text.chars() {
+        let adv = if matches!(ch, 'I' | ' ') { 8.0 } else { 15.0 };
+        if let Some(p) = records_char(ch).and_then(|(k, _)| font.get(k as usize)) {
+            glyphs.push((p, pen + adv / 2.0 - SIZE / 2.0));
+        }
+        pen += adv;
+    }
+    let rgb = |k: f32, a: u8| {
+        // (the tint's 2x clamped before the shade, as the layout's textured labels)
+        let [r, g, b, _] = c.map(|x| ((x * 2.0).min(1.0) * k * 255.0) as u8);
+        Color32::from_rgba_unmultiplied(r, g, b, a)
+    };
+    for pass in 0..2 {
+        for &(p, gx) in &glyphs {
+            let Some((tex, _)) = art.pic_linear(&root.join(&p.file).to_string_lossy()) else { continue };
+            let offsets: &[[f32; 2]] = if pass == 0 { &GLOW } else { &[[0.0, 0.0]] };
+            let mut m = Mesh::with_texture(tex.id());
+            for (i, [dx, dy]) in offsets.iter().enumerate() {
+                let (x0, y0) = (gx + dx, y + 3.0 + dy);
+                for (corner, (px, py)) in [(x0, y0), (x0 + SIZE, y0), (x0, y0 + SIZE), (x0 + SIZE, y0 + SIZE)].into_iter().enumerate() {
+                    let color = match (pass, corner) {
+                        (0, _) => rgb(0.45, 90),
+                        (_, 0 | 1) => rgb(1.0, 255),
+                        _ => rgb(0.6, 255),
+                    };
+                    let uv = Pos2::new((corner & 1) as f32, (corner >> 1) as f32);
+                    m.vertices.push(Vertex { pos: at(v, px, py), uv, color });
+                }
+                let k = 4 * i as u32;
+                m.indices.extend([k, k + 1, k + 2, k + 1, k + 3, k + 2]);
+            }
+            painter.add(m);
+        }
+    }
+}
 /// The records' rows shown (69 pixels apart from y 109, PCSX2 t4eng34 r4).
 const RANKING_ROWS: usize = 4;
 const RANKING_GAP: f32 = 69.0;
@@ -4384,13 +4429,19 @@ impl Front {
             }
             _ => Some(cursor),
         };
-        // EXTRA FIGHTERS (OpenKumite's own): a row under EXIT in the help line's font, its value at the values' column
+        // EXTRA FIGHTERS (OpenKumite's own): a row under EXIT, its line and label as the rows' ([`label_text`]), its value
+        // GUARD DAMAGE's OFF / ON pictures at QUICK SELECT's place three rows down
         let own = page == 1 && !self.extras.is_empty();
         if own && open == 0 {
-            let ([x, y, _, _], [_, _, vx, _]) = (corners(l, 207), corners(l, 550));
-            self.text(painter, v, art, "EXTRA FIGHTERS", x, y + 24.0);
-            let value = if o.extra_fighters { "ON" } else { "OFF" };
-            self.text(painter, v, art, value, vx - self.text_width(value), y + 24.0);
+            let row = 24.0 * (EXTRA_ROW - 7) as f32;
+            s(107, Look { dy: row, ..Look::default() });
+            let [x, y, _, _] = corners(l, 207);
+            let label = l.nodes.get(&207).map_or(NORM, |x| x.verts[0].rgba);
+            label_text(painter, v, art, &a.root, &a.records.pictures, "EXTRA FIGHTERS", (x, y + row), if cursor == EXTRA_ROW { SEL } else { label });
+            s(
+                550,
+                Look { dy: 24.0 * (EXTRA_ROW - 5) as f32, image: Some(if o.extra_fighters { 24 } else { 16 }), color: (o.extra_fighters != d.extra_fighters).then_some(CHANGED), ..Look::default() },
+            );
         }
         let help = if own && cursor == EXTRA_ROW && ask.is_none() { None } else { help };
         let help = match ask {

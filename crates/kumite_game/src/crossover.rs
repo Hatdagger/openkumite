@@ -18,7 +18,7 @@ mod grapple;
 mod intro;
 mod result;
 mod result_contact;
-mod retarget;
+pub(crate) mod retarget;
 pub mod sparring;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

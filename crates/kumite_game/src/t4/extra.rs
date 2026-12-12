@@ -4,7 +4,8 @@
 //! stands, its health, down or up), so the round's flow, the cameras, the CPU and the HUD read it as a T4 fighter; blows
 //! cross by the crossover's contacts (docs/crossover.md), each fighter reacting by its own game's reactions.
 use super::*;
-use kumite_sim::crossover::{contacts, View};
+use crate::crossover::retarget::Rig;
+use kumite_sim::crossover::{contacts, Grab, View};
 
 /// TTT's fighters in Tekken 4's units: the median, over the 14 fighters both games have, of T4's standing head-to-ankle
 /// span over TTT's (TTT 0.972 of T4; TTT's stand at their profile heights, docs/crossover.md "Fighter size").
@@ -29,6 +30,25 @@ pub struct Extra {
     /// Its own game's CPU when the CPU plays the side (its data, its state and random numbers, a round's setup due).
     ai: Option<Arc<kumite_sim::ai::AiData>>,
     cpu: Option<(kumite_sim::ai::Ai, kumite_sim::ai::AiRng, bool)>,
+}
+
+/// A throw between the games (docs/crossover.md's "Standing throws"): the thrower's own controller plays both its roles,
+/// by its own grab window and paired motions; its partner's pose is retargeted onto the thrown fighter's bones, its
+/// partner's place and health are the thrown one's, which takes them back once both have recovered.
+struct Pair {
+    thrower: usize,
+    frames: u32,
+    connected: bool,
+    source: Rig,
+    target: Rig,
+}
+
+/// The throw under way between the games and the thrown side's drawn pose (world, m): this frame's, and the replay's.
+#[derive(Default)]
+pub(super) struct Paired {
+    pair: Option<Box<Pair>>,
+    shown: Option<(usize, Vec<Mat4>)>,
+    history: VecDeque<Option<(usize, Vec<Mat4>)>>,
 }
 
 impl T4Fight {
@@ -76,6 +96,7 @@ impl T4Fight {
     /// The TTT fighters onto their stand-ins' places and facings, back in their stances with the round's health (a
     /// round's start, an intro).
     pub(super) fn seat_extras(&mut self) {
+        (self.paired.pair, self.paired.shown) = (None, None);
         for k in 0..2 {
             let p = &self.fight.p[k];
             let at = Vec3::new(p.hips[0], 0.0, p.hips[2]);
@@ -120,6 +141,9 @@ impl T4Fight {
         let pads = if control { pads } else { [Pad::default(); 2] };
         let (eye, at) = self.fight.camera();
         let axis = (Vec3::from(at) - Vec3::from(eye)).with_y(0.0).cross(Vec3::Y).normalize_or(Vec3::X);
+        if self.paired.pair.is_some() {
+            return self.step_pair(pads, axis);
+        }
         let seen = [0, 1].map(|k| self.view(k));
         for k in 0..2 {
             let Some(x) = self.extra[k].as_mut() else { continue };
@@ -143,26 +167,20 @@ impl T4Fight {
         }
         // (the T4 sides read the others over their own floor: a T4 fighter's heights are its floor's)
         let mut seen = [0, 1].map(|k| if self.is_extra(k) { self.view(k) } else { seen[k].clone() });
-        let local = [0, 1].map(|k| {
-            let mut v = seen[k].clone();
-            let up = Vec3::Y * (self.floor_y(1 - k) / crate::UNITS);
-            v.position -= up;
-            v.head = v.head.map(|h| h - up);
-            v
-        });
+        let local = self.local(&seen);
         let native = [0, 1].map(|k| !self.is_extra(k));
         let mut fight = std::mem::take(&mut self.fight);
         fight.extra_step([&self.lists[0], &self.lists[1]], native, pads, [&local[0], &local[1]], axis);
         self.fight = fight;
-        // the two kept apart by their bodies (half the overlap a frame as T4's push-out, 0.72 m between the roots at least)
+        // the two kept apart by their push spheres, as the crossover's (half the overlap a frame as T4's push-out, 0.72 m
+        // between the roots at least)
         for (k, s) in seen.iter_mut().enumerate() {
             if !self.is_extra(k) {
                 *s = self.view(k);
             }
         }
         let d = (seen[1].position - seen[0].position).with_y(0.0);
-        let body = |v: &View| v.hurt.iter().map(|s| kumite_sim::crossover::Sweep { from: s.to, ..*s }).collect::<Vec<_>>();
-        let overlap = kumite_sim::crossover::body_overlap(&body(&seen[0]), &body(&seen[1]), d.normalize_or(axis));
+        let overlap = kumite_sim::crossover::body_overlap(&self.push_body(0), &self.push_body(1), d.normalize_or(axis));
         let apart = (0.72 - d.length()).max((overlap * 0.5).min(0.2)).max(0.0);
         if apart > 0.0 {
             let dir = d.normalize_or(axis);
@@ -253,7 +271,169 @@ impl T4Fight {
         for h in hits.iter().filter(|h| extra[h.attacker] && !extra[1 - h.attacker] && !h.blocked) {
             self.damage_voice(1 - h.attacker, (h.attack.damage * kumite_sim::t4::HEALTH / 10000).max(0) as u32);
         }
+        if hits.is_empty() && control {
+            self.try_grab();
+        }
         dealt
+    }
+
+    /// The views `seen` as the T4 sides read them: over their own floor (a T4 fighter's heights are its floor's).
+    fn local(&self, seen: &[View; 2]) -> [View; 2] {
+        [0, 1].map(|k| {
+            let mut v = seen[k].clone();
+            let up = Vec3::Y * (self.floor_y(1 - k) / crate::UNITS);
+            v.position -= up;
+            v.head = v.head.map(|h| h - up);
+            v
+        })
+    }
+
+    /// Side `k`'s push spheres (m): a TTT fighter's at [`TTT_SCALE`] about its feet, as [`Self::view`].
+    fn push_body(&self, k: usize) -> Vec<kumite_sim::crossover::Sweep> {
+        let Some(x) = self.extra[k].as_ref() else { return self.fight.p[k].crossover_body(self.floor_y(k) / crate::UNITS) };
+        let g = &x.game;
+        let f = &g.fight.fighters[0];
+        let pivot = Vec3::new(f.root().x, f.floor, f.root().z) / crate::UNITS;
+        let at = |c: Vec3| pivot + (c / crate::UNITS - pivot) * TTT_SCALE;
+        g.spheres()[0].push.iter().map(|s| kumite_sim::crossover::Sweep { from: at(s.centre), to: at(s.centre), radius: s.radius / crate::UNITS * TTT_SCALE }).collect()
+    }
+
+    /// Side `k`'s live grab (m): a TTT fighter's at [`TTT_SCALE`] about its feet, as [`Self::view`].
+    fn grab(&self, k: usize) -> Option<Grab> {
+        let Some(x) = self.extra[k].as_ref() else { return self.fight.p[k].crossover_grab(&self.lists[k], self.floor_y(k) / crate::UNITS) };
+        let g = &x.game;
+        let mut grab = g.fight.crossover_grab(&g.spheres()[0])?;
+        let f = &g.fight.fighters[0];
+        let pivot = Vec3::new(f.root().x, f.floor, f.root().z) / crate::UNITS;
+        for v in &mut grab.volumes {
+            (v.from, v.to) = (pivot + (v.from - pivot) * TTT_SCALE, pivot + (v.to - pivot) * TTT_SCALE);
+        }
+        Some(grab)
+    }
+
+    /// A grab that reaches the other side starts a throw (both sides' in turn by the frame, as the crossover's).
+    fn try_grab(&mut self) {
+        let seen = [0, 1].map(|k| self.view(k));
+        let frame = self.extra.iter().flatten().next().map_or(0, |x| x.game.fight.frame);
+        let order = if frame & 1 == 0 { [0, 1] } else { [1, 0] };
+        let Some(a) = order.into_iter().find(|&a| self.grab(a).is_some_and(|g| g.touches(&seen[1 - a]))) else { return };
+        let (v, victim) = (1 - a, &seen[1 - a]);
+        let source = match self.extra[a].as_mut() {
+            Some(x) => {
+                x.game.fight.crossover_begin_throw(victim);
+                Rig::character(&x.game.bodies[1].character, None)
+            }
+            None => {
+                // (the stand-in, fresh where the TTT fighter stands, is the T4 throw's partner)
+                let yaw = (victim.forward.x.atan2(victim.forward.z) * 65536.0 / std::f32::consts::TAU) as i32 as u16;
+                self.fight.p[v] = kumite_sim::t4::Fighter::new(&self.lists[v], [victim.position.x * crate::UNITS, victim.position.z * crate::UNITS], yaw, false);
+                self.fight.p[v].health = (victim.health * kumite_sim::t4::HEALTH + 9999) / 10000;
+                self.fight.crossover_link_grab([&self.lists[0], &self.lists[1]], a);
+                Rig::character(&self.characters[v], Some(1.0))
+            }
+        };
+        let target = match &self.extra[v] {
+            Some(x) => Rig::character(&x.game.bodies[0].character, None),
+            None => Rig::character(&self.characters[v], Some(1.0)),
+        };
+        log::info!("extra grab P{}", a + 1);
+        self.paired.pair = Some(Box::new(Pair { thrower: a, frames: 0, connected: false, source, target }));
+    }
+
+    /// A frame of the throw between the games: the thrower's controller steps both roles (a TTT thrower's game, the T4
+    /// stand-ins following it; a T4 thrower's fight, its partner the stand-in); the thrown side is put at its partner's
+    /// place and health, drawn in its partner's pose, and released as its partner is when both have recovered (20
+    /// frames without a hold: a whiff).
+    /// shortcut: a TTT thrower's pair keeps out of no wall until its release; upgrade with the crossover's
+    /// grapple_boundaries
+    fn step_pair(&mut self, pads: [Pad; 2], axis: Vec3) -> [Option<(u32, bool)>; 2] {
+        let Some(mut pair) = self.paired.pair.take() else { return [None; 2] };
+        pair.frames += 1;
+        let (a, v) = (pair.thrower, 1 - pair.thrower);
+        let before = self.view(v).health;
+        for x in self.extra.iter_mut().flatten() {
+            x.hits.clear();
+        }
+        let mut dealt = [None; 2];
+        let (connected, recovered, partner, pose) = match self.extra[a].as_mut() {
+            Some(x) => {
+                let g = &mut x.game;
+                g.crossover_pair_step([pads[a], pads[v]]);
+                let connected = g.fight.fighters.iter().any(|f| f.locked || f.thrown);
+                let recovered = g.fight.crossover_pair_recovered();
+                // (at TTT_SCALE about the thrower's feet, as it is drawn)
+                let f = &g.fight.fighters[0];
+                let pivot = Vec3::new(f.root().x, f.floor, f.root().z) / crate::UNITS;
+                let body = g.spheres();
+                let mut partner = g.fight.crossover_view_at(&body[1], 1);
+                partner.position = pivot + (partner.position - pivot) * TTT_SCALE;
+                let (pose, place) = g.drawn_pose(1, true);
+                let place = Mat4::from_translation(pivot) * Mat4::from_scale(Vec3::splat(TTT_SCALE)) * Mat4::from_translation(-pivot) * place;
+                (connected, recovered, partner, pose.into_iter().map(|m| place * m).collect::<Vec<_>>())
+            }
+            None => {
+                let bits = [0, 1].map(|i| pad_bits(if self.fight.p[i].crossover_recovered(self.list(i)) { Pad::default() } else { pads[i] }, i == 0));
+                let mut fight = std::mem::take(&mut self.fight);
+                dealt = fight.step_lent([&self.lists[0], &self.lists[1]], [&self.lent[0], &self.lent[1]], bits);
+                self.fight = fight;
+                let connected = (0..2).any(|i| self.fight.p[i].crossover_paired(self.list(i)));
+                let recovered = (0..2).all(|i| self.fight.p[i].crossover_recovered(self.list(i)));
+                let partner = self.fight.p[v].crossover_view(self.list(v), self.floor_y(v) / crate::UNITS);
+                let (pose, place) = self.rigid_pose(v);
+                (connected, recovered, partner, pose.into_iter().map(|m| place * m).collect())
+            }
+        };
+        // the thrown one: its partner's place and health (a T4 one's as the stand-in below takes them)
+        if let Some(x) = self.extra[v].as_mut() {
+            let f = &mut x.game.fight.fighters[0];
+            (f.position, f.offset, f.floor) = (partner.position.with_y(0.0) * crate::UNITS, Vec3::ZERO, partner.position.y * crate::UNITS);
+            f.health = ((i64::from(partner.health) * i64::from(f.max_health) + 9999) / 10000) as i32;
+        }
+        // (a TTT thrower: the T4 sides stand in for both, a T4 thrown one too, the fight's cameras stepping)
+        if self.is_extra(a) {
+            let seen = [0, 1].map(|k| if k == v { partner.clone() } else { self.view(k) });
+            let local = self.local(&seen);
+            let mut fight = std::mem::take(&mut self.fight);
+            fight.extra_step([&self.lists[0], &self.lists[1]], [false; 2], pads, [&local[0], &local[1]], axis);
+            self.fight = fight;
+            if !self.is_extra(v) && partner.health < before {
+                self.damage_voice(v, ((before - partner.health) * kumite_sim::t4::HEALTH / 10000).max(0) as u32);
+            }
+        }
+        let mut drawn = pair.target.map(&pair.source, &pose);
+        if !self.is_extra(v) {
+            crate::t4rig::apply_helpers(&mut drawn, &self.bones[v], &self.parents[v]);
+        }
+        self.paired.shown = Some((v, drawn));
+        pair.connected |= connected;
+        if (pair.connected && recovered) || (!pair.connected && pair.frames > 20) {
+            log::info!("extra grab P{} released after {} frames ({})", a + 1, pair.frames, if pair.connected { "thrown" } else { "whiffed" });
+            self.paired.shown = None;
+            match self.extra[v].as_mut() {
+                Some(x) => x.game.fight.crossover_release(partner.position, partner.forward, partner.health, partner.down),
+                None => {
+                    let yaw = (partner.forward.x.atan2(partner.forward.z) * 65536.0 / std::f32::consts::TAU) as i32 as u16;
+                    let at = partner.position * crate::UNITS;
+                    self.fight.p[v] = kumite_sim::t4::Fighter::new(&self.lists[v], [at.x, at.z], yaw, true);
+                    self.fight.p[v].health = (partner.health * kumite_sim::t4::HEALTH + 9999) / 10000;
+                    if partner.down {
+                        self.fight.p[v].crossover_down(&self.lists[v]);
+                    }
+                }
+            }
+        } else {
+            self.paired.pair = Some(pair);
+        }
+        dealt
+    }
+
+    /// Side `k`'s drawn pose while it is thrown by the other game's fighter (world, m), the replay's as it kept them.
+    pub(super) fn paired_pose(&self, k: usize) -> Option<Vec<Mat4>> {
+        let shown = match self.phase {
+            Phase::Replay(_, n) => self.paired.history.get(n as usize / 2)?.as_ref(),
+            _ => self.paired.shown.as_ref(),
+        };
+        shown.filter(|s| s.0 == k).map(|s| s.1.clone())
     }
 
     /// Side `k` moved by `d` (m): a TTT fighter's root, a T4 fighter's body.
@@ -300,6 +480,15 @@ impl T4Fight {
             _ => None,
         };
         let empty = self.history.is_empty();
+        if empty {
+            self.paired.history.clear();
+        }
+        if push {
+            if self.paired.history.len() == REPLAY_FRAMES {
+                self.paired.history.pop_front();
+            }
+            self.paired.history.push_back(self.paired.shown.clone());
+        }
         for x in self.extra.iter_mut().flatten() {
             if empty {
                 x.history.clear();

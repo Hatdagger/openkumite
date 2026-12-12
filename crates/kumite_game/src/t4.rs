@@ -322,6 +322,8 @@ pub struct T4Fight {
     pub hidden: [bool; 2],
     /// The sides Tekken Tag Tournament's fighters play (EXTRA FIGHTERS, [`extra`]).
     pub extra: [Option<Box<extra::Extra>>; 2],
+    /// A throw between a Tekken Tag Tournament fighter and another ([`extra::Paired`]).
+    paired: extra::Paired,
 }
 
 /// The floor under the fight camera's eye `p` over the lower one under `f`'s fighters (the camera's frame: its view is
@@ -543,6 +545,7 @@ impl T4Fight {
             force: None,
             hidden: [false; 2],
             extra: Default::default(),
+            paired: Default::default(),
         };
         f.fight = f.start_fight();
         f
@@ -778,6 +781,9 @@ impl T4Fight {
 
     /// Side `k`'s node pose and placement this frame (its feet on the arena's ground), its attachments swung.
     pub fn pose(&self, k: usize) -> (Vec<Mat4>, Mat4) {
+        if let Some(p) = self.paired_pose(k) {
+            return (p, Mat4::IDENTITY);
+        }
         if let Some(p) = self.extra_pose(k) {
             return p;
         }
@@ -938,7 +944,7 @@ impl T4Fight {
         let yaw = (other.forward.x.atan2(other.forward.z) * 65536.0 / std::f32::consts::TAU) as i32 as u16;
         self.fight.p[1] = kumite_sim::t4::Fighter::new(&self.lists[1], [other.position.x * crate::UNITS / self.crossover_scale, other.position.z * crate::UNITS / self.crossover_scale], yaw, false);
         self.fight.p[1].health = (other.health * kumite_sim::t4::HEALTH + 9999) / 10000;
-        self.fight.crossover_link_grab([&self.lists[0], &self.lists[1]]);
+        self.fight.crossover_link_grab([&self.lists[0], &self.lists[1]], 0);
     }
 
     pub fn crossover_pair_step(&mut self, pads: [Pad; 2]) {

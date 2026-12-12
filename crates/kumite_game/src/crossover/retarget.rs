@@ -130,7 +130,7 @@ fn doa2(name: &str) -> Option<Joint> {
     })
 }
 
-pub(super) struct Rig {
+pub(crate) struct Rig {
     bind: Vec<Mat4>,
     parent: Vec<Option<usize>>,
     kind: Vec<Option<Joint>>,

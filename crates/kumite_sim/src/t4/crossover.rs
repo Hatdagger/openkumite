@@ -68,21 +68,23 @@ impl Fight {
 
     /// The hit pass precedes the native cancel walk. External contacts arrive
     /// after the single-actor step, so finish that walk on this same frame.
-    pub fn crossover_link_grab(&mut self, lists: [&MoveList; 2]) {
-        let [a, b] = &mut self.p;
-        a.look(lists[0], b.hips);
-        b.look(lists[1], a.hips);
+    /// `k`: the thrower's side, the other its partner.
+    pub fn crossover_link_grab(&mut self, lists: [&MoveList; 2], k: usize) {
+        let [p0, p1] = &mut self.p;
+        let (a, b) = if k == 0 { (p0, p1) } else { (p1, p0) };
+        a.look(lists[k], b.hips);
+        b.look(lists[1 - k], a.hips);
         (a.opp_side, a.opp_state) = (b.side, b.state());
-        a.see(b, lists[1]);
+        a.see(b, lists[1 - k]);
         (a.hit, a.done) = (true, true);
         if a.pend.is_none() {
-            a.pend = a.walk(lists[0], a.mv, a.frame);
+            a.pend = a.walk(lists[k], a.mv, a.frame);
         }
         // The shared director owns the normal fight view. Its native T4
         // counterpart has not followed movement since the previous pair;
         // restart it on today's actors before easing into the throw event.
         self.event = None;
-        self.cam.step((a, lists[0]), (b, lists[1]), true, None);
+        self.cam.step((&self.p[0], lists[0]), (&self.p[1], lists[1]), true, None);
     }
 
     /// `lo`: side 1's list, the stand-in the CPU (when on) reads as its opponent ([`Self::crossover_stand_in`]).

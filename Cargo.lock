@@ -3974,7 +3974,7 @@ dependencies = [
 [[package]]
 name = "ok_tekken3_converter"
 version = "0.3.0"
-source = "git+https://github.com/openkumite/ok_tekken3_converter?branch=main#5d4290f53c8c8ca6100b6181b80bd3ff8a9d44ff"
+source = "git+https://github.com/openkumite/ok_tekken3_converter?branch=main#97dc107fef38d0b9097bb173ad30e9fdbc3ec06b"
 dependencies = [
  "anyhow",
  "chrono",
