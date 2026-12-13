@@ -40,7 +40,7 @@ getrandom = "0.2"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 kumite_doa2.workspace = true
-ok_doa2_converter = { git = "https://github.com/openkumite/ok_doa2_converter", rev = "ec654389385273cac99b9191f498f732937c7c61" }
+ok_doa2_converter = { git = "https://github.com/openkumite/ok_doa2_converter", rev = "c863500a1fee5a7cef0f00ba987c274a05ce38d0" }
 ggrs = "=0.13.0"
 futures = "0.3"
 # (matchbox's signalling runs on tokio: its loop is polled inside async-compat's tokio context)

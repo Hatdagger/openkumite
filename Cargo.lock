@@ -1433,7 +1433,7 @@ dependencies = [
 [[package]]
 name = "ee"
 version = "0.1.0"
-source = "git+https://github.com/openkumite/ok_doa2_converter?rev=ec654389385273cac99b9191f498f732937c7c61#ec654389385273cac99b9191f498f732937c7c61"
+source = "git+https://github.com/openkumite/ok_doa2_converter?rev=c863500a1fee5a7cef0f00ba987c274a05ce38d0#c863500a1fee5a7cef0f00ba987c274a05ce38d0"
 
 [[package]]
 name = "egui"
@@ -3918,7 +3918,7 @@ dependencies = [
 [[package]]
 name = "ok_doa2_converter"
 version = "0.1.0"
-source = "git+https://github.com/openkumite/ok_doa2_converter?rev=ec654389385273cac99b9191f498f732937c7c61#ec654389385273cac99b9191f498f732937c7c61"
+source = "git+https://github.com/openkumite/ok_doa2_converter?rev=c863500a1fee5a7cef0f00ba987c274a05ce38d0#c863500a1fee5a7cef0f00ba987c274a05ce38d0"
 dependencies = [
  "anyhow",
  "ee",
