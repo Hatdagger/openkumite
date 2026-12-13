@@ -313,7 +313,12 @@ impl Art {
         if let Some(p) = self.pics.borrow().get(&key) {
             return p.clone();
         }
-        let path = self.dir.join(file);
+        // (a file already under the game's root, as Tekken 4's front end names them: natively an absolute path, which
+        // join keeps; in a browser a relative one, "assets/...", which join would put under pictures/)
+        let path = match self.dir.parent() {
+            Some(root) if !root.as_os_str().is_empty() && Path::new(file).starts_with(root) => file.into(),
+            _ => self.dir.join(file),
+        };
         if !kumite_fs::ready(&[&path]) {
             kumite_fs::prefetch(&[&path]);
             return None;
@@ -605,6 +610,20 @@ mod tests {
         assert_eq!(art.indexed_size("names/x.png"), None);
         assert_eq!(super::Art::load(&egui::Context::default(), &dir).indexed_size("names/x.png"), Some([2, 1]));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A picture named under a relative root (the browser's "assets"), as Tekken 4's front end names them, is found.
+    #[test]
+    fn picture_under_a_relative_root() {
+        let dir = std::path::PathBuf::from(format!("openkumite_art_rel_{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("t4")).unwrap();
+        let mut enc = png::Encoder::new(std::fs::File::create(dir.join("t4/x.png")).unwrap(), 1, 1);
+        enc.set_color(png::ColorType::Rgba);
+        enc.write_header().unwrap().write_image_data(&[1, 2, 3, 4]).unwrap();
+        let art = super::Art::load(&egui::Context::default(), &dir);
+        let found = art.pic(&dir.join("t4/x.png").to_string_lossy()).map(|p| p.1);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(found, Some([1, 1]));
     }
 
     /// An extra fighter's face greys as Tekken 3's do (#336): each colour of Tekken 3's face CLUTs, greyed by its

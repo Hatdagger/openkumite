@@ -68,8 +68,8 @@ copied; the space it needs is checked before it starts. Choose:
 | Tekken 2 (PlayStation, USA v1.1) | its disc image | its fighters in the roster (optional) |
 | Counter-Strike (Half-Life) | the Half-Life folder, with `cstrike/` and `valve/` | its levels as arenas, two more Tekken Force stages (optional) |
 | Tekken 3 arcade (Namco System 12) | its ROM set: MAME's `tekken3.zip`, or the folder of its files | its 13 stages, 3D models, in place of the PlayStation game's panoramas (optional) |
-| Tekken Tag Tournament (PlayStation 2, USA v2.00, SLUS-20001) | its disc image | a game of its own, in **beta** (needed only as the main game; its own menus, select, modes and HUD, and OpenKumite's Tag Brawl with its fighters; not yet in the browser) |
-| Tekken 4 (PlayStation 2, Europe, SCES-50878) | its disc image | a game of its own, in **beta** (with Tekken Tag Tournament converted too); its 12 arenas also join Tekken Tag's (OPTIONS, GAME OPTIONS, TEKKEN 4 ARENAS). In the browser only the arenas for now |
+| Tekken Tag Tournament (PlayStation 2, USA v2.00, SLUS-20001) | its disc image | a game of its own, in **beta** (needed only as the main game; its own menus, select, modes and HUD, and OpenKumite's Tag Brawl with its fighters) |
+| Tekken 4 (PlayStation 2, Europe, SCES-50878) | its disc image | a game of its own, in **beta** (with Tekken Tag Tournament converted too); its 12 arenas also join Tekken Tag's (OPTIONS, GAME OPTIONS, TEKKEN 4 ARENAS) |
 | Virtua Fighter 4 Evolution (PlayStation 2, USA, SLUS-20616) | its disc image | a game of its own, in **alpha** (needed only as the main game) |
 | Dead or Alive 2 Hardcore (PlayStation 2, USA, SLUS-20071) | its disc image | a game of its own, in **alpha**, on the desktop (needed only as the main game) |
 
@@ -269,7 +269,8 @@ The page takes the game data from the first of:
 1. the conversion the browser keeps: on the page's setup, choose each game's files (Tekken 3's disc image tracks,
    and optionally Tekken 2's, and the Half-Life folder) and the page converts them in a worker (`web/convert_worker.js`
    running `crates/kumite_convert_web`), into the browser's storage (OPFS): the Tekken 3 pack as `assets.pack` and
-   `assets.idx`, the Tekken 2 and Counter-Strike packs as `t2.*` and `cs.*`, and the packs installed as `extras.*`,
+   `assets.idx`, the Tekken 2 and Counter-Strike packs as `t2.*` and `cs.*`, Tekken Tag Tournament's, Tekken 4's (played with Tekken Tag's)
+   and VF4's as `ttt.*`, `t4.*` and `vf4.*`, and the packs installed as `extras.*`,
    read over the Tekken 3 pack. A folder kumite_converter wrote can still be dropped on the page (or picked with
    **Choose folder…**) and is copied in as the Tekken 3 pack. The **Game data** button over the game shows the size and
    whether the browser protects it from clean-ups, converts games, and replaces or removes the data.

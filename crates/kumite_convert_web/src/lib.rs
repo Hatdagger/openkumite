@@ -271,6 +271,9 @@ fn job(options: &str) -> Result<String> {
                     Part::T4 => {
                         let disc = disc()?;
                         ok_tekken4_converter::pack::convert(&ctx, disc.data()?, &skip)?;
+                        // (as Virtua Fighter 4's: it writes no checkpoint, so its index is published here, else the
+                        // pack is read back empty and cut off)
+                        out.checkpoint(&[])?;
                     }
                     Part::Vf4 => {
                         ok_vf4_converter::pack::convert_disc(&ctx, disc()?)?;
@@ -315,8 +318,8 @@ fn job(options: &str) -> Result<String> {
         kumite_packs::install_ttt(&game, &pack(Some(Part::T3))?, &extras, &log)?;
         ttt.checkpoint(&[])?;
     }
-    // (the arcade and Tekken Tag Tournament packs are not installed: nothing of the extras changes with them)
-    if [Part::Arcade.kind(), Part::Ttt.kind(), Part::Vf4.kind()].contains(&o["part"].as_str().unwrap_or_default()) {
+    // (the arcade, Tekken Tag Tournament, Tekken 4 and VF4 packs are not installed: nothing of the extras changes with them)
+    if [Part::Arcade.kind(), Part::Ttt.kind(), Part::T4.kind(), Part::Vf4.kind()].contains(&o["part"].as_str().unwrap_or_default()) {
         return Ok(state_json()?.to_string());
     }
     let base = pack(Some(Part::T3))?;

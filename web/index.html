@@ -605,12 +605,14 @@
       return { files: new Map([...map].map(([p, [at, n]]) => [p, typed(p, file, at, n)])), size: file.size };
     } catch (e) { return null; /* none (or no OPFS: a private window) */ }
   };
-  // the main game (the Game data screen's MAIN GAME, app/src/save.rs): 'ttt', 'vf4', else Tekken 3
+  // the main game (the Game data screen's MAIN GAME, app/src/save.rs): 'ttt', 't4', 'vf4', else Tekken 3
   const mainGame = () => { try { return localStorage.getItem('openkumite_game'); } catch { return null; } };
+  // (Tekken 4 plays on Tekken Tag Tournament's game root, as app/src/packs.rs game_root)
+  const tttRoot = () => ['ttt', 't4'].includes(mainGame());
   if (mainGame() === 'vf4') document.getElementById('hint').textContent = 'Click the picture for keyboard and sound · arrows = move, J = guard, K = punch, L = kick, Enter = START, Esc = back · gamepads';
   // the conversion this browser keeps: the Tekken 3 pack (assets), and over it, once installed (convert_worker.js),
   // the Tekken 2 pack's assets/ and the extras (the packs installed: what they add to or change in it, and the whole's
-  // manifest.json); with Tekken Tag Tournament the main game, its pack's assets/ under the arcade pack's assets/ under
+  // manifest.json); with Tekken Tag Tournament (or Tekken 4) the main game, its pack's assets/ under the arcade pack's assets/ under
   // its pack's extras/ (installed on the games' data as they are now: app/src/packs.rs ttt_layers); its files and
   // size, or null
   const stored = async () => {
@@ -621,7 +623,7 @@
       files.set('manifest.json', vf4.files.get('manifest.json'));
       return { files, size: vf4.size };
     }
-    if (mainGame() === 'ttt') {
+    if (tttRoot()) {
       const ttt = await pack('ttt');
       const under = (p, dir) => [...(p?.files ?? [])].filter(([f]) => f.startsWith(dir)).map(([f, b]) => [f.slice(dir.length), b]);
       const files = new Map(under(ttt, 'assets/'));
@@ -861,7 +863,7 @@
       for (const p of PARTS) parts[p] = { converted: !!s?.[p], size: this.sizes[p], manifest: s?.[p] ?? null, outdated: !!s?.outdated?.includes(p), skip: this.skips[p] ?? null };
       const job = this.job && { kind: this.job.kind, part: this.job.part, seconds: (Date.now() - this.job.started) / 1000, log: this.job.log, cancelling: !!this.job.cancelling };
       return JSON.stringify({
-        loading: this.loading, parts, playable: mainGame() === 'vf4' ? !!s?.vf4 : mainGame() === 'ttt' ? !!s?.ttt : !!(s?.t3 && s?.installed), main: ['ttt', 'vf4'].includes(mainGame()) ? mainGame() : 't3', job, outcome: this.outcome,
+        loading: this.loading, parts, playable: mainGame() === 'vf4' ? !!s?.vf4 : mainGame() === 'ttt' ? !!s?.ttt : mainGame() === 't4' ? !!(s?.ttt && s?.t4?.fighters?.length) : !!(s?.t3 && s?.installed), main: ['ttt', 't4', 'vf4'].includes(mainGame()) ? mainGame() : 't3', job, outcome: this.outcome,
         pending: this.pending && { part: this.pending.part, image: this.pending.image, needed: this.pending.needed, free: this.pending.free },
         picking: this.picking, dropped: !!this.dropped, hovering: this.hovering, message: this.message, changed: this.changed,
       });
@@ -971,7 +973,7 @@
       if (!(ok && j.kind !== 'convert')) {
         const done = { t3: 'Tekken 3 is converted: the game can start.', t2: 'Tekken 2 is converted: its fighters are in the roster.', cs: 'Counter-Strike is converted: its levels are arenas now.',
           t3arcade: 'The arcade stages are converted: they replace the PlayStation ones (OPTION, GRAPHICS, STAGES chooses).', ttt: 'Tekken Tag Tournament (beta) is converted.',
-          t4: 'Tekken 4 (beta) is converted: its arenas join Tekken Tag (OPTIONS, GAME OPTIONS, TEKKEN 4 ARENAS).',
+          t4: 'Tekken 4 (beta) is converted: MAIN GAME plays it, and its arenas join Tekken Tag\'s once OPTIONS, GAME OPTIONS, TEKKEN 4 ARENAS is ON.',
           vf4: 'Virtua Fighter 4 Evolution (alpha) is converted: select it as the main game to play.' };
         const message = ok ? done[j.part] : d.cancelled ? (j.kind === 'convert' ? `${NAMES[j.part]} was not converted. Convert it again whenever you like.` : 'Stopped.')
           : d.quota ? 'Not enough space in this browser for that. Free some disk space, then try again.' : d.error;
@@ -1005,8 +1007,8 @@
     if (folder) local = await folderFiles(folder);
   } catch (e) { fail(`Cannot read the folder "${folder.name}" (${e.message}).`); }
   // no game data here yet: the game starts on its Game data screen (the engine's; this page its host: okData)
-  // (Tekken Tag Tournament the main game: its pack alone)
-  const noData = mainGame() === 'ttt' ? !kept : !local && !(serverAssets && (await fetch('assets/manifest.json', { method: 'HEAD' }).then((r) => r.ok, () => false)));
+  // (Tekken Tag Tournament or Tekken 4 the main game: their packs alone)
+  const noData = tttRoot() ? !kept : !local && !(serverAssets && (await fetch('assets/manifest.json', { method: 'HEAD' }).then((r) => r.ok, () => false)));
   window.okNoData = noData;
   okData.refresh();
   let preload = [];

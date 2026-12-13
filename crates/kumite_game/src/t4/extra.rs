@@ -145,6 +145,8 @@ impl T4Fight {
             return self.step_pair(pads, axis);
         }
         let seen = [0, 1].map(|k| self.view(k));
+        // (each TTT seat's root before its step: the walls keep it off the cells it moves into)
+        let before = [0, 1].map(|k| self.extra[k].as_ref().map(|x| x.game.fight.fighters[0].root()));
         for k in 0..2 {
             let Some(x) = self.extra[k].as_mut() else { continue };
             x.busy = x.busy.saturating_sub(1);
@@ -259,8 +261,7 @@ impl T4Fight {
         }
         for k in 0..2 {
             let full = self.max_health;
-            let Some(x) = self.extra[k].as_mut() else { continue };
-            let before = x.game.fight.fighters[0].root();
+            let (Some(x), Some(before)) = (self.extra[k].as_mut(), before[k]) else { continue };
             x.game.crossover_arena(before, struck[k]);
             // (the stand-in's health is the TTT fighter's share of its full: its 0 only at its 0)
             let f = &x.game.fight.fighters[0];
@@ -535,6 +536,34 @@ mod tests {
             texts.extend(f.banners.iter().map(|b| b.text.clone()));
         }
         assert!(texts.iter().any(|t| t == "ANNA") && texts.iter().any(|t| t == "WINS") && !texts.iter().any(|t| t == "PAUL"), "{texts:?}");
+    }
+
+    /// `OK_T4_PACK` and `OK_TTT_ASSETS`: a TTT fighter walking back is stopped by the arena's walls (a walk grid
+    /// blocked outside a 5 m square), not let through them.
+    #[test]
+    fn a_ttt_fighter_stops_at_the_walls() {
+        let (Some(t4), Some(ttt)) = (std::env::var_os("OK_T4_PACK"), std::env::var_os("OK_TTT_ASSETS")) else { return };
+        let root = std::path::Path::new(&t4).join("assets");
+        let mut f = T4Fight::load(&root, [0, 0], [1, 1], None, Arc::default()).unwrap();
+        let assets = kumite_assets::Assets::new(std::path::Path::new(&ttt)).unwrap();
+        let (cell, n) = (0.25, 80);
+        let inside = |k: usize| ((k as f32 + 0.5) * cell - 10.0).abs() < 2.5;
+        let rows = (0..n).map(|z| (0..n / 8).map(|b| (0..8).filter(|i| !(inside(b * 8 + i) && inside(z))).fold(0u8, |m, i| m | 1 << i)).collect()).collect();
+        let walls = Arc::new(kumite_sim::Walls { origin: [-10.0, -10.0], cell, size: [n, n], rows, segments: Vec::new() });
+        let mut g = crate::Game::load(&assets, [573, 573]).unwrap();
+        g.fight.walls = Some(walls);
+        f.set_extra(0, g, "ANNA".into(), None);
+        let g = &f;
+        f.fight = Fight::new([&*g.lists[0], &*g.lists[1]], [0.0; 2], 0x4000, 900.0, true);
+        f.phase = Phase::Fight;
+        let root = |f: &T4Fight| f.extra[0].as_ref().map(|x| x.game.fight.fighters[0].root() / 1000.0).unwrap_or_default();
+        assert!(root(&f).x.abs() < 2.5 && root(&f).z.abs() < 2.5, "starts inside: {}", root(&f));
+        for pad in [Pad { left: true, ..Pad::default() }, Pad { right: true, ..Pad::default() }] {
+            for _ in 0..600 {
+                f.step([pad, Pad::default()]);
+                assert!(root(&f).x.abs() < 2.6 && root(&f).z.abs() < 2.6, "through the wall: {}", root(&f));
+            }
+        }
     }
 
     /// [`TTT_SCALE`] is the packs' own: T4's head-to-ankle span over TTT's, median over the fighters both have.
