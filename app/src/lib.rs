@@ -11766,7 +11766,9 @@ impl Drop for RecordReads {
 
 /// The game for the assets in `root` and the command line `args`; None when the command line did its work already
 /// (`--help`, `--shot`, `--export-video`).
-fn new_app(root: std::path::PathBuf, args: Vec<String>) -> Result<Option<App>> {
+/// The game on its data (boxed: an `App` is over 100 KB, too much for the frames it passes through on Windows' 1 MB
+/// main stack, #592).
+fn new_app(root: std::path::PathBuf, args: Vec<String>) -> Result<Option<Box<App>>> {
     if args.iter().skip(1).any(|a| a == "--help" || a == "-h") {
         #[cfg(not(target_arch = "wasm32"))]
         print!("{HELP}");
@@ -11914,7 +11916,7 @@ fn new_app(root: std::path::PathBuf, args: Vec<String>) -> Result<Option<App>> {
     ttt::set_progress(records.ttt.clone());
     let graphics = records.graphics.clone().with_args(|n| arg(n), |n| flag(n))?;
     let graphics_preset = arg("--graphics").map(|p| graphics::Preset::parse(&p)).transpose()?;
-    let mut app = App {
+    let mut app = Box::new(App {
         catalog: Catalog::load(&gd),
         roster,
         ai: kumite_game::ai_data(&assets)?,
@@ -12093,7 +12095,7 @@ fn new_app(root: std::path::PathBuf, args: Vec<String>) -> Result<Option<App>> {
         saved: None,
         #[cfg(target_arch = "wasm32")]
         pending_renderer: Default::default(),
-    };
+    });
     // the demo: played (its seed), and recorded with --debug (F11 saves it) or --record-demo FILE (saved on exit)
     if let Some(pb) = &playback {
         app.seed = pb.file.seed;
@@ -12201,7 +12203,7 @@ fn run(data: std::path::PathBuf, root: std::path::PathBuf, args: Vec<String>) ->
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     datascreen::Root::game(data, args, app).run()?;
     #[cfg(target_os = "android")]
-    EventLoop::new()?.run_app(&mut app)?;
+    EventLoop::new()?.run_app(&mut *app)?;
     #[cfg(target_arch = "wasm32")]
     {
         use winit::platform::web::EventLoopExtWebSys;
@@ -12245,6 +12247,24 @@ mod tests {
         let list: Vec<usize> = super::demo_list(&roster, &ids).into_iter().map(|i| roster.characters[i].id).collect();
         assert!(list.starts_with(&ids), "the original's first: {list:?}");
         assert!(roster.characters.iter().filter(|c| !c.prefix.is_empty()).all(|c| list.contains(&c.id)), "{list:?}");
+    }
+
+    /// #592: Tekken 3's first load, a fight and its picture fit in half of Windows' 1 MB main stack (the window, its
+    /// event loop and the GPU driver take more there): no `App` held by value on the way (640 KB before, 408 after).
+    #[test]
+    #[cfg(not(debug_assertions))] // (unoptimised frames are many times larger)
+    fn tekken_3_starts_on_a_small_stack() {
+        let root = crate::test_assets();
+        if !root.join("gamedata/roster.json").is_file() {
+            return;
+        }
+        let shot = std::env::temp_dir().join(format!("openkumite_stack_{}.png", std::process::id()));
+        let args = vec!["openkumite".into(), "--shot".into(), shot.to_string_lossy().into_owned(), "--frames".into(), "60".into()];
+        // (an overflow aborts the test run)
+        let run = std::thread::Builder::new().stack_size(512 << 10).spawn(move || super::run(root.clone(), root, args).map_err(|e| format!("{e:#}"))).unwrap();
+        assert_eq!(run.join().unwrap(), Ok(()));
+        assert!(shot.is_file());
+        let _ = std::fs::remove_file(shot);
     }
 
     /// #420: a Tekken 2 fighter winning is called by its Tekken 3 namesake's name (Paul's model 71); one without a

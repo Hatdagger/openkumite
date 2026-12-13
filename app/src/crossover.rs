@@ -99,7 +99,7 @@ impl Doa2Body {
 }
 
 struct Runtime {
-    app: App,
+    app: Box<App>,
     game: Match,
     vf: vf4front::SoloBody,
     doa2: Option<Doa2Body>,

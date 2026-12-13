@@ -69,7 +69,7 @@ fn game(files: &Path) -> anyhow::Result<Now> {
         return Ok(Now::Vf4(Box::new(crate::vf4front::Play::new(&root, &["openkumite".into()]))));
     }
     let app = crate::new_app(crate::packs::game_root(&files.join("assets"), crate::packs::game()), vec!["openkumite".into()])?;
-    app.map(|a| Now::Game(Box::new(a))).ok_or_else(|| anyhow::anyhow!("the game did not start"))
+    app.map(Now::Game).ok_or_else(|| anyhow::anyhow!("the game did not start"))
 }
 
 /// The buttons at the top centre: Game data (on the title and the main menu: `with_data`) and Touch controls (there,

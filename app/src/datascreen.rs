@@ -71,8 +71,8 @@ impl Root {
     }
 
     /// The game straight away.
-    pub fn game(root: PathBuf, args: Vec<String>, app: App) -> Self {
-        Self { root, args, now: Now::Game(Box::new(app)) }
+    pub fn game(root: PathBuf, args: Vec<String>, app: Box<App>) -> Self {
+        Self { root, args, now: Now::Game(app) }
     }
 
     /// The Game data screen first.
@@ -144,7 +144,7 @@ impl Root {
                             app.start(event_loop, w, r);
                             app.take_window();
                         }
-                        self.now = Now::Game(Box::new(app));
+                        self.now = Now::Game(app);
                     }
                     Ok(None) => event_loop.exit(),
                     Err(e) => {

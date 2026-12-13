@@ -50,6 +50,11 @@ fn main() {
     }
     println!("cargo:rustc-env=OPENKUMITE_BUILD={h:016x}");
 
+    // Windows: the main thread's stack 8 MB, as on macOS and Linux (MSVC's default is 1 MB, #592)
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        println!("cargo:rustc-link-arg-bins=/STACK:8388608");
+    }
+
     // Windows: the icon in the .exe (openkumite.rc)
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         println!("cargo:rerun-if-changed={}", here.join("../packaging/windows/openkumite.ico").display());
