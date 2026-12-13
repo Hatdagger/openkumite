@@ -304,7 +304,8 @@ impl Fighter {
             let rise = reaction(rec, false, false, false, self.opp_state, 0, cr).filter(|&(r, _)| falls(l, r)).and_then(|(r, _)| rise(l, r));
             Attack {
                 name: format!("t4_{:04x}", l.motion_of(self.mv)),
-                level: level(self.level),
+                // (0x1A5C08: a blow reaches the postures its +0x154 shares with the opponent's state, a lying one's 4 too)
+                level: if self.opp_state & 4 != 0 && self.level & 4 != 0 { Level::Ground } else { level(self.level) },
                 damage: (damage & 0x3fff) as i32 * 10000 / HEALTH,
                 native_damage: (damage & 0x3fff) as i32,
                 impulses: None,

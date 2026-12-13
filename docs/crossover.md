@@ -201,7 +201,9 @@ foreign fighter stands. Crossover decisions for DOA2 rules with no counterpart:
 Both controllers retain their own command recognition, move timing and animation
 rig. A shared 60 Hz match resolves swept strike volumes against the other rig,
 normalizes damage against each game's full health, applies high/mid/low guard
-rules and counter damage, and owns the clock, score, body separation and T4 wall
+rules and counter damage (a lying fighter is reached only by VF4's down attacks and by
+the Tekken blows whose own hit mask has the lying bit 4, as T4's 0x1A5C08 and TTT's
+0x800442A4 test it: most lows and many mids), and owns the clock, score, body separation and T4 wall
 and floor constraints, or the selected VF4 arena's collision planes. The match
 uses native body push spheres to separate overlapping poses, in addition to a
 minimum root distance. Attacking VF4 spheres are excluded from body push, and

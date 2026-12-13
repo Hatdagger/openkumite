@@ -564,4 +564,85 @@ mod tests {
         let median = (r[r.len() / 2 - 1] + r[r.len() / 2]) / 2.0;
         assert!((median - TTT_SCALE).abs() < 0.001, "{median} of {r:?}");
     }
+
+    /// T4 fighter `me` (or TTT's model record `ttt` in its place) against T4 fighter `opp` in a fight under way, 900 mm
+    /// apart; with `cpu` the CPU plays `opp` (VS at MEDIUM, as `the_vs_cpu_keeps_attacking`).
+    fn duel(me: usize, ttt: Option<usize>, opp: usize, cpu: bool) -> Option<T4Fight> {
+        let (t4, root) = (std::env::var_os("OK_T4_PACK")?, std::env::var_os("OK_TTT_ASSETS")?);
+        let mut f = T4Fight::load(&std::path::Path::new(&t4).join("assets"), [if ttt.is_some() { opp } else { me }, opp], [1, 2], None, Arc::default()).ok()?;
+        if let Some(r) = ttt {
+            let assets = kumite_assets::Assets::new(std::path::Path::new(&root)).ok()?;
+            f.set_extra(0, crate::Game::load(&assets, [r, r]).ok()?, "X".into(), None);
+        }
+        if cpu {
+            f.set_cpu([false, true], Level { mode: 2, difficulty: 1, stage: 7 });
+            f.rounds_to_win = u32::MAX;
+        } else {
+            f.fight = Fight::new([&*f.lists[0], &*f.lists[1]], [0.0; 2], 0x4000, 900.0, true);
+            f.phase = Phase::Fight;
+            f.seat_extras();
+        }
+        Some(f)
+    }
+
+    /// `OK_T4_PACK` and `OK_TTT_ASSETS`: idle TTT Jun takes the T4 CPU's damage as idle T4 Xiaoyu does, summed over six
+    /// CPU fighters' minute of fighting. Measured (T4 health 165 a round): Xiaoyu 1406 against Yoshimitsu, Steve, Paul,
+    /// Jin, Lei and Nina (186, 398, 259, 163, 153, 247); Jun 1576 (163, 265, 276, 140, 344, 388), each matchup 0.7-2.3
+    /// of Xiaoyu's. Before T4 blows reached a lying TTT fighter (T4's +0x154 bit 4) Jun took 581 (0.41): down, nothing
+    /// but the CPU's whiffs reached her. 0.6-1.6 keeps that out and the bodies' and the CPU's spread in.
+    #[test]
+    fn an_idle_extra_takes_the_t4_cpus_damage() {
+        let hurt = |ttt: Option<usize>| {
+            let mut sum = 0;
+            for opp in [4, 16, 0, 9, 12, 5] {
+                let mut f = duel(7, ttt, opp, true)?;
+                let (mut n, mut health) = (0, f.fight.p[0].health);
+                while n < 3600 {
+                    f.step([Pad::default(); 2]);
+                    if f.phase == Phase::Fight {
+                        n += 1;
+                        sum += (health - f.fight.p[0].health).max(0);
+                    }
+                    health = f.fight.p[0].health;
+                }
+            }
+            Some(sum)
+        };
+        let (Some(t4), Some(jun)) = (hurt(None), hurt(Some(672))) else { return };
+        let r = jun as f32 / t4 as f32;
+        assert!((0.6..1.6).contains(&r), "Jun took {jun}, Xiaoyu {t4}");
+    }
+
+    /// `OK_T4_PACK` and `OK_TTT_ASSETS`: standing TTT Jun guards high and mid, but T4 Paul's d+4 (a low) hits her.
+    #[test]
+    fn a_t4_low_hits_a_standing_extra() {
+        let Some(mut f) = duel(0, Some(672), 0, false) else { return };
+        for _ in 0..10 {
+            f.step([Pad::default(); 2]);
+        }
+        assert!(f.view(0).guard && !f.view(0).crouch, "Jun stands guarding");
+        let (health, mut low) = (f.fight.p[0].health, false);
+        for n in 0..60 {
+            let pad = Pad { down: n < 4, buttons: if n < 4 { 8 } else { 0 }, ..Pad::default() };
+            f.step([Pad::default(), pad]);
+            // (the move's level, +0x154: guarded crouching only)
+            low |= f.lists[1].word(f.fight.p[1].mv, 2).unwrap_or(0) & 0x18 == 8;
+        }
+        assert!(low && f.fight.p[0].health < health, "a low {low}, health {health} -> {}", f.fight.p[0].health);
+    }
+
+    /// `OK_T4_PACK` and `OK_TTT_ASSETS`: T4 Paul's 1+3 throw grabs standing TTT Jun (guarding, as a throw takes her).
+    #[test]
+    fn a_t4_throw_grabs_a_standing_extra() {
+        let Some(mut f) = duel(0, Some(672), 0, false) else { return };
+        for _ in 0..10 {
+            f.step([Pad::default(); 2]);
+        }
+        let mut thrown = false;
+        for n in 0..60 {
+            f.step([Pad::default(), Pad { buttons: if n < 2 { 5 } else { 0 }, ..Pad::default() }]);
+            thrown |= f.paired.pair.as_ref().is_some_and(|p| p.thrower == 1);
+        }
+        assert!(thrown);
+    }
 }

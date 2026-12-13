@@ -316,7 +316,8 @@ impl Fight {
             hurt: body.hurt.iter().map(|s| Sweep { from: s.centre / 1000.0, to: s.centre / 1000.0, radius: s.radius / 1000.0 }).collect(),
             attack: (!segments.is_empty() && m.damage_type != 1 && m.damage > 0).then(|| Attack {
                 name: m.anim.clone(),
-                level: level(m.attack_mask.mask),
+                // (the hit mask's low bits against the victim's posture, 0x800442A4: a lying one's too)
+                level: if f.opponent.posture & posture::LYING != 0 && m.attack_mask.mask & posture::LYING != 0 { Level::Ground } else { level(m.attack_mask.mask) },
                 damage: m.damage * 10000 / (f.max_health / ONE).max(1),
                 native_damage: m.damage,
                 impulses: None,
