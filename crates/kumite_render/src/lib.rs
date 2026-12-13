@@ -2479,18 +2479,24 @@ impl Renderer {
             draw_skinned(&mut pass, &early, &mut stats);
         }
         // the 2D drawn behind the fighters, then the fighters over it
-        if let Some(o) = overlay.as_deref_mut() {
-            resolve(&mut enc);
+        let mut under = |enc: &mut wgpu::CommandEncoder| -> Result<()> {
+            let Some(o) = overlay.as_deref_mut() else { return Ok(()) };
+            resolve(enc);
             match &scene {
-                Some((_, ov, _, size)) => o.draw_under(&self.device, &self.queue, &mut enc, ov, *size, size[0] as f32 / self.config.width as f32),
-                None => o.draw_under(&self.device, &self.queue, &mut enc, &overlay_view()?, [self.config.width, self.config.height], 1.0),
+                Some((_, ov, _, size)) => o.draw_under(&self.device, &self.queue, enc, ov, *size, size[0] as f32 / self.config.width as f32),
+                None => o.draw_under(&self.device, &self.queue, enc, &overlay_view()?, [self.config.width, self.config.height], 1.0),
             }
             if let Some((_, _, group)) = &msaa {
-                let mut pass = begin(&mut enc, ("reload", wgpu::LoadOp::Load, wgpu::LoadOp::Load));
+                let mut pass = begin(enc, ("reload", wgpu::LoadOp::Load, wgpu::LoadOp::Load));
                 pass.set_pipeline(&pipes.reload);
                 pass.set_bind_group(0, group, &[]);
                 pass.draw(0..3, 0..1);
             }
+            Ok(())
+        };
+        // (a Tekken 4 arena's: after its strips, below)
+        if t4_strips.is_empty() {
+            under(&mut enc)?;
         }
         if map_shadow.is_some() {
             let view = self.shadow_map.create_view(&Default::default());
@@ -2575,6 +2581,14 @@ impl Renderer {
                         stats.draw_calls += 1;
                     }
                 }
+            }
+            // a Tekken 4 arena's strips (trees, fences, lights) would cover the 2D behind the fighters: it goes over them
+            // shortcut: the fighters no longer cover that 2D on these arenas; upgrade: a depth-tested 2D (ttt.rs's HUD)
+            if !t4_strips.is_empty() {
+                drop(pass);
+                under(&mut enc)?;
+                pass = begin(&mut enc, pass_desc("characters", false));
+                pass.set_bind_group(0, &self.globals_group, &[]);
             }
             // Dead or Alive 2's stage's listed batches (0x250008's 0x2AA4F0) after the fighters and the shadows, in the
             // statics' order: stage 38's water no longer takes the shadows (they fall on the pit's floor, outside their slab)
