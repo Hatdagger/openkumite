@@ -212,7 +212,9 @@ tracks the fighters together and removes foreground scenery from their sightline
 on both kinds of arena. There are no ring-outs on these T4 arenas.
 
 Reaction selection across the two games is experimental: an external hit maps to
-a native reaction family. Tekken reactions use their native pushback curves; VF4
+a native reaction family. Tekken reactions use their native pushback curves, turned off straight away
+by the attacking Tekken move's own direction (TTT's reaction-entry angle, T4's reaction record +0x1C.. by
+class), not by the stand-in move's; VF4
 uses its reaction launch overrides, character weight, gravity and landing/get-up
 controller. Counter-hit knockdowns and recovery read the source attack data. This is not a claim
 that the two original games have equivalent balance or physics. Standing throws use native grab windows, paired motions, damage frames and escape commands. The authored victim pose is retargeted onto the opposing fighter while preserving its proportions; it returns to its own knockdown/get-up controller on release. VF4 P/K map to Tekken 1/2 for throw escapes; Tekken 1+3 or 2+3 map to VF4 P+G. The exhibition AI also attempts native throws. Ground/crouching grabs, reversals, tag partners, projectiles and original CPU AI remain outside this experiment.

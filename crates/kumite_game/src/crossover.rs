@@ -459,6 +459,7 @@ impl Match {
                     damage: 0,
                     native_damage: 0,
                     impulses: None,
+                    turn: None,
                     limb: 0,
                     stun: 0,
                     knockdown: true,

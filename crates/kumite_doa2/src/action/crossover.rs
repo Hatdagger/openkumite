@@ -486,6 +486,7 @@ impl Cross {
                 damage,
                 native_damage: i32::from(at.damage),
                 impulses: None,
+                turn: None,
                 limb: 0,
                 stun: 0,
                 knockdown: knocks,

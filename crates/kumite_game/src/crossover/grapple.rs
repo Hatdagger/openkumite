@@ -328,6 +328,7 @@ impl Match {
                     damage: amount,
                     native_damage: native,
                     impulses: None,
+                    turn: None,
                     limb: 0,
                     stun: 0,
                     knockdown: victim.down,

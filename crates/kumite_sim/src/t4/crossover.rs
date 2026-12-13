@@ -302,6 +302,11 @@ impl Fighter {
             let rec = l.moves.reactions.get(rx as usize).map(Vec::as_slice).unwrap_or_default();
             let down = |strong| reaction(rec, false, strong, false, self.opp_state, 0, cr).is_some_and(|(r, _)| falls(l, r));
             let rise = reaction(rec, false, false, false, self.opp_state, 0, cr).filter(|&(r, _)| falls(l, r)).and_then(|(r, _)| rise(l, r));
+            // the push's turn off straight away by the reaction's class (0x1A41B4: away less the record's direction)
+            let turn = |guarded, strong| {
+                let dir = reaction(rec, guarded, strong, false, self.opp_state, self.opp_side, cr).and_then(|(_, c)| pushback(rec, u32::from(c))).map_or(0, |p| p.1);
+                -f32::from(dir as i16) * std::f32::consts::TAU / 65536.0
+            };
             Attack {
                 name: format!("t4_{:04x}", l.motion_of(self.mv)),
                 // (0x1A5C08: a blow reaches the postures its +0x154 shares with the opponent's state, a lying one's 4 too)
@@ -309,6 +314,7 @@ impl Fighter {
                 damage: (damage & 0x3fff) as i32 * 10000 / HEALTH,
                 native_damage: (damage & 0x3fff) as i32,
                 impulses: None,
+                turn: Some([turn(false, false), turn(false, true), turn(true, false)]),
                 limb: l.word(self.mv, 11).unwrap_or(0) & 0xff,
                 stun: (damage & 0x3fff) * 4 / 5 + 8,
                 guard_stun: 12,
@@ -357,6 +363,7 @@ impl Fighter {
 
     pub fn crossover_hit(&mut self, l: &MoveList, hit: &Contact) {
         self.crossover_impact = crate::crossover::Impact::from_hit(hit);
+        self.crossover_turn = hit.attack.turn.and_then(|t| t.get(if hit.blocked { 2 } else { usize::from(hit.counter) }).copied());
         let damage = hit.attack.damage * HEALTH / 10000;
         if !hit.blocked {
             self.health = (self.health - damage).max(0);

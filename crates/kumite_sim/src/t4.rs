@@ -639,6 +639,8 @@ struct Att {
 pub struct Fighter {
     /// Present only for cross-engine strikes; native fights keep their original force.
     pub(crate) crossover_impact: Option<crate::crossover::Impact>,
+    /// A foreign blow's push turn off straight away (radians about +Y), for its reaction's pushback.
+    pub(crate) crossover_turn: Option<f32>,
     /// The effects my hits and moves asked for this frame (drawn only: [`Spark`]).
     pub sparks: Vec<Spark>,
     /// The moves I entered (+0xD88: their +0x14, 0 where a chain broke; +0xD84 the newest) and the COMMAND LIST rows
@@ -2015,7 +2017,7 @@ impl Fighter {
     fn update(&mut self, l: &MoveList, opp: [f32; 3]) {
         self.face.step(&l.faces, self.speed as f32 / 4096.0);
         if self.mv == l.stance() && !self.air && self.pushback.is_empty() {
-            self.crossover_impact = None;
+            (self.crossover_impact, self.crossover_turn) = (None, None);
         }
         let off = self.look(l, opp);
         let from = l.word(self.mv, 7).unwrap_or(0) >> 8 & 0xFF;
@@ -2712,6 +2714,8 @@ impl Fighter {
     /// `spin` (0x1A41B4).
     fn push_from(&mut self, l: &MoveList, b3: u32, dir: u16, spin: i16) {
         self.push_record(l, b3);
+        // (a foreign blow's own turn, not the stand-in record's direction)
+        let dir = self.crossover_turn.take().map_or(dir, |t| (-t * 65536.0 / std::f32::consts::TAU) as i32 as u16);
         self.push_dir = self.to.wrapping_sub(dir.wrapping_sub(0x8000));
         self.pushed_to = self.push_dir;
         self.facing = self.yaw.wrapping_sub(spin as u16);

@@ -645,4 +645,83 @@ mod tests {
         }
         assert!(thrown);
     }
+
+    /// The push a blow by `pad` gives its victim over the 30 frames after it lands, 900 mm apart (mm: away from the
+    /// attacker, then to its side, +Y x away): TTT's Jun striking (P1) or struck (P2 strikes) in Tekken 4 against T4's
+    /// Nina, or natively (`native`: TTT's Nina against Jun; T4's Nina against Xiaoyu).
+    fn push(pad: Pad, jun_strikes: bool, native: bool) -> Option<[f32; 2]> {
+        let ttt = std::env::var_os("OK_TTT_ASSETS")?;
+        let assets = kumite_assets::Assets::new(std::path::Path::new(&ttt)).ok()?;
+        let split = |a: Vec3, v0: Vec3, v1: Vec3| {
+            let u = (v0 - a).with_y(0.0).normalize_or_zero();
+            let d = (v1 - v0).with_y(0.0);
+            [d.dot(u), d.dot(Vec3::Y.cross(u))]
+        };
+        if native && jun_strikes {
+            let mut b = crate::bout::Bout::new(crate::Game::load(&assets, [672, 414]).ok()?, crate::ai_data(&assets).ok()?, 2, false);
+            while b.phase != crate::bout::Phase::Fight {
+                b.step([Pad::default(); 2]);
+            }
+            let f = &mut b.game.fight.fighters;
+            let along = (f[1].position - f[0].position).normalize();
+            f[1].position = f[0].position + along * 900.0;
+            let mut hit = None;
+            for n in 0..200 {
+                let (a0, v0) = (b.game.fight.fighters[0].root(), b.game.fight.fighters[1].root());
+                b.step([if n < 3 { pad } else { Pad::default() }, Pad::default()]);
+                hit = hit.or(b.game.fight.fighters[0].landed.map(|_| (n, a0, v0)));
+                if let Some((_, a0, v0)) = hit.filter(|h| n == h.0 + 30) {
+                    return Some(split(a0, v0, b.game.fight.fighters[1].root()));
+                }
+            }
+            return None;
+        }
+        // (Nina 5, Xiaoyu 7)
+        let mut f = duel(if native { 7 } else { 5 }, (!native).then_some(672), 5, false)?;
+        let (s, v) = if jun_strikes { (0, 1) } else { (1, 0) };
+        let mut hit = None;
+        for n in 0..200 {
+            let at = |f: &mut T4Fight, k: usize| if f.is_extra(k) { f.view(k).position } else { Vec3::from(f.fight.p[k].hips) / crate::UNITS };
+            let (a0, v0) = (at(&mut f, s), at(&mut f, v));
+            let mut pads = [Pad::default(); 2];
+            pads[s] = if (10..13).contains(&n) { pad } else { Pad::default() };
+            f.step(pads);
+            let struck = match f.extra[v].as_ref() {
+                Some(x) => x.game.fight.fighters[0].freeze > 0,
+                None => f.fight.p[v].struck_now(),
+            };
+            hit = hit.or(struck.then_some((n, a0, v0)));
+            if let Some((_, a0, v0)) = hit.filter(|h| n == h.0 + 30) {
+                return Some(split(a0, v0, at(&mut f, v)).map(|d| d * 1000.0));
+            }
+        }
+        None
+    }
+
+    /// `OK_T4_PACK` and `OK_TTT_ASSETS`: Jun's 3 (straight back) and 4 (guarded: pushed 43 degrees to the side, TTT's
+    /// reaction entry's angle) push T4's Nina as they push TTT's: within 12 degrees and 25 % of TTT's own push. Measured
+    /// 3: TTT (769, 16) mm, in T4 (831, 11); 4: TTT (416, 386), in T4 (492, 422), before the fix (462, -381): the T4
+    /// stand-in move's guard record turned it 45 degrees the other way.
+    #[test]
+    fn a_ttt_kick_pushes_a_t4_fighter_as_in_ttt() {
+        for b in [4, 8] {
+            let kick = Pad { buttons: b, ..Pad::default() };
+            let (Some(ttt), Some(t4)) = (push(kick, true, true), push(kick, true, false)) else { return };
+            let (a, c) = (glam::Vec2::from(ttt), glam::Vec2::from(t4));
+            assert!(a.angle_to(c).abs() < 12f32.to_radians() && (0.75..1.25).contains(&(c.length() / a.length())), "button {b}: TTT {a}, in T4 {c}");
+        }
+    }
+
+    /// `OK_T4_PACK` and `OK_TTT_ASSETS`: the reverse, T4 Nina's 3 and 4 on TTT's Jun push her the way they push T4's
+    /// Xiaoyu (within 12 degrees), by TTT's own curve (0.7-1.4 of T4's length: 4 measured 1.27, Jun's guard curve).
+    /// Measured 3: Xiaoyu (619, 9), Jun (723, -2), before (411, -483); 4: Xiaoyu (391, 387), Jun (572, 400), before (712, 1).
+    #[test]
+    fn a_t4_kick_pushes_a_ttt_extra_as_in_t4() {
+        for b in [4, 8] {
+            let kick = Pad { buttons: b, ..Pad::default() };
+            let (Some(t4), Some(jun)) = (push(kick, false, true), push(kick, false, false)) else { return };
+            let (a, c) = (glam::Vec2::from(t4), glam::Vec2::from(jun));
+            assert!(a.angle_to(c).abs() < 12f32.to_radians() && (0.7..1.4).contains(&(c.length() / a.length())), "button {b}: T4 {a}, on Jun {c}");
+        }
+    }
 }

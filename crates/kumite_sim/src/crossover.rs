@@ -52,6 +52,9 @@ pub struct Attack {
     pub native_damage: i32,
     /// Source horizontal impulse limits, in metres: hit, counter hit, guard.
     pub impulses: Option<[Impulse; 3]>,
+    /// The source game's push off straight away from the attacker, a turn about +Y (radians): hit, counter hit, guard;
+    /// `None` when that game does not say (the victim's own reaction then decides).
+    pub turn: Option<[f32; 3]>,
     pub limb: u32,
     pub stun: u32,
     pub knockdown: bool,
@@ -321,6 +324,8 @@ impl Fight {
                 damage: m.damage * 10000 / (f.max_health / ONE).max(1),
                 native_damage: m.damage,
                 impulses: None,
+                // (its reaction entry's angle turns the push off straight away, as crossover_hit's: -angle about +Y)
+                turn: gd.reactions.entries.get(m.reaction.index).map(|e| [-(e.params.first().copied().unwrap_or(0) as f32) * std::f32::consts::TAU / 65536.0; 3]),
                 limb: m.attack.as_ref().and_then(|a| a.header_bytes.first()).copied().unwrap_or(0),
                 stun: lock(crouched),
                 knockdown,
@@ -403,7 +408,9 @@ impl Fight {
                 })
                 .copied()
                 .unwrap_or(-1);
-            let angle = entry.params.first().copied().unwrap_or(0) as f32 * std::f32::consts::TAU / 65536.0;
+            // (a foreign blow's own push turn, when its game gives one, not the stand-in move's)
+            let own = |t: [f32; 3]| -t.get(if hit.blocked { 2 } else { usize::from(hit.counter) }).copied().unwrap_or(0.0);
+            let angle = hit.attack.turn.map_or(entry.params.first().copied().unwrap_or(0) as f32 * std::f32::consts::TAU / 65536.0, own);
             let away = (f.root() - attacker * 1000.0).with_y(0.0).normalize_or_zero();
             let direction = glam::Vec2::from_angle(angle).rotate(glam::Vec2::new(away.x, away.z));
             let push = gd.reactions.pushback_curves.entries.iter().find(|c| c.index as i32 == curve).map(|curve| Pushback { curve: curve.clone(), frame: 0, direction, tag: None });
@@ -477,6 +484,7 @@ mod tests {
             damage: 500,
             native_damage: 10,
             impulses: None,
+            turn: None,
             limb: 0,
             stun: 12,
             knockdown: false,

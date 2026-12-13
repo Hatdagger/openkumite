@@ -252,6 +252,7 @@ impl Fight {
             damage: f.damage.unwrap_or(a.damage).max(0) * 10000 / MAX_HP,
             native_damage: f.damage.unwrap_or(a.damage).max(0),
             impulses: Some(crossover_impulses(s, a)),
+            turn: None,
             limb: 0,
             stun: m.windows.map_or(0, |w| w.hit).max(0) as u32,
             counter_stun: m.windows.map_or(0, |w| w.counter).max(0) as u32,

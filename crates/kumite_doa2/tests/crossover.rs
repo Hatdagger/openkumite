@@ -32,6 +32,7 @@ fn blow(level: Level, knockdown: bool) -> Contact {
         damage: 1500,
         native_damage: 15,
         impulses: None,
+        turn: None,
         limb: 0,
         stun: 0,
         knockdown,
