@@ -86,10 +86,10 @@ TEKKEN 4 (BETA), and their title and main menu (MODE SELECT) carry a BETA mark; 
 Virtua Fighter 4 Evolution is an **alpha**: VIRTUA FIGHTER 4 EVOLUTION (ALPHA) on the Game data screen, an ALPHA mark
 on its title.
 
-Tekken 4 plays from its own move data and menus: STORY BATTLE, ARCADE, TIME ATTACK, VS BATTLE, SURVIVAL and PRACTICE, on its own
-arenas with their walls and uneven floors. Not there yet: Tekken Force and Team Battle, more than two
-players, online play, the title's opening movie and the select's background movie. Fights can still differ from the
-PS2 game's in places.
+Tekken 4 plays from its own move data and menus: STORY BATTLE, ARCADE, TIME ATTACK, VS BATTLE, TEAM BATTLE, SURVIVAL and PRACTICE, on its
+own arenas with their walls and uneven floors. GAME OPTIONS, EXTRA FIGHTERS adds Tekken Tag Tournament's fighters to its
+select (all these modes but STORY BATTLE). Not there yet: Tekken Force, more than two players, online play, the
+title's opening movie and the select's background movie. Fights can still differ from the PS2 game's in places.
 
 Virtua Fighter 4 Evolution runs its own high-level Rust fight rules (`crates/kumite_vf4`) on desktop,
 Android and in the browser. Select it as MAIN GAME and convert its own disc; no Tekken disc is needed.

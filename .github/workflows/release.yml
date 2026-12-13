@@ -335,7 +335,7 @@ jobs:
 
           OpenKumite converts your own copies of the games itself: start it, select MAIN GAME on the Game data screen,
           and choose that game’s disc image (\`.cue\` with its \`.bin\` files, \`.chd\`, \`.iso\`, \`.pbp\`, ...; Tekken 2 and the Half-Life
-          folder too, if you have them). VF4 Evolution and Dead or Alive 2 Hardcore (new, desktop only: https://github.com/openkumite/ok_doa2_converter) each need only their own disc; both are alphas. The browser version is on https://play.openkumiteengine.dev (and https://openkumite.github.io/openkumite/).
+          folder too, if you have them). VF4 Evolution and Dead or Alive 2 Hardcore (desktop only: https://github.com/openkumite/ok_doa2_converter) each need only their own disc; both are alphas. The browser version is on https://play.openkumiteengine.dev (and https://openkumite.github.io/openkumite/).
           The same files are on Cloudflare's CDN: https://download.openkumiteengine.dev/$TAG/ (from https://openkumiteengine.dev).
 
           | Download | For |

@@ -611,7 +611,7 @@ dependencies = [
 
 [[package]]
 name = "kumite_assets"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "anyhow",
  "glam",
@@ -623,7 +623,7 @@ dependencies = [
 
 [[package]]
 name = "kumite_fs"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "js-sys",
  "wasm-bindgen",
@@ -632,7 +632,7 @@ dependencies = [
 
 [[package]]
 name = "kumite_game"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "anyhow",
  "glam",
@@ -648,7 +648,7 @@ dependencies = [
 
 [[package]]
 name = "kumite_net"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "bincode",
  "ggrs",
@@ -659,7 +659,7 @@ dependencies = [
 
 [[package]]
 name = "kumite_sim"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "anyhow",
  "glam",
@@ -672,7 +672,7 @@ dependencies = [
 
 [[package]]
 name = "kumite_vf4"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "anyhow",
  "glam",
