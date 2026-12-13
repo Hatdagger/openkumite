@@ -532,6 +532,15 @@ fn corners(l: &Layout, id: i32) -> [f32; 4] {
     [p[0][0].min(p[1][0]), p[0][1].min(p[1][1]), p[0][0].max(p[1][0]), p[0][1].max(p[1][1])]
 }
 
+/// The edge of TEAM BATTLE's portrait frames left showing round EXTRA FIGHTERS' faces (by eye, as the cast's pictures).
+const FRAME_EDGE: f32 = 3.0;
+
+/// Node `id`'s rectangle moved `d` on the screen (as [`sprite`]'s `Look` moves it).
+fn shifted(l: &Layout, id: i32, [dx, dy]: [f32; 2]) -> [f32; 4] {
+    let [x0, y0, x1, y1] = corners(l, id);
+    [x0 + dx, y0 + dy, x1 + dx, y1 + dy]
+}
+
 /// A whole picture (pictures/: EXTRA FIGHTERS' faces) on the rectangle [x0, y0, x1, y1], its colour `rgb` (128 = 1).
 fn picture(painter: &egui::Painter, v: &art::Screen, art: &Art, root: &Path, file: &str, [x0, y0, x1, y1]: [f32; 4], rgb: f32) {
     quad(painter, v, art, root, Some((file, [1.0; 2])), [[x0, y0], [x1, y0], [x0, y1], [x1, y1]], [0.0, 0.0, 1.0, 1.0], [rgb; 3], 1.0, "alpha");
@@ -549,10 +558,10 @@ fn roster_of(fighters: &[Option<usize>], open: u32, cell: usize, frame: u32) -> 
 }
 
 /// Is cell `cell` a fighter not open yet?
-/// EXTRA FIGHTERS' page is on in `mode`'s select.
-/// shortcut: VS and PRACTICE only; the other modes come with their CPU's and runs' support of them
+/// EXTRA FIGHTERS' page is on in `mode`'s select (and the ladders' CPU draws them too).
+/// shortcut: not STORY BATTLE (its stories are the T4 cast's) nor TRAINING / TEKKEN FORCE / TAG BRAWL yet
 fn extras_on(p: &Progress, mode: Mode) -> bool {
-    p.options.extra_fighters && matches!(mode, Mode::Vs | Mode::Practice)
+    p.options.extra_fighters && matches!(mode, Mode::Vs | Mode::Practice | Mode::Arcade | Mode::TimeAttack | Mode::Team | Mode::Survival)
 }
 
 fn locked(open: u32, cell: usize) -> bool {
@@ -2219,6 +2228,17 @@ impl Front {
         c
     }
 
+    /// The pack's fighter of roster index `r` (EXTRA FIGHTERS': [`kumite_game::t4::TTT`] + its record).
+    fn fighter_of(&self, r: usize) -> usize {
+        let extra = || self.extras.get(r.checked_sub(EXTRA_ROSTER)?).map(|e| kumite_game::t4::TTT + e.record);
+        self.fighters.get(r).copied().flatten().or_else(extra).unwrap_or(0)
+    }
+
+    /// EXTRA FIGHTERS' roster indexes when on in `mode` (the ladders' CPU draws them with the cast).
+    fn extra_rosters(&self, mode: Mode) -> std::ops::Range<usize> {
+        EXTRA_ROSTER..EXTRA_ROSTER + if extras_on(&self.progress, mode) { self.extras.len() } else { 0 }
+    }
+
     /// The roster index of the pack's fighter `fighter`.
     fn roster(&self, fighter: usize) -> usize {
         self.fighters.iter().position(|&f| f == Some(fighter)).unwrap_or(0)
@@ -2774,17 +2794,21 @@ impl Front {
         let stages = if wins > 3 { 10 } else { 6 };
         let c = (0..stages).filter(|s| !recent.iter().any(|f| f.1 == *s)).map(|s| (s, fights.iter().filter(|f| f.1 == s).count())).collect();
         let st = draw(self, c, 2).unwrap_or(0);
-        let block_of = |r: usize| BLOCK.get(r).map(|&b| b as usize);
-        let rosters = |me: &Self, b: usize| (0..ROSTER.len()).filter(|&r| block_of(r) == Some(b) && me.fighters.get(r).copied().flatten().is_some()).collect::<Vec<_>>();
+        // (EXTRA FIGHTERS: each a block of its own past the cast's 19, drawn from the start)
+        let extras = self.extra_rosters(Mode::Survival);
+        let block_of = |r: usize| BLOCK.get(r).map(|&b| b as usize).or_else(|| Some(19 + r.checked_sub(EXTRA_ROSTER)?));
+        let rosters = |me: &Self, b: usize| {
+            (0..ROSTER.len()).chain(extras.clone()).filter(|&r| block_of(r) == Some(b) && (r >= EXTRA_ROSTER || me.fighters.get(r).copied().flatten().is_some())).collect::<Vec<_>>()
+        };
         const FIRST: u32 = 0x341DB;
-        let c = (0..19)
-            .filter(|&b| (wins > 7 || FIRST & 1 << b != 0) && !rosters(self, b).is_empty() && !recent.iter().any(|f| block_of(f.0) == Some(b)))
+        let c = (0..19 + extras.len())
+            .filter(|&b| (wins > 7 || b >= 19 || FIRST & 1 << b != 0) && !rosters(self, b).is_empty() && !recent.iter().any(|f| block_of(f.0) == Some(b)))
             .map(|b| (b, fights.iter().filter(|f| block_of(f.0) == Some(b)).count()))
             .collect();
         let more = if wins >= 20 { 4 } else { 0 };
         let opp = draw(self, c, more).map_or(0, |b| {
             let all = rosters(self, b);
-            let open: Vec<usize> = all.iter().copied().filter(|&r| self.open & 1 << r != 0).collect();
+            let open: Vec<usize> = all.iter().copied().filter(|&r| r >= EXTRA_ROSTER || self.open & 1 << r != 0).collect();
             let pick = if open.is_empty() { &all } else { &open };
             let k = self.rand(pick.len());
             pick.get(k).copied().unwrap_or(0)
@@ -2808,7 +2832,8 @@ impl Front {
     /// shortcut: the CPU team's and the stages' draws are not traced (PCSX2 t4eng27: Marduk and King for a team of two);
     /// upgrade from the select's scene code
     fn new_team(&mut self, members: Vec<usize>, rival: Option<Vec<usize>>) -> Ladder {
-        let mut pool: Vec<usize> = CELL_ROSTER.iter().flatten().copied().filter(|&r| self.open & 1 << r != 0 && self.fighters.get(r).copied().flatten().is_some()).collect();
+        let mut pool: Vec<usize> =
+            CELL_ROSTER.iter().flatten().copied().filter(|&r| self.open & 1 << r != 0 && self.fighters.get(r).copied().flatten().is_some()).chain(self.extra_rosters(Mode::Team)).collect();
         let two = rival.is_some();
         let fights = match rival {
             Some(r) => r.into_iter().map(|opp| (opp, STAGES[self.rand(STAGES.len())].0)).collect(),
@@ -2898,7 +2923,8 @@ impl Front {
     /// A new ARCADE ladder for `player` (0x1E7240): seven opponents drawn from the roster the pack has (not the player,
     /// not the boss), each match's stage from its list not played yet, the boss last.
     fn new_ladder(&mut self, mode: Mode, player: usize) -> Ladder {
-        let mut pool: Vec<usize> = CELL_ROSTER.iter().flatten().copied().filter(|&r| r != player && r != BOSS && self.fighters.get(r).copied().flatten().is_some()).collect();
+        let mut pool: Vec<usize> =
+            CELL_ROSTER.iter().flatten().copied().filter(|&r| r != BOSS && self.fighters.get(r).copied().flatten().is_some()).chain(self.extra_rosters(mode)).filter(|&r| r != player).collect();
         let mut fights = Vec::new();
         for list in LADDER {
             let open: Vec<usize> = list.iter().copied().filter(|st| !fights.iter().any(|f: &(usize, usize)| f.1 == *st)).collect();
@@ -2920,7 +2946,7 @@ impl Front {
         let Some(l) = self.ladder.as_ref() else { return self.mode_select() };
         let Some(&(opp, st)) = l.fights.get(l.at) else { return self.mode_select() };
         let rosters = [l.player, opp];
-        let fighters = rosters.map(|r| self.fighters.get(r).copied().flatten().unwrap_or(0));
+        let fighters = rosters.map(|r| self.fighter_of(r));
         let mode = l.mode;
         let area = Some(self.rand(AREAS.get(st).copied().unwrap_or(1)));
         self.picked = Some(Choice { mode, rosters, fighters, buttons: rosters.map(button_of), stage: 200 + st, area });
@@ -4560,8 +4586,14 @@ impl Front {
         for id in [3005, 3007, 3010, 3020, 4030, 4031, 4032] {
             s(id, Look::default());
         }
-        let cell = CELL_ROSTER.iter().position(|&c| c == Some(player)).unwrap_or(9);
-        s(3201, Look { image: Some(3 + cell as i32), ..Look::default() });
+        // (EXTRA FIGHTERS: its own face)
+        match player.checked_sub(EXTRA_ROSTER).and_then(|i| self.extras.get(i)) {
+            Some(e) => picture(painter, v, art, &a.root, &e.face, shifted(l, 3201, [0.0, -448.0]), 128.0),
+            None => {
+                let cell = CELL_ROSTER.iter().position(|&c| c == Some(player)).unwrap_or(9);
+                s(3201, Look { image: Some(3 + cell as i32), ..Look::default() });
+            }
+        }
         // TOTAL: hours, minutes, seconds (units first; PCSX2 t4eng27: 00:00:29 after 30 s of fights), each a digit
         // node's picture (0x3114D0: 0 is 4040's)
         let digit = |d: u32| pic([4040, 1071, 1072, 1073, 1074, 1075, 1076, 1077, 1078, 1079][d as usize % 10]);
@@ -5034,6 +5066,13 @@ impl Front {
             let Some(n) = l.nodes.get(&id) else { return };
             sprite(painter, v, art, &a.root, l, id, Look { dx: x - 320.0 - n.m[3][0], dy: n.m[3][1] - 224.0 + y, ..look });
         };
+        // (EXTRA FIGHTERS: its own face in the frame where `put` puts node `id`, its name in the glyph font)
+        let extra = |r: usize| r.checked_sub(EXTRA_ROSTER).and_then(|i| self.extras.get(i));
+        let face_at = |id: i32, x: f32, y: f32, file: &str| {
+            let [x0, y0, x1, y1] = corners(l, id);
+            let (w, h) = ((x1 - x0) / 2.0 - FRAME_EDGE, (y1 - y0) / 2.0 - FRAME_EDGE);
+            picture(painter, v, art, &a.root, file, [x - w, y - h, x + w, y + h], 128.0);
+        };
         s(2010, Look::default());
         let cell = |r: usize| CELL_ROSTER.iter().position(|&c| c == Some(r)).unwrap_or(9);
         let name = |r: usize| {
@@ -5060,7 +5099,10 @@ impl Front {
                     rect(0.0, 178.0);
                 }
                 rect(178.0, 242.0);
-                put(2015 + side as i32, x, 108.0 + y, Look { image: Some(name(r) + 1), ..Look::default() });
+                match extra(r) {
+                    Some(e) => glyphs(painter, v, art, &a.root, &self.hud, &e.name, 23, (Some(x), 108.0 + y), 0.5, Color32::WHITE),
+                    None => put(2015 + side as i32, x, 108.0 + y, Look { image: Some(name(r) + 1), ..Look::default() }),
+                }
                 let win = w == Some(side);
                 let word = if win { 112 } else { 113 };
                 let color = if side == 0 { [0.63, 0.16, 0.16, 0.5] } else { [0.16, 0.16, 0.63, 0.5] };
@@ -5069,7 +5111,10 @@ impl Front {
                     // (in its side's frame, as the teams' portraits below)
                     let (x, frame) = if side == 0 { (211.0, [0.63, 0.19, 0.19, 0.5]) } else { (429.0, [0.19, 0.19, 0.63, 0.5]) };
                     put(2020 + 20 * side as i32, x, 120.0 + y, Look { color: Some(frame), ..Look::default() });
-                    put(2030 + 20 * side as i32, x, 120.0 + y, Look { image: Some(4 + cell(r) as i32), ..Look::default() });
+                    match extra(r) {
+                        Some(e) => face_at(2020 + 20 * side as i32, x, 120.0 + y, &e.face),
+                        None => put(2030 + 20 * side as i32, x, 120.0 + y, Look { image: Some(4 + cell(r) as i32), ..Look::default() }),
+                    }
                 }
             }
             put(3000, 319.0, 112.0 + y, Look::default());
@@ -5082,7 +5127,14 @@ impl Front {
                 let o = 20 * side as i32 + k as i32;
                 let color = if side == 0 { [0.63, 0.19, 0.19, 0.5] } else { [0.19, 0.19, 0.63, 0.5] };
                 s(2020 + o, Look { color: Some(color), ..Look::default() });
-                s(2030 + o, Look { image: Some(4 + cell(r) as i32), ..Look::default() });
+                match extra(r) {
+                    Some(e) => {
+                        let [x0, y0, x1, y1] = shifted(l, 2020 + o, [0.0, -448.0]);
+                        let d = FRAME_EDGE;
+                        picture(painter, v, art, &a.root, &e.face, [x0 + d, y0 + d, x1 - d, y1 - d], 128.0);
+                    }
+                    None => s(2030 + o, Look { image: Some(4 + cell(r) as i32), ..Look::default() }),
+                }
                 s(2060 + o, Look::default());
             }
         }
@@ -5893,8 +5945,39 @@ mod tests {
         f.select(Mode::Vs, [22, 10]);
         assert_eq!(cell(&f), 22);
         assert_eq!(roster_of(&f.fighters, f.open, 22, 0), EXTRA_ROSTER + 2);
-        f.select(Mode::Arcade, [22, 10]);
+        f.select(Mode::Story, [22, 10]);
         assert_eq!(cell(&f), 9);
+    }
+
+    #[test]
+    fn the_ladders_cpu_draws_extra_fighters_when_on() {
+        let Some(pack) = std::env::var_os("OK_T4_PACK") else { return eprintln!("skipped: OK_T4_PACK unset") };
+        let mut f = Front::load(&Path::new(&pack).join("assets"), Some(&Progress::default())).expect("the pack's front end");
+        f.extras = (0..3).map(|i| ExtraFighter { record: 573 + i, name: String::new(), face: String::new(), portrait: String::new() }).collect();
+        let extra = |r: usize| r >= EXTRA_ROSTER;
+        // (off: the cast only, in every ladder)
+        let l = f.new_ladder(Mode::Arcade, 0);
+        assert!(!l.fights.iter().any(|x| extra(x.0)));
+        f.progress.options.extra_fighters = true;
+        // (on: ARCADE's opponents and TEAM BATTLE's members drawn with them, never the player; SURVIVAL's too, from the
+        // start, each its own block; the boss still last; their fighter Tekken Tag's record)
+        let (mut arcade, mut team, mut survival) = (false, false, false);
+        for _ in 0..30 {
+            let l = f.new_ladder(Mode::Arcade, EXTRA_ROSTER + 1);
+            assert!(l.fights.iter().all(|x| x.0 != EXTRA_ROSTER + 1) && l.fights.last().map(|x| x.0) == Some(BOSS));
+            arcade |= l.fights.iter().any(|x| extra(x.0));
+            team |= f.new_team(vec![0; 8], None).fights.iter().any(|x| extra(x.0));
+            let mut fights = Vec::new();
+            for _ in 0..12 {
+                let next = f.survival_fight(&fights);
+                let recent = &fights[fights.len().saturating_sub(4)..];
+                assert!(!recent.iter().any(|x: &(usize, usize)| x.0 == next.0));
+                fights.push(next);
+            }
+            survival |= fights.iter().any(|x| extra(x.0));
+        }
+        assert!(arcade && team && survival);
+        assert_eq!(f.fighter_of(EXTRA_ROSTER + 2), kumite_game::t4::TTT + 575);
     }
 
     #[test]
