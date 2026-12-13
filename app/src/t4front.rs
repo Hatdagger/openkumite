@@ -5452,12 +5452,10 @@ impl Front {
                 if sd.cell == RANDOM_CELL && sd.phase == 0 {
                     continue;
                 }
-                // shortcut: EXTRA FIGHTERS' name in the glyph font under its portrait, no bar; upgrade to a plate of its own
-                if let Some(e) = r.checked_sub(EXTRA_ROSTER).and_then(|i| self.extras.get(i)) {
-                    glyphs(painter, v, art, root, &self.hud, &e.name, 23, (Some(if k == 0 { 130.0 } else { 510.0 }), 330.0), 0.6, Color32::from_white_alpha((255.0 * fade_out) as u8));
-                    continue;
-                }
-                let Some(&img) = ROSTER_IMG.get(r) else { continue };
+                // (EXTRA FIGHTERS: Xiaoyu's purple bar, its name in the glyph font where the plate goes)
+                // shortcut: no name plate picture of its own; upgrade when the converter writes one
+                let extra = r.checked_sub(EXTRA_ROSTER).and_then(|i| self.extras.get(i));
+                let Some(img) = extra.map_or_else(|| ROSTER_IMG.get(r).copied(), |_| ROSTER_IMG.get(19).copied()) else { continue };
                 let side = if k == 1 { -1.0 } else { 1.0 };
                 let m = mul4(&translate([228.0 * side, 0.0, 0.0]), &obj_xyz([0.049_087, BAR_YAW * side, 0.0], [-432.0 * side, 172.0, 800.0]));
                 let tint = SELECT_TINT.get(img).copied().unwrap_or(grey);
@@ -5468,7 +5466,14 @@ impl Front {
                 }
                 draw("t4/front/f239_12.png".into(), GLOSS.map(|p| project(xf(&m, p))), Some([0.5, 0.5, 303.0, 38.0]), tint, 0.3 * a, false);
                 draw("t4/front/f239_13.png".into(), SHADOW.map(|p| project(xf(&m, p))), Some([0.5, 0.5, 166.0, 44.0]), grey, 0.75 * a, false);
-                draw(format!("t4/front/f240_{img:02}.png"), PLATE.map(|p| project(xf(&m, p))), Some([0.5, 0.5, 183.0, 22.0]), grey, a, false);
+                let plate = PLATE.map(|p| project(xf(&m, p)));
+                match extra {
+                    Some(e) => {
+                        let [x, y] = plate.iter().fold([0.0; 2], |c, p| [c[0] + p[0] / 4.0, c[1] + p[1] / 4.0]);
+                        glyphs(painter, v, art, root, &self.hud, &e.name, 23, (Some(x), y), 0.6, Color32::from_white_alpha((255.0 * a) as u8));
+                    }
+                    None => draw(format!("t4/front/f240_{img:02}.png"), plate, Some([0.5, 0.5, 183.0, 22.0]), grey, a, false),
+                }
             }
         }
         // the HUD: the flare, CHOOSE YOUR FIGHTER and its bar fading in from frame 14
