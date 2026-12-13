@@ -95,13 +95,14 @@ impl Part {
         }
     }
 
-    /// The oldest format that plays in full: its converter's now, but Tekken 3's 17 while 18 to 21 is (18 brought only
-    /// FREE PLAY's text, which the HUD has without it; 19 changes only what its installer makes for Tekken Tag; 20 the
-    /// command lists, which an older pack's pause and Practice leave out; 21 the samples' loop points, without which a
-    /// sample plays once, as before), so its players need not convert their disc again for them.
+    /// The oldest format that plays in full: its converter's now, but Tekken 3's 17 while 18 to 22 is (18 brought only
+    /// FREE PLAY's text, which the HUD has without it; 19 and 22 change only what its installer makes for Tekken Tag,
+    /// installed again by [`ttt_stamp`]; 20 the command lists, which an older pack's pause and Practice leave out; 21
+    /// the samples' loop points, without which a sample plays once, as before), so its players need not convert their
+    /// disc again for them.
     pub fn full_from(self) -> i64 {
         match self.format() {
-            18..=21 if self == Part::T3 => 17,
+            18..=22 if self == Part::T3 => 17,
             f => f,
         }
     }
@@ -353,6 +354,8 @@ mod tests {
         assert_eq!(found(Part::T3, json!({"format": Part::T3.full_from() - 1})), Some(true));
         assert_eq!(found(Part::T3, json!({"format": Part::T3.full_from()})), Some(false));
         assert_eq!(found(Part::T3, json!({"format": Part::T3.format()})), Some(false));
+        // (v0.8.0's converter wrote 21: its players keep their pack)
+        assert_eq!(found(Part::T3, json!({"format": 21})), Some(false));
         assert_eq!(found(Part::T3, json!({})), None);
         for part in [Part::T2, Part::Cs, Part::Arcade, Part::Ttt, Part::T4, Part::Vf4, Part::Doa2] {
             assert_eq!(found(part, json!({"pack": part.kind(), "format": part.format() - 1})), Some(true), "{part:?}");
