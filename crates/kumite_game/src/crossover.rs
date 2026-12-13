@@ -58,6 +58,8 @@ struct ReplayFrame {
 pub struct Match {
     pub tekken: Game,
     pub t4: Option<crate::t4::T4Fight>,
+    /// The Tekken 4 fighter has no Tag namesake to be sized to: Tekken 4's own size.
+    pub t4_own_size: bool,
     pub setup: Setup,
     pub virtua: Fight,
     /// The second seat's Dead or Alive 2 fighter, in place of the VF4 one (still loaded: its stage).
@@ -147,6 +149,7 @@ impl Match {
         let mut m = Self {
             tekken,
             t4: None,
+            t4_own_size: false,
             setup,
             virtua,
             doa2: None,
@@ -249,7 +252,9 @@ impl Match {
         }
         self.doa2_after_replay = None;
         if let Some(t4) = &mut self.t4 {
-            t4.crossover_calibrate(&self.tekken.bodies[0].character);
+            if !self.t4_own_size {
+                t4.crossover_calibrate(&self.tekken.bodies[0].character);
+            }
             t4.crossover_reset(self.spawn[0], (f.yaw * 65536.0 / std::f32::consts::TAU) as i32 as u16);
         }
         self.refresh();

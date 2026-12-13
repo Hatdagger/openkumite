@@ -23,6 +23,13 @@ fn norm(s: &str) -> String {
     s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
+/// The Tekken 4 fighter (id, name) `name` names: his whole name, else its first or last word ("law": Marshall Law).
+fn t4_named<'a>(fighters: &'a [(usize, String)], name: &str) -> Option<&'a (usize, String)> {
+    let want = norm(name);
+    let end = |f: &&(usize, String)| [f.1.split_whitespace().next(), f.1.split_whitespace().last()].into_iter().flatten().any(|w| norm(w) == want);
+    fighters.iter().find(|f| norm(&f.1) == want).or_else(|| fighters.iter().find(end))
+}
+
 /// The share of the arena's ambient a DOA2 part takes (VF4's fighters take a share by material).
 const AMBIENT_SHARE: f32 = 0.5;
 
@@ -151,8 +158,22 @@ impl Runtime {
         let mut app = new_app(ttt_root.clone(), app_args)?.context("could not initialize crossover assets")?;
         let opponent = arg(args, "--opponent").unwrap_or_else(|| "vf4:AKI".into());
         let name = player.strip_prefix("ttt:").or_else(|| player.strip_prefix("t4:")).context("crossover P1 must be ttt:NAME or t4:NAME")?;
-        let (index, costume) = launch::fighter(&app.roster, name)?;
-        let fighter = &app.roster.characters[index];
+        // `t4:NAME`: Tekken 4's own fighter, played and drawn from its pack; Tag's namesake only sizes him (a fighter
+        // Tag has not keeps Tekken 4's size, Tag's first fighter then holding the Tag seat his replaces, unseen)
+        let t4_fighter = if t4_player {
+            let m: serde_json::Value = serde_json::from_slice(&std::fs::read(root.join("packs/t4/manifest.json"))?)?;
+            let fighters: Vec<(usize, String)> = m["fighters"].as_array().into_iter().flatten().filter_map(|f| Some((f["id"].as_u64()? as usize, f["name"].as_str()?.to_string()))).collect();
+            let name = name.split(':').next().unwrap_or(name);
+            Some(t4_named(&fighters, name).cloned().with_context(|| format!("no Tekken 4 fighter {name:?} (names: {})", fighters.iter().map(|f| f.1.as_str()).collect::<Vec<_>>().join(", ")))?)
+        } else {
+            None
+        };
+        let tag = match &t4_fighter {
+            Some((_, full)) => [full.as_str()].into_iter().chain(full.split_whitespace()).find_map(|n| launch::fighter(&app.roster, n).ok()),
+            None => Some(launch::fighter(&app.roster, name)?),
+        };
+        let (index, costume) = tag.unwrap_or((0, 0));
+        let fighter = app.roster.characters.get(index).context("Tekken Tag's roster is empty")?;
         let model = *fighter.costumes.get(costume).context("fighter has no model")?;
         let manifest: serde_json::Value = serde_json::from_slice(&std::fs::read(root.join("packs/vf4/manifest.json"))?)?;
         // `doa2:NAME[:NN]`: a Dead or Alive 2 fighter (its costume NN, default 00); the VF4 seat then only brings its stage
@@ -172,7 +193,7 @@ impl Runtime {
             None => opponent.strip_prefix("vf4:").context("crossover P2 must be vf4:CODE (for example vf4:AKI) or doa2:NAME")?.to_uppercase(),
         };
         let vf_display = manifest["fighters"].as_array().into_iter().flatten().find(|f| f["dir"] == vf_name).and_then(|f| f["name"].as_str()).unwrap_or(&vf_name).to_uppercase();
-        let names = [fighter.name.to_uppercase(), doa2.as_ref().map_or(vf_display, |d| d.0 .3.to_string())];
+        let names = [t4_fighter.as_ref().map_or(&fighter.name, |f| &f.1).to_uppercase(), doa2.as_ref().map_or(vf_display, |d| d.0 .3.to_string())];
         renderer.set_settings(kumite_render::RenderSettings { smooth_textures: true, ..Default::default() });
         let (mut game, scene, vf_stage, mut track, title) = if let Some(name) = requested.strip_prefix("vf4:") {
             let record = manifest["stages"]
@@ -222,21 +243,9 @@ impl Runtime {
             let track = ttt::t4_music(&ttt_root, stage).map(|p| kumite_game::sound::Track::plain(&ttt_root.join(p), true));
             (game, Some(scene), None, track, title)
         };
-        if t4_player {
-            let mut selected = None;
-            for entry in std::fs::read_dir(t4_root.join("t4/fighters"))? {
-                let path = entry?.path();
-                if path.extension().is_none_or(|e| e != "json") {
-                    continue;
-                }
-                let data: serde_json::Value = serde_json::from_slice(&std::fs::read(&path)?)?;
-                if data["name"].as_str().is_some_and(|n| norm(n) == norm(name.split(':').next().unwrap_or(name)) || n.split_whitespace().next().is_some_and(|n| norm(n) == norm(name))) {
-                    selected = path.file_stem().and_then(|s| s.to_str()).and_then(|s| s.parse::<usize>().ok());
-                    break;
-                }
-            }
-            let id = selected.context("no such converted T4 fighter")?;
+        if let Some((id, _)) = t4_fighter {
             game.t4 = Some(kumite_game::t4::T4Fight::load(&t4_root, [id, id], [1, 1], game.floor.clone(), Arc::new(vec![]))?);
+            game.t4_own_size = tag.is_none();
         }
         game.round_frames = number(args, "--round-time", 60)?.clamp(1, 600) * 60;
         game.rounds = number(args, "--rounds", 2)?.clamp(1, 9);
@@ -964,5 +973,18 @@ impl ApplicationHandler for Play {
         if let Some(w) = &self.window {
             w.request_redraw();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// #594: a Tekken 4 fighter by his whole name, first or last word; the whole name first; none for another game's.
+    #[test]
+    fn t4_fighters_by_name() {
+        let fighters: Vec<(usize, String)> =
+            ["Paul Phoenix", "Marshall Law", "Heihachi Mishima", "Kazuya Mishima", "Craig Marduk", "Combot"].iter().enumerate().map(|(i, n)| (i, n.to_string())).collect();
+        let id = |name| super::t4_named(&fighters, name).map(|f| f.0);
+        assert_eq!([id("law"), id("Marshall"), id("marshall law"), id("marduk"), id("craig"), id("combot"), id("mishima")], [Some(1), Some(1), Some(1), Some(4), Some(4), Some(5), Some(2)]);
+        assert_eq!([id("akira"), id(""), id("ph")], [None, None, None]);
     }
 }
