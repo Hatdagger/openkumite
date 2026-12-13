@@ -191,7 +191,8 @@ impl Fight {
             if other.down && b.state() & 4 == 0 {
                 b.crossover_down(lo);
             } else if !other.down && !other.air && (b.state() & 4 != 0 || b.air) {
-                *b = Fighter::new(lo, [at.x, at.z], b.yaw, true);
+                let yaw = b.yaw;
+                b.crossover_renew(lo, [at.x, at.z], yaw, true);
             } else if let Some(a) = other.attack.as_ref().filter(|_| b.dmg == 0) {
                 let damage = a.damage * HEALTH / 10000;
                 let proxy = (0..lo.moves.moves.len() as u32)
@@ -253,6 +254,14 @@ impl Fighter {
 
     pub fn crossover_recovered(&self, l: &MoveList) -> bool {
         !self.crossover_paired(l) && !self.air && (self.state() & 4 != 0 || self.state() & 0x200 == 0) && l.word(self.mv, 2).unwrap_or(0) >> 8 & 255 < 10
+    }
+
+    /// A fresh fighter of `l` in my place (a stand-in back in its stance, a throw's partner, one a throw released),
+    /// keeping the arena's walls and the points the walls last held: one put inside a wall is pushed back out by its
+    /// first pose ([`Fighter::new`] has no walls, and a first pose tests no path).
+    pub fn crossover_renew(&mut self, l: &MoveList, root: [f32; 2], facing: u16, auto_guard: bool) {
+        let old = std::mem::replace(self, Fighter::new(l, root, facing, auto_guard));
+        (self.walls, self.wall_brk, self.wall_last) = (old.walls, old.wall_brk, old.wall_last);
     }
 
     pub fn crossover_down(&mut self, l: &MoveList) {

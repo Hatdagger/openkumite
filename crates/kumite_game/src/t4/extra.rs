@@ -104,6 +104,9 @@ impl T4Fight {
             let share = (self.start_health[k].max(0) as f32 / self.max_health.max(1) as f32).min(1.0);
             let floor = self.floor.as_ref().map_or(0.0, |fl| fl.under(at, 0.0));
             let Some(x) = self.extra[k].as_mut() else { continue };
+            // (a K.O.'d one, the round's loser, stays down where it is seated: Tekken Tag's K.O.'d loser lies through
+            // the result)
+            let ko = x.game.fight.fighters[0].health <= 0;
             x.busy = 0;
             if let Some(c) = x.cpu.as_mut() {
                 c.0.new_round();
@@ -115,6 +118,11 @@ impl T4Fight {
             let f = &mut g.fight.fighters[0];
             (f.position, f.offset, f.yaw, f.root_yaw, f.floor) = (at, Vec3::ZERO, yaw, yaw, floor);
             f.health = (f.max_health as f32 * share).round() as i32;
+            if ko {
+                use kumite_sim::detmath::DetMath;
+                let health = i64::from(f.health) * 10000 / i64::from(f.max_health.max(1));
+                g.fight.crossover_release(Vec3::new(at.x, floor, at.z) / crate::UNITS, Vec3::new(yaw.dsin(), 0.0, yaw.dcos()), health as i32, true);
+            }
         }
     }
 
@@ -327,7 +335,7 @@ impl T4Fight {
             None => {
                 // (the stand-in, fresh where the TTT fighter stands, is the T4 throw's partner)
                 let yaw = (victim.forward.x.atan2(victim.forward.z) * 65536.0 / std::f32::consts::TAU) as i32 as u16;
-                self.fight.p[v] = kumite_sim::t4::Fighter::new(&self.lists[v], [victim.position.x * crate::UNITS, victim.position.z * crate::UNITS], yaw, false);
+                self.fight.p[v].crossover_renew(&self.lists[v], [victim.position.x * crate::UNITS, victim.position.z * crate::UNITS], yaw, false);
                 self.fight.p[v].health = (victim.health * kumite_sim::t4::HEALTH + 9999) / 10000;
                 self.fight.crossover_link_grab([&self.lists[0], &self.lists[1]], a);
                 Rig::character(&self.characters[v], Some(1.0))
@@ -415,7 +423,7 @@ impl T4Fight {
                 None => {
                     let yaw = (partner.forward.x.atan2(partner.forward.z) * 65536.0 / std::f32::consts::TAU) as i32 as u16;
                     let at = partner.position * crate::UNITS;
-                    self.fight.p[v] = kumite_sim::t4::Fighter::new(&self.lists[v], [at.x, at.z], yaw, true);
+                    self.fight.p[v].crossover_renew(&self.lists[v], [at.x, at.z], yaw, true);
                     self.fight.p[v].health = (partner.health * kumite_sim::t4::HEALTH + 9999) / 10000;
                     if partner.down {
                         self.fight.p[v].crossover_down(&self.lists[v]);
@@ -457,8 +465,8 @@ impl T4Fight {
         let alias = match key {
             "intro" => Some(f.moveset.fixed.round_start[0]),
             "win" | "round_win" => g.rounds.as_ref().map(|r| r.win_pose(pick, record, frame)),
-            // (a K.O.'s loser stays down; a time up's plays its own)
-            _ if f.health > 0 => Some(g.camera.data().end.motions.lose_time_up),
+            // (a K.O.'s loser stays down, as the seat laid it; a time up's plays its own)
+            _ if f.health > 0 && f.current_move(&g.fight.data).posture.raw & kumite_sim::posture::LYING == 0 => Some(g.camera.data().end.motions.lose_time_up),
             _ => None,
         };
         let f = &mut g.fight.fighters[0];
@@ -673,6 +681,56 @@ mod tests {
             thrown |= f.paired.pair.as_ref().is_some_and(|p| p.thrower == 1);
         }
         assert!(thrown);
+    }
+
+    /// `OK_T4_PACK` and `OK_TTT_ASSETS`: TTT Jun throwing T4 Nina toward a wall 1.2 m behind her (Jun's throw puts Nina
+    /// back as a new T4 fighter) and kicking her on never puts Nina's hips past the wall. Before the release kept the
+    /// arena's walls, the released one had none: Jun's next blows drove her through it (v0.8.1's Underground crates).
+    #[test]
+    fn a_ttt_blow_never_puts_a_t4_fighter_through_a_wall() {
+        let Some(mut f) = duel(5, Some(672), 5, false) else { return };
+        let wall = -300.0;
+        f.fight.set_walls(Arc::from([([[wall, 0.0, 5000.0], [wall, 0.0, -5000.0], [wall, 3000.0, -5000.0], [wall, 3000.0, 5000.0]], [1.0, 0.0, 0.0])]));
+        let (mut deepest, mut thrown) = (f32::MAX, false);
+        for n in 0..900 {
+            let pad = match n % 90 {
+                0..=2 => Pad { buttons: 5, ..Pad::default() },
+                30..=32 | 60..=62 => Pad { buttons: 8, ..Pad::default() },
+                _ => Pad::default(),
+            };
+            f.step([pad, Pad::default()]);
+            thrown |= f.paired.pair.is_some();
+            deepest = deepest.min(f.fight.p[1].hips[0]);
+        }
+        assert!(thrown && deepest > wall, "thrown {thrown}, Nina's hips at most {deepest} mm (wall at {wall})");
+    }
+
+    /// `OK_T4_PACK` and `OK_TTT_ASSETS`: a K.O.'d TTT fighter stays down through the round's result, losing to a T4
+    /// fighter (Jun to Nina) or to a TTT one (Anna to Jun). Before, the result's seat stood it up with the next round's
+    /// health and it played its time-up lose move in front of the winner's pose (v0.8.1, Beach: Anna before Jun).
+    #[test]
+    fn a_ko_d_extra_stays_down_through_the_result() {
+        let Some(ttt) = std::env::var_os("OK_TTT_ASSETS") else { return };
+        let Ok(assets) = kumite_assets::Assets::new(std::path::Path::new(&ttt)) else { return };
+        for loser in [0, 1] {
+            let Some(mut f) = duel(5, Some(672), 5, false) else { return };
+            if loser == 1 {
+                f.set_extra(1, crate::Game::load(&assets, [573, 573]).unwrap(), "ANNA".into(), None);
+            }
+            if let Some(x) = f.extra[loser].as_mut() {
+                x.game.fight.fighters[0].health = 0;
+            }
+            let mut result = 0;
+            for _ in 0..1500 {
+                f.step([Pad::default(); 2]);
+                if let Phase::Result(Some(w), n) = f.phase {
+                    assert_eq!(w, 1 - loser);
+                    result += 1;
+                    assert!(n == 0 || f.view(loser).down, "the loser stands at the result's frame {n}");
+                }
+            }
+            assert!(result > 60, "{result} result frames");
+        }
     }
 
     /// The push a blow by `pad` gives its victim over the 30 frames after it lands, 900 mm apart (mm: away from the
