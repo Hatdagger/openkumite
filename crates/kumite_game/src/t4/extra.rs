@@ -733,6 +733,58 @@ mod tests {
         }
     }
 
+    /// `OK_T4_PACK` and `OK_TTT_ASSETS`: the result takes each game's own rules whichever game's fighter wins. A K.O.'d
+    /// T4 loser (Nina) plays T4's round_lose from the floor frame for frame as under a T4 winner (T4's gets up: PCSX2's
+    /// VS, #567); a time up's standing loser plays T4's lose move, or stands as TTT's does. The match's result holds
+    /// once the winner's own win move has run out, a TTT one's too. Before, it held when the stand-in's stance motion
+    /// ran out: Jun's win pose froze 27 frames short of its end.
+    #[test]
+    fn the_result_takes_each_games_rules_whichever_wins() {
+        let ko_d = |ttt: Option<usize>| {
+            let mut f = duel(5, ttt, 5, false)?;
+            f.fight.p[1].health = 0;
+            let mut hips = Vec::new();
+            for _ in 0..1500 {
+                f.step([Pad::default(); 2]);
+                if matches!(f.phase, Phase::Result(..)) {
+                    hips.push((f.fight.p[1].mv, f.fight.p[1].hips[1] as i32));
+                }
+            }
+            Some(hips)
+        };
+        let (Some(t4), Some(ttt)) = (ko_d(None), ko_d(Some(672))) else { return };
+        assert!(t4.len() > 60 && t4 == ttt, "the K.O.'d T4 loser's move and height under T4 Nina and under TTT Jun differ");
+        for loser in [0, 1] {
+            let Some(mut f) = duel(5, Some(672), 5, false) else { return };
+            f.clock = 1;
+            f.fight.p[loser].health -= 10;
+            if let Some(x) = f.extra[loser].as_mut() {
+                x.game.fight.fighters[0].health = x.game.fight.fighters[0].max_health / 2;
+            }
+            for _ in 0..600 {
+                f.step([Pad::default(); 2]);
+                if matches!(f.phase, Phase::Result(_, 1)) {
+                    break;
+                }
+            }
+            // (TTT's time-up lose motion is not known: TTT's own loser stands, as its own result has it)
+            let down = f.view(loser).down;
+            let played = match f.extra[loser].as_ref() {
+                Some(_) => !down,
+                None => f.data[loser].rounds["lose"].as_array().is_some_and(|a| a.iter().any(|o| o["chain"][0]["move"].as_u64() == Some(u64::from(f.fight.p[loser].mv)))),
+            };
+            assert!(f.phase == Phase::Result(Some(1 - loser), 1) && played, "side {loser}'s time up: {:?}, lose move {played}", f.phase);
+        }
+        let Some(mut f) = duel(5, Some(672), 8, false) else { return };
+        f.wins = [f.rounds_to_win - 1; 2];
+        f.fight.p[1].health = 0;
+        for _ in 0..1500 {
+            f.step([Pad::default(); 2]);
+        }
+        let busy = f.extra[0].as_ref().map_or(0, |x| x.busy);
+        assert!(f.phase == Phase::Won(0) && busy == 0, "{:?}: the match held with Jun's win pose {busy} frames short", f.phase);
+    }
+
     /// The push a blow by `pad` gives its victim over the 30 frames after it lands, 900 mm apart (mm: away from the
     /// attacker, then to its side, +Y x away): TTT's Jun striking (P1) or struck (P2 strikes) in Tekken 4 against T4's
     /// Nina, or natively (`native`: TTT's Nina against Jun; T4's Nina against Xiaoyu).

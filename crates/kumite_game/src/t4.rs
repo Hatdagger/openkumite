@@ -1114,6 +1114,8 @@ impl T4Fight {
         let held = match self.phase {
             // (behind CONTINUE? too: the loser stays down through the count, PCSX2 story t4eng11 ksheet)
             Phase::Won(_) => true,
+            // (a TTT winner's win move is its own, not its stand-in's)
+            Phase::Result(Some(w), n) if self.is_extra(w) => self.wins[w] >= self.rounds_to_win && n > 0 && !self.extra_busy(w),
             Phase::Result(Some(w), n) => self.wins[w] >= self.rounds_to_win && n >= self.list(w).motions.get(&self.list(w).motion_of(self.fight.p[w].mv)).map_or(u32::MAX, |m| m.frames),
             _ => false,
         };
