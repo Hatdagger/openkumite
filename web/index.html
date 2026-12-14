@@ -179,8 +179,8 @@
     </div>
     <div class="copy">
       <h1 id="setup-title">OpenKumite</h1>
-      <p class="lede">A game folder converted by kumite_converter, copied into this browser: it is kept for every visit
-        after. To convert your own discs, use the game's Game data screen.</p>
+      <p class="lede">Choose a converted Tekken 3 folder containing <code>manifest.json</code>. This browser keeps a local copy.
+        To install from a disc image, open <strong>Game data</strong> and select your game.</p>
       <p class="msg" id="msg" role="alert" hidden></p>
       <button class="btn" id="setup-close" type="button" hidden>Back</button>
     </div>
@@ -416,10 +416,9 @@
   // ---- the files the game reads (kumite_fs, crates/kumite_fs): fetched without blocking, kept here for its reads. The game asks
   // ahead for what it will need (prefetch), takes it (get), reads a movie as it arrives (read); a file it reads
   // without asking comes by a synchronous request and is kept here too (put). Old files go past the budget.
-  // The converted files may be here (kumite_converter's UNIVERSAL.md §6), each a Blob read only as needed (local: path below assets/ ->
-  // Blob): a folder on the disk (Chrome, Edge: File System Access; written by kumite_converter's convert.html or its CLI, the
-  // same tree), or a conversion made in this browser and kept in OPFS as assets.pack, the files' bytes, and
-  // assets.idx, {"version": 1, "files": {"path": [offset, length]}} (slices of the pack). With them, the assets/ URLs
+  // Read local files as Blobs on demand, keyed by path below assets/. Files can come from a folder on disk
+  // (File System Access in Chrome or Edge) or from the browser's OPFS copy. OPFS stores the bytes in assets.pack and
+  // the index in assets.idx, {"version": 1, "files": {"path": [offset, length]}} (slices of the pack). With them, the assets/ URLs
   // read those, and a synchronous read or a sound takes a blob: URL of one (src).
   let local = null;
   window.__okfs = (() => {
@@ -544,7 +543,7 @@
   // (each finished: manifest.json is written last)
   const AUDIO = { flac: 'audio/flac', wav: 'audio/wav', mp3: 'audio/mpeg' };
   const typed = (path, blob, at = 0, n = blob.size) => blob.slice(at, at + n, AUDIO[path.split('.').pop()] ?? '');
-  // the folder's handle in IndexedDB (as kumite_converter's convert.html keeps it, under the same names)
+  // Preserve the IndexedDB keys so previously authorized folders remain accessible.
   const idb = (op, ...a) => new Promise((ok, no) => {
     const r = indexedDB.open('openkumite', 1);
     r.onupgradeneeded = () => r.result.createObjectStore('handles');
@@ -695,8 +694,7 @@
     return { files, size };
   };
 
-  // ---- a converted folder dropped on the page, or chosen: copied into the pack (store_worker.js, the format
-  // kumite_converter's browser page writes: on one site, either's copy is the other's), then the page starts again on it
+  // Copy a dropped or selected Tekken 3 folder to OPFS with store_worker.js, then reload the page.
   const storable = !!(navigator.storage?.getDirectory && window.Worker);
   // a dropped item's files as [path, File] (a folder walked: readEntries gives its entries a batch at a time)
   const entryFiles = async (entry, prefix, out) => {
@@ -741,7 +739,7 @@
     message(null);
     if (!storable) return idle();
     const files = converted(all);
-    if (!files) return message('That folder has no manifest.json, so it isn’t a converted game. Drop the folder kumite_converter wrote.');
+    if (!files) return message('That folder has no manifest.json. Drop a converted Tekken 3 folder or choose a disc image in Game data.');
     const manifest = JSON.parse(await files.find(([p]) => p === 'manifest.json')[1].text());
     if (/^Bloody Roar/.test(manifest.game ?? '')) return message('Choose the original disc image in Game data for Bloody Roar.');
     const name = manifest.pack === 'vf4' ? 'vf4' : 'assets';
@@ -820,8 +818,8 @@
       okData.message = `The dropped files could not be read (${err?.message ?? err}).`;
       return;
     }
-    // a folder kumite_converter wrote: kept as it is; anything else is for the Game data screen (a disc image, an
-    // archive, the Half-Life folder: the game under the pointer, or the one chosen, takes it)
+    // Import a converted folder directly. Send disc images, archives and Half-Life folders to Game data
+    // for the game under the pointer or the selected game.
     if (converted(all)) return store(all, persisted);
     okData.dropped = all;
     if (!onScreen()) okData.open = true;
@@ -1022,8 +1020,8 @@
   }
   $('data-btn').onclick = () => { okData.open = true; };
 
-  // the files, from the first of: the copy this browser keeps, a converted folder remembered (Chrome, Edge: written
-  // by kumite_converter's convert.html), the server's assets/ (without --no-server-assets)
+  // Try browser storage, a previously authorized folder (Chrome or Edge), then the server's assets/
+  // unless the build disables them with --no-server-assets.
   const kept = await stored();
   if (kept) { local = kept.files; $('data-btn').hidden = false; }
   let folder = !local && window.showDirectoryPicker ? await idb('get', 'folder').catch(() => null) : null;

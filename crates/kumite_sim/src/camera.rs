@@ -1,5 +1,5 @@
-//! The versus fight camera, integer-exact (kumite_converter's reference camera.md, and its prototype in
-//! kumite_converter).
+//! The integer-exact versus fight camera. See the
+//! [Tekken 3 camera reference](https://github.com/openkumite/ok_tekken3_converter/blob/main/docs/reference/tekken3/camera.md).
 //!
 //! Game space: Y points down, floor = 0, units ≈ mm; angles 4096 per turn, kept `<< 6` inside the module.
 //! Routines: 0x8006465C sample, 0x80064810 yaw control, 0x80064E10 framing, 0x80063D00/0x80064170 blend,

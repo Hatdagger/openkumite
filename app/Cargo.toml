@@ -1,6 +1,6 @@
 [package]
 name = "openkumite"
-description = "OpenKumite, a 3D fighting game engine that plays game data converted by kumite_converter"
+description = "OpenKumite, a 3D fighting game engine with built-in game data conversion"
 edition.workspace = true
 license.workspace = true
 version.workspace = true

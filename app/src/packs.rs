@@ -1,6 +1,5 @@
-//! The game data, converted in the game from the player's own copies (natively): the Tekken 3 pack is the assets'
-//! folder itself (`ROOT`, as kumite_converter wrote it before: OpenKumite's places find it by its manifest.json),
-//! and beside its files
+//! On native platforms, Game data converts the player's own copies into a shared asset folder (`ROOT`).
+//! Tekken 3 uses `ROOT/manifest.json` and stores its files directly in `ROOT`. Other packs live alongside it.
 //!
 //! ```text
 //! ROOT/packs/t2/       the Tekken 2 pack (ok_tekken2_converter: its disc alone)
@@ -759,7 +758,7 @@ mod tests {
     }
 
     /// The Game data screen's jobs from the player's copies to the game's view:
-    /// `OK_T3_BIN=... OK_T2_BIN=... OK_CS_DIR=... OK_PACKS_ROOT=<an empty folder> OK_PACKS_FINGERPRINT=<kumite_convert's>
+    /// `OK_T3_BIN=... OK_T2_BIN=... OK_CS_DIR=... OK_PACKS_ROOT=<an empty folder> OK_PACKS_FINGERPRINT=<expected fingerprint>
     /// (the disc images in any format)
     /// cargo test --release -p openkumite -- --ignored the_packs_converted_in_the_game`.
     #[test]

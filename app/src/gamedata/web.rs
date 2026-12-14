@@ -46,8 +46,7 @@ impl Part {
     }
 }
 
-/// What the browser can do on the Game data screen: copy the log; files dropped on the page; a folder kumite_converter
-/// wrote taken as it is.
+/// Browser support for copying logs, dropping files and importing a converted folder.
 const CAN: Abilities = Abilities { quit: false, folders: false, copy: true, drop: true, import: Some("USE A CONVERTED FOLDER") };
 
 pub struct WebHost {

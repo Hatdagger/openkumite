@@ -4,7 +4,8 @@
 //! the animated skeleton, and reads back which move/animation frame each fighter is in.
 //!
 //! Units: game units (≈ 1 mm) in the converted assets' axes (x right, y up, z towards the camera).
-//! See kumite_converter's reference (engine.md §7-8 and the rest) for the rules implemented here.
+//! See sections 7 and 8 of the [Tekken 3 engine reference](https://github.com/openkumite/ok_tekken3_converter/blob/main/docs/reference/tekken3/engine.md)
+//! for the rules implemented here.
 
 use crate::detmath::DetMath;
 pub mod ai;
@@ -464,7 +465,7 @@ pub struct Current {
     pub index: usize,
 }
 
-/// Posture word bits (actor +0x60, kumite_converter's reference move-properties.md §4.1).
+/// Posture word bits (actor +0x60, Tekken 3 reference, `move-properties.md` §4.1).
 pub mod posture {
     pub const CROUCHING: u32 = 0x01;
     pub const STANDING: u32 = 0x02;
@@ -2022,7 +2023,7 @@ impl Fighter {
         end_alias
     }
 
-    /// Character gate (`req`, kumite_converter's reference move-properties.md §2.2): only the "this moveset" gates for
+    /// Character gate (`req`, Tekken 3 reference, `move-properties.md` §2.2): only the "this moveset" gates for
     /// now. The entry's `req` byte (0x8002DF00): own moveset is / is not, the opponent's moveset is, own character is /
     /// is not.
     pub(crate) fn passes_gate(&self, req: u32) -> bool {
@@ -2255,7 +2256,7 @@ impl Fighter {
         Angles { off, turn: turn(off), quadrant: quadrant(off), opp_off, opp_turn: turn(opp_off), opp_quadrant: quadrant(opp_off) }
     }
 
-    /// Command-list condition (kumite_converter's reference move-properties.md §3). Only the conditions OpenKumite can
+    /// Command-list condition (Tekken 3 reference, `move-properties.md` §3). Only the conditions OpenKumite can
     /// answer yet are evaluated; the others are treated as false, so their entries are skipped.
     pub(crate) fn condition(&self, gd: &GameData, cond: u32, param: u32) -> bool {
         let d = self.opponent.root - self.root();
@@ -2888,7 +2889,7 @@ impl Fighter {
     }
 
     /// World-space attack segments for this frame. Attack paths are in the game's actor space, which is the pose space
-    /// turned 180° (kumite_converter's reference attack-paths.md §9); with the original hardware → glTF axis change
+    /// turned 180° (Tekken 3 reference, `attack-paths.md` §9); with the original hardware → glTF axis change
     /// that makes glTF = (−x, −y, +z). Then the fighter's facing and position.
     pub fn attack_segments(&self, gd: &GameData) -> Vec<(Vec3, Vec3)> {
         let mv = self.current_move(gd);

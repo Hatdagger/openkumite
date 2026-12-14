@@ -25,7 +25,7 @@ import java.util.zip.ZipInputStream;
 /**
  * The game's activity: Android's NativeActivity (the game is libopenkumite.so: lib.rs android_main) with what native
  * code cannot do. The system's pickers for the player's game files (a disc image's folder, the Half-Life folder, a
- * folder kumite_converter wrote, or a .zip of any), copied on a thread of their own into the app's files folder as
+ * converted folder, or a .zip of any), copied on a thread of their own into the app's files folder as
  * assets.part (android.rs reads the progress below and converts the copy, or checks and keeps a converted one); and
  * the system bars hidden (immersive full screen).
  */
@@ -36,7 +36,7 @@ public class OpenKumiteActivity extends NativeActivity {
     public volatile long importDone, importTotal;
     public volatile String importError;
 
-    /** What pick() picks: a folder kumite_converter wrote (manifest.json), a .zip, the folder of a disc image (its
+    /** What pick() picks: a converted folder (manifest.json), a .zip, the folder of a disc image (its
      *  files: DISC_FILES), the Half-Life folder (its levels and textures: .bsp, .wad). */
     public static final int CONVERTED = 0, ZIP = 1, DISC = 2, GAME = 3;
     /** A disc image's files, in every format the converters read (ok_converter_common's disc module). */
@@ -136,7 +136,7 @@ public class OpenKumiteActivity extends NativeActivity {
                     base = p.substring(0, p.length() - "manifest.json".length());
                 }
             }
-            if (base == null) throw new IOException("That folder has no manifest.json, so it isn’t a converted game. Choose the folder kumite_converter wrote.");
+            if (base == null) throw new IOException("That folder has no manifest.json. Choose the converted game folder or open Game data to convert your disc image.");
         }
         List<Object[]> files = new ArrayList<>();
         long need = 0;

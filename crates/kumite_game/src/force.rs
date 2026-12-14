@@ -131,7 +131,7 @@ impl Route {
     }
 }
 
-/// OpenKumite's extra stages after the original's fourth (made by kumite_converter): an extra level, the
+/// The optional Counter-Strike pack adds stages after the original fourth. Each uses an extra level, the
 /// tables of original stage `base`, its own script; `bosses` bosses come in together, drawn from `boss_pool`.
 #[derive(Clone, Debug, Deserialize)]
 pub struct ExtraStage {

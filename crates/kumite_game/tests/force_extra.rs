@@ -1,5 +1,5 @@
-//! Force's extra stages (OpenKumite's own, made by kumite_converter from the extra levels): two levels after the
-//! fourth stage, their routes, chickens and the two bosses that come in together.
+//! The Counter-Strike pack adds two Tekken Force levels after stage four. Check their routes, chickens
+//! and the two bosses that come in together.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // tests and tools: a failure stops them
 
 use glam::Vec3;

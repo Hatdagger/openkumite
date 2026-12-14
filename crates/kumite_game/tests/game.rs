@@ -192,7 +192,7 @@ fn holding_down_crouches() {
     let g = run(&a, [MODEL_71, MODEL_79], "d*30", 0);
     let c = g.fight.fighters[0].current;
     let mv = if c.bank == Bank::Own { &ms.moves[c.index] } else { &moveset(&a, "common.json").moves[c.index] };
-    // posture bit 0x01 = crouching base (kumite_converter's reference engine.md §7.1)
+    // posture bit 0x01 = crouching base (Tekken 3 reference, `engine.md` §7.1)
     assert!(mv.posture.base & 1 == 1, "holding d gave {} (posture base {})", mv.anim, mv.posture.base);
 }
 

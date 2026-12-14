@@ -1,7 +1,7 @@
 # `nix run` (the game; it takes the converted assets from --assets / OPENKUMITE_ASSETS as ever: none are packaged),
 # `nix develop` (the toolchain check.sh and web/build.sh need), `nix build` (openkumite and serve in result/bin).
 {
-  description = "OpenKumite, a 3D fighting game engine that plays game data converted by kumite_converter";
+  description = "OpenKumite, a 3D fighting game engine with built-in game data conversion";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";

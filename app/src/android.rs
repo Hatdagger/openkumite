@@ -3,7 +3,7 @@
 //! that holds its disc image (or the Half-Life folder, or a .zip of either) with the system's picker, from Downloads,
 //! an SD card or a USB drive; the activity copies what is needed into the app's files folder (assets.part), the game
 //! converts it there (packs.rs: into `/sdcard/Android/data/io.github.openkumite/files/assets`, where `adb push` puts a
-//! converted folder too) and removes the copy. A folder kumite_converter wrote is still taken as it is. The save is in
+//! converted folder too) and removes the copy. An existing converted folder is kept as is. The save is in
 //! the app's internal folder; the log in logcat (tag `openkumite`).
 
 use crate::dataui::Jobs;
@@ -406,7 +406,7 @@ impl Data {
         }
     }
 
-    /// A copy finished: a folder kumite_converter wrote kept as it is; else its files converted (the copy removed).
+    /// Keep an existing converted folder or convert the copied source files and remove the temporary copy.
     fn copied(&mut self, files: &Path) {
         let part = self.picking.take();
         let copy = files.join("assets.part");

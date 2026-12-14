@@ -1,7 +1,7 @@
 //! OpenKumite: application shell (window, 60 Hz loop, input, screens, drawing).
 //!
-//! The engine loads only converted assets in standard formats (glTF, PNG, JSON, WAV/FLAC, AVI), produced once
-//! from your own disc by kumite_converter; where they are looked for: `assetdir.rs`.
+//! The Game data screen converts the player's discs into assets for the engine (glTF, PNG, JSON, WAV/FLAC, AVI).
+//! See `assetdir.rs` for the native search paths.
 //!
 //! The game starts at the title: ARCADE (1P against ten CPU opponents), VS MODE (two players), WATCH CPU
 //! and PRACTICE; then character select (the original 7x3 grid; the button you pick with chooses the costume)
@@ -147,8 +147,7 @@ use winit::window::{Window, WindowId};
 /// A tag brawl is over for its replay this many steps into its end (`step_tag`'s wait before the next screen).
 const TAG_SAVED_AFTER: u32 = 150;
 
-/// The game logic runs at a fixed 60 steps per second (one step per NTSC field, kumite_converter's reference engine.md
-/// §2.3).
+/// The game logic runs at 60 steps per second, one per NTSC field (Tekken 3 reference, `engine.md` §2.3).
 const STEP: Duration = Duration::from_nanos(16_666_667);
 
 /// A Force stage's item models' nodes (kind + 1).
@@ -4413,7 +4412,7 @@ impl App {
         }
         // (files without a fingerprint cannot be told apart from another computer's: not online)
         if link.assets.is_empty() {
-            self.leave_online("RECONVERT THE GAME FILES (KUMITE_CONVERT)");
+            self.leave_online("OPEN GAME DATA AND CHOOSE CONVERT AGAIN");
             return;
         }
         let seed = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(1, |d| d.subsec_nanos() | 1);

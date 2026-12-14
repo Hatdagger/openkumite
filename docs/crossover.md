@@ -4,7 +4,12 @@ Play offline with one Tekken Tag Tournament or Tekken 4 fighter against a Virtua
 Dead or Alive 2 or Bloody Roar 3 opponent. The fighters share one arena and one round clock.
 Share a keyboard or hand either side to the CPU.
 
-The converted asset root needs TTT and VF4. The T4 pack is needed for a T4 fighter or arena:
+Open [Game data](../README.md#assets) in OpenKumite, or run `openkumite --game-data`.
+Convert Tekken Tag Tournament (TTT) and Virtua Fighter 4 Evolution (VF4) from your own discs
+into the same asset root. Add the packs for your chosen fighters and arena there too.
+For example, a Tekken 4 fighter or arena requires the Tekken 4 pack.
+
+Pass the directory marked `ROOT` below to `--assets`.
 
 ```
 ROOT/packs/ttt/assets/
@@ -14,10 +19,13 @@ ROOT/packs/doa2/assets/     (for DOA2)
 ROOT/packs/br3/             (for BR3, with manifest.json, models/, game/ and audio/)
 ```
 
-The HUD uses converted Tekken 3 artwork: the TTT pack's `assets/t3/` extras,
-`ROOT/packs/t3/assets/`, or an explicit `--hud-assets PATH`. The HUD pictures,
-fonts, layout tables and announcer audio are read from that source. Use the existing converters
-for your own discs. T4 voice fixes require converter pack format 13 (or the
+The HUD and announcer use Tekken 3 data. If the Tag pack lacks the required extras, convert
+Tekken 3 from **Game data** in the same asset root. You can also pass `--hud-assets PATH`
+to select an existing Tekken 3 export. The automatic search checks `ROOT/packs/ttt/assets/t3/`,
+`ROOT/packs/t3/assets/`, `ROOT/t3/` and `ROOT/` in that order.
+
+If voices or camera data are missing, use **Convert again** to refresh the relevant pack.
+T4 voice fixes require converter pack format 13 (or the
 converter’s `refresh_voices` example for an existing pack). VF4 entrance cameras require
 VF4 converter pack format 10 (or its `export_cameras ELF OUTPUT` example to refresh
 `assets/gameplay/cameras.json`).

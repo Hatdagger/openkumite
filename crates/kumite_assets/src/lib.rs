@@ -1,5 +1,5 @@
-//! Loads the converted assets. The engine never touches the disc or original-hardware formats: everything here is
-//! standard glTF 2.0 and JSON produced once by kumite_converter.
+//! Loads the glTF 2.0 and JSON assets produced by OpenKumite's Game data screen.
+//! The per-game converter crates handle disc formats.
 //!
 //! - [`Character`]: skinned mesh, skeleton, every animation (`motion_NNN`, `common_NNN`) as 60 fps tracks.
 //! - [`Stage`]: arena geometry flattened into world-space meshes, plus the camera-centred backdrop ("sky")
@@ -28,11 +28,11 @@ impl Assets {
     pub fn new(root: impl Into<PathBuf>) -> Result<Self> {
         let root = root.into();
         if !kumite_fs::exists(&root.join("manifest.json")) {
-            bail!("{} holds no converted game (no manifest.json): convert your disc into it with kumite_converter", root.display());
+            bail!("{} holds no converted game (no manifest.json). Open Game data in OpenKumite and choose your disc image.", root.display());
         }
         let format = kumite_fs::read(&root.join("manifest.json")).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()).and_then(|m| m["format"].as_u64()).unwrap_or(0);
         if format < FORMAT {
-            bail!("{} holds an older conversion (format {format}, this OpenKumite reads {FORMAT}): convert your disc into it again with kumite_converter", root.display());
+            bail!("{} holds an older conversion (format {format}, this OpenKumite reads {FORMAT}). Open Game data and choose Convert again.", root.display());
         }
         Ok(Self { root })
     }

@@ -1,5 +1,5 @@
 //! Where the native game finds the converted assets: `--assets DIR`, else `OPENKUMITE_ASSETS` (either taken as given, with
-//! a leading `~` for the home folder), else the first of [`places`] holding a conversion (manifest.json, which kumite_converter writes last).
+//! a leading `~` for the home folder), else the first of [`places`] containing a recognized game manifest.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -54,7 +54,7 @@ pub fn conversion_in(dir: &Path) -> anyhow::Result<PathBuf> {
     let mut inner: Vec<PathBuf> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
     inner.sort();
     let found = std::iter::once(dir.to_path_buf()).chain(inner).find(|d| d.join("manifest.json").is_file());
-    let found = found.ok_or_else(|| anyhow::anyhow!("That folder has no manifest.json, so it isn’t a converted game. Choose the folder kumite_converter wrote."))?;
+    let found = found.ok_or_else(|| anyhow::anyhow!("That folder has no manifest.json. Choose the converted game folder or open Game data to convert your disc image."))?;
     kumite_assets::Assets::new(&found)?;
     Ok(found)
 }

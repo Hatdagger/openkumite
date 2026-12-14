@@ -372,7 +372,7 @@ impl SoundData {
         self.copy_row
     }
 
-    /// The WAV for a SePlay code (kumite_converter's reference engine.md §9.1): bank 1 system, 2 announcer, 3 the
+    /// The WAV for a SePlay code (Tekken 3 reference, `engine.md` §9.1): bank 1 system, 2 announcer, 3 the
     /// character's own bank (`own` = "m071" etc.); the program's tone of that index (SsUtKeyOnV), or in a bank without
     /// the indices (the extra fighters' ones) the tone whose key range holds tone + 60.
     pub fn file(&self, code: u16, own: &str) -> Option<&Path> {

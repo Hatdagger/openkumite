@@ -1,5 +1,5 @@
-//! The Rust fight camera against golden traces of the reference prototype (`assets/tests/camera_golden.json`, written
-//! from the disc by kumite_converter, see docs/development/testing.md).
+//! Compare the fight camera with reference traces (`assets/tests/camera_golden.json`) generated from
+//! the Tekken 3 disc by `ok_tekken3_converter`.
 //! Needs the converted `assets/gamedata/camera.json` (or `$OPENKUMITE_ASSETS`) and the traces; skipped when absent.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // tests and tools: a failure stops them
 
@@ -47,7 +47,7 @@ fn camera_matches_the_reference_prototype_frame_by_frame() {
     let Some(data) = data() else { return };
     let path = root().join("tests/camera_golden.json");
     if !path.exists() {
-        eprintln!("skipping: no {} (kumite_converter writes it from the disc)", path.display());
+        eprintln!("skipping: missing camera reference traces at {}", path.display());
         return;
     }
     let golden: Golden = kumite_sim::data::load(&path).unwrap();

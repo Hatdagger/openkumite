@@ -15,9 +15,8 @@ section: games
 priority: optional
 maintainer: portvex <347037878+portvex@users.noreply.github.com>
 description: |
-  Open-source 3D fighting game engine.
-  Plays game data converted by kumite_converter, 1:1 as the original:
-  local versus and online rollback netplay.
+  Open-source 3D fighting game engine with local versus and online rollback netplay.
+  Convert your own game discs from the Game data screen.
 vendor: OpenKumite
 homepage: https://github.com/openkumite/openkumite
 license: MIT

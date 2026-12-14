@@ -1,5 +1,5 @@
-// The page's worker (index.html): a converted folder, dropped or chosen, copied into this site's OPFS as the pack
-// kumite_converter's browser page writes (assets.pack, the files' bytes, then assets.idx, {"version": 1, "files":
+// Copy a dropped or selected Tekken 3 folder into this site's OPFS. Store the file bytes in assets.pack
+// and the index in assets.idx ({"version": 1, "files":
 // {"path": [offset, length]}, "done": []}), through sync access handles. Message: {files: [[path, File]], staged};
 // replies {progress: bytes}, then {done: bytes} or {error, quota}. The index goes first and comes back last: no index,
 // no pack. Staged (room for two copies): the new one is written beside the one kept (.new), which goes only once the

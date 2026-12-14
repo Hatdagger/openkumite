@@ -58,7 +58,7 @@ pub struct Moveset {
     pub fixed: Aliases,
 }
 
-/// Aliases the code names (kumite_converter's reference engine.md §7.1).
+/// Aliases the code names (Tekken 3 reference, `engine.md` §7.1).
 #[derive(Clone, Debug)]
 pub struct Aliases {
     /// The stance, and the crouch (a K.O. reaction going back to either collapses at once).
@@ -293,7 +293,7 @@ pub enum CancelKind {
     Other,
 }
 
-/// A command/cancel entry (12 bytes in the game; kumite_converter's reference engine.md §7.2).
+/// A command/cancel entry (12 bytes in the game; Tekken 3 reference, `engine.md` §7.2).
 #[derive(Clone, Debug, Deserialize)]
 pub struct Cancel {
     pub cmd: u32,
@@ -423,7 +423,7 @@ pub struct PushbackCurve {
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct ReactionEntry {
-    /// 14 victim move aliases (slot order: kumite_converter's reference engine.md §7.5).
+    /// 14 victim move aliases (slot order: Tekken 3 reference, `engine.md` §7.5).
     pub victims: Vec<usize>,
     #[serde(default)]
     pub params: Vec<i32>,

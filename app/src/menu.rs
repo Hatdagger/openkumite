@@ -1,6 +1,6 @@
 //! Title, main menu, options, character select and the arcade ladder, drawn like the original on its 368x480
 //! screen: the layouts, strings, slot order and colours come from the converted screens.json (records 9 and 10,
-//! see kumite_converter's reference engine.md), the art from the converted pictures. The roster comes from roster.json,
+//! see Tekken 3 reference, `engine.md`), the art from the converted pictures. The roster comes from roster.json,
 //! stages.json and ai.json (arcade opponent rules).
 
 use crate::art::{additive, int, modulate, num, pair, Art, Screen as View, Tex};

@@ -3,8 +3,9 @@
 A 3D fighting game engine in Rust that plays converted game data 1:1, as the original does. It runs natively
 (wgpu + winit) and in the browser (WebAssembly), with local two-player and online rollback netplay.
 
-The repository contains **no game data**. Everything game-specific is converted once, in the game, from your own copy
-of the game, into standard formats: glTF 2.0, PNG, JSON, WAV/FLAC and AVI.
+**Start with Game data → Main game.** Choose a game and select your own disc image. OpenKumite
+converts the [required game files](#assets) on your device and keeps them for future sessions.
+Conversion is built in. The repository contains no game data.
 
 ## Games
 
@@ -12,31 +13,17 @@ of the game, into standard formats: glTF 2.0, PNG, JSON, WAV/FLAC and AVI.
 |---|---|---|
 | Tekken 3 | full game | PlayStation, USA (SLUS-00402) |
 | Tekken Tag Tournament | **beta** | PlayStation 2, USA v2.00 (SLUS-20001) |
-| Tekken 4 | **beta** | PlayStation 2, Europe (SCES-50878) |
+| Tekken 4 | **beta** | PlayStation 2, Europe (SCES-50878) and Tekken Tag Tournament |
 | Virtua Fighter 4 Evolution | **alpha** | PlayStation 2, USA (SLUS-20616) |
-| Dead or Alive 2 Hardcore | **alpha** | PlayStation 2, USA (SLUS-20071) |
+| Dead or Alive 2 Hardcore | **alpha**, desktop only | PlayStation 2, USA (SLUS-20071) |
 | Bloody Roar | **alpha**, dedicated versus mode | PlayStation, USA (SCUS-94199) and Bloody Roar 2 |
 | Bloody Roar 2 | **alpha** | PlayStation, USA (SCUS-94424) |
 | Bloody Roar 3 | **alpha** | PlayStation 2, USA (SLUS-20212) or Europe (SLES-50203) |
 
 You can also [play as Bakuryu against Yoshimitsu](#experimental-crossover) in an offline desktop match.
 
-Tekken 3 can also take Tekken 2's fighters (PlayStation, USA v1.1), Counter-Strike's levels (Half-Life) and the
-arcade game's stages (MAME's `tekken3.zip`). Each game is converted on the **Game data** screen (see [Assets](#assets)):
-choose the game, choose its disc image, and the game converts it; MAIN GAME then picks which one plays.
-
-The converters are separate crates the game links, each in its own repository:
-
-- [ok_tekken3_converter](https://github.com/openkumite/ok_tekken3_converter): Tekken 3
-- [ok_tekken2_converter](https://github.com/openkumite/ok_tekken2_converter),
-  [ok_hl_cs_converter](https://github.com/openkumite/ok_hl_cs_converter) and
-  [ok_tekken3_arcade_converter](https://github.com/openkumite/ok_tekken3_arcade_converter): optional packs beside it
-- [ok_tekken_tag_converter](https://github.com/openkumite/ok_tekken_tag_converter): Tekken Tag Tournament
-- [ok_tekken4_converter](https://github.com/openkumite/ok_tekken4_converter): Tekken 4
-- [ok_vf4_converter](https://github.com/openkumite/ok_vf4_converter): Virtua Fighter 4 Evolution
-- [ok_doa2_converter](https://github.com/openkumite/ok_doa2_converter): Dead or Alive 2 Hardcore
-- [ok_br1_converter](https://github.com/openkumite/ok_br1_converter), [ok_br2_converter](https://github.com/openkumite/ok_br2_converter) and [ok_br3_converter](https://github.com/openkumite/ok_br3_converter) convert the three Bloody Roar discs
-- [ok_converter_common](https://github.com/openkumite/ok_converter_common): what they share (disc images, archives)
+Tekken 3 also supports optional fighters from Tekken 2 (PlayStation, USA v1.1), Counter-Strike
+levels from Half-Life and arcade stages from MAME’s `tekken3.zip`.
 
 ## Repository layout
 
@@ -63,27 +50,39 @@ The converters are separate crates the game links, each in its own repository:
 
 ## Assets
 
-The game converts your own copies itself, on its **Game data** screen: it opens when there is no game data yet, from
-the Game data button on the title screen and main menu (Tekken Tag Tournament's too), and with `--game-data`. It is the same screen on the desktops, in a browser
-and on Android (`app/src/gamedata/`), drawn by the engine in the manner of the game's menus, and it takes the keyboard
-(arrows, Enter, Esc), the mouse or a touchpad, touches and gamepads; a disc image dropped on the window goes to the game
-under the pointer. A conversion shows its progress and the time left, can be cancelled, and its log can be read and
-copied; the space it needs is checked before it starts. Choose:
+**Game data** opens on first launch. You can reopen it from supported games’ title screens or main menus.
+On desktop, run `openkumite --game-data` to go straight to setup. Use the arrow keys, Enter and
+Esc to navigate, or use a mouse, touchscreen or gamepad.
 
-| | | Gives |
+1. Open **Main game** and select the game you want to play. If you haven’t installed it yet,
+   OpenKumite opens its setup screen.
+2. Select **Choose disc image** on desktop or in the [browser](#browser-build). For a multi-track
+   disc, keep the CUE and all its BIN files together. In a browser, select them all at once.
+   On [Android](#android-build), use **Choose folder** and select a folder containing just that disc.
+3. Wait for conversion to finish, then return to **Game data**. For Bloody Roar, install Bloody
+   Roar 2 as well. For Tekken 4, install Tekken Tag Tournament. Choose the additional pack directly
+   from the list to keep your main game selected.
+4. Select **Play** when the required packs are ready.
+
+To refresh a pack, open its entry in **Game data** and choose **Convert again**. You can check
+free space and progress or cancel a conversion. On desktop and in the browser, you can also copy
+the conversion log or drop a disc image onto the corresponding game.
+
+| Game | Source files | What the pack adds |
 |---|---|---|
 | Tekken 3 (PlayStation, USA, SLUS-00402) | its disc image | Tekken 3 and a source of HUD artwork and announcer audio for crossover matches |
 | Tekken 2 (PlayStation, USA v1.1) | its disc image | its fighters in the roster (optional) |
 | Counter-Strike (Half-Life) | the Half-Life folder, with `cstrike/` and `valve/` | its levels as arenas, two more Tekken Force stages (optional) |
 | Tekken 3 arcade (Namco System 12) | its ROM set: MAME's `tekken3.zip`, or the folder of its files | its 13 stages, 3D models, in place of the PlayStation game's panoramas (optional) |
 | Tekken Tag Tournament (PlayStation 2, USA v2.00, SLUS-20001) | its disc image | a game of its own, in **beta**, with its own menus, modes, HUD and OpenKumite's Tag Brawl. Also required for crossover matches. |
-| Tekken 4 (PlayStation 2, Europe, SCES-50878) | its disc image | a game of its own, in **beta** (with Tekken Tag Tournament converted too); its 12 arenas also join Tekken Tag's (OPTIONS, GAME OPTIONS, TEKKEN 4 ARENAS) |
+| Tekken 4 (PlayStation 2, Europe, SCES-50878) | its disc image and the Tekken Tag Tournament pack | Tekken 4 and 12 optional arenas for Tag Tournament. Enable them in **Options → Game options → Tekken 4 arenas**. |
 | Virtua Fighter 4 Evolution (PlayStation 2, USA, SLUS-20616) | its disc image | a game of its own, in **alpha**. Also required for crossover matches. |
 | Dead or Alive 2 Hardcore (PlayStation 2, USA, SLUS-20071) | its disc image | a game of its own, in **alpha**, on the desktop. Adds DOA2 opponents to crossover matches. |
+| Bloody Roar (PlayStation, USA, SCUS-94199) | its disc image and the Bloody Roar 2 pack | Four fighters and eleven stages in a dedicated versus mode. Also adds them to Bloody Roar 2. |
+| Bloody Roar 2 (PlayStation, USA, SCUS-94424) | its disc image | Bloody Roar 2 and the base pack for Bloody Roar. |
+| Bloody Roar 3 (PlayStation 2, USA, SLUS-20212 or Europe, SLES-50203) | either disc image | Bloody Roar 3 and its fighters for crossover matches. |
 
-**Bloody Roar** uses the same **Game data → Main game** menu on desktop, web and Android. Choose a US disc
-image for Bloody Roar or Bloody Roar 2. Bloody Roar 3 accepts US and European discs.
-For a multi-track disc, choose its CUE with all its BIN files, or a ZIP or
+For **Bloody Roar** and **Bloody Roar 2**, choose the CUE with all its BIN files, or a ZIP or
 7z archive containing the full set. In a browser, select the CUE and tracks together. On Android an archive keeps
 the tracks together in the file picker. The conversions stay on the device. None of these entries requires Tekken.
 
@@ -96,15 +95,12 @@ the tracks together in the file picker. The conversions stay on the device. None
 
 Use F10, Escape or Android Back to return to Game data. Native installs use `packs/br1`, `packs/br2` and
 `packs/br3` under the asset root. Saves live under `beast` in the OpenKumite save directory. The web build
-keeps packs in browser storage. Each game uses the original converter’s manifest.
+keeps packs in browser storage. Each pack has its own `manifest.json`.
 
-The screen's MAIN GAME row always opens a game selector, including before any conversion. Choose a converted game
-to launch it, or an unconverted game to choose its disc. Virtua Fighter 4 Evolution needs only its own disc and pack;
-neither Tekken 3 nor Tekken Tag Tournament is required. Its title and main menu have a Game data button to return to
-the selector. The choice is kept as `openkumite_game` beside the save (absent means Tekken 3).
-Each keeps its own records: Tekken Tag Tournament's in `openkumite_save_ttt.json`, Tekken 4's in
-`openkumite_save_t4.json`, Virtua Fighter 4's in `openkumite_save_vf4.json`, Dead or Alive 2's in
-`openkumite_save_doa2.json`.
+OpenKumite remembers your **Main game** selection in `openkumite_game` beside the save.
+The default game is Tekken 3. Tekken Tag Tournament, Tekken 4, Virtua Fighter 4 and Dead or Alive 2
+keep separate records in `openkumite_save_ttt.json`, `openkumite_save_t4.json`,
+`openkumite_save_vf4.json` and `openkumite_save_doa2.json` respectively.
 
 Tekken Tag Tournament and Tekken 4 are **betas**: the Game data screen names them TEKKEN TAG TOURNAMENT (BETA) and
 TEKKEN 4 (BETA), and their title and main menu (MODE SELECT) carry a BETA mark; fights, replays and videos do not.
@@ -130,14 +126,14 @@ It remains **alpha**: Quest, other training activities, original replay behavior
 are unfinished. Stage effects, facial gaze and some camera/lighting behavior still differ from the PS2 game.
 See [the VF4 audit](docs/vf4_completion.md) for the implemented behavior and remaining work.
 
-Dead or Alive 2 Hardcore is an **alpha** too: DEAD OR ALIVE 2 HARDCORE (ALPHA) on the Game data screen. The Game data
-screen converts its disc on the desktop ([ok_doa2_converter](https://github.com/openkumite/ok_doa2_converter); its
-`doa2conv pack <disc image> <game data>/packs/doa2` makes the same pack). It runs its own rules, hand-ported from
-the game's code (`crates/kumite_doa2`) and checked frame by frame against it, on the desktop: a select of all 14
-fighters with every costume and the VERSUS arenas, then PLAY (P2 the game's CPU), VERSUS or WATCH; rounds, K.O., replay,
-the game's HUD, its move sounds, voices and VS music, 16:9. `--vs`, `--stage`, `--frames`, `--hash-log` and `--video`
-run it headless. Not there yet: the browser and Android, the game's menus and modes (story, tag battle, survival,
-training), online play, stage and danger-zone sounds, and parts of the CPU, stage drawing and lighting.
+Dead or Alive 2 Hardcore is a desktop **alpha**. Install its disc from **Game data**.
+The fight rules in `crates/kumite_doa2` are hand-ported from the original and checked frame by frame.
+Choose from all 14 fighters, their costumes and the Versus arenas. **Play** puts the CPU on the second
+side. **Versus** and **Watch** are also available. Matches include rounds, K.O., replays, the HUD,
+move sounds, voices and VS music in a 16:9 view. Use `--vs`, `--stage`, `--frames`, `--hash-log` and
+`--video` for headless runs. Browser and Android support, the original menus, story, tag battle, survival,
+training, online play, stage and danger-zone sounds and parts of the CPU, stage drawing and lighting
+remain unfinished.
 
 With the arcade stages converted, OPTION, GRAPHICS, STAGES chooses ARCADE or PLAYSTATION (`--stages arcade|ps`). They
 only change what is drawn: the fingerprint, online play and replays are the same with them or without. Each has the
@@ -148,7 +144,7 @@ are not worked out). The ROM set also keeps an arena no stage of the arcade game
 stone arena: with the arcade stages on, it is Mokujin's home (a one-on-one fight with him on the second side, his fight
 of the arcade ladder; an arcade pack converted before 0.5.1 is converted again for it) in place of the forest he shares with Yoshimitsu.
 
-A disc image in any of these formats (ok_converter_common's `disc` module): a `.cue` with its `.bin` files (or a
+Supported disc formats depend on the game. For Tekken 3, use a `.cue` with its `.bin` files (or a
 `.bin` alone: a `.cue` beside it is found, and a split image's `Track 2` and `Track 3`), `.chd`, CloneCD `.ccd` with its
 `.img`, Alcohol `.mds` with its `.mdf`, `.ecm`, a popstation `EBOOT.PBP`, or an `.iso`; or any of them in an archive:
 `.zip`, `.7z`, `.tar`, `.gz`, `.xz`, `.zst` (unpacked once into a temporary file beside the game data, or in the
@@ -168,13 +164,16 @@ converted game, skipping a part removes it at once; adding it back needs the dis
 fingerprint is the same: online play does not mind. In the game data's folder:
 
 ```text
-manifest.json, characters/, stages/, ...   the Tekken 3 pack (as kumite_converter wrote it)
+manifest.json, characters/, stages/, ...   Tekken 3, stored directly in the asset root
 packs/t2/, packs/cs/                       the Tekken 2 and Counter-Strike packs (each from its own copy alone)
 packs/t3arcade/                            the arcade stages (read as they are: `assets/arcade/`, not installed)
 packs/ttt/                                 Tekken Tag Tournament (a game of its own: its `assets/` its game data)
 packs/t4/                                  Tekken 4 (a game of its own over Tekken Tag's data; its arenas for Tekken Tag)
 packs/vf4/                                 Virtua Fighter 4 Evolution (a game of its own: its `assets/` its game data)
-packs/doa2/                                Dead or Alive 2 Hardcore (a game of its own, from ok_doa2_converter)
+packs/doa2/                                Dead or Alive 2 Hardcore (desktop)
+packs/br1/                                 Bloody Roar fighters and stages
+packs/br2/                                 Bloody Roar 2, also required for the Bloody Roar entry
+packs/br3/                                 Bloody Roar 3 (US or European edition)
 extras/                                    the packs installed: what they add to or change in Tekken 3's
 ```
 
@@ -182,7 +181,8 @@ The game reads `extras/` over the packs' `assets/` over the Tekken 3 pack, and `
 fingerprint is what online play compares). The packs are installed again when the Tekken 3 pack changes
 (`app/src/packs.rs`).
 
-The native game looks for the game data in this order (a folder of it holds `manifest.json`):
+On desktop, point OpenKumite at the **asset root** that contains `packs/` or the Tekken 3 `manifest.json`.
+OpenKumite checks the following locations in order.
 
 1. `--assets DIR`
 2. the `OPENKUMITE_ASSETS` environment variable
@@ -192,10 +192,9 @@ The native game looks for the game data in this order (a folder of it holds `man
    `$XDG_DATA_DIRS` (`/usr/local/share`, `/usr/share`)
 5. the repository's `assets/`
 
-With none found (and no folder given), the Game data screen converts into the per-user place of 4. A folder that
-kumite_converter wrote still plays as it is.
-
-On Android the app asks for the converted folder on its first screen and keeps a copy (see [Android build](#android-build)).
+If you haven't set a folder and OpenKumite finds no data, **Game data** saves new packs in the
+per-user location in step 4. You can reuse an existing compatible asset root with
+`openkumite --assets "/path/to/assets"`. To add a game there, append `--game-data`.
 
 ## Running natively
 
@@ -204,7 +203,7 @@ cargo run --release --bin openkumite
 cargo run --release --bin openkumite -- --help     # the full command line
 ```
 
-The game starts at the title screen. Modes include Arcade, VS, Team Battle, Time Attack, Survival, Force,
+With data installed, Tekken 3 starts at the title screen. Modes include Arcade, VS, Team Battle, Time Attack, Survival, Force,
 Practice and Watch CPU, plus OpenKumite's own Tag Brawl and Online. Tag Brawl (four fighters on the stage at once,
 two on two, each for themselves or a tag arcade; up to four players, the CPU in the empty seats) is on Tekken Tag
 Tournament's main menu too, with its fighters, arenas, HUD and sounds. Force (in both games) is co-op for up to
@@ -280,17 +279,19 @@ its own renderer once opened.
 `sh packaging/android/build.sh` builds `target/android/openkumite.apk` for arm64 phones and tablets (needs
 `ANDROID_HOME`, `ANDROID_NDK_HOME`, cargo-ndk and a JDK).
 
-The APK holds no game data. To play:
+The APK converts games on the device. To install a disc from your phone, SD card or USB drive, follow these steps.
 
-1. Copy the folder kumite_converter wrote (or a `.zip` of it) onto the phone: over USB into Downloads, an SD card,
-   a USB drive or a cloud drive.
-2. Install the APK and open it. The first screen is **Game data**: tap **Choose folder** (or **Choose .zip**) and pick it
-   in Android's file picker.
-3. The app checks it is a conversion and copies it into its own storage (about 3 GB, with a progress bar), then starts.
+1. Put the disc image in its own folder, for example `Downloads/Bloody Roar 2/`. Keep the CUE
+   and all BIN tracks together.
+2. Open **Game data → Main game**, select your game and tap **Choose folder**. In the Android
+   file picker, select the disc’s folder and grant access. For a Bloody Roar game, you can also
+   return to the main **Game data** screen and use **Import a .zip** to select the complete archive.
+3. Allow space for both the temporary copy and the converted pack. The app removes the temporary
+   files after conversion. Once the required packs are ready, tap **Play**.
 
-The **Game data** button on the title and main menu replaces or removes it later. Uninstalling the app deletes the
-copy, so a reinstall asks again. It plays with the on-screen pad (stick on the left, buttons on the right) or a gamepad.
-For developers, `adb push <assets> /sdcard/Android/data/io.github.openkumite/files/` puts the data in place directly.
+Use **Game data** to replace or remove a pack. Uninstalling the app deletes its local copy.
+Play with the on-screen controls or a gamepad. For development, `adb push <assets> /sdcard/Android/data/io.github.openkumite/files/`
+copies a prepared asset root directly into place.
 
 ## Browser build
 
@@ -305,27 +306,25 @@ and brotli too under PowerShell 7); serve with `cargo run --release -p serve -- 
 `web/serve.sh` links `web/assets` to `OPENKUMITE_ASSETS` (or `../assets`). `sh web/make_preload.sh` regenerates
 `web/preload.json`, the files fetched before the first screens show.
 
-The page takes the game data from the first of:
+Open **Game data → Main game** in the [web player](https://play.openkumiteengine.dev) and choose
+the game. Select all files for one disc together or choose a supported archive. Conversion runs
+locally in a worker (`web/convert_worker.js` and `crates/kumite_convert_web`). The browser stores
+each pack in its origin-private file system (OPFS). Use **Game data** to check storage usage,
+request persistent storage where available, or replace or remove a pack.
 
-1. the conversion the browser keeps: on the page's setup, choose each game's files (Tekken 3's disc image tracks,
-   and optionally Tekken 2's, and the Half-Life folder) and the page converts them in a worker (`web/convert_worker.js`
-   running `crates/kumite_convert_web`), into the browser's storage (OPFS): the Tekken 3 pack as `assets.pack` and
-   `assets.idx`, the Tekken 2 and Counter-Strike packs as `t2.*` and `cs.*`, Tekken Tag Tournament's, Tekken 4's (played with Tekken Tag's)
-   and VF4's as `ttt.*`, `t4.*` and `vf4.*`, and the packs installed as `extras.*`,
-   read over the Tekken 3 pack. A folder kumite_converter wrote can still be dropped on the page (or picked with
-   **Choose folder…**) and is copied in as the Tekken 3 pack. The **Game data** button over the game shows the size and
-   whether the browser protects it from clean-ups, converts games, and replaces or removes the data.
-2. a folder remembered in Chrome or Edge (kumite_converter's browser page writing to a folder on the disk)
-3. the server's `assets/`, unless the page was built with `--no-server-assets`
+The page checks its own browser storage first, then a previously authorized folder in Chrome or
+Edge, then the server’s `assets/` if the build allows it. To reuse an existing Tekken 3 conversion,
+drop its folder on the page or select **Use a converted folder**. Choose the folder containing
+`manifest.json`. The browser keeps a local copy.
 
-`sh web/build.sh --no-server-assets` (`web\build.bat --no-server-assets`) builds a page that never reads the
-server's `assets/`: every player brings their own copy. Each release (`vX.Y.Z`, not a pre-release) deploys that build
-to Cloudflare and GitHub Pages once its downloads are published (release.yml calls pages.yml), so the site is
-always the latest release: https://play.openkumiteengine.dev (and https://openkumite.github.io/openkumite/). Each
-site's browser keeps its own copy of the game data, so a game converted on one is converted again on the other.
-kumite_converter's browser page at
-https://openkumite.github.io/kumite_converter/ is on the same site, so a game it converts there is found by the
-game's page on GitHub Pages directly.
+In OPFS, Tekken 3 uses `assets.pack` and `assets.idx`. Each additional pack has its own file pair
+with the same extensions and a prefix of `extras`, `t2`, `cs`, `arcade`, `ttt`, `t4`, `vf4`, `br1`,
+`br2` or `br3`.
+
+`sh web/build.sh --no-server-assets` (`web\build.bat --no-server-assets` on Windows) disables
+server assets. Stable releases deploy this build to [Cloudflare](https://play.openkumiteengine.dev)
+and [GitHub Pages](https://openkumite.github.io/openkumite/). Each site keeps separate browser
+storage. If you switch sites or clear site data, you may need to convert your discs again.
 
 Each release's downloads are also on Cloudflare's CDN (R2), at `https://download.openkumiteengine.dev/vX.Y.Z/NAME`, with
 `vX.Y.Z/release.json` (the files, sizes and SHA-256) and `latest.json` (the latest release's): release.yml calls cdn.yml,
@@ -543,6 +542,25 @@ fuzzing needs nightly and `cargo-fuzz`.
 
 Code rules (workspace lints): no `unsafe` (except the macOS haptics FFI), and no `unwrap` / `expect` / `panic!` on
 anything that comes from outside: the game must never crash on bad files or network packets.
+
+### Conversion libraries for developers
+
+The **Game data** screen uses per-game Rust libraries to read disc images and build local packs.
+OpenKumite links these libraries at build time.
+
+- [ok_tekken3_converter](https://github.com/openkumite/ok_tekken3_converter): Tekken 3
+- [ok_tekken2_converter](https://github.com/openkumite/ok_tekken2_converter),
+  [ok_hl_cs_converter](https://github.com/openkumite/ok_hl_cs_converter) and
+  [ok_tekken3_arcade_converter](https://github.com/openkumite/ok_tekken3_arcade_converter): optional packs beside it
+- [ok_tekken_tag_converter](https://github.com/openkumite/ok_tekken_tag_converter): Tekken Tag Tournament
+- [ok_tekken4_converter](https://github.com/openkumite/ok_tekken4_converter): Tekken 4
+- [ok_vf4_converter](https://github.com/openkumite/ok_vf4_converter): Virtua Fighter 4 Evolution
+- [ok_doa2_converter](https://github.com/openkumite/ok_doa2_converter): Dead or Alive 2 Hardcore
+- [ok_br1_converter](https://github.com/openkumite/ok_br1_converter), [ok_br2_converter](https://github.com/openkumite/ok_br2_converter) and [ok_br3_converter](https://github.com/openkumite/ok_br3_converter) convert the three Bloody Roar discs
+- [ok_converter_common](https://github.com/openkumite/ok_converter_common): what they share (disc images, archives)
+
+For the simulation rules and camera behavior, see the
+[Tekken 3 reference](https://github.com/openkumite/ok_tekken3_converter/tree/main/docs/reference/tekken3).
 
 ## Support the project
 

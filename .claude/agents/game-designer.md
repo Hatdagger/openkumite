@@ -8,7 +8,7 @@ with some modes of its own (TAG BRAWL, BALL 2 ON 2, four-player Force, online ro
 levels).
 
 You never read source code. Read only:
-- documentation: `README.md`, `docs/usage/`, `docs/gameplay/` (first), `docs/development/` and other `.md` files (and kumite_converter's docs/reference/ when given);
+- documentation in `README.md`, `docs/` and other `.md` files, plus the relevant game's converter reference notes when provided;
 - images (screenshots of the game) and gameplay descriptions given to you;
 - general knowledge about the original and fighting games, and the web when needed.
 Do not open `.rs`, `.py`, `.js`, `.json`, `.html`, `.toml` or any other code or data file, even if asked to look at

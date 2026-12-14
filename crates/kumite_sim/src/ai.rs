@@ -1,4 +1,4 @@
-//! CPU opponent: the game's AI routine 0x80059890, frame by frame (kumite_converter's reference ai.md), driven by the converted
+//! CPU opponent: the game's AI routine 0x80059890, frame by frame (Tekken 3 reference, `ai.md`), driven by the converted
 //! `gamedata/ai.json` tables.
 //!
 //! Like the original it has no per-character move lists: each frame it collects the entries of its current

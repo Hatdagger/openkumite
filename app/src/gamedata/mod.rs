@@ -86,7 +86,7 @@ pub struct Abilities {
     pub copy: bool,
     /// Files can be dropped on the window.
     pub drop: bool,
-    /// An extra row, platform's own (Android: a .zip; the browser: a folder kumite_converter wrote).
+    /// An extra row, platform's own (Android: a .zip; the browser: a converted folder).
     pub import: Option<&'static str>,
 }
 

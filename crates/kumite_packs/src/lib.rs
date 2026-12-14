@@ -46,7 +46,7 @@ impl Part {
     pub const ALL: [Part; 11] = [Part::T3, Part::T2, Part::Cs, Part::Arcade, Part::Ttt, Part::T4, Part::Vf4, Part::Doa2, Part::Br1, Part::Br2, Part::Br3];
     /// The packs with an `assets/` folder the game reads as it is, the first first.
     pub const LAYERED: [Part; 3] = [Part::T2, Part::Cs, Part::Arcade];
-    /// The packs, in their install order (kumite_converter's: Counter-Strike's then Tekken 2's).
+    /// The packs in installation order, Counter-Strike first and then Tekken 2.
     pub const PACKS: [Part; 2] = [Part::Cs, Part::T2];
 
     pub fn name(self) -> &'static str {
@@ -319,7 +319,7 @@ pub fn install(base: &dyn Vfs, packs: &[(Part, &dyn Vfs)], extras: &dyn Vfs, log
             Part::T3 | Part::Arcade | Part::Ttt | Part::T4 | Part::Vf4 | Part::Doa2 | Part::Br1 | Part::Br2 | Part::Br3 => {}
         }
     }
-    // the base's manifest with the packs (as kumite_converter wrote it with extras) and what they were installed from;
+    // the base manifest with installed extras and their sources;
     // its fingerprint the whole's
     let mut manifest = t3.as_object().cloned().unwrap_or_default();
     manifest.insert("fingerprint".into(), json!(""));

@@ -10,7 +10,7 @@ in this repository: crates `kumite_assets` (glTF/JSON loading), `kumite_fs` (fil
 (the game: bouts, Force, tag, ball, sound, vfx), `kumite_render` (wgpu), `kumite_sim` (deterministic simulation, AI, camera,
 melee, ball), `kumite_net` (online wire formats and checks) and the `app` binary (winit + wgpu + egui; menus, HUD,
 online rooms with ggrs rollback over matchbox WebRTC / UDP), and `serve`, the local web server of the browser build.
-The assets come from the converter, a separate project (kumite_converter).
+The Game data screen converts each game locally using its own converter crate.
 
 Work in ponytail mode: before anything else, load the `ponytail:ponytail` skill (Skill tool) and follow it, for
 code you write and for reviews (the smallest complete change; in a review, also flag code that need not exist).
@@ -22,7 +22,7 @@ Rules of this project:
   outside `kumite_sim::detmath`, no HashMap iteration order in game logic, no wall clock or local randomness in a step.
   One-player modes must stay byte-identical to the original (check per-frame `--hash-log` against the previous
   build when touching shared code).
-- The engine reads only the converted formats in `assets/` (made by kumite_converter); it never parses disc formats.
+- Keep disc parsing in the per-game converter crates. The runtime reads the converted packs.
 - Match the surrounding code: its naming, its comment style (comments say what the original does, with EXE
   addresses where known), no needless abstractions.
 - Test headless: `OPENKUMITE_ASSETS=assets ./target/release/openkumite ... --shot f.png --frames N`;
