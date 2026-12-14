@@ -6236,8 +6236,7 @@ impl Machine {
         match a1 as i32 {
             0 => {
                 let t = self.ram.ri32(e(self) + 0xc);
-                let q = t / 0x3c;
-                let hs = (t % 0x3c).wrapping_mul(100) / 0x3c;
+                let (q, hs) = self.score_time(t);
                 self.f_1ebd30(buf, 0x206778, [(q / 0x3c) as u32, (q % 0x3c) as u32, hs as u32, 0, 0, 0]);
             }
             1 => {

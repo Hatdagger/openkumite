@@ -539,6 +539,10 @@ pub fn all(r: &Ram, code: [u32; 2]) -> Fight {
     (f.x081d, f.x081e, f.x2da8) = (r.u8(0x65081D), r.u8(0x65081E), r.u8(0x652DA8));
     f.x329c = r.u16(0x65329C);
     f.s5 = [r.u32(0x650874), r.u32(0x65307C)];
+    if f.e2e0 == 5 {
+        f.spray_pause = r.u16(0x653078);
+        f.turbines = std::array::from_fn(|i| r.u16(0x67B7D0 + i as u32 * 0x54));
+    }
     f.s20 = [u16::from(r.u8(0x688064)), r.u16(0x688062), r.u16(0x65327C)];
     // the physics task's first records (0x447530 + 0x5D00p + 0x1AC0): of kind 5 the wings (skeleton::Wing at +0x10;
     // the keys followed: +0x2C bone 0's pointer, at the rest ones +0x44 or in its table +0x38, 6 bytes a key)
@@ -685,6 +689,24 @@ pub fn all(r: &Ram, code: [u32; 2]) -> Fight {
             kumite_doa2::camera::Drift { kind: [b(a), b(a + 1)], life: b(a + 2) as i8, frame: b(a + 3), turn: [h(a + 4), h(a + 6)], spin: [h(a + 8), h(a + 0xA)], drawn: [h(a + 0xC), h(a + 0xE)] }
         });
     }
+    if f.e2e0 == 9 && f.e4e1 == 2 {
+        f.skip_replay = r.u8(0x64E342) != 0;
+    }
+    (f.e34e, f.e313, f.e343) = (r.u8(0x64E34E), r.u8(0x64E313), r.u8(0x64E343));
+    if f.e2e0 == 5 || f.e2e0 == 13 && f.e34e == 1 || f.e2e0 == 21 && f.cam.x784 == 2 {
+        f.fall_yaw = r.u32(0x4438E0 + 0x78C) as i32;
+    }
+    if f.e2e0 == 36 {
+        f.cage = Some(kumite_doa2::stage::Cage {
+            angle: f32::from_bits(r.u32(0x653474)),
+            latched: r.u8(0x653478) != 0, // 0x7f marks an unused slot. Its counter can still contain the initial duration.
+            wall: [0, 1].map(|i| {
+                let n = r.u8(0x653448 + i);
+                (n < 16 && r.u32(0x653450 + 4 * i) > 0).then_some(n / 2)
+            }),
+            impact: [0, 1].map(|i| if r.u8(0x653448 + i) == 0x7f { 0 } else { r.u32(0x653450 + 4 * i) }),
+        });
+    }
     let (h, fl) = (|a: u32| r.u16(0x5E1890 + a) as i16, |a: u32| f32::from_bits(r.u32(0x5E1890 + a)));
     f.sway = kumite_doa2::camera::Sway {
         kind: r.u8(0x5E1890),
@@ -696,7 +718,6 @@ pub fn all(r: &Ram, code: [u32; 2]) -> Fight {
         ring: std::array::from_fn(|i| std::array::from_fn(|k| fl(0x40 + 0x10 * i as u32 + 4 * k as u32))),
         at: r.u32(0x65082C),
     };
-    (f.e34e, f.e313, f.e343) = (r.u8(0x64E34E), r.u8(0x64E313), r.u8(0x64E343));
     let (h, fl) = (|a: u32| r.u16(a) as i16, |a: u32| f32::from_bits(r.u32(a)));
     let p = &mut f.replay;
     (p.newest, p.f404, p.oldest, p.cur, p.next, p.frac, p.size) = (h(0x64F402), h(0x64F404), h(0x64F406), h(0x64F408), h(0x64F40A), fl(0x64F410), h(0x64F428));
@@ -757,7 +778,13 @@ pub fn replay_ring(r: &Ram) -> kumite_doa2::replay::Ring {
                     head,
                     sides: [part(0), part(1)],
                     stage: r.u16(a + 0x30),
-                    flash: if nine { r.u16(a + 0x32) } else { 0 },
+                    flash: if stage == 5 {
+                        r.u16(a + 0x32) & 0xFF00
+                    } else if nine {
+                        r.u16(a + 0x32)
+                    } else {
+                        0
+                    },
                     lamp: if stage == 19 { [0; 2] } else { [r.u8(a + 0x49), r.u8(a + 0x4A)] },
                     fire: if stage == 37 { [r.u8(a + 0x38), r.u8(a + 0x39)] } else { [0; 2] },
                     fence: if stage == 19 { std::array::from_fn(|i| r.u8(a + 0x32 + i as u32)) } else { [0; 26] },

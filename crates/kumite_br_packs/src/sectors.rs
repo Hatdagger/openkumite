@@ -109,6 +109,11 @@ pub mod br3 {
         }
     }
 
+    /// The same sector reader handles ISO, MODE1 and MODE2 data tracks.
+    pub(crate) fn volume_descriptor(image: Box<dyn SectorReader>) -> Option<[u8; 2048]> {
+        Disc::new(Box::new(Sectors(image))).read_sector(16).ok()
+    }
+
     /// The disc on `image`, checked to be the PS2 game.
     pub fn open(image: Box<dyn SectorReader>) -> Result<Disc, Error> {
         ok_br3_converter::runtime::open(Box::new(Sectors(image)))

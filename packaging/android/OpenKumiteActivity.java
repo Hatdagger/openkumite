@@ -88,7 +88,13 @@ public class OpenKumiteActivity extends NativeActivity {
     @Override
     protected void onActivityResult(final int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request != PICK || result != RESULT_OK || data == null || data.getData() == null || importState == 1) return;
+        if (request != PICK || importState == 1) return;
+        if (result != RESULT_OK || data == null || data.getData() == null) {
+            // Release the pending selection so Back leaves the picker usable.
+            importError = null;
+            importState = 3;
+            return;
+        }
         final int what = picking;
         final Uri uri = data.getData();
         importDone = 0;

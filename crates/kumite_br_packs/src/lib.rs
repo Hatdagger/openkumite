@@ -54,7 +54,11 @@ impl br3::Sink for Output<'_> {
 }
 
 /// Read tracks next to the selected cue only. A worker supplies the same interface over its picked File objects.
-fn convert_image(ctx: &Ctx<'_>, kind: &str, name: &str, mut open: impl FnMut(&str) -> Result<Box<dyn ReadSeek>>, cancelled: impl Fn() -> bool) -> Result<()> {
+fn open_image(folder: &dyn Folder, name: &str, audio: bool) -> Result<Box<dyn SectorReader>> {
+    let open = |n: &str| {
+        let file = folder.file(n).or_else(|| folder.files().iter().find(|(key, _)| key.eq_ignore_ascii_case(n)).and_then(|(key, _)| folder.file(key)));
+        file.ok_or_else(|| anyhow::anyhow!("Select {n} together with the cue sheet"))?.open()
+    };
     let file = open(name)?;
     let image: Box<dyn SectorReader> = if name.to_ascii_lowercase().ends_with(".cue") {
         let mut cue = String::new();
@@ -66,10 +70,30 @@ fn convert_image(ctx: &Ctx<'_>, kind: &str, name: &str, mut open: impl FnMut(&st
             }
             input(open(n).map_err(std::io::Error::other)?)
         };
-        if kind == "br1" { Box::new(ok_br2_converter::open_cue_all(&cue, &mut track)?) } else { ok_br2_converter::open_cue(&cue, &mut track)? }
+        if audio { Box::new(ok_br2_converter::open_cue_all(&cue, &mut track)?) } else { ok_br2_converter::open_cue(&cue, &mut track)? }
     } else {
         ok_br2_converter::open_read_at(input(file)?)?
     };
+    Ok(image)
+}
+
+/// A routing hint for a ZIP without a chosen game. Only read the volume descriptor
+/// here. Each converter still checks the boot executable before writing a pack.
+pub fn disc_kind(folder: &dyn Folder, name: &str) -> Option<&'static str> {
+    let image = open_image(folder, name, false).ok()?;
+    let pvd = br3::volume_descriptor(image)?;
+    if &pvd[..7] != b"\x01CD001\x01" || std::str::from_utf8(&pvd[8..40]).ok()?.trim() != "PLAYSTATION" {
+        return None;
+    }
+    match std::str::from_utf8(&pvd[40..72]).ok()?.trim() {
+        ok_br1_converter::disc::VOLUME_ID => Some("br1"),
+        ok_br2_converter::disc::VOLUME_ID => Some("br2"),
+        ok_br3_converter::disc::VOLUME_ID => Some("br3"),
+        _ => None,
+    }
+}
+
+fn convert_image(ctx: &Ctx<'_>, kind: &str, image: Box<dyn SectorReader>, cancelled: impl Fn() -> bool) -> Result<()> {
     let progress = |done: usize, total: usize, step: &str| {
         (ctx.log)(&format!("[{done}/{total}] {step}"));
         !cancelled()
@@ -112,9 +136,6 @@ pub fn convert(ctx: &Ctx<'_>, kind: &str, folder: &dyn Folder, name: &str, scrat
     } else {
         (folder, name)
     };
-    let open = |n: &str| {
-        let file = folder.file(n).or_else(|| folder.files().iter().find(|(key, _)| key.eq_ignore_ascii_case(n)).and_then(|(key, _)| folder.file(key)));
-        file.ok_or_else(|| anyhow::anyhow!("Select {n} together with the cue sheet"))?.open()
-    };
-    convert_image(ctx, kind, name, open, cancelled)
+    let image = open_image(folder, name, kind == "br1")?;
+    convert_image(ctx, kind, image, cancelled)
 }

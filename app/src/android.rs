@@ -311,8 +311,8 @@ struct Data {
     suspended: bool,
     jobs: Jobs,
     screen: Screen,
-    /// The part whose files are being picked or copied.
-    picking: Option<Part>,
+    /// The part and picker. For a ZIP the part is a fallback until we can read the disc.
+    picking: Option<(Part, i32)>,
     /// Start the game (the data converted, or the player back to it).
     play: bool,
 }
@@ -421,7 +421,7 @@ impl Data {
             }
             return;
         }
-        let Some(part) = part else {
+        let Some((part, picker)) = part else {
             let _ = std::fs::remove_dir_all(&copy);
             return;
         };
@@ -433,8 +433,9 @@ impl Data {
             self.set_message(format!("{e}"));
             return;
         }
-        match crate::dataui::input_in(&scratch, part) {
-            Ok(input) => self.jobs.convert(part, input, Some(scratch)),
+        let input = if picker == PICK_ZIP { crate::dataui::zip_input(&scratch, part) } else { crate::dataui::input_in(&scratch, part).map(|input| (part, input)) };
+        match input {
+            Ok((part, input)) => self.jobs.convert(part, input, Some(scratch)),
             Err(e) => {
                 let _ = std::fs::remove_dir_all(&scratch);
                 self.set_message(format!("{e:#}"));
@@ -459,7 +460,7 @@ impl Data {
             _ => {}
         }
         let mut status = self.jobs.status(CAN);
-        status.picking = self.picking;
+        status.picking = self.picking.map(|(part, _)| part);
         status.copy = now.filter(|i| i.state == 1).map(|i| (i.done.max(0) as u64, i.total.max(0) as u64));
         let (Some(egui), Some(r)) = (self.egui.as_mut(), self.renderer.as_mut()) else { return };
         let screen = &mut self.screen;
@@ -473,17 +474,19 @@ impl Data {
         for c in commands {
             let pick = match self.jobs.command(c) {
                 Some(Command::Pick(part)) => {
-                    self.picking = Some(part);
-                    Some(if part == Part::Cs { PICK_GAME } else { PICK_DISC })
+                    let picker = if part == Part::Cs { PICK_GAME } else { PICK_DISC };
+                    self.picking = Some((part, picker));
+                    Some(picker)
                 }
                 // Follow Main game for the three disc packs. BR1 needs the second disc as well.
                 Some(Command::Import) => {
                     let state = &self.jobs.state;
-                    self.picking = Some(match state.game.part() {
+                    let fallback = match state.game.part() {
                         Part::Br1 if state.get(Part::Br1).is_some() && state.get(Part::Br2).is_none() => Part::Br2,
                         p @ (Part::Br1 | Part::Br2 | Part::Br3) => p,
                         _ => [Part::T3, Part::T2, Part::Cs].into_iter().find(|p| state.get(*p).is_none()).unwrap_or(Part::T3),
-                    });
+                    };
+                    self.picking = Some((fallback, PICK_ZIP));
                     Some(PICK_ZIP)
                 }
                 Some(Command::Play) if self.jobs.state.playable() && !self.jobs.busy() => {

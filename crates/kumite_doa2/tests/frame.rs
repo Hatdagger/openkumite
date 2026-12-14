@@ -36,7 +36,12 @@ fn setup(root: &std::path::Path, ram: &fields::Ram) -> ([Fighter; 2], Common, Ve
     let st = &stages[format!("stage{:02}", ram.u8(0x64E2E0 + u32::from(ram.u8(0x64E34E))))];
     let data = std::fs::read(root.join("stage_data").join(st["file"].as_str().unwrap())).unwrap();
     // all its tiers: kumite_doa2::frame takes the one [64E313] picks
-    let g: Vec<_> = st["ground"].as_array().unwrap().iter().map(|g| kumite_doa2::ground::Ground::new(g, &data).unwrap()).collect();
+    let mut g: Vec<_> = st["ground"].as_array().unwrap().iter().map(|g| kumite_doa2::ground::Ground::new(g, &data).unwrap()).collect();
+    if ram.u8(0x64E2E0) == 12 && ram.u8(0x64E34E) == 0 {
+        let lower = &stages["stage13"];
+        let data = std::fs::read(root.join("stage_data").join(lower["file"].as_str().unwrap())).unwrap();
+        g.extend(lower["ground"].as_array().unwrap().iter().map(|g| kumite_doa2::ground::Ground::new(g, &data).unwrap()));
+    }
     let code = d.each_ref().map(|d| d.look_code.len() as u32);
     (d, c, g, code)
 }
@@ -150,6 +155,8 @@ fn our_frames_are_the_games() {
     let start = ram.0.clone();
     let mut fixture = (Vec::new(), Vec::new());
     let mut msgs = Vec::new();
+    let writing_msgs = std::env::var_os("DOA2_MSGS_OUT").is_some();
+    let writing_fixture = std::env::var_os("DOA2_FIXTURE_OUT").is_some();
     let mut k = 0;
     for (i, path) in paths.iter().enumerate() {
         if i != 0 {
@@ -162,6 +169,8 @@ fn our_frames_are_the_games() {
         let hands_traced = traced("667900") && traced("668660");
         let s5_traced = traced("650874") && traced("65307c");
         let s19_traced = traced("686600");
+        let short_sway = t["ranges"].as_array().unwrap().iter().any(|r| r == "5e1890.40");
+        assert!(f.e2e0 != 36 || traced("653474") && traced("653448"), "stage 36 needs 653474.8 and 653448.10 (doors and hit counters) to resume a match");
         // a field a trace lacks is not checked (blank in both); fixtures are made only from traces with them all
         let unchecked = |x: &mut kumite_doa2::commands::Fight| {
             if !parts_traced {
@@ -183,6 +192,12 @@ fn our_frames_are_the_games() {
             if !blast_traced {
                 x.s20 = Default::default();
             }
+            if !traced("653078") {
+                x.spray_pause = 0;
+            }
+            if !traced("67b7b0") {
+                x.turbines = Default::default();
+            }
             if !s5_traced {
                 x.s5 = Default::default();
             }
@@ -195,11 +210,31 @@ fn our_frames_are_the_games() {
             // (the hands' asks 0x667E10 and the pose and way drawn: their layout is not read yet)
             x.hand_asks = Default::default();
             x.hands.iter_mut().flatten().for_each(|h| h.drawn = Default::default());
+            if short_sway {
+                // The older boot capture ends just before the history at +0x40.
+                x.sway.ring = Default::default();
+            }
+            // The rig capture stops at 0x5F7B80, just before the UV
+            // counters. stage::rig_cloud_scrolling_matches_the_ps2_and_wraps
+            // checks those against separate renderer captures.
+            if matches!(x.e2e0, 38 | 44) && !traced("5f7b80") {
+                x.rig = Default::default();
+            }
             // (the water's rings and splashes as drawn: stage_38_water_draws_as_the_game checks them)
             x.water = Default::default();
         };
         assert!(
-            std::env::var_os("DOA2_FIXTURE_OUT").is_none() || (parts_traced && gust_traced && msgs_traced && faces_traced && wings_traced && blast_traced && hands_traced && s5_traced),
+            !writing_fixture
+                || (!short_sway
+                    && (f.e2e0 != 5 || traced("67b7b0") && traced("653078"))
+                    && parts_traced
+                    && gust_traced
+                    && msgs_traced
+                    && faces_traced
+                    && wings_traced
+                    && blast_traced
+                    && hands_traced
+                    && s5_traced),
             "a fixture needs a trace with all the fields (re/frame.py)"
         );
         for (j, u) in t["units"].as_array().unwrap().iter().enumerate().skip(usize::from(i == 0)) {
@@ -221,8 +256,9 @@ fn our_frames_are_the_games() {
             unchecked(&mut ours);
             unchecked(&mut want);
             // DOA2_MSGS_OUT=FILE: per frame the hash of the game's small texts' records (msgs_vs_*.json), every frame kept
-            msgs.push(fnv(&format!("{:?}", want.msgs)));
-            if ours != want && std::env::var_os("DOA2_MSGS_OUT").is_none() {
+            if writing_msgs {
+                msgs.push(fnv(&format!("{:?}", want.msgs)));
+            } else if ours != want {
                 let ring = ours
                     .replay
                     .ring
@@ -233,8 +269,10 @@ fn our_frames_are_the_games() {
                     .map(|i| format!("\nring {i}:\n{}", diff(&format!("{:#?}", ours.replay.ring.0[i]), &format!("{:#?}", want.replay.ring.0[i]))));
                 panic!("frame {k} (step {}): {}{}", u["step"], diff(&format!("{ours:#?}"), &format!("{want:#?}")), ring.unwrap_or_default());
             }
-            fixture.0.push(p);
-            fixture.1.push(hash(&want));
+            if writing_fixture {
+                fixture.0.push(p);
+                fixture.1.push(hash(&want));
+            }
         }
     }
     // DOA2_FIXTURE_OUT: the trace into the fixture of our_frames_are_the_fixtures under its file's stem (the first RAM's

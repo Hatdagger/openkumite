@@ -1,7 +1,7 @@
 //! A BR3 demo (`fight::br3::demo`) drawn and mixed without a window into a video file (engine addition): each game
 //! frame drawn as the app draws it (`present::br3_front::FrontView`) by the offscreen renderer at the video's size,
-//! its sound through the game's sound driver (`audio::br3`) mixed offline, one 60 fps video frame and 1/60 s of
-//! sound per game frame; the frames to ffmpeg and the sound muxed in as `replay --video` does (`video_ffmpeg`).
+//! its sound through the game's sound driver (`audio::br3`) mixed offline, one video frame per game tick
+//! and the matching audio samples (PAL 50 Hz, US 60 Hz); the frames to ffmpeg and the sound muxed in as `replay --video` does (`video_ffmpeg`).
 //!
 //! State: presentation (reads the machine's state, never writes it; the demo's run drives the machine)
 
@@ -46,7 +46,8 @@ pub fn render_demo_video(m: &mut Machine, demo: Demo, o: &Br3VideoOptions, progr
     let mut snd = Br3Sound::new(o.data_dir.join("audio/music"));
     let (video_tmp, audio_tmp) = (TempFile::beside(&out, "video", codec.temp_ext()), TempFile::beside(&out, "sound", "f32"));
     let encoder = video_ffmpeg::video_encoder(&ffmpeg, codec, w, h);
-    let mut enc = Encoder::start(&ffmpeg, encoder, w, h, video_ffmpeg::default_bitrate(w, h), &video_tmp.0)?;
+    let hz = m.frame_rate();
+    let mut enc = Encoder::start(&ffmpeg, encoder, w, h, hz, video_ffmpeg::default_bitrate(w, h), &video_tmp.0)?;
     let mut pcm = std::io::BufWriter::new(std::fs::File::create(&audio_tmp.0).map_err(|e| format!("{}: {e}", audio_tmp.0.display()))?);
     let mut sent = 0u64;
     let mut sink = |px: &[u8]| {
@@ -64,7 +65,7 @@ pub fn render_demo_video(m: &mut Machine, demo: Demo, o: &Br3VideoOptions, progr
             r.repeat_frame();
         }
         r.take_frames(READBACK - 1, &mut sink)?;
-        let n = run.frame as u64 * RATE as u64 / 60 - samples;
+        let n = run.frame as u64 * RATE as u64 / u64::from(hz) - samples;
         samples += n;
         for v in audio.render_offline(n as usize) {
             pcm.write_all(&v.to_le_bytes()).map_err(|e| e.to_string())?;

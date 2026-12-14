@@ -138,11 +138,11 @@ pub struct Encoder {
 }
 
 impl Encoder {
-    /// ffmpeg started on `w`×`h` BGRA frames at 60 fps, the picture into `out` with `encoder` (`bitrate` for H.264).
-    pub fn start(ffmpeg: &Path, encoder: &str, w: u32, h: u32, bitrate: u64, out: &Path) -> Result<Self, String> {
+    /// ffmpeg started on `w`×`h` BGRA frames at the game's frame rate, the picture into `out` with `encoder` (`bitrate` for H.264).
+    pub fn start(ffmpeg: &Path, encoder: &str, w: u32, h: u32, fps: u32, bitrate: u64, out: &Path) -> Result<Self, String> {
         let mut c = Command::new(ffmpeg);
         c.args(["-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgra"]);
-        c.args(["-s", &format!("{w}x{h}"), "-framerate", "60", "-i", "pipe:0"]);
+        c.args(["-s", &format!("{w}x{h}"), "-framerate", &fps.to_string(), "-i", "pipe:0"]);
         let rate = bitrate.to_string();
         match encoder {
             "ffv1" => {

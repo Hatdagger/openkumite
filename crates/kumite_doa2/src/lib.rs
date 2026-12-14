@@ -47,11 +47,23 @@ pub fn manifest(root: &Path) -> Result<Value> {
     Ok(m)
 }
 
+/// Stage 12 can fall through any of four windows into stage 13. When
+/// present, its four landing maps follow stage 12's four ground variants.
+pub fn ground_index(f: &commands::Fight, tiers: &[ground::Ground]) -> usize {
+    let offset = if f.e2e0 == 13 && f.e34e == 1 && tiers.len() >= 8 { 4 } else { 0 };
+    let i = offset + usize::from(f.e313);
+    if i < tiers.len() {
+        i
+    } else {
+        0
+    }
+}
+
 /// The ground [64E313] picks of the stage's `tiers` (0x3053B8 loads it, again on a fall to the lower floor); stage 19's
 /// upper floor with its walls as its task's end left them the frame before (0x304C98; shortcut: taken as run with
 /// [64E2F0]). None without tiers.
 pub(crate) fn ground<'a>(f: &commands::Fight, tiers: &'a [ground::Ground]) -> Option<std::borrow::Cow<'a, ground::Ground>> {
-    let g = tiers.get(usize::from(f.e313)).or(tiers.first())?;
+    let g = tiers.get(ground_index(f, tiers))?;
     Some(if f.e2e0 == 19 && f.e2e2 != 1 && f.e32d == 0 { std::borrow::Cow::Owned(g.fenced(f.s19.obj.map(|o| !matches!(o, 2 | 3)))) } else { std::borrow::Cow::Borrowed(g) })
 }
 
@@ -134,12 +146,14 @@ pub fn frame(f: &mut commands::Fight, d: [&chooser::Fighter; 2], c: &chooser::Co
     skeleton::contacts(f);
     // the camera task's 0x217EA4, the stage's task (0x308E84), then the next frame's main loop 0x2B4524 (one random
     // number a frame)
+    // The hand task reads the stage's busy flag before the lamp timers advance.
+    let lamp = face::lamp_busy(f);
     camera::frame(f, c, g);
     if f.e2f0 != 0 {
         camera::stage_task(f, g);
         camera::sway(f);
     }
-    face::frame(f, d, c);
+    face::frame_with_lamp(f, d, c, lamp);
     face::effects(f);
     // the HUD task 0x2500F8: [64E4E1] newly 0 resets the HUD (0x248E1C → 0x249168), whose 0x24D728 drops the round
     // message [64E4F3] when [64E4F1] is the one shown (shortcut: the HUD's drawing is not ported, the message shown

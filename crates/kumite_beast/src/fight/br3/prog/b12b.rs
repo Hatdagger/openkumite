@@ -512,13 +512,15 @@ impl Machine {
         if p1 {
             self.f_12e8a8(0x1f53ec);
         }
-        let t = match self.ram.ri16(0x1f52c4) as u16 {
-            0 => Some(0x4b0u32),
-            1 => Some(0x960),
-            2 => Some(0xe10),
-            3 => Some(0x1518),
+        // SLES-50203 0x12fb1c..0x12fb70 loads 1000/2000/3000/4500/50 and 3000 for mode 5.
+        let hz = self.frame_rate();
+        let t = match self.ram.r16(0x1f52c4) {
+            0 => Some(20 * hz),
+            1 => Some(40 * hz),
+            2 => Some(60 * hz),
+            3 => Some(90 * hz),
             4 | 6 => Some(u32::MAX),
-            5 => Some(0x3c),
+            5 => Some(hz),
             _ => None,
         };
         if let Some(t) = t {
@@ -527,7 +529,7 @@ impl Machine {
         if self.ram.r32(DEMO) == 7 {
             self.ram.w32(a0 + 0x10, u32::MAX);
         } else if self.mode() == 5 {
-            self.ram.w32(a0 + 0x10, 0xe10);
+            self.ram.w32(a0 + 0x10, 60 * hz);
         }
         if self.mode() != 4 {
             let v = self.ram.ri16(0x1f52be) as i32 as u32;

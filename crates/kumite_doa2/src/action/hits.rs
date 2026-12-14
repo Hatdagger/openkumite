@@ -881,6 +881,52 @@ impl Ac<'_> {
         self.taken(v);
     }
 
+    /// 0x29E590 and 0x2CC490: test whether the pending launch would cross
+    /// a drop before choosing the animation. The yaw stays the attack's.
+    fn launch_over_edge(&mut self, v: usize, g: &Ground) {
+        let s = self.s(v);
+        let h = s.hit;
+        let q = v ^ 1;
+        let bin = if h.action < 0x25D { v } else { q };
+        let key = self.record16(bin, h.action)[0xC];
+        let data = &self.c.hits;
+        let Some(&(pitch, speed, kind)) = data.falls.get(usize::from(key)) else { return };
+        let Some(&[gravity, _, drag, _]) = data.fall_kinds.get(usize::from(kind)) else { return };
+        let at = self.bin(q).attacks.get(usize::from(self.s(q).fae0)).map_or(0, |a| a.r1e[3]);
+        let (dp, sp) = data.turns.get(usize::from(at)).and_then(|t| t.get(usize::from(h.b45))).copied().unwrap_or_default();
+        let a = pitch.wrapping_add(dp);
+        let behind = matches!(h.b45, 1 | 4 | 6 | 9 | 0xB);
+        let yaw = h.b14.wrapping_add(if behind { 0 } else { 0x8000 });
+        let [x, y, z] = s.place[0];
+        let (k, dist) = g.first_hit(x, z, yaw.wrapping_add(0x4000), 0);
+        if k != 0xE || (a.wrapping_add(0x4000) as u16) > 0x8000 {
+            return;
+        }
+        let speed = speed * sp * data.speeds.get(usize::from(s.chr)).copied().unwrap_or_default();
+        let vy = sin16(a) * speed;
+        let height = y - self.floor(v, g);
+        let frames = if gravity == 0.0 { -(height / vy) } else { ((vy + (vy * vy + 2.0 * gravity * height).sqrt()) / gravity).ceil() };
+        let time = if frames <= 0.0 {
+            0.0
+        } else if drag == 1.0 {
+            frames
+        } else if drag > 0.0 {
+            (drag.powf(frames - 1.0) - 1.0 / drag) / drag.ln()
+        } else {
+            0.0
+        };
+        if dist - 0.5 > cos16(a) * speed * time {
+            return;
+        }
+        let kind = if (0x2001..0x6000).contains(&(pitch as u16)) { 4 } else { 3 };
+        let reaction = self.wall_reaction_for(kind, h.b45, h.b36);
+        let action = self.sided(reaction, v);
+        self.set_up(action, v);
+        let m = self.me(v);
+        m.hit.b14 = h.b14;
+        m.fca8 = 1;
+    }
+
     /// 0x2CB3B8: a hit's reaction applied to `v`: its damage (0x2C02D8 scaled by 0x2CDBD0), the reactions a combo, a
     /// wall or a K.O. turn it into, the combo's counters [64FB28..] and the attacker's +0x5A..+0x5F.
     fn applied(&mut self, v: usize, g: &Ground) {
@@ -987,8 +1033,9 @@ impl Ac<'_> {
             }
         }
         self.me(v).hit.b36 = self.s(v).b36;
-        // shortcut: the reactions that carry `v` off a raised floor or into a wall behind (+0x46: 0x29E590 / 0x2A1BA8 /
-        // 0x2BA4F8 / 0x1A9..0x1AB; else 0x2C4A30 / 0x2C49C8; both with [64FBB0] 1, [64FCA8]) are not ported
+        if self.f.e2e0 == 21 && self.s(v).fba8 != 2 && self.s(v).hit.b46 != 0 {
+            self.launch_over_edge(v, g);
+        }
         let s = self.me(v);
         (s.b5b, s.b5a) = (0, 1);
         self.me(q).fae8 = 1;

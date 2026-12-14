@@ -323,6 +323,27 @@ pub fn input_in(dir: &Path, part: Part) -> anyhow::Result<PathBuf> {
     anyhow::bail!("There is no disc image in that folder (.cue, .bin, .chd, .iso, .ccd, .mds, .ecm, .pbp, or an archive of it). Choose the folder that holds {}'s disc image.", part.name())
 }
 
+/// Android's general ZIP picker has no game row. A recognized Bloody Roar
+/// disc takes precedence over the current game and missing-pack defaults.
+/// Explicit folder picks still use the selected game's own validation.
+#[cfg(any(target_os = "android", test))]
+pub fn zip_input(dir: &Path, fallback: Part) -> anyhow::Result<(Part, PathBuf)> {
+    use ok_converter_common::disc::StdFolder;
+    fn recognized(path: &Path) -> Option<Part> {
+        let folder = StdFolder(path.parent()?.to_owned());
+        let kind = kumite_br_packs::disc_kind(&folder, path.file_name()?.to_str()?)?;
+        [Part::Br1, Part::Br2, Part::Br3].into_iter().find(|p| p.kind() == kind)
+    }
+    let image = input_in(dir, if fallback == Part::Cs { Part::T3 } else { fallback });
+    if let Some(part) = image.as_deref().ok().and_then(recognized) {
+        return Ok((part, image?));
+    }
+    if fallback == Part::Cs {
+        return Ok((fallback, dir.to_owned()));
+    }
+    Ok((fallback, image?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -356,6 +377,40 @@ mod tests {
             let screen: Vec<_> = crate::gamedata::optional(p).iter().map(|o| (o.0, o.2)).collect();
             assert_eq!(screen, p.optional(), "{p:?}");
         }
+    }
+
+    #[test]
+    fn android_zip_uses_the_disc_even_when_another_game_is_selected() {
+        let dir = std::env::temp_dir().join(format!("ok_zip_input_{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        let path = dir.join("sub/unknown.iso");
+        let mut iso = vec![0; 18 * 2048];
+        for (volume, want) in [("BLOODY_ROAR_3", Part::Br3), ("SCUS_94199", Part::Br1), ("SCUS_94424", Part::Br2)] {
+            let pvd = &mut iso[16 * 2048..];
+            pvd[..7].copy_from_slice(b"\x01CD001\x01");
+            pvd[8..72].copy_from_slice(format!("{:<32}{volume:<32}", "PLAYSTATION").as_bytes());
+            std::fs::write(&path, &iso).unwrap();
+            for fallback in [Part::Cs, Part::T3, Part::T2, Part::Br1] {
+                assert_eq!(zip_input(&dir, fallback).unwrap(), (want, path.clone()));
+            }
+        }
+        // The PAL disc uses a MODE2 data track, with the volume descriptor
+        // after a 24-byte sector header. The sheet stays the converter input.
+        let cue = dir.join("disc.cue");
+        let mut track = vec![0; 18 * 2352];
+        let sector = &mut track[16 * 2352..];
+        sector[15] = 2;
+        sector[24..31].copy_from_slice(b"\x01CD001\x01");
+        sector[32..96].copy_from_slice(format!("{:<32}{:<32}", "PLAYSTATION", "BLOODY_ROAR_3").as_bytes());
+        std::fs::write(dir.join("data.bin"), track).unwrap();
+        std::fs::write(&cue, b"FILE \"data.bin\" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n").unwrap();
+        assert_eq!(zip_input(&dir, Part::Cs).unwrap(), (Part::Br3, cue.clone()));
+        std::fs::remove_file(cue).unwrap();
+        std::fs::remove_file(dir.join("data.bin")).unwrap();
+        std::fs::write(&path, b"unrecognized").unwrap();
+        assert_eq!(zip_input(&dir, Part::T2).unwrap(), (Part::T2, path));
+        assert_eq!(zip_input(&dir, Part::Cs).unwrap(), (Part::Cs, dir.clone()));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

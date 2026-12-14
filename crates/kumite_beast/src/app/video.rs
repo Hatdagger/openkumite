@@ -187,7 +187,7 @@ pub fn render_video(o: &VideoOptions, progress: bool) -> Result<VideoSummary, St
     let (video_tmp, audio_tmp) = (TempFile::beside(&out, "video", o.codec.temp_ext()), TempFile::beside(&out, "sound", "f32"));
     let encoder = video_ffmpeg::video_encoder(&ffmpeg, o.codec, w, h);
     let rate = o.bitrate.unwrap_or_else(|| video_ffmpeg::default_bitrate(w, h));
-    let mut enc = Encoder::start(&ffmpeg, encoder, w, h, rate, &video_tmp.0)?;
+    let mut enc = Encoder::start(&ffmpeg, encoder, w, h, 60, rate, &video_tmp.0)?;
     let mut pcm = std::io::BufWriter::new(std::fs::File::create(&audio_tmp.0).map_err(|e| format!("{}: {e}", audio_tmp.0.display()))?);
     let (mut sent, mut samples, mut last_report) = (0u32, 0u64, 0.0f64);
     let mut sink = |px: &[u8]| {

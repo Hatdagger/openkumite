@@ -124,8 +124,8 @@ fn ko_scene(f: &mut Fight, c: &Common, pads: [Pad; 2]) {
         }
         return;
     }
-    if f.x081e == 1 {
-        // 0x268650: a Tengu's gust this round: no replay
+    if f.skip_replay || f.x081e == 1 {
+        // 0x268648 / 0x268650: a stage interruption or Tengu's gust skips the replay
         f.ed14 = 4;
         crate::action::win_pose(f, c, pads);
         return;
@@ -388,6 +388,7 @@ fn timer(f: &mut Fight) {
 /// the sounds (0x2B1028, 0x274F90), the HUD, the camera's 0x275E90 / 0x275B48 / 0x24F570 and the skip by a human's
 /// buttons (0x2814C8 / 0x276458) are not ported.
 fn win_scene(f: &mut Fight) {
+    f.skip_replay = false;
     match f.win.0 {
         0 => {
             f.e336 = 0;
@@ -631,7 +632,7 @@ fn place(s: &mut crate::commands::Side, g: &Ground, at: [f32; 2], way: u32, d: f
 /// away from it (on the ground, 0x305668), both facing each other; then the sides' reset (0x26AA40: health
 /// [64E4E8], +0x10 1.0, +0x53 1, +0x62 0xFF, the rest 0) and [64E350] the health. A place in a wall (0x307D18 below
 /// 0) is put out of it; the winner's put the loser 2 away from it instead. shortcut: a double down ([64E4E4] 2) and
-/// stage kind 5 (0x26ABF0..) are not ported; kinds 0x15 / 0x1F keep the place
+/// the other setup modes are not ported; kinds 0x15 / 0x1F keep the place
 fn places(f: &mut Fight, g: &Ground) {
     // 0x307D18 below 0: out of the wall, along its side
     let out = |pos: &mut [f32; 3]| {
@@ -647,6 +648,17 @@ fn places(f: &mut Fight, g: &Ground) {
         let (w, l) = (usize::from(f.e4e4), usize::from(f.e4e4) ^ 1);
         let way = |f: &Fight| crate::vmath::atan2(-(f.sides[w].pos[2] - f.sides[l].pos[2]), f.sides[w].pos[0] - f.sides[l].pos[0]);
         let a = u32::from(way(f));
+        if f.e2e0 == 5 && f.e313 != 0 {
+            // 0x26ABF0: on the lower floor place the pair either side of
+            // the point eleven metres out along the loser's bearing.
+            let [x, _, z] = f.sides[l].pos;
+            let bearing = i32::from(crate::vmath::atan2(z, x));
+            let at = [11.0 * crate::vmath::cos16(bearing), 11.0 * crate::vmath::sin16(bearing)];
+            place(&mut f.sides[l], g, at, a, 1.0);
+            place(&mut f.sides[w], g, at, a.wrapping_sub(0x8000), 1.0);
+            reset_sides(f);
+            return;
+        }
         if !matches!(f.e2e0, 0x15 | 0x1F) {
             let p = &mut f.sides[l].pos;
             (p[0], p[2]) = ((p[0] / 3.0) + (p[0] / 3.0), (p[2] / 3.0) + (p[2] / 3.0));

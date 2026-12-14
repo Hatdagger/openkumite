@@ -159,6 +159,15 @@ pub fn prep(f: &mut Fight) {
 /// Per player 0x29B998: its effect stopped (the sounds and chains are not kept here).
 fn start(f: &mut Fight) {
     for p in 0..2 {
+        // 0x29B9C4: reset Tengu's wing controller before the replay applies
+        // any recorded commands. Unlike script op 53 this writes no sound record.
+        let s = &f.sides[p];
+        if s.chr == 0x11 {
+            let slot = usize::from(s.b61);
+            if let (Some(mode), Some(speed)) = (f.e258.get_mut(slot), f.e260.get_mut(slot)) {
+                (*mode, *speed) = (0, 20);
+            }
+        }
         crate::face::stop(f, p);
     }
     let r = &mut f.replay;
@@ -276,6 +285,9 @@ fn same(f: &mut Fight, mut on: bool) -> bool {
         }
         if b.head[0] != a.head[0] || b.head[2] != a.head[2] {
             on = false;
+        }
+        if matches!(f.e2e0, 12 | 13) && f.e34e != a.head[0] {
+            f.e2e0 = if a.head[0] == 0 { 12 } else { 13 };
         }
         (f.e34e, f.e313, f.e312) = (a.head[0], a.head[2], a.head[1]);
     }

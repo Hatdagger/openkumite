@@ -289,7 +289,7 @@ fn script_set(f: &mut Fight, d: [&Fighter; 2], c: &Common, p: usize) {
     (s.b18, s.b1c) = (s.b14, s.b14);
 }
 
-/// 0x28F0F0: the gp block's move flags cleared (Leon's [64E258 / 260] by op 0x53's 0, 0x14).
+/// 0x28F0F0: the gp block's move flags cleared (Tengu's [64E258 / 260] by op 0x53's 0, 0x14).
 fn clear(f: &mut Fight, p: usize) {
     let s = &mut f.sides[p];
     let sc = &mut s.sc;

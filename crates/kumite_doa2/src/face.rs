@@ -183,9 +183,9 @@ impl Hand {
     /// 0x239A60 / 0x239C58: a frame: the way on by the step (past 0 when easing back to a next pose: that pose, turned
     /// forward), kept in 0..1; waiting to be drawn one frame more when it moved, changed pose or `force`d, or already
     /// waits; then (0x23A080's) a pose past 22 or below 0 taken as 0.
-    /// shortcut: the reset each frame with [64E34B] and the checks by [64EF60] / [64E32C] (0 in the traces) are not
-    /// ported.
-    fn frame(&mut self, force: bool) {
+    /// While a stage effect is busy, the pose still advances. Only queued
+    /// and forced redraws continue to compete for the next draw slot.
+    fn frame(&mut self, force: bool, busy: bool) {
         let t0 = self.t;
         let t = self.t + self.rate;
         self.t = t;
@@ -193,7 +193,7 @@ impl Hand {
             (self.pose, self.next, self.t, self.rate) = (self.next, 0, 0.0 - t, 0.0 - self.rate);
         }
         self.t = self.t.clamp(0.0, 1.0);
-        if self.t != t0 || self.pose != self.last || force || self.wait != 0 {
+        if !busy && (self.t != t0 || self.pose != self.last) || force || self.wait != 0 {
             self.wait += 1;
         }
         self.last = self.pose;
@@ -398,7 +398,7 @@ pub fn stop(f: &mut Fight, p: usize) {
 /// 0x23C090 (0x235D18's after the voice task, per player): its slot's effect run; kinds 1..4 put out 16 particles at
 /// the start (0x23CEB0, drawing 3 / 2 / 2 / 0 random numbers each) and end when none is left (0x23D6D0); kind 3 counts
 /// its frames.
-/// Kind 0x10: sixteen. shortcut: the particles' places (0x23D2F0, 0x23C218; no random numbers), the kinds 5..15 and the
+/// Kind 0x10: sixteen. shortcut: the particles' places (0x23D2F0, 0x23C218; no random numbers), the kinds 5, 6 and 9..15 and the
 /// slot's owner check (0x466448) are not ported.
 pub fn effects(f: &mut Fight) {
     f.x081e = 0;
@@ -417,6 +417,10 @@ fn slot(f: &mut Fight, p: usize) {
     f.effects[i].on = 1;
     if e.kind == 0x10 {
         sixteen(f, i);
+        return;
+    }
+    if matches!(e.kind, 7 | 8) {
+        paired_effect(f, i);
         return;
     }
     if !(1..=4).contains(&e.kind) {
@@ -443,6 +447,51 @@ fn slot(f: &mut Fight, p: usize) {
     e.on = 1;
     if f.e452 == 0 {
         parts(e);
+    }
+}
+
+/// 0x23C5D0 and 0x23CB10. Eight particles share a timer in the first
+/// phase, expire in pairs of ticks, then restart one tick apart. Each
+/// allocation draws one random number even when the effect is paused.
+fn paired_effect(f: &mut Fight, i: usize) {
+    if f.effects[i].start == 1 {
+        let e = &mut f.effects[i];
+        e.start = 2;
+        for (n, part) in e.parts[..8].iter_mut().enumerate() {
+            *part = if e.kind == 7 { [2, 15, 0, 0] } else { [7, 20, n as u8, 0] };
+        }
+        for _ in 0..8 {
+            f.rand();
+        }
+    }
+    if f.e452 != 0 {
+        return;
+    }
+    let e = &mut f.effects[i];
+    for (n, [state, ticks, delay, _]) in e.parts[..8].iter_mut().enumerate() {
+        if *state == 0 {
+            continue;
+        }
+        if *delay != 0 {
+            *delay -= 1;
+            continue;
+        }
+        *ticks = ticks.wrapping_sub(1);
+        if *ticks as i8 <= 0 {
+            (*state, *ticks) = match *state {
+                2 => (5, 35),
+                5 => (9, 2 * n as u8),
+                7 => (8, 20),
+                _ => (0, *ticks),
+            };
+        }
+    }
+    if e.parts[..8].iter().all(|part| part[0] == 0) {
+        if e.kind == 7 {
+            (e.kind, e.start) = (8, 1);
+        } else {
+            e.on = 0;
+        }
     }
 }
 
@@ -803,6 +852,14 @@ impl Targets {
 
 /// One frame of the voice task.
 pub fn frame(f: &mut Fight, d: [&Fighter; 2], c: &Common) {
+    frame_with_lamp(f, d, c, lamp_busy(f));
+}
+
+pub(crate) fn lamp_busy(f: &Fight) -> bool {
+    f.spray_pause >= 18 || f.e2e0 == 5 && f.sides.iter().any(|s| s.b40 == 4 || s.b63 == 2) || f.e2e0 == 9 && f.lamps.iter().any(|&(s, t)| s == 2 || s == 3 && t >= 0x3D)
+}
+
+pub(crate) fn frame_with_lamp(f: &mut Fight, d: [&Fighter; 2], c: &Common, lamp: bool) {
     // 0x2381F0 (both sides, first): all redrawn the frame the round's fight (e4e1 1, 2) ends
     let fight = (1..=2).contains(&f.e4e1);
     for p in 0..2 {
@@ -846,7 +903,10 @@ pub fn frame(f: &mut Fight, d: [&Fighter; 2], c: &Common) {
             f.chests[p].frame(&s.sk.bones[0], &d[p].chest, held, s.action, s.sc.f2a8);
         }
         let force = f.hands_force[p];
-        f.hands[p].iter_mut().for_each(|h| h.frame(force));
+        // 0x239BFC / 0x239E0C. Stage 9 writes [64E32C] during the
+        // initial lamp blast (0x328974, 0x328A4C).
+        let busy = (f.ef60 == 0 || f.ef62 != 0) && (f.e343 != 0 || lamp && f.hands_fight[p]);
+        f.hands[p].iter_mut().for_each(|h| h.frame(force, busy));
     }
     hands_drawn(f);
     // 0x2387C4: the redraws asked taken (a side on the stage at its set up, +0xC)
@@ -906,6 +966,50 @@ fn set_up(f: &mut Fight, d: [&Fighter; 2]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paired_particles_only_draw_random_numbers_on_allocation() {
+        let mut f = Fight { e452: 1, ..Fight::default() };
+        let e = &mut f.effects[0];
+        (e.kind, e.start, e.on) = (7, 1, 1);
+        let mut expected = Fight::default();
+        for _ in 0..8 {
+            expected.rand();
+        }
+        for _ in 0..4 {
+            paired_effect(&mut f, 0);
+        }
+        assert_eq!(f.rng, expected.rng);
+        assert_eq!(f.effects[0].parts[0], [2, 15, 0, 0]);
+        f.e452 = 0;
+        for _ in 0..64 {
+            paired_effect(&mut f, 0);
+        }
+        assert_eq!((f.effects[0].kind, f.effects[0].start), (8, 1));
+        for _ in 0..8 {
+            expected.rand();
+        }
+        for _ in 0..46 {
+            paired_effect(&mut f, 0);
+        }
+        assert_eq!(f.effects[0].on, 1);
+        paired_effect(&mut f, 0);
+        assert_eq!(f.effects[0].on, 0);
+        assert_eq!(f.rng, expected.rng);
+    }
+
+    #[test]
+    fn lamp_releases_the_hands_after_the_blast() {
+        let mut f = Fight::default();
+        f.lamps[1] = (2, 1);
+        assert!(!lamp_busy(&f));
+        f.e2e0 = 9;
+        assert!(lamp_busy(&f));
+        f.lamps[1] = (3, 61);
+        assert!(lamp_busy(&f));
+        f.lamps[1] = (3, 60);
+        assert!(!lamp_busy(&f));
+    }
 
     #[test]
     fn targets_add_by_clamped_weights_and_rest_adds_none() {

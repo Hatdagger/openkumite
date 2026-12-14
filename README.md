@@ -91,7 +91,14 @@ the tracks together in the file picker. The conversions stay on the device. None
 * **Bloody Roar 2** opens Beast’s normal menus, including replays and network play. The first disc adds its
   fighters and stages in supported modes. Both entries share the same converted files and PS1 records.
 * **Bloody Roar 3** uses its own menus, local multiplayer and memory card. On a keyboard F1 switches between
-  the game and model viewer. Both regions use the same pack slot. Installing another region replaces the pack.
+  the game and model viewer. European discs run at 50 Hz and US discs at 60 Hz. This also sets the timing
+  of movies and exported videos. Both regions share a pack slot. Installing another region replaces the pack.
+
+On Android, **Import a .zip** recognizes all three Bloody Roar discs from their volume IDs even when
+another game is selected. Keep one disc per archive.
+
+After installing Bloody Roar 3 or Dead or Alive 2 Hardcore, use its named **Play** button to switch
+the main game and launch it. See [PS2 comparisons and remaining differences](docs/doa2-br3-ps2.md).
 
 Use F10, Escape or Android Back to return to Game data. Native installs use `packs/br1`, `packs/br2` and
 `packs/br3` under the asset root. Saves live under `beast` in the OpenKumite save directory. The web build
@@ -150,6 +157,10 @@ move sounds, voices and VS music in a 16:9 view. Use `--vs`, `--stage`, `--frame
 `--video` for headless runs. Browser and Android support, the original menus, story, tag battle, survival,
 training, online play, stage and danger-zone sounds and parts of the CPU, stage drawing and lighting
 remain unfinished.
+
+The desktop game now follows fighters through the stained-glass windows into the lower hall and down
+successive floors on stage 21. Cage doors and impacts advance with the fight clock. The default gamepad
+shoulders use the PS2 controls and respect custom attack mappings.
 
 With the arcade stages converted, OPTION, GRAPHICS, STAGES chooses ARCADE or PLAYSTATION (`--stages arcade|ps`). They
 only change what is drawn: the fingerprint, online play and replays are the same with them or without. Each has the

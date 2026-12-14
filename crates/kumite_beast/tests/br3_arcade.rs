@@ -39,9 +39,14 @@ fn play(dir: &Path, name: &str) -> (DemoRun, Vec<u32>) {
     let program = kumite_beast::assets::br3::read_program(dir).expect("the program");
     let mut m = Machine::new(&program, Box::new(Install(dir.to_path_buf()))).expect("the machine");
     let mut run = DemoRun::start(demo, &mut m);
+    // End the arcade check on the first return to the title. With the PAL
+    // ending's shorter field count, the remaining frames start an attract movie.
     while run.running() {
         run.step(&mut m);
         m.sound_cmds.clear();
+        if matches!(run.events.last(), Some(Event::Screen(_, Screen::Title))) && run.events.len() > 1 {
+            break;
+        }
     }
     let unported = m.unported_calls.keys().copied().collect();
     (run, unported)

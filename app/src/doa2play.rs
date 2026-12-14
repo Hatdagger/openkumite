@@ -94,6 +94,23 @@ fn ps2(p: kumite_sim::input::Pad) -> u16 {
     bit(p.left, 0x8000) | bit(p.down, 0x4000) | bit(p.right, 0x2000) | bit(p.up, 0x1000) | [(1, 0x80), (2, 0x10), (4, 0x40), (8, 0x20)].iter().fold(0, |v, &(b, x)| v | bit(p.buttons & b != 0, x))
 }
 
+/// PS2 shoulder bits. Preserve the user's mapped attacks, directions and menu keys.
+/// L1/L2 are L and R1/R2 are F+P+K in the PS2 driver's configuration.
+#[cfg(any(test, not(any(target_arch = "wasm32", target_os = "android"))))]
+fn shoulder(layout: &crate::controls::PadLayout, button: crate::controls::PadButton) -> u16 {
+    use crate::controls::{Command, PadButton};
+    if !matches!(layout.command(button), Command::None | Command::Buttons(kumite_sim::input::TAG)) {
+        return 0;
+    }
+    match button {
+        PadButton::L1 => 4,
+        PadButton::L2 => 1,
+        PadButton::R1 => 8,
+        PadButton::R2 => 2,
+        _ => 0,
+    }
+}
+
 /// The PS2's levels over OpenKumite's volumes (music 0.55, effects 0.9), measured in PCSX2 (doa2core RE.md M3): a
 /// bank sample plays at about 0.74 of its split x sample volume, the music at 0.92 of full scale.
 const SE_LEVEL: f64 = 0.74 / 0.9;
@@ -193,11 +210,12 @@ pub struct Bout {
     faces: [(kumite_doa2::face::Targets, Vec<usize>); 2],
     faces_shown: [Option<([[f32; 24]; 2], [kumite_doa2::face::Hand; 2], f32)>; 2],
     scenery: crate::doa2front::Scenery,
+    lower_hall: Option<crate::doa2front::Scenery>,
     /// stage 9's clock [6530E8] before the frame (kumite_doa2::stage::Nine::of)
     clock: i32,
     /// stage 9's intro tables (its data file's; None: drawn without the intro)
     intro: Option<kumite_doa2::stage::Intro>,
-    /// the frames drawn (stage 14's flip-books: [6508D4])
+    /// Unpaused game ticks for stage 14's flip-books and stage 5's fans.
     drawn: u32,
     notice_tick: u32,
     /// stage 10's curtain lights 0x682FE0 (1 lit; kumite_doa2::stage::ten_lights)
@@ -205,11 +223,10 @@ pub struct Bout {
     /// stage 37's gates' height (None: before the stage's load)
     // shortcut: kept from the match's first round (the game's load sets it each round, 0 once a round is won: it has sunk by then)
     gate: Option<f32>,
-    /// stage 36's doors' turn and the round [64E4CE] it was loaded in (the stage's load: each round)
-    door: Option<(u8, f32)>,
     /// stage 19's fences' fade [gp+0x8E0] and the round it was loaded in (0x335198: each round)
     // shortcut: [gp+0x8FB] taken as [64E4DF] 0 (0x339F38's [64E4DA] case not kept)
     fade19: Option<(u8, u8)>,
+    fences: Vec<(u32, kumite_doa2::vmath::Mat, f32)>,
     /// stage 38's draw tables (the stage's "storm")
     storm: kumite_doa2::stage::StormTables,
     /// stage 38's bolts before the frame (kumite_doa2::stage::thirty_eight)
@@ -249,9 +266,10 @@ impl Bout {
         c.mot = mot("common")?;
         c.camera.bytes = kumite_fs::read(&root.join("gameplay/camera.bin"))?;
         let stage = ch.stages.get(pick.stage).context("no such stage")?;
-        let st = &json("stage_data/index.json")?[stage.as_str()];
+        let index = json("stage_data/index.json")?;
+        let st = &index[stage.as_str()];
         let data = kumite_fs::read(&root.join("stage_data").join(st["file"].as_str().with_context(|| format!("stage_data: no {stage}"))?))?;
-        let grounds: Vec<Ground> = st["ground"].as_array().into_iter().flatten().filter_map(|g| Ground::new(g, &data)).collect();
+        let mut grounds: Vec<Ground> = st["ground"].as_array().into_iter().flatten().filter_map(|g| Ground::new(g, &data)).collect();
         anyhow::ensure!(!grounds.is_empty(), "stage_data: {stage} has no ground");
         let number: u8 = stage.trim_start_matches("stage").parse().with_context(|| format!("{stage}: not a stage number"))?;
         let folder = |k: usize| ch.folders.get(pick.fighter[k]).and_then(|f| f.get(usize::from(pick.costume[k]))).cloned().unwrap_or_default();
@@ -267,6 +285,26 @@ impl Bout {
         let shadows = setup.fighters.each_ref().map(|f| crate::doa2front::shadows_of(f));
         (d[0].chest, d[1].chest) = (faces[0].0.chest, faces[1].0.chest);
         let scenery = crate::doa2front::stage(r, &Stage::load(&setup.stage)?, &kumite_doa2::stage::walls(&st["walls"]), number);
+        // The lower arena isn't a separate VERSUS choice. Older packs
+        // without a complete second map still support the upper floor.
+        let lower_hall = if number == 12 && grounds.len() == 4 {
+            let lower = &index["stage13"];
+            let load = || -> Option<_> {
+                let map = kumite_fs::read(&root.join("stage_data").join(lower["file"].as_str()?)).ok()?;
+                let tiers: Vec<_> = lower["ground"].as_array()?.iter().map(|g| Ground::new(g, &map)).collect::<Option<_>>()?;
+                if tiers.len() != 4 {
+                    return None;
+                }
+                let stage = Stage::load(&root.join("models/stage/stage13.glb")).ok()?;
+                Some((tiers, crate::doa2front::stage(r, &stage, &kumite_doa2::stage::walls(&lower["walls"]), 13)))
+            };
+            load().map(|(tiers, stage)| {
+                grounds.extend(tiers);
+                stage
+            })
+        } else {
+            None
+        };
         let clock = f.x30e8;
         let storm = kumite_doa2::stage::StormTables::from_json(&st["storm"]).unwrap_or_default();
         let art = crate::doa2hud::Hud::load(root, who.map(|w| w.2));
@@ -290,14 +328,15 @@ impl Bout {
             faces,
             faces_shown: [None; 2],
             scenery,
+            lower_hall,
             clock,
             intro: if number == 9 { kumite_doa2::stage::Intro::new(&data) } else { None },
             drawn: 0,
             notice_tick: 0,
             lit: [1; 9],
             gate: None,
-            door: None,
             fade19: None,
+            fences: Vec::new(),
             storm,
             bolts: Default::default(),
             light: Default::default(),
@@ -316,13 +355,48 @@ impl Bout {
         self.before = held;
         (self.clock, self.bolts) = (self.f.x30e8, self.f.s38.bolts);
         kumite_doa2::frame(&mut self.f, [&self.d[0], &self.d[1]], &self.c, &self.grounds, pads, Some(&mut self.hud));
+        // A redraw can present the same tick twice or skip one entirely.
+        if self.f.e452 == 0 {
+            self.drawn = self.drawn.wrapping_add(1);
+        }
+        match self.f.e2e0 {
+            10 => kumite_doa2::stage::ten_lights(&mut self.lit, &self.f),
+            37 => self.gate = Some(kumite_doa2::stage::thirty_seven_gate(self.gate, &self.f)),
+            19 => {
+                let (f, s) = (&self.f, &self.f.s19);
+                let zone = |p: [f32; 3]| kumite_doa2::camera::zone19(f.e313, p[0], p[2]);
+                let x8e0 = self.fade19.filter(|d| d.0 == f.e4ce).map_or(0, |d| d.1);
+                let t = kumite_doa2::stage::Nineteen {
+                    eye: f.cam.e480,
+                    yaw: f.cam.e46c,
+                    zone: s.zone[0],
+                    zones: [zone(f.sides[0].pos), zone(f.sides[1].pos)],
+                    e4e1: f.e4e1,
+                    e32d: f.e32d,
+                    // ([64E337] is not kept: 0 in a fight)
+                    e337: 0,
+                    x8e0,
+                    x8fb: u8::from(f.e4df == 0),
+                    x8fc: s.pieces.x8fc,
+                    x8fd: s.pieces.x8fd,
+                    obj: s.obj,
+                };
+                let (draws, fading) = kumite_doa2::stage::nineteen(&t);
+                // 0x338470: the fences' fade counts to 40 while [gp+0x8E1], else back to 0
+                self.fences = draws;
+                if f.e452 == 0 {
+                    self.fade19 = Some((f.e4ce, if fading { (x8e0 + 1).min(40) } else { x8e0.saturating_sub(1) }));
+                }
+            }
+            _ => {}
+        }
         if self.f.e2e0 == 36 && self.f.e452 == 0 {
             self.notice_tick = self.notice_tick.wrapping_add(1);
         }
         self.lights = self.c.light.as_ref().map(|t| [kumite_doa2::light::stage(t, &self.f), self.light.frame(t, &self.f)]);
         self.shade = self.c.light.as_ref().and_then(|t| kumite_doa2::shadow::light(&self.f, &kumite_doa2::light::records(t, &self.f)[1], &mut self.shadow_level));
         // (the ground the fight is on after the frame, as kumite_doa2::frame takes it)
-        let g = &self.grounds[usize::from(self.f.e313).min(self.grounds.len() - 1)];
+        let g = &self.grounds[kumite_doa2::ground_index(&self.f, &self.grounds)];
         // shortcut: the chains reset once, at the match's first frame; upgrade: where the game resets them (rounds?)
         // (0x234EE0: a side off the stage, +0x53 0 (the other's intro turn, the loser in the win pose), is neither
         // drawn nor its chains stepped)
@@ -409,7 +483,6 @@ impl Bout {
         if let Some(t) = &self.c.light {
             crate::doa2front::set_fog(&mut camera, t, &self.f);
         }
-        self.drawn = self.drawn.wrapping_add(1);
         match self.f.e2e0 {
             9 => {
                 let mut draws = kumite_doa2::stage::nine(&kumite_doa2::stage::Nine::of(&self.f, self.clock), self.intro.as_ref());
@@ -445,7 +518,6 @@ impl Bout {
                 self.scenery.place(r, &kumite_doa2::stage::five(&five));
             }
             10 => {
-                kumite_doa2::stage::ten_lights(&mut self.lit, &self.f);
                 let t = kumite_doa2::stage::Ten { eye: cam.e480, yaw: cam.e46c as u16, fighters: [self.f.sides[0].pos, self.f.sides[1].pos], lit: self.lit };
                 let (draws, fades) = (kumite_doa2::stage::ten(&t), kumite_doa2::stage::ten_fades(&t));
                 let tints: Vec<[f32; 4]> = draws.iter().map(|d| [1.0, 1.0, 1.0, fades.iter().find(|f| f.0 == d.0).map_or(1.0, |f| f.1)]).collect();
@@ -453,8 +525,7 @@ impl Bout {
             }
             18 => self.scenery.place(r, &kumite_doa2::stage::eighteen(self.drawn, self.f.cam.e46c)),
             37 => {
-                let gate = kumite_doa2::stage::thirty_seven_gate(self.gate, &self.f);
-                self.gate = Some(gate);
+                let gate = self.gate.unwrap_or_else(|| kumite_doa2::stage::thirty_seven_gate(None, &self.f));
                 let s = &self.f.s37;
                 let draws = kumite_doa2::stage::thirty_seven(&kumite_doa2::stage::ThirtySeven { eye: cam.e480, to: cam.e490, gate, glow: s.glow, flicker: s.flicker });
                 // (0x35D908: chunk 51 by 0x2A9BC8 at the flicker's alpha)
@@ -462,48 +533,31 @@ impl Bout {
                 self.scenery.place_faded(r, &draws, &tints);
             }
             19 => {
-                let (f, s) = (&self.f, &self.f.s19);
-                let zone = |p: [f32; 3]| kumite_doa2::camera::zone19(f.e313, p[0], p[2]);
-                let x8e0 = self.fade19.filter(|d| d.0 == f.e4ce).map_or(0, |d| d.1);
-                let t = kumite_doa2::stage::Nineteen {
-                    eye: cam.e480,
-                    yaw: cam.e46c,
-                    zone: s.zone[0],
-                    zones: [zone(f.sides[0].pos), zone(f.sides[1].pos)],
-                    e4e1: f.e4e1,
-                    e32d: f.e32d,
-                    // ([64E337] is not kept: 0 in a fight)
-                    e337: 0,
-                    x8e0,
-                    x8fb: u8::from(f.e4df == 0),
-                    x8fc: s.pieces.x8fc,
-                    x8fd: s.pieces.x8fd,
-                    obj: s.obj,
-                };
-                let (draws, fading) = kumite_doa2::stage::nineteen(&t);
-                // 0x338470: the fences' fade counts to 40 while [gp+0x8E1], else back to 0
-                self.fade19 = Some((f.e4ce, if fading { (x8e0 + 1).min(40) } else { x8e0.saturating_sub(1) }));
+                let draws = &self.fences;
                 let tints: Vec<[f32; 4]> = draws.iter().map(|d| [1.0, 1.0, 1.0, d.2]).collect();
-                let draws: Vec<_> = draws.into_iter().map(|(c, m, _)| (c, m)).collect();
+                let draws: Vec<_> = draws.iter().map(|&(c, m, _)| (c, m)).collect();
                 self.scenery.place_faded(r, &draws, &tints);
             }
             36 => {
-                let (door, next) = kumite_doa2::stage::thirty_six_door(self.door.filter(|d| d.0 == self.f.e4ce).map(|d| d.1), &self.f);
-                self.door = Some((self.f.e4ce, next));
+                let door = self.f.cage.map_or(0.0, kumite_doa2::stage::Cage::pose);
                 self.scenery.notice(r, self.names, self.notice_tick);
                 self.scenery.place_cage(r, &kumite_doa2::stage::ThirtySix { eye: cam.e480, to: cam.e490, yaw: cam.e46c, door });
             }
             38 | 44 => {
-                let g = &self.grounds[usize::from(self.f.e313).min(self.grounds.len() - 1)];
+                let g = &self.grounds[kumite_doa2::ground_index(&self.f, &self.grounds)];
                 self.scenery.place_rig(r, &self.storm, &self.f, &self.bolts, g);
             }
             _ => {}
         }
         let (stage, n) = (self.f.e2e0, self.drawn.wrapping_sub(1));
-        self.scenery.flip(|c| kumite_doa2::stage::flips(stage, n, c));
-        let statics = self.scenery.shown(r, cam.e480);
+        let scenery = if stage == 13 { self.lower_hall.as_mut().unwrap_or(&mut self.scenery) } else { &mut self.scenery };
+        if stage == 13 {
+            scenery.place(r, &kumite_doa2::stage::thirteen(cam.e480));
+        }
+        scenery.flip(|c| kumite_doa2::stage::flips(stage, n, c));
+        let statics = scenery.shown(r, cam.e480);
         // 0x23ECB0: the drawn sides' shadows (shortcut: [64F2C0 + p] / [64F2C8 + 4p], a side faded under 0.1, not ported)
-        let g = &self.grounds[usize::from(self.f.e313).min(self.grounds.len() - 1)];
+        let g = &self.grounds[kumite_doa2::ground_index(&self.f, &self.grounds)];
         let chunks = self.shade.map_or_else(Vec::new, |(way, d)| {
             (0..2)
                 .filter(|&p| self.f.sides[p].b53 != 0)
@@ -647,6 +701,8 @@ mod window {
         controls: crate::controls::Controls,
         gamepads: crate::gamepad::Gamepads,
         held: std::collections::HashSet<KeyCode>,
+        tapped: std::collections::HashSet<KeyCode>,
+        shoulders: [u16; 2],
         choices: Option<Choices>,
         pick: Pick,
         /// The select's row (P1 fighter, P1 costume, P2 fighter, P2 costume, stage, mode).
@@ -681,6 +737,8 @@ mod window {
                 controls: crate::save::Records::load(&[], &[]).controls,
                 gamepads: crate::gamepad::Gamepads::new(),
                 held: Default::default(),
+                tapped: Default::default(),
+                shoulders: [0; 2],
                 choices: choices.ok(),
                 pick: Pick { fighter: [0, 1], costume: [0, 0], stage: 9 },
                 row: 0,
@@ -719,12 +777,19 @@ mod window {
                     if let Some(a) = self.audio.as_mut() {
                         a.music(b.music(self.matches).as_ref());
                     }
+                    self.clear_taps();
                     self.matches += 1;
                     (self.bout, self.message) = (Some(b), None);
                     (self.clock, self.steps) = (web_time::Instant::now(), 0);
                 }
                 Err(e) => self.message = Some(format!("The fight did not start: {e:#}")),
             }
+        }
+
+        fn clear_taps(&mut self) {
+            self.tapped.clear();
+            self.shoulders = [0; 2];
+            let _ = self.gamepads.pads4(&self.controls);
         }
 
         fn menu(&mut self, key: Key) {
@@ -798,9 +863,15 @@ mod window {
             }
             if self.bout.is_some() {
                 while self.steps < due {
-                    let keys = self.controls.keyboard_pads(self.mode == 1, |k| self.held.contains(&k));
+                    let keys = self.controls.keyboard_pads(self.mode == 1, |k| self.held.contains(&k) || self.tapped.contains(&k));
+                    self.tapped.clear();
+                    let held = self.gamepads.held();
+                    let taps = std::mem::take(&mut self.shoulders);
                     let pads = self.gamepads.pads4(&self.controls);
-                    let side = |p: usize| ps2(pads[p].map_or(keys[p], |g| crate::controls::merge(g, keys[p])));
+                    let side = |p: usize| {
+                        let bits = held[p].iter().flatten().fold(taps[p], |mask, &b| mask | shoulder(self.controls.pad(p), b));
+                        ps2(pads[p].map_or(keys[p], |g| crate::controls::merge(g, keys[p]))) | bits
+                    };
                     // (the CPU's side: no pad, as in ee's traces)
                     let p2 = if self.mode == 1 { side(1) } else { 0 };
                     let p1 = if self.mode == 2 { 0 } else { side(0) };
@@ -879,7 +950,10 @@ mod window {
             }
             match event {
                 WindowEvent::CloseRequested => el.exit(),
-                WindowEvent::Focused(false) => self.held.clear(),
+                WindowEvent::Focused(false) => {
+                    self.held.clear();
+                    self.clear_taps();
+                }
                 WindowEvent::Resized(s) => {
                     if let Some(r) = &mut self.renderer {
                         r.resize(s.width.max(1), s.height.max(1));
@@ -892,6 +966,9 @@ mod window {
                         return;
                     }
                     self.held.insert(c);
+                    if !event.repeat && self.bout.is_some() {
+                        self.tapped.insert(c);
+                    }
                     if event.repeat && self.bout.is_some() {
                         return;
                     }
@@ -913,7 +990,10 @@ mod window {
         }
 
         fn about_to_wait(&mut self, el: &ActiveEventLoop) {
-            for (_, _, key) in self.gamepads.poll(&self.controls) {
+            for (p, button, key) in self.gamepads.poll(&self.controls) {
+                if self.bout.is_some() && p < 2 {
+                    self.shoulders[p] |= shoulder(self.controls.pad(p), button);
+                }
                 if let (Some(k), None) = (key, self.bout.as_ref()) {
                     self.menu(k);
                 } else if key == Some(Key::Back) {
@@ -931,6 +1011,16 @@ mod window {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ps2_shoulders_follow_the_default_game_layout_and_respect_remaps() {
+        use crate::controls::{Command, PadButton::*, PadLayout};
+        let mut layout = PadLayout::default();
+        assert_eq!([L2, R2, L1, R1].map(|b| shoulder(&layout, b)), [1, 2, 4, 8]);
+        layout.buttons.iter_mut().find(|(b, _)| *b == R1).unwrap().1 = Command::Buttons(2);
+        assert_eq!(shoulder(&layout, R1), 0);
+        assert_eq!(ps2(layout.pad(std::iter::once(R1), (0.0, 0.0)).0), 0x10);
+    }
 
     #[test]
     fn the_pad_bits_are_the_ps2_drivers() {

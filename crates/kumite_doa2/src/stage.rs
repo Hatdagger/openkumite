@@ -165,6 +165,62 @@ impl Pen {
     }
 }
 
+/// Stage 13, the lower hall. The PS2 draws the lists at 0x5E8918,
+/// 0x5E8928, 0x5E8978 and 0x5E8968, then chooses one of each pair
+/// at 0x5E8990 by the eye's depth. Drawing the entire model at the
+/// origin puts the upper chamber (153/154) around the fighters.
+pub fn thirteen(eye: [f32; 3]) -> Vec<(u32, Mat)> {
+    let z = eye[2];
+    let mut m = Mat::IDENTITY;
+    m.translate([0., 1., 0.]);
+    let mut draws = Vec::with_capacity(96);
+    let mut add = |chunks: &[u32]| draws.extend(chunks.iter().map(|&c| (c, m)));
+    add(&[138, 139, 140, 142, 143, 144, 145, 146]);
+    add(&[169, 170, 171, 172, 41, 176, 167, 168, 141, 66, 67, 68, 69, 71, 73, 75, 76, 77, 78, 79, 80, 81, 83, 84, 85, 86, 88, 90, 92, 93, 94, 174]);
+    add(&[74, 91, 72, 89, 70, 87]);
+    if z > -38. {
+        add(&[39, 40, 157, 158, 155, 156, 95, 96]);
+    }
+    for (front, back, plane) in [(42, 43, -20.91452), (44, 45, -6.30553), (46, 47, -6.30553), (49, 48, -20.91452), (50, 51, -20.91452), (52, 53, -20.91452), (64, 65, -20.91452)] {
+        add(&[if z < plane { back } else { front }]);
+    }
+    // 0x32F000: eight intact columns. The fade and broken variants
+    // still need the obstruction and impact tests.
+    for i in 0..8 {
+        let n = i % 4;
+        let plane = [-35.12347, -20.91452, -6.30553, 8.10344][n];
+        add(&[159 + 2 * n as u32 + (i / 4) as u32]);
+        if n < 3 {
+            add(&[147 + n as u32 + 3 * (i / 4) as u32]);
+        }
+        add(&[97 + 3 * i as u32 + if z < plane { 2 } else { 0 }]);
+    }
+    if z >= -38. {
+        add(&[137, 134, 136, 135]);
+    }
+    // 0x32F6E0: five instances of 129 spaced across the end wall.
+    add(&[130, 131]);
+    for dx in [0., 2.95, 5.9, 8.85, 11.8] {
+        let mut at = m;
+        at.translate([dx, 0., 0.]);
+        draws.push((129, at));
+    }
+    draws.extend([82, 132, 133].map(|c| (c, m)));
+    draws
+}
+
+#[test]
+fn lower_hall_selects_one_wall_and_one_column_view() {
+    for (z, visible, hidden) in [(3.3, [42, 97, 108], [43, 99, 106]), (-42., [43, 99, 108], [42, 97, 106])] {
+        let draws = thirteen([0., 1., z]);
+        let has = |n| draws.iter().any(|(c, _)| *c == n);
+        assert!(visible.into_iter().all(has));
+        assert!(hidden.into_iter().all(|n| !has(n)));
+        assert!(!has(153) && !has(154));
+        assert_eq!(draws.iter().filter(|(c, _)| *c == 129).count(), 5);
+    }
+}
+
 /// What stage 9's draw code 0x325578 draws: the shaft moving past by the clock (0x329F20), from its tiles 25 up and 50
 /// along apart, then the lift standing (its doors and lamps); before it the intro (`intro`'s tables: the lift's doors
 /// opening, the pit's machinery); its flare is `flare`. shortcut: the lamps' states
@@ -1182,13 +1238,125 @@ pub struct ThirtySix {
     pub door: f32,
 }
 
-/// The doors' turn stage 36's draw code 0x356858 draws with, then the next: the stage's load 0x3554F8 sets 0 (90 with
-/// [64E2E2] 0xE, 0xF, 0x11 or 0x12), each draw adds 0.75 while under 90. None: the load.
-/// shortcut: the load's 90 with [64E4F4] 4 and [64E4DF] 2 and 0x357150's case (no turn) are not ported ([64E4F4],
-/// [64E337], [64E4DA] are not kept; 0 in VERSUS)
-pub fn thirty_six_door(door: Option<f32>, f: &crate::commands::Fight) -> (f32, f32) {
-    let d = door.unwrap_or(if matches!(f.e2e2, 0xE | 0xF | 0x11 | 0x12) { 90.0 } else { 0.0 });
-    (d, if d < 90.0 { d + 0.75 } else { d })
+/// Stage 36, [gp+0xB04] and [gp+0xB08]. The draw task tests the old angle and
+/// advances it at the end. Keep the same pose for every presentation of a tick.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cage {
+    pub angle: f32,
+    pub latched: bool,
+    /// Remaining vibration counters, gp+0xAE0 and gp+0xAE4.
+    pub impact: [u32; 2],
+    /// Wall containing the hit section at [653448+p], while active.
+    pub wall: [Option<u8>; 2],
+}
+
+fn cage_distance(i: usize, x: f32, z: f32) -> f32 {
+    // (the jump table 0x63D9D0: the eye's distance in from the side, outside below 0; the side's alpha; [652970 -
+    // 0x5818] 1.4142, not the exact root of 2)
+    let r2 = f32::from_bits(0x3FB5_0481);
+    match i {
+        0 => z - -6.9,
+        1 => (x + z + 9.76) / r2,
+        2 => x - -6.9,
+        3 => (x - z + 9.76) / r2,
+        4 => -(z - 6.9),
+        5 => -((x + z - 9.76) / r2),
+        6 => -(x - 6.9),
+        _ => -((x - z - 9.76) / r2),
+    }
+}
+
+impl Cage {
+    /// 0x3554F8, for the supported VS modes.
+    fn load(f: &crate::commands::Fight) -> Self {
+        let latched = matches!(f.e2e2, 0xE | 0xF | 0x11 | 0x12);
+        Self { angle: if latched { 90.0 } else { 0.0 }, latched, impact: [0; 2], wall: [None; 2] }
+    }
+
+    /// 0x356EB0, 0x356F5C, 0x3570E8. The doors share one latch.
+    pub(crate) fn step(f: &mut crate::commands::Fight) {
+        let mut c = f.cage.unwrap_or_else(|| Self::load(f));
+        if c.angle < 90.0 {
+            c.angle += 0.75;
+        } else if !c.latched {
+            f.cam.shake(2);
+            c.latched = true;
+        }
+        // 0x3571B0 and 0x356E74. Each side outside the eye's view decrements both
+        // counters once. The replay stores only the initial contact.
+        let [x, _, z] = f.cam.e480;
+        let hidden = (0..8).filter(|&i| cage_distance(i, x, z) < 0.0).count() as u32;
+        let duration = u32::from(f.e3d0) * 3 / 2;
+        if f.e4e1 == 3 {
+            if f.x081d != 3 {
+                c.impact = [0; 2];
+                c.wall = [None; 2];
+            }
+            if let Some(r) = f.replay.played() {
+                for (t, flag) in c.impact.iter_mut().zip(r.stage.to_le_bytes()) {
+                    if flag != 0 {
+                        *t = duration;
+                    }
+                }
+            }
+        }
+        let hit = c.impact.map(|t| u8::from(t == duration && duration > 0));
+        for (p, (s, t)) in f.sides.iter_mut().zip(&mut c.impact).enumerate() {
+            // 0x357480 finds the nearest of two panels per side. Both panels
+            // of a side share the same cutaway test and vibration clock.
+            if hit[p] != 0 {
+                let [a, _, b] = s.pos;
+                c.wall[p] = (0..8u8).min_by(|&i, &j| cage_distance(i as usize, a, b).total_cmp(&cage_distance(j as usize, a, b)));
+            }
+            s.sc.x0818 = u8::from(*t > duration.saturating_sub(10));
+            if f.e452 == 0 {
+                // 0x357CF8 also advances a struck panel while it is visible.
+                let visible = c.wall[p].is_some_and(|i| cage_distance(i as usize, x, z) >= 0.0);
+                *t = t.saturating_sub(hidden + u32::from(visible));
+                if *t == 0 {
+                    c.wall[p] = None;
+                }
+            }
+        }
+        if f.e4e1 < 3 {
+            if let Some(r) = f.replay.newest_mut(f.e4e1, f.e2e2) {
+                r.stage = u16::from_le_bytes(hit);
+            }
+        }
+        f.cage = Some(c);
+    }
+
+    pub fn pose(self) -> f32 {
+        if self.latched {
+            self.angle
+        } else {
+            (self.angle - 0.75).max(0.0)
+        }
+    }
+}
+
+#[test]
+fn cage_shakes_once_after_the_last_moving_frame() {
+    let mut f = crate::commands::Fight::default();
+    for tick in 0..120 {
+        Cage::step(&mut f);
+        assert_eq!(f.cage.unwrap().pose(), tick as f32 * 0.75);
+        assert_eq!(f.cam.x3eb, 0);
+    }
+    Cage::step(&mut f);
+    assert_eq!(f.cage.unwrap().pose(), 90.0);
+    assert_eq!(f.cam.x3eb, 2);
+    f.cam.x3eb = 0;
+    Cage::step(&mut f);
+    assert_eq!(f.cam.x3eb, 0);
+    f.e4ce += 1;
+    Cage::step(&mut f);
+    assert_eq!(f.cage.unwrap().pose(), 90.0); // The gate stays closed between rounds.
+    f.cage = None;
+    f.e2e2 = 0xE;
+    Cage::step(&mut f);
+    assert_eq!(f.cage.unwrap().pose(), 90.0);
+    assert_eq!(f.cam.x3eb, 0);
 }
 
 /// What stage 36's draw code 0x3555F8 draws (chunk, matrix, 0x2A9308's alpha), all lifted 1 m: the notice board's
@@ -1226,19 +1394,7 @@ pub fn thirty_six(t: &ThirtySix) -> Vec<(u32, Mat, f32)> {
     }
     let (x, z) = (eye[0], eye[2]);
     for i in 0..8 {
-        // (the jump table 0x63D9D0: the eye's distance in from the side, outside below 0; the side's alpha; [652970 -
-        // 0x5818] 1.4142, not the exact root of 2)
-        let r2 = f32::from_bits(0x3FB5_0481);
-        let d = match i {
-            0 => z - -6.9,
-            1 => (x + z + 9.76) / r2,
-            2 => x - -6.9,
-            3 => (x - z + 9.76) / r2,
-            4 => -(z - 6.9),
-            5 => -((x + z - 9.76) / r2),
-            6 => -(x - 6.9),
-            _ => -((x - z - 9.76) / r2),
-        };
+        let d = cage_distance(i, x, z);
         if d < 0.0 {
             continue;
         }

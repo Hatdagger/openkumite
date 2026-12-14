@@ -797,8 +797,20 @@ impl Screen {
         }
         if let Some(o) = &status.outcome {
             let mut v = Vec::new();
-            if o.ok && status.playable {
-                v.push(row("PLAY", true, Act::Play));
+            // A player may convert a standalone game from its pack row without
+            // changing Main game first. Launch the game named on this screen.
+            let game = match o.kind {
+                Kind::Convert(p @ (Part::Br3 | Part::Doa2)) if p != status.main && (p != Part::Doa2 || DOA2_HERE) => Some(p),
+                _ => None,
+            };
+            if o.ok {
+                if let Some(p) = game {
+                    if status.parts[part_index(p)].converted {
+                        v.push(row(&format!("PLAY {}", part_title(p)), true, Act::ChooseMain(p)));
+                    }
+                } else if status.playable {
+                    v.push(row("PLAY", true, Act::Play));
+                }
             }
             v.push(row("OK", true, Act::Seen));
             v.push(row("DETAILS", true, Act::Details));
@@ -1451,6 +1463,24 @@ mod tests {
             assert_eq!(row.text, "DEAD OR ALIVE 2 HARDCORE (ALPHA)");
             s.page = Page::Game(Part::Doa2);
             assert!(s.rows(&st).iter().any(|r| r.act == Act::Pick(Part::Doa2) && r.on));
+        }
+    }
+
+    #[test]
+    fn after_conversion_play_selects_the_game_just_installed() {
+        for p in [Part::Br3, Part::Doa2] {
+            for playable in [false, true] {
+                let mut s = Screen::new();
+                let mut st = status();
+                st.main = Part::Vf4;
+                st.playable = playable;
+                st.parts[part_index(p)].converted = true;
+                st.outcome = Some(Outcome { kind: Kind::Convert(p), ok: true, cancelled: false, message: String::new(), log: vec![] });
+                run(&mut s, &st);
+                assert!(s.rows(&st)[0].text.contains(&part_title(p)));
+                s.key(&PhysicalKey::Code(KeyCode::Enter));
+                assert_eq!(run(&mut s, &st), vec![Command::MainGame(p)]);
+            }
         }
     }
 

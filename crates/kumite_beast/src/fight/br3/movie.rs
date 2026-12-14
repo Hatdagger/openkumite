@@ -13,8 +13,6 @@
 use super::Machine;
 use std::sync::Arc;
 
-/// The display's frame rate the movies' time is counted in (the PS2's NTSC fields per second).
-const DISPLAY_HZ: f64 = 60_000.0 / 1001.0;
 /// The pictures a movie shows before a skip counts (the play loop's `a0 + 8 < 0x15`).
 const SKIP_AFTER: u32 = 0x15;
 
@@ -27,6 +25,8 @@ pub struct MoviePlay {
     /// its pictures in all and their rate
     pub pictures: u32,
     pub fps: f64,
+    /// Display fields per second, independent of the encoded picture rate.
+    display_hz: f64,
     /// the display frames it has shown (paused frames not counted)
     pub frame: u32,
     /// the skip check (0x20de10's value when it was asked for) and the loop (0x20de0c)
@@ -38,7 +38,11 @@ pub struct MoviePlay {
 impl MoviePlay {
     /// The picture showing now.
     pub fn picture(&self) -> u32 {
-        ((self.frame as f64 * self.fps / DISPLAY_HZ) as u32).min(self.pictures.saturating_sub(1))
+        self.picture_index().min(self.pictures.saturating_sub(1))
+    }
+
+    fn picture_index(&self) -> u32 {
+        (self.frame as f64 * self.fps / self.display_hz) as u32
     }
 }
 
@@ -139,7 +143,8 @@ impl Machine {
             return;
         }
         self.sound_cmds.push(super::sound::SoundCmd::Movie { name: name.clone(), bytes: Some(super::sound::MovieFile(bytes.clone())) });
-        self.movie = Some(MoviePlay { name, bytes, pictures, fps, frame: 0, skip, looped, paused: false });
+        let display_hz = if self.ram.europe { 50.0 } else { 60_000.0 / 1001.0 };
+        self.movie = Some(MoviePlay { name, bytes, pictures, fps, display_hz, frame: 0, skip, looped, paused: false });
     }
 
     /// A display frame of the movie showing (`front_frame` runs nothing else while one shows): the skip check, the
@@ -174,7 +179,7 @@ impl Machine {
         }
         self.draws.clear();
         self.draws3d.clear();
-        let over = mv.frame as f64 * mv.fps / DISPLAY_HZ >= mv.pictures as f64;
+        let over = mv.picture_index() >= mv.pictures;
         if over && mv.looped && !skipped {
             mv.frame = 0;
             let (name, bytes) = (mv.name.clone(), mv.bytes.clone());
@@ -197,5 +202,16 @@ impl Machine {
     /// The movie showing and its picture, for the presentation (None: no movie).
     pub fn movie_picture(&self) -> Option<(&str, &Arc<[u8]>, u32)> {
         self.movie.as_ref().map(|m| (m.name.as_str(), &m.bytes, m.picture()))
+    }
+}
+
+#[test]
+fn pictures_follow_encoded_rate_on_both_displays() {
+    for (display_hz, fps, frame, picture) in [(50.0, 25.0, 50, 25), (50.0, 30_000.0 / 1001.0, 50, 29), (60_000.0 / 1001.0, 30_000.0 / 1001.0, 60, 30)] {
+        let mut movie = MoviePlay { name: String::new(), bytes: Arc::default(), pictures: 60, fps, display_hz, frame, skip: 0, looped: false, paused: false };
+        assert_eq!(movie.picture(), picture);
+        movie.frame = 130;
+        assert!(movie.picture_index() >= movie.pictures);
+        assert_eq!(movie.picture(), movie.pictures - 1);
     }
 }

@@ -137,6 +137,18 @@ pub struct Machine {
 }
 
 impl Machine {
+    /// Game ticks per second. Only the verified SLES-50203 program uses PAL timing.
+    /// Authored motion tracks keep their own timebase on both discs.
+    pub fn frame_rate(&self) -> u32 {
+        if self.ram.europe { 50 } else { 60 }
+    }
+
+    /// Scoreboard time. Divide frames into seconds before splitting minutes.
+    fn score_time(&self, ticks: i32) -> (i32, i32) {
+        let hz = self.frame_rate() as i32;
+        (ticks / hz, (ticks % hz) * 100 / hz)
+    }
+
     /// The program at its start: its data sections loaded from `program` (the executable), the pool and the task
     /// ring made.
     pub fn new(program: &[u8], files: Box<dyn GameFiles>) -> Result<Machine, String> {
@@ -301,6 +313,42 @@ impl Machine {
                 log::trace!("br3: task update {other:#x} not ported");
                 false
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod regional_tests {
+    use super::*;
+
+    struct Empty;
+
+    impl GameFiles for Empty {
+        fn read(&self, _: &str) -> Option<Vec<u8>> {
+            None
+        }
+    }
+
+    #[test]
+    fn round_timer_and_score_follow_the_disc() {
+        let mut m = Machine::with_ram(Default::default(), Box::new(Empty));
+        let round = 0x400000;
+        for (pal, times) in [(false, [1200, 2400, 3600, 5400, u32::MAX, 60, u32::MAX]), (true, [1000, 2000, 3000, 4500, u32::MAX, 50, u32::MAX])] {
+            m.ram.europe = pal;
+            m.ram.w16(ram_map::GAME_MODE, 3);
+            for (setting, ticks) in times.into_iter().enumerate() {
+                m.ram.w16(0x1f52c4, setting as u16);
+                m.f_12f9b0(round, 0);
+                assert_eq!(m.ram.r32(round + 0x10), ticks);
+                for _ in 0..m.frame_rate() {
+                    m.f_12fcd8(round);
+                }
+                assert_eq!(m.ram.r32(round + 0x10), if ticks == u32::MAX { ticks } else { ticks - m.frame_rate() });
+            }
+            m.ram.w16(ram_map::GAME_MODE, 5);
+            m.f_12f9b0(round, 0);
+            assert_eq!(m.ram.r32(round + 0x10), times[2]);
+            assert_eq!(m.score_time(if pal { 3025 } else { 3630 }), (60, 50));
         }
     }
 }

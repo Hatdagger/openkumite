@@ -519,8 +519,7 @@ impl Machine {
         if n == 0 {
             return;
         }
-        let secs = n.wrapping_div(0x3c);
-        let hundredths = n.wrapping_rem(0x3c).wrapping_mul(100).wrapping_div(0x3c);
+        let (secs, hundredths) = self.score_time(n);
         let mut minutes = secs.wrapping_div(0x3c);
         let mut s = secs.wrapping_rem(0x3c);
         let mut h = hundredths;

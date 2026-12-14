@@ -1,6 +1,6 @@
 //! OpenKumite supplies the window, event loop and pack through `host::Player`.
 //!
-//! The game runs on `fight::br3::Machine` at 60 Hz, from boot through the menus and fights. F1 opens the stage
+//! The game runs on `fight::br3::Machine` at 50 Hz (PAL) or 60 Hz (US), from boot through the menus and fights. F1 opens the stage
 //! and fighter viewer or restarts the game. Older installs without the game scripts open the viewer directly.
 //!
 //! Viewer keys: Tab the side (P1 / P2), Left / Right its fighter, Up / Down its clip, B human / beast form, C costume,
@@ -170,12 +170,8 @@ pub(super) struct Br3App {
     error: Option<String>,
     /// the ported front end and its picture (Mode::Front)
     front: Option<(Machine, FrontView)>,
-    /// the front end's frames still to step (a 60 Hz clock)
-    front_clock: f64,
-    /// pads 1 and 2's buttons held from the keyboard (the game's bits, `fight::br3::menu::button`), the arrows' apart
-    /// (player 2's, and player 1's outside a versus game), and the gamepads
-    held: [u16; 2],
-    arrows: u16,
+    clock: FrontClock,
+    keys: FrontKeys,
     pads: super::gamepads::Pads,
     #[cfg(target_os = "android")]
     pub(super) mobile: super::host::Mobile,
@@ -187,6 +183,58 @@ pub(super) struct Br3App {
     shots_done: Vec<u64>,
     /// the app asked to quit (OKB_BR3SHOTS done)
     quit: bool,
+}
+
+/// OKB_BR3FIGHT is positional. A missing or invalid field keeps its
+/// own default. Character zero names the common script, not a fighter.
+fn fight_choice(input: &str) -> crate::fight::br3::title::FightChoice {
+    let mut fields = input.split(',');
+    let mut field = |min, max, default| fields.next().and_then(|s| s.trim().parse::<u32>().ok()).filter(|n| (min..=max).contains(n)).unwrap_or(default);
+    let (p1, p2, stage) = (field(1, 14, 12), field(1, 14, 1), field(1, 9, 1));
+    crate::fight::br3::title::FightChoice { fighters: [(p1, field(0, 2, 0) as u8), (p2, field(0, 2, 0) as u8)], stage }
+}
+
+/// Fractional ticks in billionths. Bound the backlog after a stall while keeping
+/// the fractional part on ordinary slow frames (e.g. PAL on a 24 Hz display).
+#[derive(Default)]
+struct FrontClock(u64);
+
+impl FrontClock {
+    fn advance(&mut self, elapsed: std::time::Duration, hz: u32) -> u64 {
+        let nanos = elapsed.as_nanos().min(100_000_000) as u64;
+        self.0 += nanos * u64::from(hz);
+        let ticks = self.0 / 1_000_000_000;
+        self.0 %= 1_000_000_000;
+        ticks.min(4)
+    }
+}
+
+/// Save taps between two display fields. Arrows belong to player 2 in
+/// versus and also drive player 1 when playing alone.
+#[derive(Default)]
+struct FrontKeys {
+    held: [u16; 3],
+    pressed: [u16; 3],
+}
+
+impl FrontKeys {
+    fn update(&mut self, key: winit::keyboard::PhysicalKey, down: bool) {
+        let (a, b, arrows) = pad_buttons(key);
+        for (i, mask) in [a, b, arrows].into_iter().enumerate() {
+            if down {
+                self.pressed[i] |= mask & !self.held[i];
+                self.held[i] |= mask;
+            } else {
+                self.held[i] &= !mask;
+            }
+        }
+    }
+
+    fn sample(&mut self, versus: bool) -> [u16; 2] {
+        let [a, b, arrows] = std::array::from_fn(|i| self.held[i] | self.pressed[i]);
+        self.pressed = [0; 3];
+        [a | if versus { 0 } else { arrows }, b | arrows]
+    }
 }
 
 /// A key's buttons on the game's pads 1 and 2 (the main game's keyboard layout, `devices`: player 1 W A S D, J K L I,
@@ -237,9 +285,8 @@ pub(super) fn create(cfg: Br3Config) -> Br3App {
         last: None,
         error: None,
         front: None,
-        front_clock: 0.0,
-        held: [0; 2],
-        arrows: 0,
+        clock: FrontClock::default(),
+        keys: FrontKeys::default(),
         pads: super::gamepads::Pads::new(),
         #[cfg(target_os = "android")]
         mobile: Default::default(),
@@ -353,12 +400,11 @@ impl Br3App {
 
     pub(super) fn suspend_host(&mut self) {
         self.audio.suspend();
-        self.held = [0; 2];
+        self.keys = FrontKeys::default();
         #[cfg(target_os = "android")]
         {
             self.mobile = Default::default();
         }
-        self.arrows = 0;
         if let Some(r) = self.renderer.as_mut() {
             r.suspend();
         }
@@ -381,14 +427,8 @@ impl Br3App {
                     Ok("select") => m.select_start(),
                     // OKB_BR3START=fight (OKB_BR3FIGHT=p1,p2,stage as br3vm's): a fight straight away
                     Ok("fight") => {
-                        let v: Vec<u32> = std::env::var("OKB_BR3FIGHT").unwrap_or_else(|_| "12,1,1".into()).split(',').filter_map(|x| x.parse().ok()).collect();
-                        m.fight_start(crate::fight::br3::title::FightChoice {
-                            fighters: [
-                                (v.first().copied().unwrap_or(12), v.get(3).copied().unwrap_or(0) as u8),
-                                (v.get(1).copied().unwrap_or(1), v.get(4).copied().unwrap_or(0) as u8),
-                            ],
-                            stage: v.get(2).copied().unwrap_or(1),
-                        })
+                        let input = std::env::var("OKB_BR3FIGHT").unwrap_or_default();
+                        m.fight_start(fight_choice(&input))
                     }
                     // OKB_BR3START=title: the title at once (no movies)
                     Ok("title") => m.title_start(),
@@ -403,7 +443,9 @@ impl Br3App {
                 self.snd = crate::audio::br3::Br3Sound::new(self.cfg.data_dir.join("audio/music"));
                 self.front = Some((m, FrontView::default()));
                 self.mode = Mode::Front;
-                self.front_clock = 0.0;
+                self.clock = FrontClock::default();
+                self.front_frame = 0;
+                self.last = None;
                 self.set_title();
             }
             Ok(_) => {
@@ -444,6 +486,7 @@ impl Br3App {
             match self.mode {
                 Mode::Front => {
                     self.front = None;
+                    self.keys = FrontKeys::default();
                     self.start_view();
                 }
                 _ => {
@@ -515,7 +558,8 @@ impl Br3App {
 
     fn redraw(&mut self) {
         let now = web_time::Instant::now();
-        let dt = self.last.map_or(0.0, |l| (now - l).as_secs_f32()).min(0.1);
+        let elapsed = self.last.map_or(std::time::Duration::ZERO, |l| now - l);
+        let dt = elapsed.as_secs_f32().min(0.1);
         self.last = Some(now);
         let Some(r) = self.renderer.as_mut() else { return };
         let (w, h) = (r.config.width as f32, r.config.height as f32);
@@ -524,17 +568,16 @@ impl Br3App {
         match self.mode {
             Mode::Front => {
                 let Some((m, view)) = self.front.as_mut() else { return };
-                self.front_clock += dt as f64;
-                let mut steps = 0;
-                while self.front_clock >= 1.0 / 60.0 && steps < 4 {
+                for _ in 0..self.clock.advance(elapsed, m.frame_rate()) {
                     m.front_frame();
                     let scripted = crate::fight::br3::menu::pad_script_at(&self.pad_script, self.front_frame);
                     let pads = self.pads.poll();
                     #[cfg(target_os = "android")]
                     let pads = self.mobile.merge(pads);
                     let versus = m.ram.r16(crate::fight::br3::ram_map::GAME_MODE) == 3;
-                    let p1 = self.held[0] | if versus { 0 } else { self.arrows } | pads[0] | scripted;
-                    let p2 = self.held[1] | self.arrows | pads[1];
+                    let keys = self.keys.sample(versus);
+                    let p1 = keys[0] | pads[0] | scripted;
+                    let p2 = keys[1] | pads[1];
                     // pads 3 and 4: the third and fourth gamepads (the 4-fighter modes' players), connected while
                     // a gamepad has that player
                     let port = |k: usize| {
@@ -549,21 +592,6 @@ impl Br3App {
                     let music = self.music;
                     let cmds = m.sound_cmds.drain(..).filter(|c| music || !matches!(c, crate::fight::br3::sound::SoundCmd::Music { .. }));
                     self.snd.apply(&mut self.audio, cmds);
-                    self.front_clock -= 1.0 / 60.0;
-                    steps += 1;
-                }
-                if steps == 4 {
-                    self.front_clock = 0.0;
-                }
-                if self.help {
-                    br3_scene::text(
-                        &mut rects,
-                        "F1 VIEWER  ESC QUIT  (THE GAME'S FRONT END, PORTED: IN PROGRESS)",
-                        8.0 * px,
-                        h - 14.0 * px,
-                        px,
-                        [0.8, 0.8, 0.8, 0.8],
-                    );
                 }
                 #[cfg(target_os = "android")]
                 self.mobile.draw(&mut rects, w, h);
@@ -657,20 +685,20 @@ impl ApplicationHandler for Br3App {
                     r.resize(s.width.max(1), s.height.max(1));
                 }
             }
+            WindowEvent::Focused(false) => {
+                self.keys = FrontKeys::default();
+                self.drag = None;
+            }
             WindowEvent::KeyboardInput { event, .. } => {
                 self.audio.start();
-                let (p1, p2, arrows) = pad_buttons(event.physical_key);
-                if event.state == ElementState::Pressed {
-                    self.held[0] |= p1;
-                    self.held[1] |= p2;
-                    self.arrows |= arrows;
-                    if !event.repeat {
+                if !event.repeat {
+                    let pressed = event.state == ElementState::Pressed;
+                    if matches!(self.mode, Mode::Front) {
+                        self.keys.update(event.physical_key, pressed);
+                    }
+                    if pressed {
                         self.key(&event.logical_key);
                     }
-                } else {
-                    self.held[0] &= !p1;
-                    self.held[1] &= !p2;
-                    self.arrows &= !arrows;
                 }
             }
             WindowEvent::CursorMoved { position, .. } => {
@@ -711,6 +739,46 @@ impl ApplicationHandler for Br3App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn direct_fight_ids_are_bounded_and_never_shift_positions() {
+        for args in ["", "0,0,0", "15,999,10,256,3"] {
+            let c = super::fight_choice(args);
+            assert_eq!((c.fighters, c.stage), ([(12, 0), (1, 0)], 1));
+        }
+        let c = super::fight_choice(",14, 9,2,1");
+        assert_eq!((c.fighters, c.stage), ([(12, 2), (14, 1)], 9));
+    }
+
+    #[test]
+    fn regional_clock_preserves_fractional_ticks() {
+        use std::time::Duration;
+        for hz in [50, 60] {
+            for redraws in [24, 50, 60, 120, 144] {
+                let mut clock = FrontClock::default();
+                let at = |i| i * 1_000_000_000u64 / redraws;
+                let ticks: u64 = (1..=redraws).map(|i| clock.advance(Duration::from_nanos(at(i) - at(i - 1)), hz)).sum();
+                assert_eq!(ticks, u64::from(hz));
+            }
+        }
+    }
+
+    #[test]
+    fn between_tick_taps_reach_each_pad_once() {
+        use crate::fight::br3::menu::button::{CROSS, LEFT, START};
+        use winit::keyboard::{KeyCode, PhysicalKey::Code};
+        let mut keys = FrontKeys::default();
+        for key in [KeyCode::KeyK, KeyCode::NumpadEnter] {
+            keys.update(Code(key), true);
+            keys.update(Code(key), false);
+        }
+        keys.update(Code(KeyCode::ArrowLeft), true);
+        assert_eq!(keys.sample(true), [CROSS, START | LEFT]);
+        assert_eq!(keys.sample(true), [0, LEFT]);
+        assert_eq!(keys.sample(false), [LEFT, LEFT]);
+        keys.update(Code(KeyCode::ArrowLeft), false);
+        assert_eq!(keys.sample(true), [0; 2]);
+    }
 
     #[test]
     fn beast_counterparts() {

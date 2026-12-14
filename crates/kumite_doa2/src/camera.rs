@@ -362,7 +362,7 @@ fn approach(v: &mut f32, to: f32, dz: f32, div: f32, max: f32) {
 impl View {
     /// 0x21C1B0 kind 1: the yaw, pitch and distance from the eye and target; kind 0: the eye from the target, the
     /// angles and the distance. shortcut: kind 2 (never in a fight).
-    fn angles(&mut self, kind: u8) {
+    pub(crate) fn angles(&mut self, kind: u8) {
         if kind == 0 {
             let h = self.dist * cos16(self.pitch);
             self.eye[0] = self.target[0] + h * sin16(self.yaw);
@@ -534,6 +534,18 @@ pub fn stage_task(f: &mut Fight, g: &Ground) {
         }
         // 0x31DB68's end (0x31EADC). shortcut: its draws and the values at the stage's load are not ported
         5 => {
+            if f.e4e1 == 3 && f.x081d != 3 {
+                f.turbines = [0; 14];
+            }
+            spray_five(f);
+            if f.e32d != 0 && f.spray_pause == 0 {
+                lower_five(f);
+            }
+            // 0x3219D0: the surface used for splash crossings is two units
+            // below the origin, with the swell from the preceding draw.
+            let cycle = f.s5[1].wrapping_add(0x78) as f32;
+            let swell = crate::vmath::cos(f.s5[0].saturating_sub(1) as f32 / cycle * PI) * 0.03;
+            splashes(f, g, swell - 2.0);
             if f.s5[0] == f.s5[1].wrapping_add(0x78).wrapping_mul(2) {
                 f.s5[0] = 0;
                 f.s5[1] = (f.rng_f() * 3.0 * 60.0) as u32;
@@ -551,6 +563,7 @@ pub fn stage_task(f: &mut Fight, g: &Ground) {
             f.rng_f();
         }
         19 => nineteen(f),
+        36 => crate::stage::Cage::step(f),
         37 => thirty_seven(f),
         // (stage 44's 0x36D6F0 runs the same parts)
         38 | 44 => thirty_eight(f, g),
@@ -1954,14 +1967,13 @@ fn thirty_eight(f: &mut Fight, g: &Ground) {
     w.was_e4ce = f.e4ce;
 }
 
-/// The water's splashes on stages 24 / 38 (their [gp+0x630]: the water's height `level`). 0x30F580 (with [65081D]
+/// The water's splashes on stages 5 / 24 / 38 (their [gp+0x630]: the water's height `level`). 0x30F580 (with [65081D]
 /// the phase): a limb (0x5E1EB0's bones) of a side with +0x53 out of the water from a cell of attribute 5 / 6
-/// (0x30AA08) spawns a splash (0x30E818: two floats; none with the pool full). shortcut: the way in (0x30F770..)
-/// only splashes past 1.2 over the water by 0x30FCD0's ring (0x66E5B0), which only other stages fill (0x30FC38), so
-/// it is left out; when a stage that fills it is ported, port it. Then 0x30E950: a splash lasts 36 frames. Before
+/// (0x30AA08) spawns a splash (0x30E818: two floats unless the pool is full). Stage 5 also
+/// splashes on entry. The particle spray isn't drawn. 0x30E950: a splash lasts 36 frames. Before
 /// them the wading limbs' rings (0x30E1C8), between them the rings' frames (0x30DCF0); f.water keeps what is drawn.
 fn splashes(f: &mut Fight, g: &Ground, level: f32) {
-    if f.x081d == f.e4e1 {
+    if f.x081d == f.e4e1 && f.spray_pause == 0 {
         wading(f, g, level);
         for p in 0..2 {
             if f.sides[p].b53 == 0 {
@@ -1969,15 +1981,34 @@ fn splashes(f: &mut Fight, g: &Ground, level: f32) {
             }
             for b in [2, 1, 3, 9, 5, 11] {
                 let [now, was] = f.sides[p].sk.joints_was[b];
-                if matches!(g.floor(f.e2e0, was[0], was[2]), 5 | 6) && level < now[1] && was[1] <= level {
+                let leaving = level < now[1] && was[1] <= level && matches!(g.floor(f.e2e0, was[0], was[2]), 5 | 6);
+                // 0x30F774 compares the 60-frame peak minus the surface plus
+                // one to 1.2. Stage 5's peak starts at zero, above its sea.
+                let entering = f.e2e0 == 5 && now[1] < level && level < was[1] && matches!(g.floor(f.e2e0, now[0], now[2]), 5 | 6);
+                if entering {
+                    // 0x30F828, 0x30F150: each spray droplet gets one
+                    // size and two angles before the larger splash.
+                    let drops = ((1.0 - level) * 0.125 * 32.0 + 32.0) as usize;
+                    for _ in 0..drops {
+                        f.rng_f();
+                        f.rand();
+                        f.rand();
+                    }
+                }
+                if leaving || entering {
                     if let Some(i) = f.s38.splash.iter().position(|s| s.0 == 0) {
                         f.s38.splash[i] = (1, 0);
                         // 0x30E818: its place on the water ([64B99C] / [64B9A0]), its size's and alpha's scales, its ring's
                         // size [64B9D8]
-                        let y = if f.e2e0 == 24 { f32::from_bits(0x3F88_F5C3) } else { f32::from_bits(0x4037_0A3D) };
-                        let scale = (f.rng_f() + 1.5) * 2.25;
+                        let y = match f.e2e0 {
+                            5 if entering => level + 0.00001,
+                            5 => now[1],
+                            24 => f32::from_bits(0x3F88_F5C3),
+                            _ => f32::from_bits(0x4037_0A3D),
+                        };
+                        let scale = (f.rng_f() + 1.5) * if f.e2e0 == 5 { 1.125 } else { 2.25 };
                         let alpha = f.rng_f() * 0.25 + 0.75;
-                        f.water.splash[i] = Splash { at: [now[0], y, now[2]], alpha, scale, ring: f32::from_bits(0x3E99_999A) };
+                        f.water.splash[i] = Splash { at: [now[0], y, now[2]], alpha, scale, ring: if entering { 0.5 } else { 0.3 } };
                         f.water.order.push(i as u8);
                     }
                 }
@@ -2015,6 +2046,9 @@ pub struct Water {
     pub rings: Vec<Ring>,
     pub wait: [[i32; 2]; 2],
     pub splash: [Splash; 8],
+    /// Stage 5's blast timer and the 180 droplets at 0x67BE90.
+    pub blast: u8,
+    pub drops: Vec<u8>,
     pub order: Vec<u8>,
     pub hide: u16,
     pub was_e4ce: u8,
@@ -2205,6 +2239,10 @@ fn lamps(f: &mut Fight) {
             }
         }
         f.lamps[5 * row + k].0 = 1;
+        // 0x25E0B0: the lamp's blast during a KO suppresses the replay.
+        if f.e4e1 == 2 && f.e4df == 1 && f.ef60 == 0 && !matches!(f.e2e2, 9 | 0xB | 0xD | 0xF | 0x12) {
+            f.skip_replay = true;
+        }
         if f.e4e1 < 3 {
             if let Some(r) = f.replay.newest_mut(f.e4e1, f.e2e2) {
                 r.lamp[0] = (5 * row + k) as u8;
@@ -2518,15 +2556,18 @@ fn phase(f: &mut Fight, c: &Common, g: &Ground) {
     if f.e4e1 == 1 && f.cam.x7cb == 1 {
         f.cam.x7df = 0;
     }
-    // the replay: mode 8 unless in 6, 9 or 8. shortcut: 0x21DE38's mode for 6 taken as the mode, the records' camera
-    // byte +6 (0x80 / 0x90 / 0xA0 kinds) not ported
-    if f.e4e1 == 3 && !matches!(mode_of(&f.cam), 6 | 8 | 9) {
+    // 0x218E54 tests the active camera as well as the pending one.
+    // A fall keeps the fight view for one frame. Throws can cut to replay.
+    if f.e4e1 == 3 && !matches!(mode_of(&f.cam), 6 | 8 | 9) && f.cam.x7cb != 6 {
         f.cam.request(8, None);
     }
-    // 0x2193F4: a fall to the lower floor ([64E312] newly 1): mode 6. shortcut: back on the upper floor (with
-    // [64EF60], stages 0x15 / 0x1E: 0x219428..) is not ported
-    if f.cam.x7d2 != 0 && f.e4df != 0 && f.cam.x7d8 != f.e312 && f.e312 != 0 {
-        f.cam.request(6, None);
+    // 0x2193F4: start a fall, or return to the fight view after landing.
+    if f.cam.x7d2 != 0 && f.e4df != 0 && f.cam.x7d8 != f.e312 {
+        if f.e312 != 0 {
+            f.cam.request(6, None);
+        } else if f.ef60 == 0 || f.e2e0 != 21 || f.e32d == 0 {
+            f.cam.request(1, None);
+        }
     }
     // 0x219518: leaving the phases 2 / 4 stops the shake
     if f.cam.x7d5 != f.e4e1 && matches!(f.cam.x7d5, 2 | 4) {
@@ -2576,6 +2617,7 @@ fn round_start(f: &mut Fight, g: &Ground) {
         e465: k.e465,
         ..Camera::default()
     };
+    f.fall_yaw = 0;
     k.set_up(f.e4e0, f.e2e0);
     k.request(1, None);
     k.x7cf = 1;
@@ -3049,26 +3091,315 @@ fn opening_mode(f: &mut Fight, g: &Ground) {
     }
 }
 
+/// 0x31FE88 and 0x320050. A blast suspends the normal emitters
+/// for 50 ticks. The replay stores the pause before this tick's hit.
+fn spray_five(f: &mut Fight) {
+    let hit = if f.e4e1 == 3 {
+        if let Some(r) = f.replay.played() {
+            f.spray_pause = r.stage;
+            r.flash >> 8 != 0 && f.replay.f3fe == 0
+        } else {
+            false
+        }
+    } else {
+        if f.e4e1 == 0 && f.x081d != 0 {
+            f.spray_pause = 0;
+            f.water.blast = 0;
+        }
+        let by = f.sides.iter().position(|s| s.b40 == 4 || s.b63 == 2).map_or(0, |p| p as u16 + 1);
+        if let Some(rec) = f.replay.newest_mut(f.e4e1, f.e2e2) {
+            rec.stage = f.spray_pause;
+            rec.flash = by << 8;
+        }
+        by != 0
+    };
+    if hit {
+        f.spray_pause = 50;
+        f.water.blast = 2;
+    } else if f.e452 == 0 && f.water.blast != 0 {
+        f.water.blast -= 1;
+        if f.water.blast == 0 {
+            // 0x320790: seven large pieces with three offsets and two
+            // angles each. 0x320C80: seven offsets and two rolls per drop.
+            for _ in 0..7 * 5 {
+                f.rng_f();
+            }
+            f.water.drops.clear();
+            for _ in 0..180 {
+                for _ in 0..7 {
+                    f.rng_f();
+                }
+                f.rand();
+                let life = 25 + (f.rand() % 20) as u8;
+                f.water.drops.push(life);
+            }
+        }
+    }
+    if f.e452 == 0 {
+        if f.e4e1 != 3 {
+            f.spray_pause = f.spray_pause.saturating_sub(1);
+        }
+        if f.water.blast == 0 {
+            for _ in 0..f.water.drops.len() {
+                f.rand();
+            }
+            f.water.drops.retain_mut(|life| {
+                *life -= 1;
+                *life > 0
+            });
+        }
+    }
+}
+
+#[test]
+fn danger_zone_suspends_stage_five_emitters_and_releases_the_spray() {
+    let mut f = Fight { e2e0: 5, e4e1: 1, ..Default::default() };
+    f.sides[0].b40 = 4;
+    spray_five(&mut f);
+    assert_eq!(f.spray_pause, 49);
+    f.sides[0].b40 = 0;
+    f.e452 = 1;
+    spray_five(&mut f);
+    assert_eq!(f.spray_pause, 49);
+    f.e452 = 0;
+    spray_five(&mut f);
+    assert!(f.water.drops.is_empty());
+    spray_five(&mut f);
+    assert_eq!(f.water.drops.len(), 180);
+    let mut expected = Fight::default();
+    for _ in 0..1835 {
+        expected.rand();
+    }
+    assert_eq!(f.rng, expected.rng);
+    for _ in 0..47 {
+        spray_five(&mut f);
+    }
+    assert_eq!(f.spray_pause, 0);
+    assert!(f.water.drops.is_empty());
+}
+
+/// 0x31F418. Stage 5's lower floor shares the fight RNG. Each emitter
+/// starts four sprites two frames apart. Their offsets change until age
+/// 15. The first six emitters also draw a glow on the last 30 frames.
+fn lower_five(f: &mut Fight) {
+    let mut clocks = f.turbines;
+    if f.e452 == 0 {
+        for timer in &mut clocks {
+            let n = *timer;
+            if n == 0 {
+                if f.rand().is_multiple_of(12) {
+                    continue;
+                }
+                f.rand();
+                f.rand();
+                *timer = f.rand() % 120 + 30;
+                for i in 0..4 {
+                    if i < 3 {
+                        f.rng_f();
+                    }
+                    f.rand();
+                }
+            } else {
+                if n < 30 {
+                    for age in [8, 6, 4] {
+                        if 29 - n + age < 15 {
+                            f.rng_f();
+                        }
+                    }
+                }
+                *timer = n - 1;
+            }
+        }
+    }
+    for &n in &clocks[..6] {
+        if n <= 30 {
+            f.rng_f();
+        }
+    }
+    f.turbines = clocks;
+}
+
+/// 0x213B70. Film the falling fighter from below, then move to
+/// ground level and cut back to the second fighter's descent.
+fn lower_hall_camera(f: &mut Fight, g: &Ground) {
+    let k = &mut f.cam;
+    let p = (k.x786 & 1) as usize;
+    let [x, y, z] = f.sides[p].pos;
+    let [u, v, w] = f.sides[p ^ 1].pos;
+    let [a, _, b] = f.sides[p].x1c00;
+    let yaw = i32::from(f.e460) + if p == 0 { 0x8000 } else { 0 };
+    if k.x7cc != 0 {
+        k.init();
+        (k.x7b0, k.x7b1, k.x7b2, k.x7b3, k.x7ca, k.x7c9, k.x7cf) = (0, 0, 1, 0, 1, 1, 1);
+    }
+    if f.replay.f3fe != 0 && (y - g.height(x, z)).min(v - g.height(u, w)) < 4.0 {
+        k.request(1, None);
+        return;
+    }
+    if k.x78a != k.x788 {
+        f.fall_yaw = 0;
+        let view = &mut k.cur;
+        match k.x788 {
+            0 => {
+                let scale = if near(g, a, b).dist < 0.5 { 0.8 } else { 1.0 };
+                view.eye = [a * scale, g.height(a, b) + 1., b * scale];
+                view.target = [u + 3.25 * cos16(yaw), 16., w - 3.25 * sin16(yaw)];
+                let sign = if a > 0. { 1. } else { -1. };
+                view.roll = sign * 15. * PI / 180.;
+                k.keep.roll = sign * (-0.3) * PI / 180.;
+                view.fov = 65. * PI / 180.;
+            }
+            1 => {
+                view.target = [x - 2. * cos16(yaw), 1.75, z + 2. * sin16(yaw)];
+                let angle = yaw + if view.target[0] > 0. { 0xAAA } else { -0xAAA };
+                view.eye = [view.target[0] + 5. * cos16(angle), 1.75, view.target[2] - 5. * sin16(angle)];
+                view.roll = 0.;
+                view.fov = f32::from_bits(0x3F1E_9D93);
+                k.x7cf = 0;
+            }
+            2 => {
+                view.eye = [a, g.height(a, b) + 1., b];
+                view.target = [u, v, w];
+                view.fov = 65. * PI / 180.;
+                view.roll = 0.;
+                k.x7cf = 1;
+            }
+            _ => {}
+        }
+        k.x78a = k.x788;
+    }
+    match k.x788 {
+        0 => {
+            k.cur.roll = (k.cur.roll + k.keep.roll).clamp(-0.34906587, 0.34906587);
+            if y < 3.5 {
+                k.x788 = 1;
+            }
+        }
+        1 if f.fall_yaw > 32 && f.sides[p ^ 1].health != 0 => k.x788 = if v < 12.5 { 3 } else { 2 },
+        2 if v < 3.5 => k.x788 = 3,
+        3 => k.request(1, None),
+        _ => {}
+    }
+    f.fall_yaw = f.fall_yaw.wrapping_add(1);
+}
+
 /// 0x213308 (mode 6, a fall to the lower floor): on its start (+0x7CC) the side falling (+0x786: +0x4C of side 0 / 1,
 /// else 2), +0x788 0, +0x78A -1, a random number (0x2B45F0; with [64E4E0] 0 the side's record instead) and the
 /// stage's view (0x612A50: stage 19's 0xD, none -1); then that view (0x612AF0), else mode 1 asked for; in the replay
 /// mode 8 when mode 1 is next (0x21DE70). Stage 19's view (0x217150): on its start a cut to the fight's view
 /// (0x220560), the side flipped (+0x7DB) when its eye (+0x38) is in a wall (0x305E90); then mode 1 asked for.
-/// shortcut: the other stages' views (and the replay's side from its record +6, stages 3 / 0xD / 0x15 / 0x2A,
-/// [64EF60]'s setups, the random number's use) are not ported: they ask for mode 1 at once.
+/// Stages 5 and 21 also have dedicated views. Remaining views fall back to mode 1.
 fn fall_mode(f: &mut Fight, c: &Common, g: &Ground) {
     if f.cam.x7cc != 0 {
         let k = &mut f.cam;
-        k.x786 = i16::from(f.sides[0].b4c != 0) + 2 * i16::from(f.sides[1].b4c != 0);
+        let falling = |i: usize| if matches!(f.e2e0, 13 | 42) { matches!(f.sides[i].state, 8..=11 | 15) } else { f.sides[i].b4c != 0 };
+        k.x786 = i16::from(falling(0)) + 2 * i16::from(falling(1));
         if k.x786 == 0 {
             k.x786 = 3;
         }
         k.x786 -= 1;
+        if f.e4e1 == 3 {
+            if let Some(record) = f.replay.played() {
+                k.x786 = i16::from(record.head[6] as i8);
+            }
+        }
         (k.x788, k.x78a) = (0, -1);
         if f.e4e0 != 0 {
             f.rand();
         }
-        f.cam.x784 = if f.e2e0 == 19 { 0xD } else { -1 };
+        f.cam.x784 = match f.e2e0 {
+            5 => 6,
+            13 if f.e34e == 1 => 0,
+            19 => 0xD,
+            21 if f.e313 == 1 => 8,
+            21 if f.e313 == 2 => 2,
+            _ => -1,
+        };
+    }
+    if f.cam.x784 == 0 {
+        lower_hall_camera(f, g);
+        return;
+    }
+    if matches!(f.cam.x784, 2 | 8) {
+        // 0x214FB8: and 0x214A18: stage 21's first two descents. The camera follows
+        // the other fighter and tracks the falling one or its landing spot.
+        let k = &mut f.cam;
+        let p = (k.x786 & 1) as usize;
+        let s = &f.sides[p];
+        let [x, y, z] = f.sides[p ^ 1].pos;
+        let land = s.x1c00;
+        if k.x7cc != 0 {
+            k.init();
+            (k.x7cf, k.x7b0, k.x7b1, k.x7b2, k.x7b3, k.x7c9, k.x7ca) = (1, 0, 0, 0, 0, 1, 1);
+            k.cur.roll = 0.0;
+            k.x788 = if k.x786 >= 2 || dist2(s.pos[0], s.pos[2], land[0], land[2]) < 0.5 { 2 } else { 0 };
+            k.x78a = k.x788;
+            if k.x784 == 2 {
+                f.fall_yaw = 0;
+            }
+            k.cur.fov = if k.x788 == 0 || k.x784 == 2 { PI * 0.25 } else { f32::from_bits(0x3F1E_9D93) };
+        }
+        if k.x784 == 2 && k.x788 == 0 {
+            if k.x7cc != 0 {
+                k.cur.eye = [land[0] - 2.0, g.height(land[0], land[2]) + 0.3, land[2] + 6.0];
+                k.cur.target = s.pos;
+            }
+            f.fall_yaw = f.fall_yaw.wrapping_add(1);
+            let other = &f.sides[p ^ 1];
+            if !matches!(other.state, 7..=9 | 0xF) && other.action == 0x33 && f.fall_yaw > i32::from(f.e3d0) / 2 {
+                k.request(1, None);
+                k.x7cf = 0;
+            }
+        } else if k.x784 == 2 {
+            if k.x7cc != 0 {
+                let [a, _, b] = s.pos;
+                k.x7ce = 0;
+                k.cur.eye = [a - 2.0, g.height(a, b) + 0.3, b + 5.0];
+                k.cur.target = s.pos;
+            }
+            k.cur.target[1] = y;
+        } else if k.x788 == 2 {
+            k.cur.eye = [x + 1.0, y + 6.0, z];
+            k.cur.target = [land[0], y, land[2]];
+        } else {
+            let yaw = if k.rec[0].b13 != 0 || k.rec[1].b13 != 0 { k.x2a80 } else { u32::from(f.e460) };
+            let a = yaw.wrapping_add(if p == 0 { 0x8000 } else { 0 }) as i32;
+            k.cur.eye = [x - cos16(a), y + 3.0, z + sin16(a)];
+            k.cur.target = s.pos;
+        }
+        if y >= g.height(x, z) + 1.5 {
+            return;
+        }
+    }
+    if f.cam.x784 == 6 {
+        // 0x216B18: orbit the other fighter at a fixed bearing. The eye follows
+        // the lower floor while the fighter descends from the upper one.
+        let k = &mut f.cam;
+        let p = (k.x786 & 1) ^ 1;
+        let [x, y, z] = f.sides[p as usize].pos;
+        if k.x7cc != 0 {
+            k.init();
+            (k.x7b0, k.x7b1, k.x7b2, k.x7ca, k.x7c9, k.x7ce, k.x7cf) = (0, 1, 1, 1, 1, 1, 1);
+            (k.xe0, k.xe4, k.xe8, k.xf0, k.xf4, k.xf8, k.x110, k.x114) = (0.0, 0.0, 0.0, 4.0, 0.0, 4.0, 0.0, 0.0);
+            k.cur.roll = 0.0;
+            k.cur.fov = f32::from_bits(0x3F1E_9D93);
+            let bearing = i32::from(atan2(-z, x));
+            let facing = i32::from(f.e460) + i32::from(p) * 0x8000;
+            f.fall_yaw = bearing + if (facing - bearing) as i16 > 0 { -0x1555 } else { 0x1555 } + 0x4000;
+        } else {
+            k.x7cf = 0;
+        }
+        let a = f.fall_yaw + 0xC000;
+        let h = y - g.height(x, z);
+        let radius = h * 0.75 + 3.0;
+        let (ex, ez) = (x + radius * cos16(a), z - radius * sin16(a));
+        k.want.target = [x, y, z];
+        k.cur.target[1] = y;
+        k.cur.eye = [ex, g.height(ex, ez) + 1.25, ez];
+        k.want.eye = k.cur.eye;
+        if h >= 1.5 {
+            return;
+        }
     }
     if f.cam.x784 == 0xD && f.cam.x7cc != 0 {
         f.cam.x7cf = 1;
@@ -4199,6 +4530,12 @@ fn track_op(f: &mut Fight, c: &Common, i: usize) {
                 t.start[0] = 0.0 - t.start[0];
             }
             t.end = [d.f32(pc + 0xC), d.f32(pc + 0x10), d.f32(pc + 0x14), 1.0];
+            // 0x229C58: after a wall correction, cut to a nearby target
+            // rather than interpolate through the old throw position.
+            let skip = matches!(f.mode, 9 | 0xB | 0xD | 0xF | 0x12) && f.sides.iter().any(|s| s.fc00 != 0);
+            if !skip && f.sides.iter().any(|s| s.sc.fcb0 != 0) && (t.start[1] - t.end[1]).abs() <= 2.0 {
+                t.start = t.end;
+            }
         }
         6 => {
             // 0x229D68: a curve on from the point now (+0x64) along its last move (from +0x68: the view before)

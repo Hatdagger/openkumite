@@ -743,6 +743,16 @@ pub struct Fight {
     pub water: crate::camera::Water,
     /// Stage 38/44's cloud phases and machinery offsets as drawn.
     pub rig: crate::camera::RigMotion,
+    /// Stage 36's door angle and latch at [653474] / [653478], retained until the stage reloads.
+    pub cage: Option<crate::stage::Cage>,
+    /// Mode 6 (+0x78C), bearing in view 6 or elapsed frames in view 2.
+    pub fall_yaw: i32,
+    /// [64E342] while a stage blast interrupts the KO.
+    pub skip_replay: bool,
+    /// Stage 5, lower level's 14 effect clocks at 0x67B7D0, stride 0x54.
+    pub turbines: [u16; 14],
+    /// Stage 5's pause on a danger-zone hit [653078].
+    pub spray_pause: u16,
 }
 
 /// An effect slot (0x487EC0 + 0x30 slot): +0 1 / 2 on (2: just started), +0x28 its frames (kind 3), +0x2C the kind,

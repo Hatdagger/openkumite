@@ -103,12 +103,8 @@ const POINT_FLAGS: [u8; 8] = [8, 4, 2, 1, 8, 8, 4, 4];
 
 impl Ac<'_> {
     /// 0x2949E8: both players against the walls (not with [64E452]; with [64EF60] and not [64EF62] only +0x40 cleared).
-    /// shortcut: the stages' own
-    /// walls of 0x2BAA00 (holds against a wall with [64FBA0] 2 / 4, [64FBE0] with [64F108], the falls and danger zones
-    /// of stages 1, 10, 12, 13, 15, 19, 20, 21, 30, 31, 33, 34, 37, 40 and those 0x2BAA00's first switch takes with
-    /// [64FBB0]), the stage objects (0x306940, 0x2BCF00, 0x307D58: stages 1, 13, 15, 19, 34, 41, 42), the special walls
-    /// of stages 8 / 12 (0x2BC970 / 0x2BC6D8), [4898F0] (0x23FC78) and 0x2B7CF8's danger zones (+0x63 2, +0x40 4) are
-    /// not ported; port them with a trace that reaches a wall.
+    /// Stage-specific coverage includes the stage 12 rim, stage 41 columns and several floor drops.
+    /// Stage changes, some breakable objects and the other danger zones still need separate handling.
     pub(crate) fn walls(&mut self, g: &Ground) {
         if self.f.e452 != 0 {
             return;
@@ -144,6 +140,7 @@ impl Ac<'_> {
             let (mut flags, mut acc, mut through) = (0u8, [0.0f32; 2], false);
             // the stage's own wall (0x2BAA00): [64FBC8] 1, the first point's flag, its push; kind 0x12 lets it through
             // the points; its way and depth the deepest's so far
+            let column = if self.f.e2e0 == 41 { column41(self.s(p).pos) } else { None };
             let wall = self.stage_wall(p);
             if let Some((_, a, d)) = wall {
                 (dist[p], ang[p]) = (d, a);
@@ -162,7 +159,13 @@ impl Ac<'_> {
             }
             for k in 0..8 {
                 let at = self.s(p).sk.bones[POINT_BONES[k]].point(POINT_AT[k]);
-                let w = self.wall_at(g, at);
+                let mut w = self.wall_at(p, g, at);
+                if w.kind < 8 {
+                    if let Some((i, obstacle)) = column.and_then(|i| column_hit(i, self.s(p).pos, at).map(|wall| (i, wall))) {
+                        self.me(p).fc88 = i as i32;
+                        w = obstacle;
+                    }
+                }
                 if w.kind < 8 {
                     continue;
                 }
@@ -223,7 +226,7 @@ impl Ac<'_> {
             self.me(p).sk.nudge = if off { [0.0; 3] } else { [-sn * dist[p], 0.0, -cs * dist[p]] };
         }
         for p in 0..2 {
-            self.zone_held(p);
+            self.zone_held(p, g);
         }
     }
 
@@ -240,29 +243,26 @@ impl Ac<'_> {
             let (dx, dz) = (s.x750[0] - s.pos[0], s.x750[2] - s.pos[2]);
             return (s.vel[0] * dx + s.vel[2] * dz <= 0.0).then_some((u32::from(s.fc28), s.fc18, 0.0));
         }
-        if self.f.e312 == 0 && s.fbb0 == 1 || self.f.e2e0 != 0x13 || !(self.test(p, 0xF) || self.test(p, 0x10)) || self.f.e32d != 1 {
+        if self.f.e312 == 0 && s.fbb0 == 1 {
             return None;
         }
         let [x, _, z] = s.pos;
-        let k = usize::from(-6.0 < z) | if 0.5 < x { 2 } else { 0 } | if x < -8.0 { 8 } else { 0 };
-        let (dx, dz) = [(0, 0), (0, 1), (1, 0), (1, 1), (0, 0), (0, 0), (0, 0), (0, 0), (-1, 0), (-1, 1)].get(k).copied().unwrap_or_default();
-        if k == 0 {
-            return None;
-        }
-        let fx = if dx < 0 {
-            x - -8.0
-        } else if dx > 0 {
-            x - 0.5
-        } else {
-            0.0
+        let both = || self.test(p, 0xF) || self.test(p, 0x10);
+        let (fx, fz, depth) = match self.f.e2e0 {
+            // 0x2BAF6C, 0x2BAFE4. The radius is measured from the arena centre.
+            10 if both() => radial_wall(x, z - 4.0, 17.0)?,
+            12 if self.test(p, 0xF) => radial_wall(x, z, 7.0)?,
+            // 0x2BB2E0 and 0x2BB698. At a corner both components contribute.
+            19 if self.f.e32d == 1 && both() => box_wall(x, z, [-8.0, 0.5], [f32::NEG_INFINITY, -6.0])?,
+            40 if self.f.e32d == 0 && self.test(p, 0xF) => box_wall(x, z, [-4.5, 4.5], [-7.0, 7.0])?,
+            _ => return None,
         };
-        let fz = if dz > 0 { z - -6.0 } else { 0.0 };
         if s.faa0 == 1 {
             for s in &mut self.f.sides {
                 s.sc.fcb0 = 1;
             }
         }
-        Some((9, atan2(fx, fz).into(), (fx * fx + fz * fz).sqrt()))
+        Some((9, atan2(fx, fz).into(), depth))
     }
 
     /// 0x2B7CF8: +0x63 2 (a script's 0x17) is cleared but on the stages 2, 9, 0xD, 0x14, 0x18, 0x21, 0x24, 0x25,
@@ -273,8 +273,22 @@ impl Ac<'_> {
     /// 0x2A (5 with [64E32D] 1) keep it, 0xD / 0x2A (0x29 by its wall 0x18) but thrown (0xA / 0xB); else 1.
     /// shortcut: +0x63 2 on those stages (0x306940, 0x2BA4B0), 0x30BDC0 (stages 0x13 / 0x21 / 0x24) and 0x274CC0 (the stage
     /// below loaded in the other slot: always so in VERSUS) are not ported.
-    fn zone_held(&mut self, p: usize) {
+    fn zone_held(&mut self, p: usize, g: &Ground) {
         let (st, e32d, s, foe) = (self.f.e2e0, self.f.e32d, self.s(p), self.s(p ^ 1));
+        if st == 36 {
+            // 0x2B7E94 / 0x2B8294: either the scripted contact or a
+            // physical hit can start the cage's per-player wall response.
+            let hit = s.b40 == 4 || s.b63 == 2 && matches!(g.nearest(s.pos[0], s.pos[2], 3).kind, 0xC | 0xD | 0x18);
+            if hit {
+                self.me(p).sc.x0818 = 1;
+                if let Some(c) = &mut self.f.cage {
+                    c.impact[p] = u32::from(self.f.e3d0) * 3 / 2;
+                }
+            }
+            if s.b63 == 2 {
+                self.me(p).b63 = 0;
+            }
+        }
         if s.b63 == 2 && !(matches!(st, 2 | 9 | 0xD | 0x14 | 0x18 | 0x21 | 0x24 | 0x25 | 0x29 | 0x2A) || matches!(st, 5 | 0x13) && e32d == 1) {
             self.me(p).b63 = 0;
         }
@@ -405,9 +419,18 @@ impl Ac<'_> {
             || self.test(p, 0x14)
     }
 
-    /// 0x2BCA68: the wall at body point `at` (x, z; 0x305E90). shortcut: stages 8 / 12's own (0x2BC970 / 0x2BC6D8) are
-    /// not ported.
-    fn wall_at(&self, g: &Ground, at: [f32; 3]) -> Wall {
+    /// 0x2BCA68. For a held or thrown fighter the game checks all
+    /// points at the height of the torso against stage 12's curved walls.
+    fn wall_at(&self, p: usize, g: &Ground, mut at: [f32; 3]) -> Wall {
+        if self.f.e2e0 == 12 {
+            let s = self.s(p);
+            if s.b4b >= 2 && !matches!(s.state, 1 | 0xD) || matches!(s.state, 4 | 6 | 0xA | 0xB) {
+                at[1] = s.place[0][1];
+            }
+            if let Some(w) = curved_wall(at) {
+                return w;
+            }
+        }
         g.wall(at[0], at[2])
     }
 
@@ -437,7 +460,11 @@ impl Ac<'_> {
             k @ 0..=1 => {
                 let p = k as usize;
                 if matches!(self.f.e2e0, 0xC | 0x29) || self.f.fbba == 2 || self.s(p).place[0][1] <= self.floor(p, g) + self.drop() {
-                    self.fall_off();
+                    if self.f.e2e0 == 12 && tiers.len() >= 8 {
+                        through_window(self.f, p);
+                    } else {
+                        self.fall_off();
+                    }
                     (self.f.fbca, self.f.e312) = (2, 1);
                 }
             }
@@ -457,6 +484,11 @@ impl Ac<'_> {
             self.below(0);
             self.below(1);
         }
+        // 0x2B5220, after the wall task consumes this frame's move flags.
+        // A later script can set a fresh request for the next tick.
+        for s in &mut self.f.sides {
+            s.b63 = 0;
+        }
     }
 
     /// 0x2B6B20: how far under its floor a falling side's place gets before it drops to the lower floor (0x5A7570's
@@ -466,12 +498,15 @@ impl Ac<'_> {
     }
 
     /// 0x2B6EE0: the fall to the lower floor, by the stage's kind (0x2B6A80: 0x5A7570's row); kind 2 (stages 5, 19, 40):
-    /// the ground's variant [64E313] flipped (0x2B6BE0's stage 19 case), [64FBBA] 0, the ground loaded again (0x3053B8:
-    /// kumite_doa2::frame takes [64E313]'s), on stage 19 [64E32D] = [64E313] (0x2B6B80). shortcut: kinds 0 / 1 (the
-    /// other danger zones' falls), stages 5 / 40's 0x2B6BE0 / 0x2B6B80 cases, [64FBBC] and 0x3053B8's [650784] /
+    /// the ground's variant [64E313] flipped (0x2B6EB8), [64FBBA] 0, the ground loaded again (0x3053B8:
+    /// kumite_doa2::frame takes [64E313]'s), [64E32D] = [64E313] (0x2B6B80). shortcut: kinds 0 / 1 (the
+    /// other danger zones' falls), [64FBBC] and 0x3053B8's [650784] /
     /// [650788] are not ported.
     fn fall_off(&mut self) {
-        if self.f.e2e0 == 0x13 {
+        if self.f.e2e0 == 21 && self.f.e313 < 3 {
+            self.f.e313 += 1;
+            (self.f.fbba, self.f.e32d) = (0, self.f.e313);
+        } else if matches!(self.f.e2e0, 5 | 19 | 40) {
             self.f.e313 ^= 1;
             (self.f.fbba, self.f.e32d) = (0, self.f.e313);
         }
@@ -537,7 +572,7 @@ impl Ac<'_> {
     /// (0x2B6860): a wall throw (0x2B8EA0 kind 1; +0x4C 1, slot in states 4 / 6), else on stage 0x13's lower part
     /// (+0x52 0xF, not 0x2BD550's corners) +0x4C 1 and the tumble (0x2B8978; slot), else back on the ground (0x2B6988)
     /// with nothing pending its [64FBB0] / +0x4C / [64FCA8] 0 ([64FBEA] -1); then [64FBB0] 1 and 0x2BBFC0. After the
-    /// fall ([64E312]) one off its feet on [64FBB0] tumbles. shortcut: 0x2B9288 (the raised floors' cells), 0x2B8A88
+    /// fall ([64E312]) one off its feet on [64FBB0] tumbles. shortcut: 0x2B9288 (the raised floors' cells)
     /// and the tail 0x2B9488 (for [64FBBA]) are not ported.
     fn edges(&mut self, g: &Ground, slot: &mut i8) {
         for p in 0..2 {
@@ -571,6 +606,7 @@ impl Ac<'_> {
                         (m.b4c, m.fbb0, m.fca8) = (0, 0, 0);
                         continue;
                     }
+                    self.edge_fall(p, g);
                 }
             }
             if self.s(p).fbb0 == 0 {
@@ -812,6 +848,48 @@ impl Ac<'_> {
         true
     }
 
+    /// 0x2B8A88. A grounded body partly across the edge uses the second
+    /// fall row. Keep it within a quarter turn of the wall normal.
+    fn edge_fall(&mut self, p: usize, g: &Ground) {
+        let s = self.s(p);
+        if !matches!(s.state, 0xA | 0xB) {
+            self.me(p).fbd0 = 0;
+        }
+        self.me(p).fba8 = 5;
+        let body = u32::from(self.body_way(p));
+        let wall = match self.f.e2e0 {
+            1 | 15 | 34 => {
+                if s.pos[0] < -s.pos[2] {
+                    0x8AAA
+                } else {
+                    0xFFFF_D555
+                }
+            }
+            16 | 26 | 35 => 0x838E,
+            _ if s.f0e8 < 8 => {
+                let w = g.nearest(s.pos[0], s.pos[2], 3);
+                if w.kind < 8 {
+                    s.f0f0
+                } else {
+                    w.angle.wrapping_add(if w.dist > 0.0 { 0x8000 } else { 0 }).wrapping_sub(0x4000)
+                }
+            }
+            _ => s.f0f0,
+        };
+        let foe = self.s(p ^ 1);
+        let facing = u32::from(atan2(-(foe.pos[2] - s.pos[2]), foe.pos[0] - s.pos[0]));
+        let behind = facing.wrapping_sub(wall) as u16 >= 0x8000;
+        let way = match body.wrapping_sub(wall) as u16 {
+            0x2001..=0x5FFF => wall.wrapping_add(if behind { 0x2000 } else { 0x6000 }),
+            0xA001..=0xDFFF => wall.wrapping_add(if behind { 0xA000 } else { 0xE000 }),
+            _ => body,
+        };
+        let m = self.me(p);
+        (m.f0f0, m.b1c) = (wall, way);
+        self.tumble_start(p, 1, g);
+        self.me(p).fca8 = 1;
+    }
+
     /// 0x2B8978: `p` tumbles off the edge (not in state 1's 0x33, nor by a wall throw 0x2B8EA0 kind 1): [64FBD0] 0,
     /// [64FBA8] 3; the first time ([64FCA8] 0) its way by its body (0x2C59A0) and the fall 0x2B87E0 kind 0,
     /// [64FCA8] 1; again [64FBA0] 3. shortcut: [64FBD0] in states 0xA / 0xB (0x2CDED8) is not ported.
@@ -1036,6 +1114,11 @@ impl Ac<'_> {
 
     /// 0x2BA4F8: the wall reaction of `kind` (0x5A7D30: front, behind, lifted front, lifted behind).
     fn wall_reaction(&self, p: usize, kind: usize) -> u16 {
+        let s = self.s(p);
+        self.wall_reaction_for(kind, s.b45, s.b36)
+    }
+
+    pub(super) fn wall_reaction_for(&self, kind: usize, b45: u8, b36: u8) -> u16 {
         const WALL: [[u16; 4]; 9] = [
             [0x227, 0x228, 0x235, 0x236],
             [0x20E, 0x20F, 0x210, 0x211],
@@ -1047,9 +1130,8 @@ impl Ac<'_> {
             [0x24D, 0x24E, 0x24F, 0x250],
             [0x212, 0x213, 0x214, 0x215],
         ];
-        let s = self.s(p);
-        let behind = matches!(s.b45, 1 | 4 | 6 | 9 | 0xB);
-        WALL.get(kind).map_or(NONE, |r| r[2 * usize::from(s.b36 == 1) + usize::from(behind)])
+        let behind = matches!(b45, 1 | 4 | 6 | 9 | 0xB);
+        WALL.get(kind).map_or(NONE, |r| r[2 * usize::from(b36 == 1) + usize::from(behind)])
     }
 
     /// 0x2BBDC0: whether a wall of `kind` breaks on this stage (the walls 0xC / 0xD / 0x18 but on stages 0xC, 0x29,
@@ -1098,4 +1180,204 @@ impl Ac<'_> {
             self.me(p).sk.nudged = 1;
         }
     }
+}
+
+/// Stage 41, 0x3680F8. Eight short posts between two rows of tall columns.
+const COLUMNS_41: [[f32; 2]; 18] = [
+    [-8.75, -7.5],
+    [-8.75, -2.5],
+    [-8.75, 2.5],
+    [-8.75, 7.5],
+    [8.75, -7.5],
+    [8.75, -2.5],
+    [8.75, 2.5],
+    [8.75, 7.5],
+    [-16., 7.],
+    [-16., 2.],
+    [-16., -3.],
+    [-16., -8.],
+    [-5., 15.],
+    [5., 15.],
+    [16., 2.],
+    [16., -3.],
+    [16., 7.],
+    [16., -8.],
+];
+
+/// 0x306940 selects the first object within two metres of the root.
+fn column41([x, _, z]: [f32; 3]) -> Option<usize> {
+    COLUMNS_41.iter().position(|&[cx, cz]| (cx - x) * (cx - x) + (cz - z) * (cz - z) < 4.0)
+}
+
+/// 0x306A10 measures penetration at the body point. 0x307D58 takes
+/// the push direction from the root, so all points push the same way.
+fn column_hit(i: usize, root: [f32; 3], [x, y, z]: [f32; 3]) -> Option<Wall> {
+    let (radius, height, kind) = if i < 8 { (0.5, 2.7, 0x18) } else { (0.4, 10., 0xB) };
+    if y > height {
+        return None;
+    }
+    let [cx, cz] = COLUMNS_41[i];
+    let (dx, dz) = (cx - x, cz - z);
+    let (u, v) = (dx / radius, dz / radius);
+    let d = u * u + v * v;
+    if d >= 1.0 {
+        return None;
+    }
+    let r = d.sqrt();
+    let dist = if r == 0.0 {
+        radius
+    } else {
+        let (a, b) = (dx * (1.0 - r) / r, dz * (1.0 - r) / r);
+        (a * a + b * b).sqrt()
+    };
+    Some(Wall { kind, angle: atan2(cx - root[0], cz - root[2]).into(), dist, off: 0 })
+}
+
+// 0x2BC6D8. The four openings have different centres (0x5A7B20)
+// but share a piecewise-linear rim profile (0x5A7B60).
+fn curved_wall([x, y, z]: [f32; 3]) -> Option<Wall> {
+    let (angle, across, height, depth) = if z > 8.0 {
+        (0, x, y - 2.89275, 8.3725 - z)
+    } else if x > 8.0 {
+        (0x4000, z, y - 2.89275, 8.5725 - x)
+    } else if z < -8.0 {
+        (0x8000, x, y - 2.78025, z + 8.391)
+    } else if x < -8.0 {
+        (0xC000, z, y - 2.78025, x + 8.591)
+    } else {
+        return None;
+    };
+    if across.abs() >= 2.72253 {
+        return None;
+    }
+    let h = height - 1.0;
+    let r = (across * across + h * h).sqrt();
+    let rim = if r < 2.46164 {
+        0.0
+    } else if r < 2.53984 {
+        0.16953_f32 / (2.53984_f32 - 2.46164) * (r - 2.46164)
+    } else if r < 2.72253 {
+        (0.29584_f32 - 0.16953) / (2.72253_f32 - 2.53984) * (r - 2.53984) + 0.16953
+    } else {
+        0.29584
+    };
+    (depth < rim).then_some(Wall { kind: 12, angle, dist: rim - depth, off: 0 })
+}
+
+/// 0x2B6CF4 picks a window by the falling side's dominant axis.
+/// 0x2B6F90 rotates both fighters, their velocities, the fall origin
+/// and the camera into the lower hall's coordinate system.
+fn through_window(f: &mut crate::commands::Fight, p: usize) {
+    let [x, _, z] = f.sides[p].pos;
+    let (slot, ox, oz) = if x < -z {
+        if z < x {
+            (0, 0., -25.)
+        } else {
+            (2, -25., 0.)
+        }
+    } else if x < z {
+        (1, 0., 25.)
+    } else {
+        (3, 25., 0.)
+    };
+    let turn = u32::from(FALL_ROWS[9 + slot].0);
+    let (sn, cs) = (sin16(-(turn as i32)), cos16(-(turn as i32)));
+    let rotate = |[x, y, z]: [f32; 3]| [x * cs + z * sn, y, -x * sn + z * cs];
+    let point = |[x, y, z]: [f32; 3]| rotate([x - ox, y + 15.6, z - oz]);
+    for s in &mut f.sides {
+        s.pos = point(s.pos);
+        s.place = s.place.map(point);
+        s.kept = point(s.kept);
+        s.vel = rotate(s.vel);
+        s.f490 += 15.6;
+        for a in [&mut s.b14, &mut s.b18, &mut s.b1c] {
+            *a = a.wrapping_sub(turn) & 0xffff;
+        }
+    }
+    f.x740 = point(f.x740);
+    let k = &mut f.cam;
+    k.cur.eye = point(k.e480);
+    let look = rotate(std::array::from_fn(|i| k.e490[i] - k.e480[i]));
+    k.cur.target = std::array::from_fn(|i| k.cur.eye[i] + look[i]);
+    k.cur.angles(1);
+    (f.e2e0, f.e34e, f.e313, f.e32d, f.fbba) = (13, 1, slot as u8, 0, 0);
+    for s in &mut f.sides {
+        s.face = 0;
+    }
+    crate::camera::sway_set_up(f);
+    // 0x32FC30: two sets of 21 pieces of glass, two or four float
+    // offsets and two angles per piece. Their draws are still missing.
+    for group in [4, 2] {
+        for _ in 0..21 {
+            for _ in 0..group {
+                f.rng_f();
+            }
+            f.rand();
+            f.rand();
+        }
+    }
+}
+
+fn radial_wall(x: f32, z: f32, radius: f32) -> Option<(f32, f32, f32)> {
+    let dist = (x * x + z * z).sqrt();
+    (dist > radius).then_some((x, z, dist - radius))
+}
+
+fn box_wall(x: f32, z: f32, xs: [f32; 2], zs: [f32; 2]) -> Option<(f32, f32, f32)> {
+    let dx = x - x.clamp(xs[0], xs[1]);
+    let dz = z - z.clamp(zs[0], zs[1]);
+    (dx != 0.0 || dz != 0.0).then_some((dx, dz, (dx * dx + dz * dz).sqrt()))
+}
+
+#[test]
+fn each_window_leads_into_the_lower_hall() {
+    use crate::commands::Fight;
+    for (slot, at) in [[0., 1., -9.], [0., 1., 9.], [-9., 1., 0.], [9., 1., 0.]].into_iter().enumerate() {
+        let mut f = Fight { e2e0: 12, ..Default::default() };
+        for s in &mut f.sides {
+            s.pos = at;
+            s.place = [at; 2];
+            s.vel = [at[0], -0.1, at[2]];
+        }
+        through_window(&mut f, 0);
+        assert_eq!((f.e2e0, f.e34e, f.e313), (13, 1, slot as u8));
+        for s in f.sides {
+            assert_eq!(s.place, [s.pos; 2]);
+            assert!(s.pos[0].abs() < 0.00001 && (s.pos[2] - 16.).abs() < 0.00001);
+            assert!((s.pos[1] - 16.6).abs() < 0.00001);
+            assert!((s.vel[2] + 9.).abs() < 0.00001);
+            assert_eq!(s.vel[1], -0.1);
+        }
+    }
+}
+
+#[test]
+fn columns_check_the_limb_height_and_push_along_the_root_bearing() {
+    let [x, z] = COLUMNS_41[0];
+    let root = [x, 0.0, z - 1.0];
+    assert_eq!(column41(root), Some(0));
+    assert_eq!(column41([x, 0.0, z - 2.0]), None);
+    let hit = column_hit(0, root, [x + 0.25, 2.7, z]).unwrap();
+    assert_eq!((hit.kind, hit.dist, hit.angle), (0x18, 0.25, 0));
+    assert!(column_hit(0, root, [x, 2.701, z]).is_none());
+    assert!(column_hit(0, root, [x + 0.5, 0., z]).is_none());
+}
+
+#[test]
+fn curved_rims_have_an_open_centre_and_four_different_planes() {
+    assert!(curved_wall([0., 3.89275, 8.3]).is_none());
+    assert!(curved_wall([2.6, 3.89275, 8.3]).is_some());
+    for (v, a) in [([0., 3.89275, 8.5], 0), ([8.7, 3.89275, 0.], 0x4000), ([0., 3.78025, -8.5], 0x8000), ([-8.7, 3.78025, 0.], 0xc000)] {
+        let hit = curved_wall(v).unwrap();
+        assert_eq!((hit.kind, hit.angle), (12, a));
+        assert!(hit.dist > 0.1 && hit.dist < 0.13);
+    }
+}
+
+#[test]
+fn special_walls_measure_only_the_penetration() {
+    assert_eq!(radial_wall(3.0, 4.0, 5.0), None);
+    assert_eq!(radial_wall(3.0, 4.0, 4.0), Some((3.0, 4.0, 1.0)));
+    assert_eq!(box_wall(4.5, -7.0, [-4.5, 4.5], [-7.0, 7.0]), None);
+    assert_eq!(box_wall(7.5, -11.0, [-4.5, 4.5], [-7.0, 7.0]), Some((3.0, -4.0, 5.0)));
 }
