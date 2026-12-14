@@ -664,7 +664,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_failed_carry_keeps_the_br1_install_in_the_old_folder() {
-        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::fs::symlink;
         let base = temp("carry");
         let d = Dirs::at(&base);
         let b = d.sub(super::BR1_DIR);
@@ -673,17 +673,24 @@ mod tests {
         b.fresh_part().unwrap();
         std::fs::write(b.part.join("m"), b"1").unwrap();
         b.install().unwrap();
-        // the new data folder cannot take it (read-only): `.old` keeps it, recover keeps it too
+        // A read-only staging directory can prevent the swap itself on macOS.
+        // A dangling link moves with the staging directory, then blocks only
+        // the rename of the old br1 directory onto that link.
         d.fresh_part().unwrap();
-        std::fs::set_permissions(&d.part, std::fs::Permissions::from_mode(0o555)).unwrap();
+        symlink("missing", d.part.join(super::BR1_DIR)).unwrap();
         d.install().unwrap();
-        assert!(d.old.join("br1/m").exists() && !b.root.exists());
+        assert!(b.root.is_symlink());
+        assert_eq!(std::fs::read(d.old.join("br1/m")).unwrap(), b"1");
         d.recover();
-        assert!(d.old.join("br1/m").exists());
-        // writable again: the next start carries it and clears `.old`
-        std::fs::set_permissions(&d.root, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(std::fs::read(d.old.join("br1/m")).unwrap(), b"1");
+        // A further install must not discard the only copy either.
+        d.fresh_part().unwrap();
+        assert!(d.install().is_err());
+        assert_eq!(std::fs::read(d.old.join("br1/m")).unwrap(), b"1");
+        std::fs::remove_file(&b.root).unwrap();
         d.recover();
-        assert!(b.root.join("m").exists() && !d.old.exists());
+        assert_eq!(std::fs::read(b.root.join("m")).unwrap(), b"1");
+        assert!(!d.old.exists() && !d.part.exists());
         std::fs::remove_dir_all(&base).unwrap();
     }
 }
