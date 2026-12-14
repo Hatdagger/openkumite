@@ -333,9 +333,15 @@ jobs:
           <!-- openkumite-downloads -->
           ## Downloads
 
-          OpenKumite converts your own copies of the games itself: start it, select MAIN GAME on the Game data screen,
-          and choose that game’s disc image (\`.cue\` with its \`.bin\` files, \`.chd\`, \`.iso\`, \`.pbp\`, ...; Tekken 2 and the Half-Life
-          folder too, if you have them). VF4 Evolution and Dead or Alive 2 Hardcore (desktop only: https://github.com/openkumite/ok_doa2_converter) each need only their own disc; both are alphas. The browser version is on https://play.openkumiteengine.dev (and https://openkumite.github.io/openkumite/).
+          Open **Game data**, select **Main game** and choose your own disc image. OpenKumite converts it on your device.
+          Keep CUE sheets and BIN tracks together. No games or disc images are included.
+
+          Bloody Roar, Bloody Roar 2 and Bloody Roar 3 are available in alpha on desktop, web and Android.
+          The first game needs both US PlayStation discs. Bloody Roar 2 can use its US disc alone.
+          Bloody Roar 3 accepts the US or European PS2 disc. VF4 Evolution and Dead or Alive 2 Hardcore
+          each use their own disc. Standalone Dead or Alive 2 Hardcore runs on desktop only.
+
+          Play in your browser at https://play.openkumiteengine.dev or https://openkumite.github.io/openkumite/.
           The same files are on Cloudflare's CDN: https://download.openkumiteengine.dev/$TAG/ (from https://openkumiteengine.dev).
 
           | Download | For |
@@ -347,13 +353,13 @@ jobs:
           | \`.apk\` | Alpine (its own musl build): \`sudo apk add --allow-untrusted openkumite_*.apk\` |
           | \`openkumite-$TAG-windows-amd64.zip\`, \`-windows-arm64\` | Windows 10 and 11 |
           | \`openkumite-$TAG-macos-universal.tar.gz\` | macOS 11 and newer, Apple Silicon and Intel: OpenKumite.app |
-          | \`openkumite-$TAG-android-arm64.apk\` | Android 8 and newer, 64-bit ARM phones and tablets: install it, then import a converted game pack ZIP on its Game data screen |
+          | \`openkumite-$TAG-android-arm64.apk\` | Android 8 and newer, 64-bit ARM phones and tablets: choose the disc folder in Game data, or use Import a .zip for a Bloody Roar disc |
           | \`openkumite-$TAG-web.zip\` | the game in the browser, to serve from a site (each player converts their own copies on the page) |
           | \`SHA256SUMS\` | the checksums of the files above |
 
-          Each native download also has \`serve\`, a local web server for the browser build.
+          Each desktop archive also has \`serve\`, a local web server for the browser build.
 
-          The binaries are not signed. **macOS** blocks a downloaded program the first time: run
+          The Android APK is signed for updates. Desktop binaries are unsigned. **macOS** blocks a downloaded program the first time: run
           \`xattr -dr com.apple.quarantine OpenKumite.app\`, or allow it in System Settings, Privacy & Security.
           **Windows** may warn when it is started from Explorer: More info, Run anyway (or Unblock in the file's
           Properties).
