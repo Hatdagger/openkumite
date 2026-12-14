@@ -21,9 +21,9 @@ const BUTTONS: [PadButton; 8] = [PadButton::L2, PadButton::R2, PadButton::L1, Pa
 /// The list opens over this many frames.
 const OPEN_FRAMES: u32 = 8;
 
-/// A list's commands: the original's 13, then TARGET.
+/// Include TAG so a player can restore it after remapping R1.
 fn choices() -> Vec<Command> {
-    Command::PAD.into_iter().chain([Command::Buttons(kumite_sim::input::TARGET)]).collect()
+    Command::PAD.into_iter().chain([Command::Buttons(kumite_sim::input::TARGET), Command::Buttons(kumite_sim::input::TAG)]).collect()
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -156,6 +156,10 @@ impl KeyConfig {
     }
 
     pub fn draw(&self, painter: &egui::Painter, v: &View, art: &Art) {
+        if art.screens["key_config"]["draw"]["pad"].is_null() || art.fonts.is_empty() {
+            self.draw_bindings(painter, v);
+            return;
+        }
         crate::menu::title_picture(painter, v, art, true);
         let title = art.screens["key_config"]["texts"]["title"].as_str().unwrap_or_default();
         let t = crate::modes::Text::from(&art.screens["key_config"]["draw"]["title"]);
@@ -163,6 +167,50 @@ impl KeyConfig {
         for p in 0..2 {
             self.draw_panel(painter, v, art, p, crate::art::CENTRE * p as f32);
         }
+    }
+
+    /// A standalone Tag pack has no Tekken 3 record 10, fonts or screens.json.
+    /// Draw the same live panels and bindings with the built-in UI font.
+    fn draw_bindings(&self, painter: &egui::Painter, v: &View) {
+        use egui::{Align2, FontId};
+        let pale = Color32::from_rgb(202, 216, 233);
+        let base = Color32::from_rgb(11, 18, 34);
+        let text = |x, y, align, size, label: &str, color| {
+            painter.text(v.pos(x, y), align, label, FontId::proportional(size * v.rect.height() / crate::art::SCREEN_H), color);
+        };
+        let names =
+            serde_json::json!(["Left punch", "Right punch", "Left kick", "Right kick", "LP + RP", "LK + RK", "LP + LK", "RP + RK", "LP + RK", "RP + LK", "Sidestep up", "Sidestep down", "Unassigned"]);
+        painter.rect_filled(v.rect, 0.0, base);
+        text(184., 26., Align2::CENTER_CENTER, 24., "CONTROLLER SETUP", Color32::WHITE);
+        for (p, panel) in self.panels.iter().enumerate() {
+            let x = 10. + p as f32 * 180.;
+            let layout = &self.controls.pads[p];
+            let accent = if p == 0 { Color32::from_rgb(106, 218, 252) } else { Color32::from_rgb(255, 181, 107) };
+            painter.rect_filled(v.rect(x, 52., 168., 366.), 6., Color32::from_rgb(24, 36, 55));
+            let row = |y, label: &str, value: &str, active| {
+                if active {
+                    painter.rect_filled(v.rect(x + 4., y - 12., 160., 24.), 3., accent);
+                }
+                text(x + 10., y, Align2::LEFT_CENTER, 15., label, if active { base } else { pale });
+                text(x + 158., y, Align2::RIGHT_CENTER, 15., value, if active { base } else { Color32::WHITE });
+            };
+            text(x + 10., 72., Align2::LEFT_CENTER, 17., if p == 0 { "PLAYER 1" } else { "PLAYER 2" }, accent);
+            text(x + 158., 72., Align2::RIGHT_CENTER, 13., if self.pads[p] { "Connected" } else { "No controller" }, pale);
+            for (i, label) in ["L2", "R2", "L1", "R1", "Triangle / Y", "Circle / B", "Cross / A", "Square / X"].into_iter().enumerate() {
+                row(103. + 25. * i as f32, label, &layout.command(BUTTONS[i]).label(&names), panel.open.is_some_and(|(k, _)| i == k));
+            }
+            for (k, label) in ["Button mapping", "Vibration", "Restore defaults", "Exit"].into_iter().enumerate() {
+                let value = match k {
+                    0 => "‹  ›",
+                    1 if layout.vibration => "On",
+                    1 => "Off",
+                    _ => "",
+                };
+                row(316. + 28. * k as f32, label, value, panel.open.is_none() && panel.row == k);
+            }
+        }
+        text(184., 437., Align2::CENTER_CENTER, 15., "Hold a button or use Left / Right to select it. Use Up / Down to change its action.", pale);
+        text(184., 459., Align2::CENTER_CENTER, 14., "Changes save automatically. Select or Esc to go back.", Color32::WHITE);
     }
 
     fn draw_panel(&self, painter: &egui::Painter, v: &View, art: &Art, p: usize, ox: f32) {
@@ -185,6 +233,7 @@ impl KeyConfig {
         let bx = &dr["box"];
         let (box_w, box_h, inner, row_h, rows, open_h) = (num(&bx["w"]), num(&bx["h"]), num(&bx["inner"]), num(&bx["row"]), u(&bx["rows"]) as usize, num(&bx["open"]));
         // the label boxes, led to their buttons (the open one last, over the others)
+        let commands = choices();
         let order = (0..8).filter(|&i| panel.open.is_none_or(|o| o.0 != i)).chain(panel.open.map(|o| o.0));
         for i in order {
             let place = &kc["places"]["entries"][i];
@@ -197,7 +246,8 @@ impl KeyConfig {
             // open: from the box to the list's column, the box growing to the whole list
             let x = ox + lerp(num(&place["boxed"][0]), num(&place["list"][0]));
             let y = lerp(num(&place["boxed"][1]), num(&place["list"][1]));
-            let h = box_h + (open_h + row_h) * t;
+            let extra = commands.len().saturating_sub(rows) as f32;
+            let h = box_h + (open_h + row_h * extra) * t;
             // the leader: a line from the box to the button's tip, and a small triangle on it
             if !open {
                 let from = [x + num(&place["lead"][0]), y + num(&place["lead"][1])];
@@ -212,8 +262,8 @@ impl KeyConfig {
             if open {
                 // the commands, a row each: the button's red on a pulsing bar, ones other buttons have dim
                 let used: Vec<Command> = BUTTONS.iter().filter(|&&q| q != button).map(|&q| layout.command(q)).collect();
-                let shown = ((t * (rows + 1) as f32).ceil() as usize).min(rows + 1);
-                for (k, c) in choices().iter().enumerate().take(shown) {
+                let shown = (t * commands.len() as f32).ceil() as usize;
+                for (k, c) in commands.iter().enumerate().take(shown) {
                     let ry = y + 2.0 + row_h * k as f32;
                     let colour = if *c == cmd {
                         bar(x + edge, ry, inner, row_h, if panel.t >= OPEN_FRAMES { pulse(self.frame << 4) } else { 1.0 });
@@ -429,5 +479,38 @@ impl KeyboardConfig {
         }
         let hint = if self.waiting { "PRESS A KEY  ESC:CANCEL  BS:CLEAR" } else { "START: SET A KEY" };
         art.text(painter, v, 0, 6, crate::art::CENTRE - art.text_w(0, hint) / 2.0, 456.0, hint, Color32::WHITE);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn standalone_tag_can_edit_the_controller_without_tekken_3_art() {
+        let ctx = egui::Context::default();
+        let art = Art::load(&ctx, std::path::Path::new("no_optional_menu_art"));
+        let mut screen = KeyConfig::new(Controls::default(), 1);
+        screen.hold([Some(&[PadButton::R1]), None]);
+        assert!(matches!(screen.key(0, Key::Down), Some(Outcome::Controls(_))));
+        assert_eq!(screen.controls.pads[0].command(PadButton::R1), Command::Buttons(1));
+        let _ = screen.key(0, Key::Up);
+        assert_eq!(screen.controls.pads[0].command(PadButton::R1), Command::Buttons(kumite_sim::input::TAG));
+        screen.hold([Some(&[]), None]);
+        let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let view = View::fit(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800., 600.)));
+            screen.draw(&ui.ctx().layer_painter(egui::LayerId::background()), &view, &art);
+        });
+        let labels: Vec<_> = out
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some(t.galley.text()),
+                _ => None,
+            })
+            .collect();
+        for caption in ["CONTROLLER SETUP", "PLAYER 1", "PLAYER 2", "TAG", "Exit"] {
+            assert!(labels.contains(&caption), "{caption}");
+        }
     }
 }

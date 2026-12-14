@@ -22,6 +22,8 @@ pub enum Event {
     /// A one-shot sound at this volume (the effects' volume included) and speed; Tekken 3's on its voice (cut at the
     /// voice's next sound or key off) and a looping one's loop point ([`Sound`]).
     Sfx(PathBuf, f32, f32, Option<u8>, Option<f64>),
+    /// One-shot decoded by a native game mixer, interleaved stereo at 48 kHz.
+    Pcm(std::sync::Arc<[f32]>, f32),
     /// A voice keyed off.
     Off(u8),
     /// The music's level against the track's (a pause's duck, a fade out; a new track starts at 1).
@@ -175,6 +177,24 @@ impl Audio {
             sink.mixer().add(ChannelVolume::new(clip, vec![1.0; 2]));
         } else {
             sink.mixer().add(clip);
+        }
+    }
+
+    pub fn pcm(&mut self, samples: &std::sync::Arc<[f32]>) {
+        if self.muted {
+            return;
+        }
+        if let Some(c) = &mut self.capture {
+            // Keep the sample data out of the debug event log.
+            c.events.push((c.step, Event::Pcm(samples.clone(), self.sfx_volume)));
+        } else if let Some(sink) = &self.sink {
+            let (Some(stereo), Some(rate)) = (rodio::ChannelCount::new(2), rodio::SampleRate::new(48_000)) else { return };
+            let clip = rodio::buffer::SamplesBuffer::new(stereo, rate, samples.to_vec()).amplify(self.sfx_volume);
+            if self.mono {
+                sink.mixer().add(ChannelVolume::new(clip, vec![1.0; 2]));
+            } else {
+                sink.mixer().add(clip);
+            }
         }
     }
 

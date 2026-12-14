@@ -47,6 +47,7 @@ mod audio;
 #[path = "audio_web.rs"]
 mod audio;
 mod ballview;
+mod beast;
 mod blobshadow;
 mod commands;
 mod controls;
@@ -171,7 +172,7 @@ struct Scene {
     /// scripts show and hide (node id, a still one's vertices, folded away now) and the node ids hidden now
     /// (`kumite_sim::breaks::Breaks::hidden`).
     t4_breaks: serde_json::Value,
-    brk: HashMap<usize, (u32, usize, Option<Vec<StaticVertex>>, bool)>,
+    brk: HashMap<usize, (u32, Option<Vec<StaticVertex>>, bool)>,
     broken: std::collections::BTreeSet<u32>,
     /// The debris models' nodes (`kumite_game::t4debris`): each node's copies, each copy its meshes in `sky` with
     /// their vertices in the node's own space (mm), and whether it is drawn; the pieces flying now (node, matrix to
@@ -980,8 +981,6 @@ const REWIND_FRAMES: usize = 1200;
 struct Ghost {
     opaque: usize,
     faint: usize,
-    vertices: Vec<StaticVertex>,
-    faded: Vec<StaticVertex>,
     bounds: [glam::Vec3; 2],
     triangles: Vec<[glam::Vec3; 3]>,
     on: bool,
@@ -1066,12 +1065,23 @@ enum MovingKind {
 }
 
 impl Scene {
+    fn update_ghosts(&mut self, feet: &[glam::Vec3]) {
+        for g in &mut self.ghosts {
+            let on = ghosted(g.bounds, &g.triangles, self.eye, feet);
+            if on != g.on {
+                g.on = on;
+                self.sky[g.opaque].set_hidden(on);
+                self.sky[g.faint].set_hidden(!on);
+            }
+        }
+    }
+
     /// The stage's moving meshes as they are now.
     /// shortcut: by the game's steps since the stage was loaded (held through a pause), not the fight's frames: they
     /// do not follow a replay's seeking; upgrade: the fight's frame counter.
     fn animate(&mut self, r: &Renderer) {
         let frame = self.frame;
-        // (the flying debris: each node's pieces drawn by their matrices on its copies in turn, the copies left over folded)
+        // (the flying debris: each node's pieces drawn by their matrices on its copies in turn, the unused copies hidden)
         for (id, copies) in &mut self.debris {
             let mut fly = self.flying.iter().filter(|f| f.0 == *id);
             for (meshes, on) in copies {
@@ -1087,32 +1097,31 @@ impl Scene {
                             .iter()
                             .map(|v| StaticVertex { pos: (m.transform_point3(glam::Vec3::from(v.pos)) / 1000.0).to_array(), color: [v.color[0], v.color[1], v.color[2], v.color[3] * alpha], ..*v })
                             .collect(),
-                        None => vec![StaticVertex { pos: [0.0; 3], uv: [0.0; 2], color: [0.0; 4], cell: [0.0; 4], normal: [0.0; 4] }; local.len()],
+                        None => {
+                            mesh.set_hidden(true);
+                            continue;
+                        }
                     };
                     r.move_mesh(mesh, &v);
                 }
             }
         }
-        // (a breakable object's node its script hid: folded to a point; shown again: a still one's vertices back, a
-        // moving one's from its next step (a fade's sent again))
-        for (&k, (id, n, still, folded)) in &mut self.brk {
+        // Keep the last vertices while hidden. Animated pieces update
+        // on their next step and fades need to be evaluated again.
+        for (&k, (id, _, folded)) in &mut self.brk {
             let hide = self.broken.contains(id);
             if hide == *folded {
                 continue;
             }
             *folded = hide;
             let Some(mesh) = self.sky.get_mut(k) else { continue };
-            match still {
-                Some(v) if !hide => r.move_mesh(mesh, v),
-                _ if hide => r.move_mesh(mesh, &vec![StaticVertex { pos: [0.0; 3], uv: [0.0; 2], color: [0.0; 4], cell: [0.0; 4], normal: [0.0; 4] }; *n]),
-                _ => {}
-            }
+            mesh.set_hidden(hide);
             if let Some(MovingKind::Fade { shown, .. }) = self.moving.iter_mut().find(|m| m.mesh == k).map(|m| &mut m.kind) {
                 *shown = None;
             }
         }
         // (TEKKEN FORCE's doors: a still node of one moved to its place now)
-        for (&k, (id, _, still, folded)) in &self.brk {
+        for (&k, (id, still, folded)) in &self.brk {
             let Some(&(_, m)) = self.doors.iter().find(|d| d.0 == *id) else { continue };
             if *folded || self.doors_drawn.get(&k) == Some(&m) {
                 continue;
@@ -1144,7 +1153,7 @@ impl Scene {
             }
         }
         for m in &mut self.moving {
-            if self.brk.get(&m.mesh).is_some_and(|b| b.3) {
+            if self.brk.get(&m.mesh).is_some_and(|b| b.2) {
                 continue;
             }
             let Some(mesh) = self.sky.get_mut(m.mesh) else { continue };
@@ -1170,7 +1179,7 @@ impl Scene {
                         (None, _) => frame,
                         (Some(k), Some(ko)) if Some(k) == self.way => (frame - ko).min(chain[0].translations.len().saturating_sub(2) as u64),
                         _ => {
-                            r.move_mesh(mesh, &vertices.iter().map(|v| StaticVertex { pos: [0.0; 3], ..*v }).collect::<Vec<_>>());
+                            mesh.set_hidden(true);
                             continue;
                         }
                     };
@@ -1193,7 +1202,7 @@ impl Scene {
                     // (a node its fades gave 0 is not drawn, 0x181DC4; while under 1 its opaque layer gives way to its blended
                     // copy, as a still node's: TEKKEN FORCE stage 2's far trees turned to the eye, 0x180EF0)
                     if node == 0.0 || matches!((part, node < 1.0), (Some(1), true) | (Some(2), false)) {
-                        r.move_mesh(mesh, &vertices.iter().map(|v| StaticVertex { pos: [0.0; 3], ..*v }).collect::<Vec<_>>());
+                        mesh.set_hidden(true);
                         continue;
                     }
                     let k = k * node;
@@ -1235,9 +1244,12 @@ impl Scene {
                     *shown = Some(k);
                     // (the opaque layer while the node shows whole, its blended copy while it fades)
                     let gone = matches!((*part, k < 1.0), (1, true) | (2, false));
+                    if gone {
+                        mesh.set_hidden(true);
+                        continue;
+                    }
                     let moved: Vec<StaticVertex> = (vertices.iter())
                         .map(|v| match *part {
-                            _ if gone => StaticVertex { pos: [0.0; 3], ..*v },
                             2 => StaticVertex { pos: at(v.pos), color: [v.color[0], v.color[1], v.color[2], v.color[3] * k], ..*v },
                             _ => StaticVertex { pos: at(v.pos), color: v.color.map(|c| c * k), ..*v },
                         })
@@ -1445,6 +1457,9 @@ impl App {
         bout.cpu_poses = setup.as_ref().is_some_and(|s| matches!(s.mode, Mode::TeamBattle | Mode::Survival));
         // (not in the attract demo, 0x3B5328's callers)
         bout.team_intro = self.roster.ttt.is_some() && setup.as_ref().is_none_or(|s| s.mode != Mode::Watch);
+        if self.intro.is_none() && testing && self.net.is_none() && replaying.is_none() && (setup.is_some() || self.roster.ttt.is_some()) {
+            self.net_start[0] = true;
+        }
         match setup.as_ref().map(|s| s.mode) {
             // a game without its menus yet (Tekken Tag: no screens.json) plays its fight as a match
             None if self.roster.screens.is_null() => {}
@@ -2132,11 +2147,10 @@ impl App {
                         }
                         let vertices = conv(m);
                         let faded: Vec<StaticVertex> = vertices.iter().map(|v| StaticVertex { color: [v.color[0], v.color[1], v.color[2], v.color[3] * GHOST], ..*v }).collect();
-                        let gone = vec![StaticVertex { pos: [0.0; 3], ..vertices[0] }; vertices.len()];
                         let mut faint = r.sorted_mesh(&faded, &m.indices, tex[m.texture].clone()).blended(3).t4(true);
-                        r.move_mesh(&mut faint, &gone);
+                        faint.set_hidden(true);
                         scene.sky.push(faint);
-                        scene.ghosts.push(Ghost { opaque: k, faint: scene.sky.len() - 1, vertices, faded, bounds, triangles, on: false });
+                        scene.ghosts.push(Ghost { opaque: k, faint: scene.sky.len() - 1, bounds, triangles, on: false });
                     }
                 }
                 let moving = |(mesh, m): (usize, &kumite_assets::Mesh)| {
@@ -2159,8 +2173,8 @@ impl App {
                     Some(Moving { mesh, kind })
                 };
                 scene.moving = st.sky.iter().enumerate().filter_map(moving).collect();
-                // (the breakable objects' nodes, those of `hidden` folded away till a script shows them)
-                scene.brk = (st.sky.iter().enumerate()).filter_map(|(k, m)| Some((k, (m.brk?, m.vertices.len(), (m.motion.is_none() && m.fade.is_none()).then(|| conv(m)), false)))).collect();
+                // (the breakable objects' nodes, hidden until their script shows them)
+                scene.brk = (st.sky.iter().enumerate()).filter_map(|(k, m)| Some((k, (m.brk?, (m.motion.is_none() && m.fade.is_none()).then(|| conv(m)), false)))).collect();
                 scene.broken = kumite_sim::breaks::Breaks::from_pack(&st.t4_breaks).hidden().collect();
                 // (the debris models' nodes: their meshes in each node's own space, copied as many times as may fly)
                 let debris = kumite_game::t4debris::Debris::from_pack(&st.t4_breaks);
@@ -2185,7 +2199,7 @@ impl App {
                         .map(|_| {
                             let copy = (meshes.iter()).filter_map(|(m, local)| {
                                 let mut mesh = r.sorted_mesh(local, &m.indices, tex.get(m.texture)?.clone()).blended(m.blend).t4(true);
-                                r.move_mesh(&mut mesh, &vec![StaticVertex { pos: [0.0; 3], uv: [0.0; 2], color: [0.0; 4], cell: [0.0; 4], normal: [0.0; 4] }; local.len()]);
+                                mesh.set_hidden(true);
                                 scene.sky.push(mesh);
                                 Some((scene.sky.len() - 1, local.clone()))
                             });
@@ -3463,6 +3477,9 @@ impl App {
             let frame = fight.bout.game.fight.frame;
             for &[k, frames, _] in self.t4_break.iter().filter(|b| u64::from(b[2]) == frame) {
                 fight.bout.game.fight.breaks.hit(k as usize, frames);
+            }
+            for (pad, skip) in pads.iter_mut().zip(std::mem::take(&mut self.net_start)) {
+                pad.start |= skip;
             }
             fight.bout.step(pads);
         }
@@ -7305,6 +7322,11 @@ impl App {
             }
             return true;
         }
+        // Let the pad take this through replay recording and netplay.
+        if key == Key::Start && fight.pause.is_none() && fight.bout.in_entrance() {
+            self.net_start[side] = true;
+            return true;
+        }
         // START skips the replay (and with rounds to go the win pose) or ends the win pose
         if matches!(fight.bout.phase, Phase::Replay { .. } | Phase::Result { .. }) {
             if key == Key::Start {
@@ -8024,22 +8046,8 @@ impl App {
                 _ => vec![],
             };
             // (our ghosts look from the feet: `ghosted` lifts them)
-            let (eye, feet): (_, Vec<glam::Vec3>) = (s.eye, s.fighters.iter().map(|h| glam::Vec3::new(h.x, h.y - 1.0, h.z)).collect());
-            for g in &mut s.ghosts {
-                let on = ghosted(g.bounds, &g.triangles, eye, &feet);
-                if on != g.on {
-                    g.on = on;
-                    let gone = |v: &[StaticVertex]| v.iter().map(|x| StaticVertex { pos: [0.0; 3], ..*x }).collect::<Vec<_>>();
-                    let (show, hide) = if on { (g.faint, g.opaque) } else { (g.opaque, g.faint) };
-                    let (shown, hidden) = if on { (g.faded.clone(), gone(&g.vertices)) } else { (g.vertices.clone(), gone(&g.faded)) };
-                    if let Some(m) = s.sky.get_mut(show) {
-                        r.move_mesh(m, &shown);
-                    }
-                    if let Some(m) = s.sky.get_mut(hide) {
-                        r.move_mesh(m, &hidden);
-                    }
-                }
-            }
+            let feet: Vec<_> = s.fighters.iter().map(|h| glam::Vec3::new(h.x, h.y - 1.0, h.z)).collect();
+            s.update_ghosts(&feet);
         }
         let (sky, statics, models): (Vec<_>, Vec<_>, Vec<_>) = match (&self.scene, &self.fight) {
             (None, None) => (vec![], vec![], self.posers.shown.iter().filter_map(|p| self.poser_models.get(&p.record)).collect()),
@@ -11515,6 +11523,11 @@ pub fn main() -> Result<()> {
     }
     let game_root = packs::game_root(&root, state.game);
     anyhow::ensure!(game_root.is_dir(), "{}: its pack has no {}", gamedata::NOT_YET, game_root.display());
+    #[cfg(not(target_os = "android"))]
+    if beast::selected() {
+        anyhow::ensure!(state.ready(), "Please convert the required Bloody Roar discs in Game data");
+        return datascreen::Root::beast(root, args).run();
+    }
     // (Dead or Alive 2: a game of its own; `--ee` stills of the game's own poses, a headless run, or its window)
     if state.game == packs::Game::Doa2 {
         #[cfg(not(target_arch = "wasm32"))]
@@ -11645,7 +11658,7 @@ Sandbox (straight into a free fight):
   --p1 SCRIPT, --p2 SCRIPT     scripted pads (e.g. \"f*30,n*5,1,n*40\"; @file reads one); --p3, --p4: the tag
                                brawl's 3P and 4P
   --play STEP:PLAYER:ANIM,...  start moves at fight steps
-  --intro V | --no-intro       the round's camera fly-in variant, or none
+  --intro V | --no-intro       the camera fly-in variant, or skip local entrances
 
 Debug and testing:
   --debug                      the debug tools (F1 panel, F2 pause, F3 step, F4 hit volumes, F5 reset round,
@@ -11712,6 +11725,14 @@ pub fn main() {
         use winit::platform::web::EventLoopExtWebSys;
         match EventLoop::new() {
             Ok(l) => l.spawn_app(datascreen::Root::data("assets".into(), args)),
+            Err(e) => page_error(&format!("The game did not start: {e}")),
+        }
+        return;
+    }
+    if beast::selected() {
+        use winit::platform::web::EventLoopExtWebSys;
+        match EventLoop::new() {
+            Ok(l) => l.spawn_app(datascreen::Root::beast("assets".into(), args)),
             Err(e) => page_error(&format!("The game did not start: {e}")),
         }
         return;

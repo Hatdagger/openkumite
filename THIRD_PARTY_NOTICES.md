@@ -4,6 +4,16 @@ OpenKumite's own code is under the [MIT licence](LICENSE-MIT). It contains, or i
 work. The Rust crates it depends on are under their own licences
 (MIT, Apache-2.0, BSD, Zlib, MPL-2.0, ...), checked by `cargo deny` against `deny.toml`.
 
+## OpenKumiteBeast
+
+The Bloody Roar runtime and tests derive from [OpenKumiteBeast v0.2.0](https://github.com/openkumite/open_kumite_beast/tree/v0.2.0).
+Copyright (c) 2026 the OpenKumiteBeast contributors. Distributed under the MIT licence reproduced in
+[LICENSE-MIT](LICENSE-MIT). The original notice is also in `crates/kumite_beast/LICENSE`.
+
+The runtime uses the separate OpenKumite BR1, BR2 and BR3 converter libraries. Its WebRTC transport uses
+matchbox_socket 0.15.0 (MIT OR Apache-2.0). The unmodified Symphonia audio crates use MPL-2.0.
+Their [source](https://github.com/pdeljanov/Symphonia) is available through crates.io.
+
 ## matchbox_socket 0.14 (`vendor/matchbox_socket/`)
 
 A patched copy of [matchbox_socket](https://github.com/johanhelsing/matchbox) by Johan Helsing and the matchbox

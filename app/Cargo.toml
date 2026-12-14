@@ -11,6 +11,7 @@ publish.workspace = true
 doctest = false
 
 [dependencies]
+kumite_beast.workspace = true
 ok_vf4_converter = { git = "https://github.com/openkumite/ok_vf4_converter", rev = "8ef28f7830bd010a96452c1d5f06fc62dabc32ff" }
 kumite_vf4 = { path = "../crates/kumite_vf4" }
 kumite_fs.workspace = true
@@ -39,6 +40,7 @@ matchbox_socket = "0.14"
 getrandom = "0.2"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+kumite_br_packs.workspace = true
 kumite_doa2.workspace = true
 ok_doa2_converter = { git = "https://github.com/openkumite/ok_doa2_converter", rev = "c863500a1fee5a7cef0f00ba987c274a05ce38d0" }
 ggrs = "=0.13.0"

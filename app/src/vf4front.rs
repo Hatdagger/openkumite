@@ -395,13 +395,32 @@ pub(crate) struct Arena {
     shadow_vec: Vec3,
 }
 
-impl Arena {
-    pub(crate) fn load(r: &Renderer, root: &Path, stage_code: &str, setup: &Setup, training: bool) -> Result<Self> {
+fn read_model(path: &Path) -> Result<Model> {
+    Model::from_glb(&kumite_fs::read(path).with_context(|| format!("reading {}", path.display()))?)
+}
+
+struct StageModel {
+    record: serde_json::Value,
+    model: Model,
+}
+
+impl StageModel {
+    fn read(root: &Path, code: &str) -> Result<Self> {
         let m = kumite_vf4::manifest(root)?;
-        let model = |path: &Path| -> Result<Model> { Model::from_glb(&kumite_fs::read(path).with_context(|| format!("reading {}", path.display()))?) };
-        let stage_record = m["stages"].as_array().into_iter().flatten().find(|s| s["code"].as_str() == Some(stage_code)).context("no such stage")?;
-        let file = stage_record["file"].as_str().context("stage model missing")?;
-        let st = model(&root.join(file))?;
+        let record = m["stages"].as_array().into_iter().flatten().find(|s| s["code"].as_str() == Some(code)).context("no such stage")?;
+        let file = record["file"].as_str().context("stage model missing")?;
+        Ok(Self { record: record.clone(), model: read_model(&root.join(file))? })
+    }
+}
+
+impl Arena {
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    pub(crate) fn load(r: &Renderer, root: &Path, stage_code: &str, setup: &Setup, training: bool) -> Result<Self> {
+        Self::upload(r, root, stage_code, setup, training, StageModel::read(root, stage_code)?)
+    }
+
+    fn upload(r: &Renderer, root: &Path, stage_code: &str, setup: &Setup, training: bool, stage_model: StageModel) -> Result<Self> {
+        let StageModel { record, model: st } = stage_model;
         let stage_data: serde_json::Value = kumite_fs::read(&root.join("gameplay/stages.json")).ok().and_then(|data| serde_json::from_slice(&data).ok()).unwrap_or_default();
         let stage_rules = stage_data["stages"].as_array().and_then(|stages| stages.iter().find(|stage| stage["code"].as_str() == Some(stage_code)));
         let mode = if training { "free_training" } else { "normal" };
@@ -426,7 +445,7 @@ impl Arena {
         let light: Option<serde_json::Value> = kumite_fs::read(&root.join("gameplay/stage_light.json")).ok().and_then(|b| serde_json::from_slice(&b).ok());
         let scenery_light = light.as_ref().and_then(|v| stage_light(v, stage_code, "STAGE_LIGHT"));
         let fences = stage_fences(r, root, stage_code, setup.stage.floor_y, scenery_light.as_ref())?;
-        let stage_animations = stage_animations(r, root, stage_record, &stage_parts)?;
+        let stage_animations = stage_animations(r, root, &record, &stage_parts)?;
         let fence_group = stage_rules.and_then(|stage| stage["fence_groups"][mode].as_u64()).or_else(|| (stage_code == "NYC").then_some(0));
         let lighting = lighting::Lighting::load(r, root, stage_code, &stage_parts, scenery_light, fence_group)?;
         let mut stage: Vec<_> = stage_parts
@@ -559,32 +578,73 @@ impl Arena {
     }
 }
 
-impl Scene {
-    pub fn load(r: &Renderer, root: &Path, args: &[String]) -> Result<Self> {
+struct FighterModels {
+    main: Model,
+    faces: Vec<Model>,
+    talking: Option<(Model, Vec<usize>)>,
+}
+
+impl FighterModels {
+    fn read(f: &kumite_vf4::data::Fighter) -> Result<Self> {
+        let main = read_model(&f.model)?;
+        let mut faces = Vec::with_capacity(f.faces.len());
+        for path in &f.faces {
+            faces.push(path.as_deref().map(read_model).transpose()?.unwrap_or_default());
+        }
+        let talking = if let Some((path, rig)) = &f.talking_face {
+            let face = read_model(path)?;
+            let slots = face.joints.iter().map(|name| rig.slot(name).with_context(|| format!("unmapped facial joint {name}"))).collect::<Result<Vec<_>>>()?;
+            Some((face, slots))
+        } else {
+            None
+        };
+        Ok(Self { main, faces, talking })
+    }
+
+    fn upload(self, r: &Renderer, f: &kumite_vf4::data::Fighter) -> Body {
+        let mut b = body(r, &self.main, &f.joints, true);
+        b.faces = self.faces.iter().map(|face| body(r, face, &f.joints, false)).collect();
+        b.talking = self.talking.map(|(face, slots)| TalkingFace { body: Box::new(body(r, &face, &[], false)), slots });
+        b
+    }
+}
+
+// Keep pack reads and model decoding independent of the window and GPU.
+// Android runs these on a worker so the input queue can drain during a load.
+struct FightData {
+    setup: Setup,
+    models: [FighterModels; 2],
+    stage: StageModel,
+    stage_code: String,
+    command_demo: Option<u16>,
+    command_mode: bool,
+}
+
+impl FightData {
+    fn read(root: &Path, args: &[String]) -> Result<Self> {
         let p1 = arg(args, "--player").unwrap_or_else(|| "AKI".into()).to_uppercase();
         let command_demo = arg(args, "--command-demo").map(|id| id.parse::<u16>()).transpose().context("--command-demo needs a CMTR move number")?;
         let command_mode = args.iter().any(|a| a == "--command-training") || command_demo.is_some();
         let p2 = arg(args, "--opponent").unwrap_or_else(|| if command_mode { "DUR" } else { "LAU" }.into()).to_uppercase();
-        let stage = arg(args, "--stage").unwrap_or_else(|| if command_mode { "TRA1" } else { "ARE" }.into()).to_uppercase();
-        let stage_code = stage.clone();
-        let setup = kumite_vf4::setup(root, [&p1, &p2], &stage)?;
-        let model = |path: &Path| -> Result<Model> { Model::from_glb(&kumite_fs::read(path).with_context(|| format!("reading {}", path.display()))?) };
-        let bodies = [0, 1].map(|i| model(&setup.fighters[i].model).map(|m| body(r, &m, &setup.fighters[i].joints, true)));
-        let [a, b] = bodies;
-        let mut bodies = [a?, b?];
-        for (i, b) in bodies.iter_mut().enumerate() {
-            for path in &setup.fighters[i].faces {
-                let face = path.as_ref().map(|p| model(p)).transpose()?.unwrap_or_default();
-                b.faces.push(body(r, &face, &setup.fighters[i].joints, false));
-            }
-            if let Some((path, rig)) = &setup.fighters[i].talking_face {
-                let face = model(path)?;
-                let slots = face.joints.iter().map(|name| rig.slot(name).with_context(|| format!("unmapped facial joint {name}"))).collect::<Result<Vec<_>>>()?;
-                b.talking = Some(TalkingFace { body: Box::new(body(r, &face, &[], false)), slots });
-            }
-        }
+        let stage_code = arg(args, "--stage").unwrap_or_else(|| if command_mode { "TRA1" } else { "ARE" }.into()).to_uppercase();
+        let setup = kumite_vf4::setup(root, [&p1, &p2], &stage_code)?;
+        let models = [FighterModels::read(&setup.fighters[0])?, FighterModels::read(&setup.fighters[1])?];
+        let stage = StageModel::read(root, &stage_code)?;
+        Ok(Self { setup, models, stage, stage_code, command_demo, command_mode })
+    }
+}
+
+impl Scene {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn load(r: &Renderer, root: &Path, args: &[String]) -> Result<Self> {
+        Self::from_data(r, root, args, FightData::read(root, args)?)
+    }
+
+    fn from_data(r: &Renderer, root: &Path, args: &[String], data: FightData) -> Result<Self> {
+        let FightData { setup, models: [a, b], stage, stage_code, command_demo, command_mode } = data;
+        let bodies = [a.upload(r, &setup.fighters[0]), b.upload(r, &setup.fighters[1])];
         let training = command_mode || args.iter().any(|a| a == "--training");
-        let Arena { stage, fences, stage_animations, lighting, water, camera, shadow_vec } = Arena::load(r, root, &stage_code, &setup, training)?;
+        let Arena { stage, fences, stage_animations, lighting, water, camera, shadow_vec } = Arena::upload(r, root, &stage_code, &setup, training, stage)?;
         let mut fight = if training { Fight::training(&setup) } else { Fight::new(&setup) };
         if let Some(seconds) = arg(args, "--round-time") {
             fight.set_round_seconds(seconds.parse()?)?;
@@ -1322,7 +1382,64 @@ mod window {
     use winit::keyboard::{KeyCode, PhysicalKey};
     use winit::window::{Window, WindowId};
 
+    use crate::controls::PadButton as B;
+
+    fn combine(a: Buttons, b: Buttons) -> Buttons {
+        Buttons { left: a.left || b.left, right: a.right || b.right, up: a.up || b.up, down: a.down || b.down, g: a.g || b.g, p: a.p || b.p, k: a.k || b.k }
+    }
+
+    // A window can poll several times between two fight ticks. Remember
+    // short taps until the next tick and keep held buttons across ticks.
+    #[derive(Default)]
+    struct FightPads {
+        held: [Buttons; 2],
+        taps: [Buttons; 2],
+    }
+
+    impl FightPads {
+        fn update(&mut self, side: usize, d: kumite_sim::input::Pad, held: &[B], playing: bool, presses: &mut Vec<(usize, B)>) {
+            let old = self.held[side];
+            let has = |b| held.contains(&b);
+            let now = Buttons { left: d.left, right: d.right, up: d.up, down: d.down, g: has(B::West), p: has(B::South) || has(B::North), k: has(B::East) || has(B::North) };
+            self.held[side] = now;
+            if playing {
+                let tap = |b| presses.contains(&(side, b));
+                let buttons = Buttons {
+                    left: now.left && !old.left,
+                    right: now.right && !old.right,
+                    up: now.up && !old.up,
+                    down: now.down && !old.down,
+                    g: tap(B::West),
+                    p: tap(B::South) || tap(B::North),
+                    k: tap(B::East) || tap(B::North),
+                };
+                self.taps[side] = combine(self.taps[side], buttons);
+            } else {
+                self.taps[side] = Buttons::default();
+                // D-pad presses already have events. A stick has only axes.
+                for (button, active, previous) in [(B::Left, now.left, old.left), (B::Right, now.right, old.right), (B::Up, now.up, old.up), (B::Down, now.down, old.down)] {
+                    if active && !previous && !presses.contains(&(side, button)) {
+                        presses.push((side, button));
+                    }
+                }
+            }
+        }
+
+        fn take(&mut self, keys: [Buttons; 2], versus: bool) -> [Buttons; 2] {
+            let taps = std::mem::take(&mut self.taps);
+            std::array::from_fn(|i| if i == 0 || versus { combine(keys[i], combine(self.held[i], taps[i])) } else { keys[i] })
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    struct PendingFight {
+        worker: std::thread::JoinHandle<Result<FightData>>,
+        training: Option<kumite_vf4::training::Training>,
+    }
+
     pub(crate) struct Play {
+        #[cfg(target_os = "android")]
+        loading: Option<PendingFight>,
         root: std::path::PathBuf,
         args: Vec<String>,
         pub(crate) window: Option<Arc<Window>>,
@@ -1340,10 +1457,9 @@ mod window {
         held: std::collections::HashSet<KeyCode>,
         script: Vec<Buttons>,
         p1_script: Vec<Buttons>,
-        #[cfg(target_arch = "wasm32")]
         gamepads: crate::gamepad::Gamepads,
-        #[cfg(target_arch = "wasm32")]
-        pad_buttons: [Buttons; 2],
+        controls: crate::controls::Controls,
+        pads: FightPads,
         #[cfg(target_arch = "wasm32")]
         page_size: [f64; 2],
         clock: web_time::Instant,
@@ -1563,10 +1679,7 @@ mod window {
                     } else {
                         args.extend(["--stage".into(), code]);
                     }
-                    self.start_fight(&args)?;
-                    if let Some(s) = self.scene.as_mut() {
-                        s.training = settings;
-                    }
+                    self.load_fight(&args, settings)?;
                 }
                 None => {}
             }
@@ -1578,19 +1691,41 @@ mod window {
         }
 
         fn start_fight(&mut self, args: &[String]) -> Result<()> {
+            self.load_fight(args, None)
+        }
+
+        fn load_fight(&mut self, args: &[String], training: Option<kumite_vf4::training::Training>) -> Result<()> {
             self.pause = Default::default();
             self.vs_session.rematch();
             // Drop the previous fight before loading another pair/stage, so
             // character selection cannot retain two sets of GPU/CPU assets.
             self.scene = None;
+            self.fight_args = args.to_vec();
+            #[cfg(target_os = "android")]
+            {
+                let root = self.root.clone();
+                let args = self.fight_args.clone();
+                let worker = std::thread::Builder::new().name("vf4-load".into()).spawn(move || FightData::read(&root, &args))?;
+                self.loading = Some(PendingFight { worker, training });
+                self.touch.clear();
+                Ok(())
+            }
+            #[cfg(not(target_os = "android"))]
+            self.install_fight(FightData::read(&self.root, args)?, training)
+        }
+
+        fn install_fight(&mut self, data: FightData, training: Option<kumite_vf4::training::Training>) -> Result<()> {
             let r = self.renderer.as_ref().context("renderer not ready")?;
-            let scene = Scene::load(r, &self.root, args)?;
+            let mut scene = Scene::from_data(r, &self.root, &self.fight_args, data)?;
+            if training.is_some() {
+                scene.training = training;
+            }
             if let Some(a) = self.audio.as_mut() {
                 a.music(scene.music.as_ref());
             }
             self.scene = Some(scene);
-            self.fight_args = args.to_vec();
-            self.versus = args.iter().any(|a| a == "--vs");
+            self.versus = self.fight_args.iter().any(|a| a == "--vs");
+            self.pads = Default::default();
             self.held.clear();
             self.menu_active = false;
             (self.clock, self.steps) = (web_time::Instant::now(), 0);
@@ -1786,6 +1921,10 @@ mod window {
         }
 
         fn key(&mut self, el: &ActiveEventLoop, c: KeyCode, state: ElementState, repeat: bool) {
+            #[cfg(target_os = "android")]
+            if self.loading.is_some() {
+                return;
+            }
             if c == KeyCode::F10 && state == ElementState::Pressed && (self.title.is_some() || self.menu_active) {
                 self.game_data = true;
                 return;
@@ -1927,7 +2066,7 @@ mod window {
             }
         }
 
-        fn pads(&self) -> [Buttons; 2] {
+        fn pads(&mut self) -> [Buttons; 2] {
             let k = |c| self.held.contains(&c);
             let keyboard = Buttons {
                 left: k(KeyCode::ArrowLeft),
@@ -1944,13 +2083,7 @@ mod window {
             } else {
                 self.script.get(self.steps as usize).copied().unwrap_or_default()
             };
-            #[cfg(target_arch = "wasm32")]
-            let [p1, p2] = std::array::from_fn(|i| {
-                let a = [p1, p2][i];
-                let b = self.pad_buttons[i];
-                Buttons { left: a.left || b.left, right: a.right || b.right, up: a.up || b.up, down: a.down || b.down, g: a.g || b.g, p: a.p || b.p, k: a.k || b.k }
-            });
-            [p1, p2]
+            self.pads.take([p1, p2], self.versus)
         }
     }
 
@@ -2024,6 +2157,10 @@ mod window {
                     return;
                 }
                 if let WindowEvent::Touch(t) = &event {
+                    if self.loading.is_some() {
+                        return;
+                    }
+                    self.gamepads.touch.shown = true;
                     if let Some(w) = &self.window {
                         let size = w.inner_size();
                         let changes =
@@ -2034,21 +2171,13 @@ mod window {
                     }
                     return;
                 }
-                if let WindowEvent::KeyboardInput { event, .. } = &event {
-                    use winit::keyboard::NativeKeyCode;
-                    if let PhysicalKey::Unidentified(NativeKeyCode::Android(code)) = event.physical_key {
-                        let key = match code {
-                            4 => Some(KeyCode::Escape),
-                            96 => Some(KeyCode::KeyK),
-                            97 => Some(KeyCode::KeyL),
-                            99 => Some(KeyCode::KeyJ),
-                            108 => Some(KeyCode::Enter),
-                            _ => None,
-                        };
-                        if let Some(k) = key {
-                            self.key(el, k, event.state, event.repeat);
-                            return;
-                        }
+                if let WindowEvent::KeyboardInput { device_id, event, .. } = &event {
+                    if self.gamepads.key(*device_id, event.physical_key, event.state == ElementState::Pressed, event.repeat) {
+                        return;
+                    }
+                    if event.physical_key == PhysicalKey::Unidentified(winit::keyboard::NativeKeyCode::Android(4)) {
+                        self.key(el, KeyCode::Escape, event.state, event.repeat);
+                        return;
                     }
                 }
                 if matches!(event, WindowEvent::Focused(false)) {
@@ -2093,6 +2222,20 @@ mod window {
                     }
                 }
                 WindowEvent::RedrawRequested if self.occluded => {}
+                #[cfg(target_os = "android")]
+                WindowEvent::RedrawRequested if self.loading.is_some() => {
+                    if let (Some((_, layer)), Some(r)) = (&mut self.menu, &mut self.renderer) {
+                        let mut frame = layer.run(self.window.as_deref(), r.size(), |ctx| {
+                            let screen = ctx.content_rect();
+                            let p = ctx.layer_painter(egui::LayerId::background());
+                            p.rect_filled(screen, 0.0, egui::Color32::from_rgb(10, 14, 24));
+                            p.text(screen.center(), egui::Align2::CENTER_CENTER, "Loading fight…", egui::FontId::proportional(screen.height() * 0.04), egui::Color32::WHITE);
+                        });
+                        if let Err(e) = r.render_with(&Camera::new(Vec3::ZERO, Vec3::Z, 1.0), &[], &[], &[], None, &[], Some(&mut frame)) {
+                            log::error!("{e:#}");
+                        }
+                    }
+                }
                 WindowEvent::RedrawRequested if self.title.is_some() => {
                     // mainsel_mode_mask: a 30-frame fade, then MainSel's own
                     // entrance and sound. Repeated input cannot restart it.
@@ -2108,7 +2251,9 @@ mod window {
                         let mut frame = egui.run(Some(w), size, |ctx| {
                             draw_title(ctx, pic, &self.root);
                             #[cfg(target_os = "android")]
-                            crate::vf4touch::Pad::draw(ctx, true);
+                            if self.gamepads.touch.shown {
+                                crate::vf4touch::Pad::draw(ctx, true);
+                            }
                             ctx.layer_painter(egui::LayerId::background()).rect_filled(ctx.content_rect(), 0.0, egui::Color32::from_black_alpha((fade * 255.0) as u8));
                             #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
                             {
@@ -2157,7 +2302,9 @@ mod window {
                         let mut frame = egui.run(Some(w), size, |ctx| {
                             menu.draw(ctx);
                             #[cfg(target_os = "android")]
-                            crate::vf4touch::Pad::draw(ctx, true);
+                            if self.gamepads.touch.shown {
+                                crate::vf4touch::Pad::draw(ctx, true);
+                            }
                             #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
                             {
                                 self.game_data |= crate::datascreen::game_data_button(ctx);
@@ -2256,7 +2403,9 @@ mod window {
                         let training = s.training.clone();
                         if let Err(e) = s.draw_with(r, !result.showing_result && !training.as_ref().is_some_and(|t| t.active()), |ctx| {
                             #[cfg(target_os = "android")]
-                            crate::vf4touch::Pad::draw(ctx, false);
+                            if self.gamepads.touch.shown {
+                                crate::vf4touch::Pad::draw(ctx, false);
+                            }
                             if let Some((front, _)) = menu {
                                 if result.showing_result {
                                     front.draw_vs_result(ctx, result);
@@ -2276,22 +2425,55 @@ mod window {
         }
 
         fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+            #[cfg(target_os = "android")]
+            if let Some(load) = &self.loading {
+                // Consume the selection button and other taps during the load.
+                // Retain actual button releases so guard cannot get stuck.
+                self.gamepads.poll(&self.controls);
+                self.gamepads.pads4(&self.controls);
+                if self.occluded || self.suspended {
+                    el.set_control_flow(ControlFlow::Wait);
+                    return;
+                }
+                if !load.worker.is_finished() {
+                    if let Some(w) = &self.window {
+                        w.request_redraw();
+                    }
+                    el.set_control_flow(ControlFlow::WaitUntil(std::time::Instant::now() + std::time::Duration::from_millis(33)));
+                    return;
+                }
+                let load = self.loading.take().unwrap();
+                let result = load.worker.join().unwrap_or_else(|_| Err(anyhow::anyhow!("VF4 loading thread stopped")));
+                if let Err(e) = result.and_then(|data| self.install_fight(data, load.training)) {
+                    log::error!("{e:#}");
+                    self.arcade = None;
+                    self.open_main_menu();
+                    if let Some((front, _)) = &mut self.menu {
+                        front.notice = Some(format!("Could not load the fight: {e}"));
+                    }
+                }
+            }
             #[cfg(target_arch = "wasm32")]
             {
                 if (self.title.is_some() || self.menu_active) && crate::gamedata::web::open_asked() {
                     self.game_data = true;
                 }
-                let controls = crate::controls::Controls::default();
-                let presses = self.gamepads.poll(&controls);
-                let directions = self.gamepads.pads4(&controls);
+            }
+            {
+                let mut presses: Vec<_> = self.gamepads.poll(&self.controls).into_iter().map(|(p, b, _)| (p, b)).collect();
+                let directions = self.gamepads.pads4(&self.controls);
                 let held = self.gamepads.held();
-                use crate::controls::PadButton as B;
-                self.pad_buttons = std::array::from_fn(|i| {
-                    let d = directions[i].unwrap_or_default();
-                    let has = |b| held[i].as_ref().is_some_and(|h| h.contains(&b));
-                    Buttons { left: d.left, right: d.right, up: d.up, down: d.down, g: has(B::West), p: has(B::South) || has(B::North), k: has(B::East) || has(B::North) }
-                });
-                for (side, button, _) in presses {
+                let menu = self.title.is_some()
+                    || self.menu_active
+                    || self.pause.active()
+                    || self.training_active()
+                    || self.vs_session.showing_result
+                    || self.arcade.as_ref().is_some_and(|a| a.state() != kumite_vf4::arcade::State::Fighting)
+                    || self.scene.as_ref().and_then(|s| s.command.as_ref()).is_some_and(|c| c.page == kumite_vf4::command::Page::Demo);
+                for i in 0..2 {
+                    self.pads.update(i, directions[i].unwrap_or_default(), held[i].as_deref().unwrap_or_default(), !menu, &mut presses);
+                }
+                for (side, button) in presses {
                     if side > 1 {
                         continue;
                     }
@@ -2321,10 +2503,13 @@ mod window {
                     } else {
                         c
                     };
-                    if self.title.is_some() || self.menu_active || self.pause.active() || self.training_active() || self.vs_session.showing_result || matches!(c, KeyCode::Enter | KeyCode::Escape) {
+                    if menu || matches!(c, KeyCode::Enter | KeyCode::Escape) {
                         self.key(el, c, ElementState::Pressed, false);
                     }
                 }
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
                 if let (Some(w), Some(page)) = (&self.window, web_sys::window()) {
                     if let (Some(cw), Some(ch)) = (page.inner_width().ok().and_then(|v| v.as_f64()), page.inner_height().ok().and_then(|v| v.as_f64())) {
                         if self.page_size != [cw, ch] && cw > 0.0 && ch > 0.0 {
@@ -2372,6 +2557,8 @@ mod window {
                 #[cfg(target_os = "android")]
                 suspended: false,
                 #[cfg(target_os = "android")]
+                loading: None,
+                #[cfg(target_os = "android")]
                 touch: Default::default(),
                 renderer: None,
                 #[cfg(target_arch = "wasm32")]
@@ -2382,10 +2569,9 @@ mod window {
                 held: Default::default(),
                 script,
                 p1_script,
-                #[cfg(target_arch = "wasm32")]
                 gamepads: crate::gamepad::Gamepads::new(),
-                #[cfg(target_arch = "wasm32")]
-                pad_buttons: Default::default(),
+                controls: Default::default(),
+                pads: Default::default(),
                 #[cfg(target_arch = "wasm32")]
                 page_size: [0.0; 2],
                 clock: web_time::Instant::now(),
@@ -2405,6 +2591,37 @@ mod window {
                 pause: Default::default(),
                 error: None,
             }
+        }
+    }
+
+    #[cfg(test)]
+    mod controller_tests {
+        use super::*;
+
+        #[test]
+        fn taps_survive_polls_once_and_second_pad_plays_only_in_versus() {
+            let mut pads = FightPads::default();
+            let keys = [Buttons::default(); 2];
+            pads.update(0, Default::default(), &[], true, &mut vec![(0, B::North)]);
+            pads.update(0, Default::default(), &[], true, &mut vec![]);
+            pads.update(1, kumite_sim::input::Pad { right: true, ..Default::default() }, &[B::West], true, &mut vec![]);
+            assert_eq!(pads.take(keys, false), [Buttons { p: true, k: true, ..Default::default() }, keys[1]]);
+            assert_eq!(pads.take(keys, true), [keys[0], Buttons { g: true, right: true, ..Default::default() }]);
+            pads.update(1, Default::default(), &[], true, &mut vec![]);
+            assert_eq!(pads.take(keys, true), keys);
+        }
+
+        #[test]
+        fn stick_moves_menu_once_without_doubling_a_dpad_press() {
+            let mut pads = FightPads::default();
+            let down = kumite_sim::input::Pad { down: true, ..Default::default() };
+            let mut events = vec![(0, B::Down)];
+            pads.update(0, down, &[], false, &mut events);
+            pads.update(1, down, &[], false, &mut events);
+            assert_eq!(events, [(0, B::Down), (1, B::Down)]);
+            events.clear();
+            pads.update(1, down, &[], false, &mut events);
+            assert!(events.is_empty());
         }
     }
 }

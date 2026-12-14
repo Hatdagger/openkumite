@@ -3,6 +3,8 @@
 //! camera as the game's own code had them on line K of a `doa2conv game --dump` (bone world matrices 0x48C4E0 +
 //! 0x5C0 per player, camera 0x64E480 in SLUS_200.71), to compare our drawing with the game's.
 
+mod notice;
+
 use anyhow::{Context, Result};
 use glam::{Mat4, Quat, Vec3};
 use kumite_assets::{Character, Stage};
@@ -249,7 +251,7 @@ fn still_shadows(
 // shortcut: the lift is read from stage12's draws only; upgrade: check each stage's in an ee dump
 pub(crate) fn stage(r: &Renderer, st: &Stage, walls: &[Wall], number: u8) -> Scenery {
     let tex: Vec<_> = st.textures.iter().map(|t| r.texture_tiled(t.width, t.height, &t.rgba)).collect();
-    let mut out = Scenery { meshes: Vec::new(), walls: Vec::new(), parts: Vec::new(), order: Vec::new(), flips: Vec::new() };
+    let mut out = Scenery { board: None, meshes: Vec::new(), walls: Vec::new(), parts: Vec::new(), order: Vec::new(), flips: Vec::new() };
     for m in st.sky.iter().chain(&st.meshes) {
         let Some(t) = tex.get(m.texture) else { continue };
         let pictures = m.frames.and_then(|(n, _)| tex.get(m.texture..m.texture + n)).map(<[_]>::to_vec);
@@ -300,6 +302,7 @@ pub(crate) fn stage(r: &Renderer, st: &Stage, walls: &[Wall], number: u8) -> Sce
 /// A stage's meshes and its walls: each wall mesh's index, wall, vertices and the alpha they are drawn with; and the
 /// chunks its draw code moves.
 pub(crate) struct Scenery {
+    board: Option<notice::Notice>,
     meshes: Vec<StaticMesh>,
     walls: Vec<(usize, Wall, Vec<StaticVertex>, f32)>,
     parts: Vec<Part>,
@@ -320,7 +323,7 @@ pub(crate) struct Part {
     in_order: bool,
     /// a list's batches (0x2AA4F0's): drawn after the fighters and their shadows
     list: bool,
-    copies: Vec<(StaticMesh, Mat, [f32; 4])>,
+    copies: Vec<(StaticMesh, Mat, [f32; 4], f32)>,
     shown: usize,
 }
 
@@ -345,10 +348,41 @@ impl Scenery {
         self.place_faded(r, draws, &[]);
     }
 
+    pub(crate) fn place_rig(&mut self, r: &Renderer, storm: &kumite_doa2::stage::StormTables, fight: &kumite_doa2::commands::Fight, bolts: &[(u16, i32); 6], g: &kumite_doa2::ground::Ground) {
+        let mut draws: Vec<_> = kumite_doa2::stage::thirty_eight(storm, fight, bolts, g).into_iter().map(|(c, m)| (c, m, 1.0)).collect();
+        draws.extend(kumite_doa2::stage::water(fight));
+        if fight.e2e0 == 44 {
+            draws = draws.into_iter().filter_map(|(c, m, a)| Some((kumite_doa2::stage::forty_four(c)?, m, a))).collect();
+        }
+        let tints: Vec<[f32; 4]> = draws.iter().map(|d| [1.0, 1.0, 1.0, d.2]).collect();
+        let draws: Vec<_> = draws.into_iter().map(|(c, m, _)| (c, m)).collect();
+        self.place_scrolled(r, &draws, &tints, fight.rig.cloud_offsets(fight.e2e0));
+    }
+
+    pub(crate) fn notice(&mut self, r: &Renderer, names: [&str; 2], tick: u32) {
+        notice::Notice::update(&mut self.board, r, names, tick, None);
+    }
+
+    pub(crate) fn place_cage(&mut self, r: &Renderer, view: &kumite_doa2::stage::ThirtySix) {
+        let draws = kumite_doa2::stage::thirty_six(view);
+        let tints: Vec<[f32; 4]> = draws.iter().map(|d| [1.0, 1.0, 1.0, d.2]).collect();
+        let draws: Vec<_> = draws.into_iter().map(|(c, m, _)| (c, m)).collect();
+        self.place_faded(r, &draws, &tints);
+    }
+
     /// `place`, each draw with its vertices' colour and alpha times its in `tints` (0x2A9308's alpha, 0x32A690's colour; none: 1).
     pub(crate) fn place_faded(&mut self, r: &Renderer, draws: &[(u32, Mat)], tints: &[[f32; 4]]) {
+        self.place_scrolled(r, draws, tints, [0.; 2]);
+    }
+
+    fn place_scrolled(&mut self, r: &Renderer, draws: &[(u32, Mat)], tints: &[[f32; 4]], sky: [f32; 2]) {
         let mut order = Vec::new();
         for (k, p) in self.parts.iter_mut().enumerate() {
+            let scroll = match p.chunk {
+                153 => sky[0],
+                154 => sky[1],
+                _ => 0.,
+            };
             p.shown = 0;
             for (d, (_, m)) in draws.iter().enumerate().filter(|d| d.1 .0 == p.chunk) {
                 let a = tints.get(d).copied().unwrap_or([1.0; 4]);
@@ -358,23 +392,23 @@ impl Scenery {
                         .map(|v| {
                             let n = m.apply([v.normal[0], v.normal[1], v.normal[2]], 0.0);
                             let color = std::array::from_fn(|i| v.color[i] * a[i]);
-                            StaticVertex { pos: m.point(v.pos), normal: [n[0], n[1], n[2], v.normal[3]], color, ..*v }
+                            StaticVertex { pos: m.point(v.pos), uv: [v.uv[0], v.uv[1] + scroll], normal: [n[0], n[1], n[2], v.normal[3]], color, ..*v }
                         })
                         .collect()
                 };
                 match p.copies.get_mut(p.shown) {
-                    Some(c) if c.1 == *m && c.2 == a => {}
+                    Some(c) if c.1 == *m && c.2 == a && c.3 == scroll => {}
                     Some(_) => {
                         let v = moved(p);
                         let c = &mut p.copies[p.shown];
                         r.move_mesh(&mut c.0, &v);
-                        (c.1, c.2) = (*m, a);
+                        (c.1, c.2, c.3) = (*m, a, scroll);
                     }
                     None => {
                         let mesh = r.sorted_mesh(&moved(p), &p.indices, p.texture.clone()).blended(p.blend);
                         let mesh = if p.in_order { mesh.in_order() } else { mesh };
                         let mesh = if p.list { mesh.late() } else { mesh };
-                        p.copies.push((mesh, *m, a));
+                        p.copies.push((mesh, *m, a, scroll));
                     }
                 }
                 p.shown += 1;
@@ -399,7 +433,7 @@ impl Scenery {
             }
         }
         let parts = self.order.iter().filter_map(|&(k, c)| self.parts.get(k)?.copies.get(c).map(|c| &c.0));
-        self.meshes.iter().zip(hidden).filter(|m| !m.1).map(|m| m.0).chain(parts).collect()
+        self.meshes.iter().zip(hidden).filter(|m| !m.1).map(|m| m.0).chain(parts).chain(self.board.iter().map(|b| &b.mesh)).collect()
     }
 }
 
@@ -564,14 +598,20 @@ fn pine_flash(spec: &str) -> Option<u16> {
     Some(u16::from_le_bytes([b(0x12)?, b(0x13)?]))
 }
 
-/// Stage 38's / 44's flash in a PINE dump's line (its "s38" 0x5F7A60.. and "flicker" [650A08]), for 0x361910's light.
-fn pine_storm_flash(spec: &str) -> Option<kumite_doa2::camera::Storm> {
+/// Stage 38/44's flash and optional cloud counters in a PINE dump (s38 from 0x5F7A60, flicker at 0x650A08).
+fn pine_storm(spec: &str) -> Option<(kumite_doa2::camera::Storm, kumite_doa2::camera::RigMotion)> {
     let (file, k) = spec.rsplit_once(':')?;
     let text = kumite_fs::read(Path::new(file)).ok()?;
     let f: serde_json::Value = serde_json::from_slice(text.split(|&b| b == b'\n').nth(k.parse().ok()?)?).ok()?;
     let word = |key: &str, o: usize| Some(u32::from_be_bytes(u32::from_str_radix(f[key].as_str()?.get(2 * o..2 * o + 8)?, 16).ok()?.to_le_bytes()));
     let flash = (word("s38", 0xDC)? as u16 as i16, word("s38", 0xD4)? as i32, word("s38", 0xD8)?, (word("s38", 0xDC)? >> 16) as u16 as i16);
-    Some(kumite_doa2::camera::Storm { flash, flicker: f32::from_bits(word("flicker", 0)?), ..Default::default() })
+    // Older captures stop at +0x120, just before the cloud records.
+    let clouds = [0x128, 0x138].map(|o| {
+        let left = word("s38", o).unwrap_or(0);
+        word("s38", o + 4).unwrap_or(0).saturating_sub(left) as u16
+    });
+    let storm = kumite_doa2::camera::Storm { flash, flicker: f32::from_bits(word("flicker", 0)?), ..Default::default() };
+    Some((storm, kumite_doa2::camera::RigMotion { clouds, ..Default::default() }))
 }
 
 /// The fighters' lights in a PINE dump's 0x532EA0 (0x190 bytes; none in older dumps): per light (0x80 each) its way
@@ -689,6 +729,10 @@ pub fn shot(root: &Path, args: &[String], out: &Path) -> Result<()> {
         let line = k.parse().ok().and_then(|k: usize| text.split(|&b| b == b'\n').nth(k));
         let f: serde_json::Value = line.and_then(|l| serde_json::from_slice(l).ok()).unwrap_or_default();
         let clock = arg(args, "--ee").and_then(|s| pine_nine(&s)).map_or((0x3EF, 0), |n| (n.t, n.yaw));
+        if number == 36 {
+            let names = [&p1, &p2].map(|id| crate::doa2play::ROSTER.iter().find(|who| id.starts_with(who.1)).map_or(id.as_str(), |who| who.3));
+            notice::Notice::update(&mut scenery.board, &r, names, frame.saturating_sub(1) as u32, f["notice"].as_str());
+        }
         let shadows = setup.fighters.each_ref().map(|f| shadows_of(f));
         r.set_doa2_shadows(still_shadows(root, number, clock, (eye, target), &f, &ground_of(root, &st)?, &shadows));
         for k in 0..2 {
@@ -795,7 +839,9 @@ pub fn shot(root: &Path, args: &[String], out: &Path) -> Result<()> {
         (None, 10) => kumite_doa2::stage::ten(&kumite_doa2::stage::Ten { eye: eye.to_array(), yaw: 0, fighters: [[-1.0, 1.0, 0.0], [1.0, 1.0, 0.0]], lit: [1; 9] }),
         _ => Vec::new(),
     };
-    scenery.place_faded(&r, &draws, &tints);
+    let (s38, rig) = arg(args, "--ee").and_then(|s| pine_storm(&s)).unwrap_or_default();
+    let sky = if matches!(number, 38 | 44) { rig.cloud_offsets(number) } else { [0.; 2] };
+    scenery.place_scrolled(&r, &draws, &tints, sky);
     // (the flip-books as the `frame`th draw shows them: --frames N for a dump whose stage clock is N)
     scenery.flip(|c| kumite_doa2::stage::flips(number, (frame as u32).saturating_sub(1), c));
     let mut cam = Camera::new(eye, target, fov.to_radians());
@@ -805,7 +851,6 @@ pub fn shot(root: &Path, args: &[String], out: &Path) -> Result<()> {
     cam.clip = Some(kumite_doa2::stage::CLIP);
     cam.strips_depth = true;
     let flash = arg(args, "--ee").and_then(|s| pine_flash(&s)).unwrap_or(0);
-    let s38 = arg(args, "--ee").and_then(|s| pine_storm_flash(&s)).unwrap_or_default();
     let stage = light_of(root, number, arg(args, "--ee").and_then(|s| pine_nine(&s)).map_or((0x3EF, 0), |n| (n.t, n.yaw)), flash, s38, &mut cam);
     // (the fighters' lights from the dump when it has them: an intro's or a win's camera light is not the stage's)
     if let (Some(own), Some(stage)) = (arg(args, "--ee").and_then(|s| pine_lights(&s)), stage) {

@@ -1,0 +1,11 @@
+# BR3 demo: the arcade mode played through with the select's first character (Yugo), from the title to the
+# ending's movie and back to the title, with no help: pad 1 picks ARCADE and the character, then Yugo is played by
+# the game's own AI at its highest skill (cpu 0 255) against the arcade's computers as the game sets them. The CPU
+# players' randomness comes from seed 1 (the same run every time) with some variety; a lost fight is continued.
+start title
+frames 89200
+pad1 400:START,406:,700:CROSS,704:,1100:CROSS,1104:,1160:CROSS,1164:,1400:CROSS,1404:,1600:CROSS,1604:
+cpu 0 255
+seed 1
+variety 2
+continue

@@ -494,8 +494,7 @@ fn stages_run_as_the_game() {
 
 /// Stage 38's drawing (kumite_doa2::stage::thirty_eight) on t38's frames 1, 90 and 175 (the intro smoke, bolts, the
 /// flash and their mirror images) is the game's 0x360790 draws (ee `--dump` draws3d from vs38.bin, the water's
-/// ripples 90..99 and splashes 137..152 left out): the same chunks, each within 0.002 of a matrix of the game's (0.008
-/// for those 0x361090 / 0x360A58 jitter).
+/// ripples 90..99 and splashes 137..152 left out): the same chunks, each within 0.002 of a matrix of the game's.
 #[test]
 fn stage_38_draws_as_the_game() {
     let Some(root) = std::env::var_os("OK_DOA2_ASSETS") else { return };
@@ -514,7 +513,7 @@ fn stage_38_draws_as_the_game() {
         let Some(w) = want[(k + 1).to_string()].as_array() else { continue };
         let mut left: Vec<Vec<f32>> = w.iter().map(|d| d.as_array().unwrap().iter().map(|v| v.as_f64().unwrap() as f32).collect()).collect();
         for (c, m) in kumite_doa2::stage::thirty_eight(&t, &f, &before, &s.2[usize::from(f.e313)]) {
-            let tol = if matches!(c, 56 | 128 | 129 | 83 | 85..=89) { 0.008 } else { 0.002 };
+            let tol = 0.002;
             let at = left.iter().position(|d| d[0] as u32 == c && d[1..].iter().zip(m.0.iter().flatten()).all(|(a, b)| (a - b).abs() < tol));
             assert!(at.is_some(), "frame {}: chunk {c} at {m:?} is not drawn so by the game", k + 1);
             left.swap_remove(at.unwrap());
@@ -526,7 +525,7 @@ fn stage_38_draws_as_the_game() {
 /// Stage 44's drawing (stage 38's code over its own chunks: kumite_doa2::stage::thirty_eight and water by forty_four)
 /// on t44's 291 frames is the game's (stage_44_draws_vs.json, doa2draw scratch p8/fix_d44.py over ee's `--dump` of the
 /// same run): each frame's chunks in the game's order (FNV-1a of "c,c,.."), and on every 30th frame from 1 each draw
-/// within 0.01 of the game's matrix (0x361090 / 0x360A58's jitters are not ported).
+/// within 0.002 of the game's matrix, including the vertical movement of the arms and wheels.
 #[test]
 fn stage_44_draws_as_the_game() {
     let Some(root) = std::env::var_os("OK_DOA2_ASSETS") else { return };
@@ -553,7 +552,7 @@ fn stage_44_draws_as_the_game() {
         let Some(w) = want["full"][(k + 1).to_string()].as_array() else { continue };
         for ((c, m), g) in ours.iter().zip(w) {
             let g: Vec<f32> = g.as_array().unwrap().iter().map(|v| v.as_f64().unwrap() as f32).collect();
-            assert!(m.0.iter().flatten().zip(&g[1..]).all(|(a, b)| (a - b).abs() < 0.01), "frame {}: chunk {c} at {m:?}, the game's {g:?}", k + 1);
+            assert!(m.0.iter().flatten().zip(&g[1..]).all(|(a, b)| (a - b).abs() < 0.002), "frame {}: chunk {c} at {m:?}, the game's {g:?}", k + 1);
         }
     }
     assert_eq!(pads.len(), 291);

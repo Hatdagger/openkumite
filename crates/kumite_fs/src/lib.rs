@@ -14,7 +14,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 #[cfg(target_arch = "wasm32")]
-pub use imp::src;
+pub use imp::{packed_size, src};
 
 /// The base folder and the layers over it (first wins).
 static LAYERS: std::sync::RwLock<Option<(PathBuf, Vec<PathBuf>)>> = std::sync::RwLock::new(None);
@@ -214,6 +214,8 @@ mod imp {
         // a conversion kept in the browser (OPFS): a file's blob: URL, and whether it is there; absent otherwise
         #[wasm_bindgen(js_namespace = __okfs, js_name = src, catch)]
         fn js_src(url: &str) -> Result<JsValue, JsValue>;
+        #[wasm_bindgen(js_namespace = __okfs, js_name = packedSize, catch)]
+        fn js_packed_size(url: &str) -> Result<JsValue, JsValue>;
         #[wasm_bindgen(js_namespace = __okfs, js_name = has, catch)]
         fn js_has(url: &str) -> Result<JsValue, JsValue>;
     }
@@ -234,6 +236,9 @@ mod imp {
     }
 
     /// Whether the page's conversion has the file (None: no conversion in the browser, the server says).
+    pub fn packed_size(path: &Path) -> Option<u64> {
+        js_packed_size(&url(path)).ok()?.as_f64().map(|n| n as u64)
+    }
     fn has(path: &Path) -> Option<bool> {
         js_has(&url(path)).ok().and_then(|v| v.as_bool())
     }

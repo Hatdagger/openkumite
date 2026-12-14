@@ -38,6 +38,7 @@ fn android_main(android: AndroidApp) {
     if let Some(dir) = android.internal_data_path() {
         std::env::set_var("OPENKUMITE_SAVE_DIR", dir);
     }
+    kumite_beast::platform::android::set_app(android.clone());
     let files = android.external_data_path().unwrap_or_default();
     // (a copy cut off when the process ended: nothing copies it now)
     let _ = std::fs::remove_dir_all(files.join("assets.part"));
@@ -64,6 +65,10 @@ fn android_main(android: AndroidApp) {
 /// The game on the assets kept in the app's files folder.
 fn game(files: &Path) -> anyhow::Result<Now> {
     crate::packs::activate(&files.join("assets"));
+    if crate::beast::selected() {
+        let root = crate::packs::game_root(&files.join("assets"), crate::packs::game());
+        return Ok(Now::Beast(Box::new(crate::beast::Play::new(root, vec![]))));
+    }
     if crate::packs::game() == crate::packs::Game::Vf4 {
         let root = crate::packs::game_root(&files.join("assets"), crate::packs::Game::Vf4);
         return Ok(Now::Vf4(Box::new(crate::vf4front::Play::new(&root, &["openkumite".into()]))));
@@ -160,6 +165,7 @@ struct Root {
 enum Now {
     Data(Box<Data>),
     Game(Box<App>),
+    Beast(Box<crate::beast::Play>),
     Vf4(Box<crate::vf4front::Play>),
 }
 
@@ -173,6 +179,16 @@ impl Root {
     /// From one screen to the other: the game asked for the Game data screen; the data copied, or the player back.
     fn switch(&mut self, event_loop: &ActiveEventLoop) {
         match &mut self.now {
+            Now::Beast(app) if app.game_data => {
+                let mut d = Data::new(&self.files, app.window.take(), None);
+                if let Some(m) = app.message.take() {
+                    d.set_message(m);
+                }
+                self.now = Now::Data(Box::new(d));
+                if let Now::Data(d) = &mut self.now {
+                    d.resumed(event_loop);
+                }
+            }
             Now::Vf4(app) if app.game_data => {
                 let mut d = Data::new(&self.files, app.window.take(), app.renderer.take());
                 d.suspended = app.suspended;
@@ -196,6 +212,13 @@ impl Root {
                             app.take_window();
                         }
                         self.now = Now::Game(app);
+                    }
+                    Ok(Now::Beast(mut play)) => {
+                        play.window = d.window.take();
+                        self.now = Now::Beast(play);
+                        if let Now::Beast(play) = &mut self.now {
+                            play.resumed(event_loop);
+                        }
                     }
                     Ok(Now::Vf4(mut app)) => {
                         if let (Some(w), Some(r)) = (d.window.take(), d.renderer.take()) {
@@ -226,6 +249,7 @@ impl ApplicationHandler for Root {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         match &mut self.now {
             Now::Game(app) => app.resumed(event_loop),
+            Now::Beast(app) => app.resumed(event_loop),
             Now::Vf4(app) => app.resumed(event_loop),
             Now::Data(d) => d.resumed(event_loop),
         }
@@ -234,6 +258,7 @@ impl ApplicationHandler for Root {
     fn suspended(&mut self, event_loop: &ActiveEventLoop) {
         match &mut self.now {
             Now::Game(app) => app.suspended(event_loop),
+            Now::Beast(app) => app.suspended(event_loop),
             Now::Vf4(app) => app.suspended(event_loop),
             Now::Data(d) => {
                 d.suspended = true;
@@ -247,6 +272,7 @@ impl ApplicationHandler for Root {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         match &mut self.now {
             Now::Game(app) => app.window_event(event_loop, id, event),
+            Now::Beast(app) => app.window_event(event_loop, id, event),
             Now::Vf4(app) => app.window_event(event_loop, id, event),
             Now::Data(d) => d.window_event(event_loop, &self.android, &self.files, event),
         }
@@ -256,6 +282,7 @@ impl ApplicationHandler for Root {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         match &mut self.now {
             Now::Game(app) => app.about_to_wait(event_loop),
+            Now::Beast(app) => app.about_to_wait(event_loop),
             Now::Vf4(app) => app.about_to_wait(event_loop),
             Now::Data(d) if d.suspended => event_loop.set_control_flow(ControlFlow::Wait),
             Now::Data(d) => {
@@ -328,8 +355,8 @@ impl Data {
             }
             return;
         }
-        let window = match event_loop.create_window(Window::default_attributes().with_title("OpenKumite")) {
-            Ok(w) => Arc::new(w),
+        let window = match self.window.take().map(Ok).unwrap_or_else(|| event_loop.create_window(Window::default_attributes().with_title("OpenKumite")).map(Arc::new)) {
+            Ok(w) => w,
             Err(e) => {
                 log::error!("no window: {e}");
                 event_loop.exit();
@@ -449,9 +476,14 @@ impl Data {
                     self.picking = Some(part);
                     Some(if part == Part::Cs { PICK_GAME } else { PICK_DISC })
                 }
-                // (a .zip: for the first game not converted yet, or Tekken 3)
+                // Follow Main game for the three disc packs. BR1 needs the second disc as well.
                 Some(Command::Import) => {
-                    self.picking = Some([Part::T3, Part::T2, Part::Cs].into_iter().find(|p| self.jobs.state.get(*p).is_none()).unwrap_or(Part::T3));
+                    let state = &self.jobs.state;
+                    self.picking = Some(match state.game.part() {
+                        Part::Br1 if state.get(Part::Br1).is_some() && state.get(Part::Br2).is_none() => Part::Br2,
+                        p @ (Part::Br1 | Part::Br2 | Part::Br3) => p,
+                        _ => [Part::T3, Part::T2, Part::Cs].into_iter().find(|p| state.get(*p).is_none()).unwrap_or(Part::T3),
+                    });
                     Some(PICK_ZIP)
                 }
                 Some(Command::Play) if self.jobs.state.playable() && !self.jobs.busy() => {

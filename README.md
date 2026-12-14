@@ -15,6 +15,11 @@ of the game, into standard formats: glTF 2.0, PNG, JSON, WAV/FLAC and AVI.
 | Tekken 4 | **beta** | PlayStation 2, Europe (SCES-50878) |
 | Virtua Fighter 4 Evolution | **alpha** | PlayStation 2, USA (SLUS-20616) |
 | Dead or Alive 2 Hardcore | **alpha** | PlayStation 2, USA (SLUS-20071) |
+| Bloody Roar | **alpha**, dedicated versus mode | PlayStation, USA (SCUS-94199) and Bloody Roar 2 |
+| Bloody Roar 2 | **alpha** | PlayStation, USA (SCUS-94424) |
+| Bloody Roar 3 | **alpha** | PlayStation 2, USA (SLUS-20212) or Europe (SLES-50203) |
+
+You can also [play as Bakuryu against Yoshimitsu](#experimental-crossover) in an offline desktop match.
 
 Tekken 3 can also take Tekken 2's fighters (PlayStation, USA v1.1), Counter-Strike's levels (Half-Life) and the
 arcade game's stages (MAME's `tekken3.zip`). Each game is converted on the **Game data** screen (see [Assets](#assets)):
@@ -22,7 +27,7 @@ choose the game, choose its disc image, and the game converts it; MAIN GAME then
 
 The converters are separate crates the game links, each in its own repository:
 
-- [ok_tekken3_converter](https://github.com/openkumite/ok_tekken3_converter): Tekken 3 (required)
+- [ok_tekken3_converter](https://github.com/openkumite/ok_tekken3_converter): Tekken 3
 - [ok_tekken2_converter](https://github.com/openkumite/ok_tekken2_converter),
   [ok_hl_cs_converter](https://github.com/openkumite/ok_hl_cs_converter) and
   [ok_tekken3_arcade_converter](https://github.com/openkumite/ok_tekken3_arcade_converter): optional packs beside it
@@ -30,6 +35,7 @@ The converters are separate crates the game links, each in its own repository:
 - [ok_tekken4_converter](https://github.com/openkumite/ok_tekken4_converter): Tekken 4
 - [ok_vf4_converter](https://github.com/openkumite/ok_vf4_converter): Virtua Fighter 4 Evolution
 - [ok_doa2_converter](https://github.com/openkumite/ok_doa2_converter): Dead or Alive 2 Hardcore
+- [ok_br1_converter](https://github.com/openkumite/ok_br1_converter), [ok_br2_converter](https://github.com/openkumite/ok_br2_converter) and [ok_br3_converter](https://github.com/openkumite/ok_br3_converter) convert the three Bloody Roar discs
 - [ok_converter_common](https://github.com/openkumite/ok_converter_common): what they share (disc images, archives)
 
 ## Repository layout
@@ -41,6 +47,8 @@ The converters are separate crates the game links, each in its own repository:
 | `crates/kumite_game/` | Game layer tying the assets to the simulation (bouts, tag, Force mode, effects, sound); no GPU, so fights run headless |
 | `crates/kumite_vf4/` | Virtua Fighter 4 Evolution's own deterministic 60 Hz fight rules, from its converted move data |
 | `crates/kumite_doa2/` | Dead or Alive 2 Hardcore's own deterministic 60 Hz fight rules, hand-ported from the game's code |
+| `crates/kumite_beast/` | Bloody Roar players from [OpenKumiteBeast v0.2.0](https://github.com/openkumite/open_kumite_beast/tree/v0.2.0), including their simulation, menus, rendering and tests |
+| `crates/kumite_br_packs/` | Disc readers and pack writers shared by the native and browser conversion jobs |
 | `crates/kumite_assets/` | Loads the converted assets: skinned glTF characters, stages, JSON game data, AVI movies |
 | `crates/kumite_render/` | wgpu renderer: skinned characters, stage geometry and backdrop, debug lines |
 | `crates/kumite_fs/` | File reads: the disk natively, the page's web server in a browser |
@@ -64,14 +72,31 @@ copied; the space it needs is checked before it starts. Choose:
 
 | | | Gives |
 |---|---|---|
-| Tekken 3 (PlayStation, USA, SLUS-00402) | its disc image | Tekken 3 (required only to play Tekken 3) |
+| Tekken 3 (PlayStation, USA, SLUS-00402) | its disc image | Tekken 3 and a source of HUD artwork and announcer audio for crossover matches |
 | Tekken 2 (PlayStation, USA v1.1) | its disc image | its fighters in the roster (optional) |
 | Counter-Strike (Half-Life) | the Half-Life folder, with `cstrike/` and `valve/` | its levels as arenas, two more Tekken Force stages (optional) |
 | Tekken 3 arcade (Namco System 12) | its ROM set: MAME's `tekken3.zip`, or the folder of its files | its 13 stages, 3D models, in place of the PlayStation game's panoramas (optional) |
-| Tekken Tag Tournament (PlayStation 2, USA v2.00, SLUS-20001) | its disc image | a game of its own, in **beta** (needed only as the main game; its own menus, select, modes and HUD, and OpenKumite's Tag Brawl with its fighters) |
+| Tekken Tag Tournament (PlayStation 2, USA v2.00, SLUS-20001) | its disc image | a game of its own, in **beta**, with its own menus, modes, HUD and OpenKumite's Tag Brawl. Also required for crossover matches. |
 | Tekken 4 (PlayStation 2, Europe, SCES-50878) | its disc image | a game of its own, in **beta** (with Tekken Tag Tournament converted too); its 12 arenas also join Tekken Tag's (OPTIONS, GAME OPTIONS, TEKKEN 4 ARENAS) |
-| Virtua Fighter 4 Evolution (PlayStation 2, USA, SLUS-20616) | its disc image | a game of its own, in **alpha** (needed only as the main game) |
-| Dead or Alive 2 Hardcore (PlayStation 2, USA, SLUS-20071) | its disc image | a game of its own, in **alpha**, on the desktop (needed only as the main game) |
+| Virtua Fighter 4 Evolution (PlayStation 2, USA, SLUS-20616) | its disc image | a game of its own, in **alpha**. Also required for crossover matches. |
+| Dead or Alive 2 Hardcore (PlayStation 2, USA, SLUS-20071) | its disc image | a game of its own, in **alpha**, on the desktop. Adds DOA2 opponents to crossover matches. |
+
+**Bloody Roar** uses the same **Game data → Main game** menu on desktop, web and Android. Choose a US disc
+image for Bloody Roar or Bloody Roar 2. Bloody Roar 3 accepts US and European discs.
+For a multi-track disc, choose its CUE with all its BIN files, or a ZIP or
+7z archive containing the full set. In a browser, select the CUE and tracks together. On Android an archive keeps
+the tracks together in the file picker. The conversions stay on the device. None of these entries requires Tekken.
+
+* **Bloody Roar** opens a two-player versus match on Beast’s PS1 engine. Convert both PS1 discs to select the
+  four imported fighters and eleven stages. This mode has no standalone BR1 campaign.
+* **Bloody Roar 2** opens Beast’s normal menus, including replays and network play. The first disc adds its
+  fighters and stages in supported modes. Both entries share the same converted files and PS1 records.
+* **Bloody Roar 3** uses its own menus, local multiplayer and memory card. On a keyboard F1 switches between
+  the game and model viewer. Both regions use the same pack slot. Installing another region replaces the pack.
+
+Use F10, Escape or Android Back to return to Game data. Native installs use `packs/br1`, `packs/br2` and
+`packs/br3` under the asset root. Saves live under `beast` in the OpenKumite save directory. The web build
+keeps packs in browser storage. Each game uses the original converter’s manifest.
 
 The screen's MAIN GAME row always opens a game selector, including before any conversion. Choose a converted game
 to launch it, or an unconverted game to choose its disc. Virtua Fighter 4 Evolution needs only its own disc and pack;
@@ -95,8 +120,12 @@ Virtua Fighter 4 Evolution runs its own high-level Rust fight rules (`crates/kum
 Android and in the browser. Select it as MAIN GAME and convert its own disc; no Tekken disc is needed.
 The frontend includes animated menus, character selection, Arcade courses, Versus with personal records,
 and Free Training. Keyboard controls are arrows to move, J for guard, K for punch, L for kick and Enter for
-START/pause. Android has on-screen G/P/K and direction controls; the browser also accepts gamepads and its
-on-screen pad. `--player`, `--opponent`, `--stage`, `--cpu`, `--vs` and `--training` select a direct fight.
+START/pause. Gamepads work on desktop, Android and web. Use the stick or D-pad to move,
+Square/X to guard, Cross/A to punch, Circle/B to kick and Triangle/Y for punch + kick.
+Start pauses and Select goes back. A second controller plays player 2 in Versus.
+Android and the browser also have on-screen controls. On Android, using a gamepad hides
+the touch buttons until the next tap. VF4 loads fighter and stage models in the background.
+`--player`, `--opponent`, `--stage`, `--cpu`, `--vs` and `--training` select a direct fight.
 It remains **alpha**: Quest, other training activities, original replay behavior and full audiovisual parity
 are unfinished. Stage effects, facial gaze and some camera/lighting behavior still differ from the PS2 game.
 See [the VF4 audit](docs/vf4_completion.md) for the implemented behavior and remaining work.
@@ -214,6 +243,14 @@ moves on to the next one: Tab or O (player 2: comma or numpad 3), R3 on a gamepa
 The marker over that foe is filled while locked on; the lock lets go when the foe goes down.
 Keys and pad buttons can be changed under OPTION (KEYBOARD, KEY CONFIGURATION).
 
+In Tekken 3 and Tekken Tag Tournament, press Start during the first entrance to go straight
+to the round call. Use `--no-intro` to skip entrances in local matches automatically.
+In Tag, OPTIONS → CONTROLLER SETUP works with the Tag pack alone. Hold a button or select
+one with Left/Right, then use Up/Down to change its action. You can also reassign TAG.
+The browser hides the keyboard hint when it would cover the game.
+With both packs installed, switch on OPTIONS → GAME OPTIONS → TEKKEN 4 ARENAS to use
+all twelve arenas in Tag. The renderer skips faded water tiles on Beach and inactive debris on Statue.
+
 ### Debug and testing
 
 F1 debug panel, F2 pause, F3 step a frame, F4 hit volumes, F5 reset round, F6/F7 recording and P2 behaviour,
@@ -235,6 +272,10 @@ openkumite --ttt-unlocks original                # Tekken Tag: characters, modes
 Headless example tools live in `crates/kumite_game/examples/` (`cpu_match`, `trace`, `ko_trace`, ...).
 
 ## Android build
+
+The main renderer tries OpenGL ES first on Adreno and when Vulkan setup fails.
+The selected GPU and backend appear in `adb logcat -s openkumite`. Bloody Roar uses
+its own renderer once opened.
 
 `sh packaging/android/build.sh` builds `target/android/openkumite.apk` for arm64 phones and tablets (needs
 `ANDROID_HOME`, `ANDROID_NDK_HOME`, cargo-ndk and a JDK).
@@ -370,10 +411,96 @@ to its end, it is checked again. Online, each computer saves its own replay; the
 may hold the other player's predicted inputs (the result is the same on both). `--replay ID|latest` plays one from the
 command line.
 
+## Collision in the main games
+
+Each game uses its own collision rules and move data.
+
+- **Tekken 3 and Tekken Tag Tournament** check every crossed cell on stages with a wall grid.
+  Impact effects start where the strike enters the first eligible body volume.
+  On Tekken 4 stages, wall reactions keep the corrected position across frames. A knockout
+  uses the fighter's own fall animation. Broken obstacles release their collision segments.
+- **Tekken 4** uses wider integer arithmetic for long strikes so the middle of a sweep can connect.
+- **Virtua Fighter 4 Evolution** checks for overlap even when both fighters move at the same speed and direction.
+- **Dead or Alive 2 Hardcore** accounts for the wall correction when testing the pelvis and drops missing hit shapes.
+- **Bloody Roar and Bloody Roar 2** use the body radius at the wall and move both partners in a throw together.
+  Contact effects use both fighters’ sphere sizes. New matches use simulation version 28.
+  Earlier replays use the rules recorded with them.
+- **Bloody Roar 3** clears the previous capsule contact after a miss and checks boxes against spheres in either order.
+
 ## Experimental crossover
 
-The native CLI can run a TTT fighter against a VF4 fighter on a Tekken 4 arena.
-Start with Paul versus Akira on Statue; see [setup, controls and experimental limitations](docs/crossover.md).
+Play offline on desktop with a Tekken Tag Tournament or Tekken 4 fighter against a Virtua Fighter 4 Evolution,
+Dead or Alive 2 or Bloody Roar 3 opponent.
+
+**Play as Bakuryu against CPU Yoshimitsu on the DOA2 night rig.**
+Use [Game data](#assets) to convert Tekken Tag Tournament, Virtua Fighter 4 Evolution,
+Dead or Alive 2 Hardcore and Bloody Roar 3 into the same asset folder. Crossover requires the VF4 pack
+even on other games' stages. The HUD and announcer use Tekken 3 data from the Tag pack's extras or a separate
+Tekken 3 conversion. Replace `/path/to/assets` with the folder that contains `packs/` and run this from
+the repository root.
+
+```sh
+cargo run --release --bin openkumite -- \
+  --assets "/path/to/assets" --mode crossover \
+  --player ttt:yoshimitsu --opponent br3:bakuryu --stage doa2:stage44 --ai 1
+```
+
+Stage 44 has spinning machinery, lightning and a shallow pool that ripples and splashes as fighters move.
+The deck slopes up to a 54-panel railing. Use `--stage doa2:stage38` to fight there at sunset
+or `--stage doa2:stage36` for the octagonal cage. BR3 matches default to the night rig when available.
+
+The rig skies follow the two cloud layers measured in the original PS2 game (SLUS-20071).
+At 60 Hz they loop every 12 and 4 seconds at sunset and every 24 and 8 seconds at night.
+During a crossover KO replay, the rig machinery, sky, lightning and water rewind with the fighters.
+The cage’s front board shows the matchup. All three boards scroll the same welcome message.
+They use the engine font because the current DOA2 export omits the original letter meshes.
+The other board messages and breakable cage sides are still missing.
+
+| Bakuryu (player 2) | Keyboard |
+|---|---|
+| Walk | Left or Right |
+| Sidestep | Up |
+| Guard or crouch guard | J or Down + J |
+| Punch or kick | K or L |
+| Advancing or crouching attack | Hold Toward or Down and press K or L |
+| Transform when the Beast prompt appears | H or K + L together |
+| Hyper Beast at full charge | H + J or K + L + J |
+| Pause, rematch or quit | Space, Enter or Escape |
+
+Use `--ai 2` to control Yoshimitsu, or omit `--ai 1` for two local players. Player 1 uses WASD to move
+and U, I, O and P for Tekken buttons 1 through 4.
+
+To record a 360p exhibition, replace `--ai 1` in the example with
+`--ai 1,2 --rounds 1 --frames 5700 --size 640x360 --video fight.mp4`.
+The recording includes both entrances, the slow-motion replay and the winner’s full pose.
+For Paul against Yugo on the same stage, use `--player ttt:paul --opponent br3:yugo`.
+
+All 14 BR3 fighters use entrance and victory animations from the converted disc.
+Round wins and match wins use different poses. When Yugo wins the match in Beast form,
+he returns to human form during his spin. Use `--no-intros` to skip the entrances.
+
+Bakuryu starts ready to transform. The lower-right gauge shows the **second** charge in
+yellow, so an empty strip with **BEAST CHANGE!!** is ready. Watch for the animated Beast
+button after the message fades. At full charge the strip flashes white.
+
+Normal Beast form lasts until a knockdown or throw breaks a depleted gauge. Taking hits
+costs energy. After reverting, build the blue charge by fighting and guarding. Hyper Beast
+hides the gauge and runs on a timer. Once spent, it locks transformation for the rest of the match.
+
+In crossover, **H** starts the 49-frame Beast change. The BR3 pack supplies the animation, ring,
+floor burst, electricity and sound effects. The round clock pauses during the change.
+With `--ai 2`, the BR3 fighter runs the decision script from your converted disc.
+Crossover maps those inputs to the available moves. CPU Yoshimitsu uses 14 opening
+commands and Tekken Tag’s CPU tables for follow-ups. He can close in for throws, punish a missed attack
+and use different attacks against a crouch or standing guard.
+
+All 14 BR3 fighters have three costumes and six basic strikes in crossover.
+Hit detection follows the blended pose from elbow to hand and knee to foot.
+The game estimates each strike’s timing from the full human or Beast animation.
+For example, `--opponent br3:BAK:2` selects Bakuryu's second costume. For the full BR3 move lists,
+throws and Beast Drives, launch **Bloody Roar 3** from **Main game**.
+
+See the [crossover guide](docs/crossover.md) for pack paths, other matchups and mode limitations.
 
 ## Releases
 

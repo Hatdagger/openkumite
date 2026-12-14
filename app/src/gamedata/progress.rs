@@ -171,6 +171,17 @@ impl Progress {
                     self.doing = l.trim_start_matches("[vf4] ").to_string();
                 }
             }
+            Kind::Convert(Part::Br1 | Part::Br2 | Part::Br3) => {
+                if let Some((counts, step)) = l.strip_prefix('[').and_then(|line| line.split_once("] ")) {
+                    if let Some((done, total)) = counts.split_once('/') {
+                        if let (Ok(done), Ok(total)) = (done.parse::<u32>(), total.parse::<u32>()) {
+                            let frac = |n: u32| (n as f32 / total.max(1) as f32).min(0.99);
+                            self.mark(frac(done), frac(done.saturating_add(1)), t);
+                            self.doing = step.to_owned();
+                        }
+                    }
+                }
+            }
             Kind::Convert(Part::Doa2) => {
                 // (its 8 lines: the disc, its files, the fighters, the stages, the fight data, the sounds, the HUD, the fingerprint)
                 if l.starts_with("[doa2] ") {

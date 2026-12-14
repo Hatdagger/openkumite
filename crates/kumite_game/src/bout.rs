@@ -515,10 +515,17 @@ impl Bout {
         self.wins.iter().any(|&w| w >= self.rounds_to_win)
     }
 
-    /// START: skips the replay (and, with rounds to go, the win pose), or ends the win pose.
+    /// The first round has an extra character entrance before the normal
+    /// round call. Leave START available for pause once the call begins.
+    pub fn in_entrance(&self) -> bool {
+        matches!(self.phase, Phase::TeamIntro { .. }) || (self.phase == Phase::Call && self.round == 1 && self.phase_frame < CALL_FIRST[0] - 1)
+    }
+
+    /// START skips an entrance, the replay or the win pose.
     pub fn skip(&mut self) {
         match self.phase {
-            Phase::Replay { .. } | Phase::TeamIntro { .. } => self.skip = true,
+            _ if self.in_entrance() => self.skip = true,
+            Phase::Replay { .. } => self.skip = true,
             Phase::Result { .. } if self.phase_frame >= self.game.rounds.as_ref().map_or(1, |r| r.skip_from) => self.skip = true,
             _ => {}
         }
@@ -580,8 +587,18 @@ impl Bout {
         }
         // START pressed (online: from the pads, every computer on the same frame) skips the replay or the win pose
         let start = |p: &[Pad; 2]| p.iter().any(|p| p.start);
-        if start(&pads) && !start(&self.last_pads) && matches!(self.phase, Phase::Replay { .. } | Phase::Result { .. } | Phase::TeamIntro { .. }) {
+        if start(&pads) && !start(&self.last_pads) {
             self.skip();
+        }
+        let short_call = self.skip && self.in_entrance();
+        if short_call {
+            // Re-enter in the normal round starting positions, including
+            // both partners after the Tag team shot. Keep round 1's cues.
+            self.skip = false;
+            self.team_intro = false;
+            self.game.start_round(None);
+            self.phase = Phase::Call;
+            self.phase_frame = CALL_FIRST[0] - 1;
         }
         self.phase_frame += 1;
         self.frames += 1;
@@ -651,11 +668,11 @@ impl Bout {
                 // the fighter to its stance by the FIGHT cue. Tekken Tag (0x368398): □ / △ alias 4, × / ○ 6, later
                 // rounds 5 from frame 1
                 let tag = self.game.rounds.is_some();
-                if self.phase_frame == 1 {
+                if self.phase_frame == 1 || short_call {
                     let aliases: [usize; 2] = std::array::from_fn(|i| {
                         let b = if self.cpu[i].is_some() { 0 } else { pads[i].buttons };
                         // (Ball, battle type 7: the later rounds' move from round 1, no intro and no coin flip)
-                        let k = if self.round > 1 || self.game.ball.is_some() { 2 } else { self.round_one_pick(b, tag) };
+                        let k = if short_call || self.round > 1 || self.game.ball.is_some() { 2 } else { self.round_one_pick(b, tag) };
                         self.game.fight.fighters[i].moveset.fixed.round_start[k]
                     });
                     self.game.set_start_moves(aliases);
@@ -664,7 +681,7 @@ impl Bout {
                         self.input([Pad::default(); 2], false);
                     }
                     // (later rounds from frame 1: Tekken 3 keeps the last 150 frames in round 1 only, 0x8002D3DC)
-                    if self.round > 1 {
+                    if short_call || self.round > 1 {
                         for (f, a) in self.game.fight.fighters.iter_mut().zip(aliases) {
                             if f.alias == a {
                                 f.frame = 1;
@@ -817,6 +834,10 @@ impl Bout {
                     self.end_result(winner);
                 }
             }
+            // Keep the final Tag pose (including a posing partner)
+            // while the match-over overlay or fade runs. Stepping the
+            // move list past its END link returns the winner to idle.
+            Phase::MatchOver { .. } if self.game.rounds.is_some() && matches!(self.result, ResultKind::Pose(_)) => {}
             Phase::MatchOver { .. } => self.result_step(),
             Phase::Interlude => {}
         }

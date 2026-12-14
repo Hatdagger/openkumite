@@ -1,16 +1,17 @@
-# Experimental Tekken × VF4 (× DOA2) crossover
+# Experimental desktop crossover
 
-The native desktop command line can load a Tekken Tag Tournament or Tekken 4 fighter and a
-Virtua Fighter 4 Evolution fighter on a converted TTT, Tekken 4, or VF4 arena. Tested pairs
-include Paul versus Akira on Statue and Jin versus Jacky on Aquarium. This is OpenKumite's Rust gameplay code;
-no emulator or guest executable runs in the match.
+Play offline with one Tekken Tag Tournament or Tekken 4 fighter against a Virtua Fighter 4 Evolution,
+Dead or Alive 2 or Bloody Roar 3 opponent. The fighters share one arena and one round clock.
+Share a keyboard or hand either side to the CPU.
 
 The converted asset root needs TTT and VF4. The T4 pack is needed for a T4 fighter or arena:
 
 ```
 ROOT/packs/ttt/assets/
 ROOT/packs/vf4/assets/
-ROOT/packs/t4/assets/
+ROOT/packs/t4/assets/       (for T4)
+ROOT/packs/doa2/assets/     (for DOA2)
+ROOT/packs/br3/             (for BR3, with manifest.json, models/, game/ and audio/)
 ```
 
 The HUD uses converted Tekken 3 artwork: the TTT pack's `assets/t3/` extras,
@@ -20,6 +21,119 @@ for your own discs. T4 voice fixes require converter pack format 13 (or the
 converter’s `refresh_voices` example for an existing pack). VF4 entrance cameras require
 VF4 converter pack format 10 (or its `export_cameras ELF OUTPUT` example to refresh
 `assets/gameplay/cameras.json`).
+
+## Bakuryu against Yoshimitsu
+
+Convert your BR3 disc through **Game data** in OpenKumite. The US and European editions use the same
+pack directory. Keep the DOA2 Hardcore, TTT, VF4 and HUD data in the same asset root.
+You control Bakuryu on the right. The CPU controls Yoshimitsu. Choose a DOA2 arena with `--stage`.
+
+| Stage | Arena | What changes during the fight |
+|---|---|---|
+| `doa2:stage44` | Night rig | Machinery turns around the deck and lightning illuminates the fighters. |
+| `doa2:stage38` | Sunset rig | The same machinery and storm run under a warm sky. |
+| `doa2:stage36` | Octagonal cage | The gate closes and fence panels move out of the camera’s way. |
+
+The rigs use the converted height grid and 54 wall segments. The deck rises from a shallow pool to the railing.
+Feet leave ripples and limbs breaking the surface throw up spray. The water follows the displayed pose through
+transformations, throws and replays. It has no damage effect. All three arenas keep their walls intact and
+contain knockback and throws. The camera follows the throw partner through lifts and landings.
+
+With a BR3 opponent, omitting `--stage` selects the night rig if the pack includes its storm data,
+then the cage if available, then `ttt:yoshimitsu-a`.
+
+```sh
+cargo run --release -p openkumite -- \
+  --assets ROOT --mode crossover \
+  --player ttt:yoshimitsu --opponent br3:bakuryu --stage doa2:stage44 --ai 1
+```
+
+| Bakuryu on player 2 | Keyboard |
+| --- | --- |
+| Walk toward or away from the opponent | Left or Right |
+| Step sideways | Up |
+| Guard standing or crouched | J or Down + J |
+| Punch or kick | K or L |
+| Advancing punch or kick | Toward + K or L |
+| Crouching punch or low kick | Down + K or L |
+| Transform when the Beast prompt appears | H or K + L together |
+| Hyper Beast at full charge | H + J or K + L + J |
+
+The 49-frame change plays BR3 motion 26. The ring contracts, a burst spreads over the floor,
+and the human and Beast models alternate every two frames before the Beast takes over.
+The electricity follows the fighter as control returns. The round clock, the opponent and
+scripted inputs wait during the cut-in. Replay uses the recorded effect frames without
+repeating the sound. The opening, KO replay and next round fade in over 30, 10 and 15 frames.
+
+The lower-right Beast gauge uses the BR3 pack’s `game/image00/ISSHIKI/GAGE.TI` artwork.
+The match starts at 7,680 energy, enough to transform. **BEAST CHANGE!!** and then
+the animated button show that you are ready. The yellow strip starts empty at that
+threshold and flashes at 15,359. In normal Beast form the strip shows both charges
+together. It flashes yellow and white every two simulation frames.
+
+Human fighters gain energy over time, through contact and by guarding. Gains triple
+at 19% health or less. In Beast form, hits consume energy and part of the damage
+can heal. A light hit can empty the gauge without ending Beast form. A knockdown or
+throw can then break it. The first charge refills in blue. Normal Beast form and
+remaining charge carry into the next round.
+
+At maximum energy, add Guard to the change input for Hyper Beast. The gauge disappears
+at the burst. Energy drops by 21 units per active tick after the cut-in. When it expires or the round ends, the
+fighter returns to human form and the gauge stays unavailable until a rematch.
+
+Space pauses, Enter starts
+a rematch and Escape exits. Omit `--ai 1` to play locally against a second person or use
+`--ai 2` to control Yoshimitsu. For an exhibition, use `--ai 1,2`.
+
+Choose any of the 14 BR3 fighters by name or three-letter pack code. For example,
+`--opponent br3:BAK:2` uses Bakuryu's second costume. Costumes are numbered 1 to 3.
+A P2 script uses `p` for punch, `k` for kick, `g` for guard, `p+k` for transformation and
+`p+k+g` for Hyper Beast at full charge.
+
+Under `--ai 2`, BR3 runs the chosen fighter’s `CHR/<code>/0010.SEQ` at skill 200
+out of 255. It reads the opponent’s distance, attack height and timing, health,
+posture and form through the BR3 runtime. The adapter translates the script’s
+relative directions and buttons to the available moves. A long-range attack can
+become an approach when the matching lunge is unavailable. The CPU waits during
+the cut-in. Scripted inputs take priority. The JSON report includes `br3.energy`,
+`br3.ready`, `br3.beast`, `br3.hyper`, `br3.spent`, `br3.native_cpu` and the current
+animation tick in `br3.motion_frame`.
+
+Against a BR3 guest, Tekken Tag keeps its crossover opening tactics and uses
+`gamedata/ai.json` to choose follow-up inputs during attacks. Its CPU sees the
+guest’s position, facing and chest height through a stand-in. `cpu_decisions[0].tag_inputs`
+counts frames of native input. Older Tag packs without CPU tables keep the existing
+crossover commands.
+
+The BR3 adapter samples the converted human and beast animations at 60 Hz. Its six basic attacks
+cover the attacking forearm or shin through to the hand or foot. The adapter estimates each
+strike’s active frames from forward reach and motion across the full clip for that form. This
+includes late spinning kicks and punches that lead with the elbow. Body and attack volumes
+follow the same blended joints you see as the fighter crouches, stands or starts a strike.
+The slow-motion replay plays contact effects at half speed and hides the final health bars and clock.
+Crossover sets damage and stun. Beast strikes retain their 25% damage bonus. Tekken can throw a BR3 opponent and the pose
+uses that fighter's own skeleton. BR3 throws, full command strings, in-fight voice scripts
+and Beast Drives remain outside this mode. Launch Bloody Roar 3 from the main menu for its
+original game rules.
+
+## Paul against Yugo
+
+Record a one-round CPU exhibition with both entrances and the victory after the replay.
+
+```sh
+openkumite --assets ROOT --mode crossover --player ttt:paul --opponent br3:yugo \
+  --stage doa2:stage44 --ai 1,2 --rounds 1 --size 640x360 --frames 5700 --video fight.mp4
+```
+
+The BR3 guest plays one set of entrance, round-win and match-win sequences per fighter.
+Each uses the converted animation and the character’s sound bank at the ticks traced in
+BR3. The crossover camera tracks the moving model and leaves room for the winner banner.
+For example, Bakuryu flips on entry. Yugo’s Beast match victory switches to his human
+model at tick 46 and continues the spin. A round win keeps the current form and energy
+until the next round’s usual reset. Use `--rounds 2` for first to two and increase the
+recording limit to cover the extra rounds.
+
+## Paul against Akira
 
 ```
 cargo run --release -p openkumite -- \
@@ -41,10 +155,14 @@ attacking when caught back-facing. Native command acceptance, recovery, hitboxes
 throw pairing and damage remain authoritative. `--report` includes `cpu_decisions`
 for checking policy activity alongside actual hits, blocks, throws and motions.
 The seed is fixed for reproducible demonstrations; this is not frame-perfect defense.
-For Paul, Akira, Jin, Jacky, T4 Hwoarang, T4 Nina, Goh and Sarah it rotates through six command sequences per fighter, closes
-to striking range, leaves recovery intervals and sometimes guards. Directional
-inputs follow the opponent when the fighters exchange sides. A hit interruption
-clears the pending sequence. Other fighters use basic punch/kick/low inputs.
+Yoshimitsu uses a dedicated set of 14 commands in Tekken Tag crossover. He keeps
+`qcf+1` for distant opponents, tries `u+2` against deep crouches, and mixes throws and lows
+when a rival blocks his pressure. A hit opens a short window for follow-ups. He guards more
+often against Beast attacks. His decisions use observations delayed by ten frames and the
+same command parser as the player. Human and scripted seats do not accumulate CPU decisions.
+
+Directional inputs follow the opponent when the fighters exchange sides. A hit interruption
+clears the pending sequence. Fighters without a dedicated profile use basic punch, kick and low inputs.
 
 A T4 fighter under `--ai` is not driven by this exhibition: Tekken 4's own CPU (`kumite_sim::t4::cpu`, 0x1C3D90)
 plays it at VS BATTLE's level with the default GAME DIFFICULTY (mode 2, MEDIUM, ARCADE's last stage), picking its
@@ -57,6 +175,7 @@ drawn, heard or hit-tested.
 
 | Fighter | Exhibition commands |
 | --- | --- |
+| Yoshimitsu | `qcf+1`, `u+2`, `d/f+1`, `d/f+2`, `d/f+4`, `u/f+4`, `f+3`, `f+4`, `d/b+3`, `d+4`, `1+3`, `2+4`, `1`, `2` |
 | Paul | `qcf+2`, `d/f+2`, `d+4`, `qcb+4`, `u/f+4`, `1,2` |
 | Akira | `214P`, `46P`, `2K`, `K+G`, `43P`, `P,P` |
 | Jin | `f,n,d,d/f+2`, `d/f+1`, `d+4`, `b+2,1`, `u/f+4`, `1,2,3` |
@@ -77,14 +196,18 @@ and J/K/L for VF4 guard/punch/kick. Space pauses; Enter restarts the match;
 Escape exits. Losing window focus pauses and releases held keys.
 
 The route is CLI-only and offline. It does not change the selected main game or
-write progression records. The first seat must be TTT or T4 and the second VF4. Fighter
-names/costumes use `ttt:NAME[:COSTUME]`; T4 uses `t4:NAME` (first costume), and VF4 uses the converted fighter code.
-Arena names or IDs use `t4:NAME`, `t4:ID`, `ttt:NAME/ID`, or `vf4:NAME/CODE`.
+write progression records. The first seat takes TTT or T4 and the second takes VF4, DOA2 or BR3.
+Use `ttt:NAME[:COSTUME]` for Tag, `t4:NAME` for the first T4 costume and `vf4:CODE` for VF4.
+Arena names or IDs use `t4:NAME`, `t4:ID`, `ttt:NAME/ID`, `doa2:stage36`, `doa2:stage38`, `doa2:stage44` or `vf4:NAME/CODE`.
 
 ```
 openkumite --assets ROOT --mode crossover --player ttt:jin \
   --opponent vf4:JAK --stage vf4:aquarium --ai 1,2
 ```
+
+Crossover tests both fighters’ moving volumes throughout each frame. The earliest valid
+contact sets the impact point for the hit spark. Guard height, stance, invulnerability and
+the attack’s active frames still determine whether a strike can land.
 
 VF4 arenas share the standalone renderer's geometry, stage and fighter lighting,
 fog, shadows and animated textures, with their own music. Both fighters sweep
@@ -120,8 +243,8 @@ contact volumes are placed on the VF4 stage floor, including raised platforms.
 ## Dead or Alive 2 fighters
 
 `--opponent doa2:NAME[:NN]` (for example `doa2:kasumi`, costume `NN`, default 00) puts a
-Dead or Alive 2 Hardcore fighter in the second seat. It needs `ROOT/packs/doa2/assets/` and a
-VF4 arena (the VF4 pack still supplies the stage). Kasumi versus T4 Jin on VF4's Arena:
+Dead or Alive 2 Hardcore fighter in the second seat. It needs `ROOT/packs/doa2/assets/`.
+This example pairs Kasumi with T4 Jin on the VF4 Arena.
 
 ```
 openkumite --assets ROOT --mode crossover --player t4:jin \
@@ -148,7 +271,7 @@ foreign fighter stands. Crossover decisions for DOA2 rules with no counterpart:
   DOA2's paired action against the stand-in; its pose is retargeted onto the foreign fighter, the
   damage is the stand-in's.
 - The fighter stands on a flat floor at the arena's height: no DOA2 danger zones, falls or tiers;
-  the VF4 arena's walls and ring-out decide for both seats. VF4's Arena (ARE) has four enabled
+  the selected arena sets the boundaries for both seats. VF4's Arena (ARE) has four enabled
   walls 10 m tall at 5.0 m (as Aquarium's glass): no ring-outs there, in VF4 itself as here. Open
   stages such as NOH ring out either fighter. VF4 judges ring-outs in the fight only; after it, a
   foreign fighter whose root walks off the ring floor (a winner in the K.O.) falls to the floor
@@ -204,12 +327,12 @@ normalizes damage against each game's full health, applies high/mid/low guard
 rules and counter damage (a lying fighter is reached only by VF4's down attacks and by
 the Tekken blows whose own hit mask has the lying bit 4, as T4's 0x1A5C08 and TTT's
 0x800442A4 test it: most lows and many mids), and owns the clock, score, body separation and T4 wall
-and floor constraints, or the selected VF4 arena's collision planes. The match
+and floor constraints, VF4 collision planes or the DOA2 arena walls. The match
 uses native body push spheres to separate overlapping poses, in addition to a
 minimum root distance. Attacking VF4 spheres are excluded from body push, and
 standing fighters give space to a grounded fighter getting up. The camera
 tracks the fighters together and removes foreground scenery from their sightlines
-on both kinds of arena. There are no ring-outs on these T4 arenas.
+on enclosed stages. T4 arenas and the three DOA2 arenas have no ring-outs.
 
 Reaction selection across the two games is experimental: an external hit maps to
 a native reaction family. Tekken reactions use their native pushback curves, turned off straight away
@@ -343,7 +466,7 @@ Scripted pads override the AI for that seat. P1 accepts the existing Tekken
 `--p1` syntax. P2 accepts `--p2 'n*60,p,n*29,k,n*90'`: `l/r/u/d/g/p/k`, `+`
 for simultaneous buttons, and `*N` to repeat. The final scripted pad remains held;
 end with `n` to release it. `--positions x1,z1,x2,z2` overrides spawns in metres
-and rejects positions outside the T4 walk grid or the VF4 arena's walls.
+and rejects positions outside the T4 walk grid, VF4 walls or DOA2 boundary.
 
 The owned-pack integration test is opt-in:
 
@@ -355,8 +478,8 @@ Time-up results skip the KO replay. A decisive time-up shows the losing fighter'
 
 When `--ai` is enabled for a seat, its `--p1`/`--p2` script is a finite input prefix; AI resumes after it ends. Without AI, scripts keep their final input held. This permits repeatable native-command openings followed by autonomous exhibitions.
 
-Before the first round, each fighter plays its native entrance alone, with its
-source game's moving camera and voice cues. The VF4 director uses the three
+Before the first round, each fighter plays its entrance alone.
+BR3 and DOA2 use crossover cameras for these shots. The VF4 director uses the three
 motion/camera alternatives exported from `SLUS_206.16` at `0x5703a0`; T4 uses its
 converted `intro` move chains and camera tracks, and TTT its round-start alias
 and team camera. The round clock, input scripts and exhibition AI wait for the

@@ -13,33 +13,76 @@ use kumite_assets::Character;
 /// higher faces (tables, rails) are not.
 const STEP: f32 = 0.6;
 
+// The mesh and its bind pose stay the same for the lifetime of a body.
+// Flat stages never need to build these lists.
+pub(crate) type Soles = [std::sync::OnceLock<Vec<Vec3>>; 2];
+
 /// `pose` (node world matrices) with its feet on `ground`, and the placement to draw it with: `place` raised or lowered
 /// to the ground the fighter stands on; `floor`: the height (m) its motion stands on (the fight's floor under it).
 pub fn plant(body: &Body, pose: &mut [Mat4], place: Mat4, ground: &[[Vec3; 3]], floor: f32) -> Mat4 {
     const JOINTS: [[&str; 3]; 2] = [["thigh_A", "shin_A", "foot_A"], ["thigh_B", "shin_B", "foot_B"]];
-    plant_joints(&body.character, &body.twins, JOINTS, "pelvis", pose, place, ground, floor)
+    plant_cached(&body.character, &body.twins, JOINTS, "pelvis", pose, place, ground, floor, Some(&body.soles))
 }
 
 /// [`plant`] on any skeleton: its legs' joints (thigh, shin, foot) and its hips by name, `twins` its twist copies.
 #[allow(clippy::too_many_arguments)]
 pub fn plant_joints(ch: &Character, twins: &[(usize, usize)], joints: [[&str; 3]; 2], pelvis: &str, pose: &mut [Mat4], place: Mat4, ground: &[[Vec3; 3]], floor: f32) -> Mat4 {
+    plant_cached(ch, twins, joints, pelvis, pose, place, ground, floor, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn plant_cached(
+    ch: &Character,
+    twins: &[(usize, usize)],
+    joints: [[&str; 3]; 2],
+    pelvis: &str,
+    pose: &mut [Mat4],
+    place: Mat4,
+    ground: &[[Vec3; 3]],
+    floor: f32,
+    soles: Option<&Soles>,
+) -> Mat4 {
     let node = |name: &str| ch.nodes.iter().position(|n| n.name == name).filter(|&n| n < pose.len());
     // (the raise to the drawn ground under the root; the feet's and the hips' ground: up to a step over it)
-    let root = kumite_assets::ground_at(ground, place.w_axis.x, place.w_axis.z, floor + STEP).map_or(0.0, |g| g - floor);
-    let under = |p: Vec3| kumite_assets::ground_face(ground, p.x, p.z, floor + root + STEP);
+    let centre = place.w_axis.truncate();
+    // An arena can contain over 11,000 floor faces. Cull once per pose
+    // before probing the soles. Preserve face order for overlapping
+    // surfaces, and use the full mesh for an outstretched limb.
+    let range = 1.5;
+    let nearby = (soles.is_some() && ground.len() > 128).then(|| {
+        let outside = |a: f32, b: f32, c: f32, mid: f32| (a < mid - range && b < mid - range && c < mid - range) || (a > mid + range && b > mid + range && c > mid + range);
+        ground.iter().filter(|[a, b, c]| !outside(a.x, b.x, c.x, centre.x) && !outside(a.z, b.z, c.z, centre.z)).copied().collect::<Vec<_>>()
+    });
+    let local = nearby.as_deref().unwrap_or(ground);
+    let root = kumite_assets::ground_at(local, centre.x, centre.z, floor + STEP).map_or(0.0, |g| g - floor);
+    let under = |p: Vec3| {
+        let faces = if (p.x - centre.x).abs() <= range && (p.z - centre.z).abs() <= range { local } else { ground };
+        kumite_assets::ground_face(faces, p.x, p.z, floor + root + STEP)
+    };
+    let temporary = Soles::default();
+    let soles = soles.unwrap_or(&temporary);
     // (each leg: thigh, shin, foot; how planted it is, the ground's slope under it, the foot tilted to it (up to 30
     // degrees); its raise to stand on the ground keeping the motion's own clearance over the fight's floor, and the
     // raise that only keeps it out of the ground, by its sole's points)
-    let legs = joints.map(|[t, s, f]| {
+    let legs = [0, 1].map(|i| {
+        let [t, s, f] = joints[i];
         let (thigh, shin, foot) = (node(t)?, node(s)?, node(f)?);
         let ankle = place.transform_point3(pose[foot].w_axis.truncate());
         let w = ((0.30 - (ankle.y - floor)) / 0.15).clamp(0.0, 1.0);
         let normal = under(ankle).map_or(Vec3::Y, |g| g.1);
         let tilt = Quat::from_rotation_arc(Vec3::Y, normal);
         let tilt = Quat::IDENTITY.slerp(tilt, w * (0.52 / tilt.angle_between(Quat::IDENTITY).max(0.52)));
-        let sole: Vec<Vec3> = sole(ch, foot).iter().map(|&p| ankle + tilt * (place.transform_point3(pose[foot].transform_point3(p)) - ankle)).collect();
-        let clear = (sole.iter().map(|p| p.y).fold(f32::MAX, f32::min) - floor).max(0.0);
-        let out = sole.iter().map(|p| under(*p).map_or(floor + root, |g| g.0) - p.y).reduce(f32::max)?;
+        let points = soles[i].get_or_init(|| sole(ch, foot));
+        let mut low = f32::MAX;
+        let out = points
+            .iter()
+            .map(|&p| {
+                let point = ankle + tilt * (place.transform_point3(pose[foot].transform_point3(p)) - ankle);
+                low = low.min(point.y);
+                under(point).map_or(floor + root, |g| g.0) - point.y
+            })
+            .reduce(f32::max)?;
+        let clear = (low - floor).max(0.0);
         Some((thigh, shin, foot, w, tilt, out + clear, out))
     });
     let Some(base) = legs.iter().flatten().map(|&(.., w, _, stand, _)| w * stand + (1.0 - w) * root).reduce(f32::min) else {

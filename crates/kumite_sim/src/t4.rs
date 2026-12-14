@@ -6011,17 +6011,21 @@ fn hits(seg: [i32; 6], c: [i32; 3], r: i32) -> bool {
     }
     let (ax, az) = (a.0.wrapping_sub(c[0]), a.1.wrapping_sub(c[2]));
     let (ux, uz) = (b.0.wrapping_sub(a.0), b.1.wrapping_sub(a.1));
-    let t = ux.wrapping_mul(ax).wrapping_add(uz.wrapping_mul(az)).wrapping_neg();
-    let len = ux.wrapping_mul(ux).wrapping_add(uz.wrapping_mul(uz));
-    let sq = |x: i32, z: i32| x.wrapping_mul(x).wrapping_add(z.wrapping_mul(z));
+    // The last projection multiplies the segment length by a dot
+    // product. Even a two-metre sweep can overflow a 32-bit product.
+    // Keep the game's integer division toward zero on both axes.
+    let (ax, az, ux, uz, r) = (i64::from(ax), i64::from(az), i64::from(ux), i64::from(uz), i64::from(r));
+    let t = -(ux * ax + uz * az);
+    let len = ux * ux + uz * uz;
+    let sq = |x: i64, z: i64| x * x + z * z;
     let d2 = if len == 0 || t < 0 {
         sq(ax, az)
     } else if len < t {
-        sq(b.0.wrapping_sub(c[0]), b.1.wrapping_sub(c[2]))
+        sq(ax + ux, az + uz)
     } else {
-        sq(ax.wrapping_add(div(ux.wrapping_mul(t), len)), az.wrapping_add(div(uz.wrapping_mul(t), len)))
+        sq(ax + ux * t / len, az + uz * t / len)
     };
-    d2 <= r.wrapping_mul(r)
+    d2 <= r * r
 }
 
 #[cfg(test)]
@@ -6089,6 +6093,17 @@ mod tests {
         assert_eq!(n.matched(&numbers, &said(&[40244, 40245]), 1, 40244, 13), Vec::<usize>::new(), "not while 2 can go on");
         assert_eq!(n.matched(&numbers, &said(&[40244, 40245, 0]), 2, 40245, 13), [1], "the chain broke after 1, 2");
         assert_eq!(n.matched(&numbers, &said(&[40483, 40844]), 1, 40483, 13), [2], "the throw");
+    }
+
+    #[test]
+    fn long_sweeps_reach_the_middle_from_both_sides() {
+        for x in [-1000, 1000] {
+            let strike = [x, 950, 0, -x, 950, 0];
+            assert!(hits(strike, [0, 950, 0], 120));
+            assert!(hits(strike, [0, 950, 120], 120));
+            assert!(!hits(strike, [0, 950, 121], 120));
+            assert!(!hits(strike, [0, 1100, 0], 120));
+        }
     }
 
     #[test]

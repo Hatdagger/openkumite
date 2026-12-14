@@ -622,6 +622,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "kumite_doa2"
+version = "0.8.2"
+dependencies = [
+ "anyhow",
+ "glam",
+ "kumite_fs",
+ "kumite_sim",
+ "serde_json",
+]
+
+[[package]]
 name = "kumite_fs"
 version = "0.8.2"
 dependencies = [
@@ -637,6 +648,7 @@ dependencies = [
  "anyhow",
  "glam",
  "kumite_assets",
+ "kumite_doa2",
  "kumite_fs",
  "kumite_sim",
  "kumite_vf4",

@@ -124,7 +124,10 @@ fn touching(walls: &Walls, p: Vec3, gone: &dyn Fn(usize) -> bool) -> Option<(Vec
     for (k, s) in walls.segments.iter().enumerate().filter(|(k, _)| !gone(*k)) {
         let (a, b, n) = (Vec2::new(s[0], s[1]), Vec2::new(s[2], s[3]), Vec2::new(s[4], s[5]));
         let ab = b - a;
-        let t = if ab.length_squared() > 0.0 { ((p - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0) } else { 0.0 };
+        if ab == Vec2::ZERO {
+            continue;
+        }
+        let t = ((p - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0);
         let to = a + ab * t - p;
         let d = to.length();
         // (on its free side, within reach)
@@ -181,6 +184,13 @@ impl Fighter {
             }
             self.t4wall.since = Some(0);
         }
+        // A standing wall clip ends in neutral and cancels the queued
+        // reaction. On a lethal hit let the fighter's own collapse or
+        // launch run to the floor, including a KO during a wall hit.
+        if self.health <= 0 {
+            self.t4wall.since = None;
+            return None;
+        }
         let since = self.t4wall.since.map(|s| s + 1)?;
         self.t4wall.since = (since <= 25 && !self.locked && self.t4wall.hit.is_none()).then_some(since);
         let kind = kind(self.air.is_some(), self.pushback.is_some(), since).filter(|_| self.t4wall.since.is_some())?;
@@ -196,7 +206,9 @@ impl Fighter {
             Kind::Slide => (side.slide, along, Some(if side.slide == 653 { FACE_DOWN } else { FACE_UP })),
         };
         log::info!("wall {kind:?}: {} at {:.0} {:.0} (reaction frame {since}, fight frame {at})", name(motion), root.x, root.z);
-        let start = clip_root(name(motion), 0).unwrap_or_default();
+        // Packs without the optional wall motions still have a
+        // playable native reaction. Never replace it with a missing clip.
+        let start = clip_root(name(motion), 0)?;
         let hit = WallHit { motion, frame: 0, anchor: root - turned(start, turn), turn, then, wall };
         self.t4wall = State { since: None, hit: Some(hit), damage: self.t4wall.damage };
         (self.yaw, self.root_yaw) = (turn, turn);
@@ -247,6 +259,9 @@ impl Fighter {
             for s in &walls.segments {
                 let (a, b, n) = (Vec2::new(s[0], s[1]) * 1000.0, Vec2::new(s[2], s[3]) * 1000.0, Vec2::new(s[4], s[5]));
                 let ab = b - a;
+                if ab == Vec2::ZERO {
+                    continue;
+                }
                 // (a wall faces the fighter: its root on the free side; a wall's back face, the other side's, does not)
                 if (root + moved - a).dot(n) < 0.0 {
                     continue;
@@ -260,7 +275,7 @@ impl Fighter {
             }
             // (a person: each node within its round pushes the fighter away from it, along the way to that node; one
             // behind a wall, the crowds lining Tekken 4's walls, is kept off by that wall)
-            for q in people.iter().filter(|q| !walled_off(walls, root, Vec2::new(q.x, q.z))) {
+            for q in people {
                 let near = bones
                     .iter()
                     .filter(|p| (p.y - q.y).abs() < 1900.0)
@@ -269,7 +284,9 @@ impl Fighter {
                     .filter(|d| d.0 > 0.0)
                     .reduce(|a, b| if b.0 > a.0 { b } else { a });
                 if let Some((d, way)) = near {
-                    moved += way * d;
+                    if !walled_off(walls, root, Vec2::new(q.x, q.z)) {
+                        moved += way * d;
+                    }
                 }
             }
             if moved == was {
@@ -279,7 +296,12 @@ impl Fighter {
         if moved == Vec2::ZERO {
             return;
         }
-        let m = Vec3::new(moved.x, 0.0, moved.y);
+        self.shift_on_stage(Vec3::new(moved.x, 0.0, moved.y));
+    }
+
+    /// A wall clip places the root from its anchor on every frame. Keep
+    /// grid stops and body pushes when the next frame samples that clip.
+    pub fn shift_on_stage(&mut self, m: Vec3) {
         self.position += m;
         if let Some(h) = self.t4wall.hit.as_mut() {
             h.anchor += m;

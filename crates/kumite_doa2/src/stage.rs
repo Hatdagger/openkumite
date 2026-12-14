@@ -1199,7 +1199,8 @@ pub fn thirty_six_door(door: Option<f32>, f: &crate::commands::Fight) -> (f32, f
 /// distance 15 from 0x5F4970 + 16 i, and two of the mesh 0 at x 1.435 and -1.385 (0x357548); 76 and 8 x 83) and the
 /// towers 0x357FB0 (but the one behind the yaw: 77, 79 and 80 but the one nearest the eye of 0x5F4260 (from 11.12 m
 /// out), each of 3 lamps 81 at 0x5F49F0 + 16 j in front of the eye, by 0x2A9668).
-/// shortcut: the board's letters (0x358598 from 0x358608), the breaking sides (0x3571B0, 0x357358: [650810] /
+/// The renderer supplies the notice board text separately (the pack omits the letter meshes).
+/// shortcut: the breaking sides (0x3571B0, 0x357358: [650810] /
 /// [650811], 0x357D20) and 0x2470C8 (+0x63 / +0x64, taken as 0: VERSUS) are not ported
 pub fn thirty_six(t: &ThirtySix) -> Vec<(u32, Mat, f32)> {
     let mut base = Mat::IDENTITY;
@@ -1768,9 +1769,8 @@ const FLASH_YAW: [i32; 3] = [0x5555, 0x8000, 0xAAAA];
 /// camera); 0x361090 the six arms (chunks 51, 52, 49, 50 by the swing curves, 56, and 128 with 129 where shown); lists
 /// 0x5F7600 and 0x5F7668; then 0x360A58 (0x361658 with the intro smoke: chunks 55 and 54 by its tables, list 0x5F76C0)
 /// the flash (chunk 111) and each shown sector's 125..127, its list and wheels 83..89 by [5F7B64] and [5F7B68].
-/// `before`: the bolts before the frame (0x361488 draws before the update). shortcut: the jitters 0x361090 / 0x360A58
-/// add (a random number each, kept in no RAM: up to 5 / 7.5 mm) are left at 0, and 0x30B3F0's vertex animation (153,
-/// 154) is not ported.
+/// `before`: the bolts before the frame (0x361488 draws before the update). The two sky textures (153, 154)
+/// scroll by [`crate::camera::RigMotion::cloud_offsets`].
 pub fn thirty_eight(t: &StormTables, f: &crate::commands::Fight, before: &[(u16, i32); 6], g: &crate::ground::Ground) -> Vec<(u32, Mat)> {
     let s = &f.s38;
     let (yaw, eye) = (f.cam.e46c, f.cam.e480);
@@ -1814,7 +1814,7 @@ pub fn thirty_eight(t: &StormTables, f: &crate::commands::Fight, before: &[(u16,
     let curve = |c: usize| t.swing[c].get(k).copied().unwrap_or(0.0);
     let (turn, height) = ([0, 1, 3].map(|c| curve(c) as i32), curve(2));
     let level = s.level;
-    let arm = [0.0, 2.193 + 0.178 * level, -9.536 - 1.36 * level];
+    let arm = [0.0, 2.193 + 0.178 * level + f.rig.arm_y, -9.536 - 1.36 * level];
     for i in 0..6 {
         let mut sector = base;
         sector.rot_y(0x2AAA * i);
@@ -1835,6 +1835,7 @@ pub fn thirty_eight(t: &StormTables, f: &crate::commands::Fight, before: &[(u16,
         m.translate(arm);
         out.push((56, m));
         if !hidden[i as usize] {
+            sector.translate([0.0, f.rig.arm_y, 0.0]);
             out.extend(list(&[128, 129], sector));
         }
     }
@@ -1872,7 +1873,7 @@ pub fn thirty_eight(t: &StormTables, f: &crate::commands::Fight, before: &[(u16,
         };
         out.extend(list(l, sector));
         let mut m = sector;
-        m.translate([0.0, 3.672, -11.067]);
+        m.translate([0.0, 3.672 + f.rig.wheel_y, -11.067]);
         m.rot_x(s.spin);
         out.extend(list(wheels, m));
         let mut m = sector;

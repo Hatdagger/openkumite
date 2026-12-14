@@ -47,6 +47,8 @@ impl Match {
             } else {
                 self.tekken.fight.crossover_release(victim.position, victim.forward, victim.health, victim.down);
             }
+        } else if let Some(b) = &mut self.br3 {
+            b.release(&victim);
         } else if let Some(d) = &mut self.doa2 {
             d.release(victim.position, victim.forward, victim.health, victim.down);
         } else {
@@ -68,7 +70,7 @@ impl Match {
         let Some(attacker) = self.grappling() else { return };
         for seat in 0..2 {
             let view = &self.views[seat];
-            let mut push = Vec3::ZERO;
+            let mut push = self.cage_position(view.position) - view.position;
             if self.vf4_walls {
                 if self.enclosed {
                     push = self.setup.stage.crossover_wall_position(before[seat], view.position, 0.35) - view.position;
@@ -116,6 +118,27 @@ impl Match {
                 self.refresh();
             }
         }
+        // A throw bypasses normal separation and ground sampling. Follow
+        // the deck after any wall correction, retaining the lift animation.
+        if let Some(g) = &self.doa2_ground {
+            let floor = self.views.each_ref().map(|v| g.height(v.position.x, v.position.z));
+            if attacker == 0 {
+                if let Some(t) = &mut self.t4 {
+                    t.crossover_set_floor(floor[0]);
+                } else {
+                    for (f, y) in self.tekken.fight.fighters.iter_mut().zip(floor) {
+                        f.floor = y * crate::UNITS;
+                    }
+                }
+            } else if let Some(d) = &mut self.doa2 {
+                d.pair_shift(Vec3::Y * (floor[1] - d.ground().height(0., 0.)));
+                d.set_floor(floor[1]);
+            } else {
+                self.virtua.crossover_pair_shift(Vec3::Y * (floor[1] - self.setup.stage.floor_y));
+                self.setup.stage.floor_y = floor[1];
+            }
+            self.refresh();
+        }
         if self.vf4_walls && !self.enclosed && self.phase == Phase::Fight {
             if let Some(loser) = (0..2).find(|&i| self.setup.stage.crossover_ringout(&self.views[i].hurt)) {
                 self.grapple_pose();
@@ -145,6 +168,7 @@ impl Match {
         };
         let vf = match &self.doa2 {
             Some(d) => d.grab(&self.views[0]),
+            None if self.br3.is_some() => None,
             None => self.virtua.crossover_grab(&self.setup),
         };
         // A simultaneous grab is resolved in alternating seat order.
@@ -199,8 +223,9 @@ impl Match {
         let virtua_slot = usize::from(source == Source::Virtua);
         let tekken_rig =
             super::retarget::Rig::character(self.t4.as_ref().map_or(&self.tekken.bodies[tekken_slot].character, |t| &*t.characters[tekken_slot]), self.t4.as_ref().map(|t| t.crossover_scale()));
-        let virtua_rig = match &self.doa2_character {
-            Some(c) if self.doa2.is_some() => super::retarget::Rig::doa2(c),
+        let virtua_rig = match (&self.br3, &self.doa2_character) {
+            (Some(b), _) => b.rig(),
+            (_, Some(c)) if self.doa2.is_some() => super::retarget::Rig::doa2(c),
             _ => super::retarget::Rig::vf4(&self.setup.fighters[virtua_slot].joints),
         };
         let (source_rig, target_rig) = if source == Source::Tekken { (tekken_rig, virtua_rig) } else { (virtua_rig, tekken_rig) };
@@ -297,6 +322,8 @@ impl Match {
                 f.offset = Vec3::ZERO;
                 f.floor = victim.position.y * crate::UNITS;
             }
+        } else if let Some(b) = &mut self.br3 {
+            b.partner(&victim);
         } else if let Some(d) = &mut self.doa2 {
             d.health = victim.health;
             let current = d.position();
@@ -358,6 +385,9 @@ impl Match {
 
 impl Match {
     pub(super) fn own_world_pose(&self, seat: usize) -> Vec<glam::Mat4> {
+        if let (1, Some(b)) = (seat, &self.br3) {
+            return b.world_pose();
+        }
         if let (1, Some(d)) = (seat, &self.doa2) {
             return doa2_pose(d, 0, self.doa2_character.as_ref());
         }

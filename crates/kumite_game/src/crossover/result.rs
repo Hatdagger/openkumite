@@ -43,6 +43,9 @@ impl Match {
         if let Some(f) = self.after_replay.take() {
             self.virtua.f[0] = f;
         }
+        if let (Some(b), Some(state)) = (&mut self.br3, self.br3_after_replay.take()) {
+            b.state = state;
+        }
         if let (Some(d), Some(shown)) = (&mut self.doa2, self.doa2_after_replay.take()) {
             super::doa2_show(&mut d.f, shown);
         }
@@ -64,7 +67,10 @@ impl Match {
         if self.clock == 0 {
             if let Some(w) = self.winner {
                 let loser = 1 - w;
-                self.timeout_loser_frames = if let (1, Some(_)) = (loser, &self.doa2) {
+                self.timeout_loser_frames = if let (1, Some(b)) = (loser, &mut self.br3) {
+                    b.stance();
+                    180
+                } else if let (1, Some(_)) = (loser, &self.doa2) {
                     // DOA2 has no time-up loser pose: it keeps standing
                     180
                 } else if loser == 1 {
@@ -89,7 +95,9 @@ impl Match {
             } else {
                 self.tekken.fight.crossover_release(views[0].position, views[0].forward, views[0].health, false);
             }
-            if let Some(d) = &mut self.doa2 {
+            if let Some(b) = &mut self.br3 {
+                b.stance();
+            } else if let Some(d) = &mut self.doa2 {
                 d.release(views[1].position, views[1].forward, views[1].health, false);
             } else {
                 self.virtua.crossover_release(&self.setup, views[1].position, views[1].forward, views[1].health, false);
@@ -102,13 +110,16 @@ impl Match {
         self.result_camera = None;
         self.loser_camera = None;
         let Some(w) = self.winner else { return };
-        let frames = if let (1, Some(d)) = (w, &mut self.doa2) {
+        let origin = self.solo_origin();
+        let frames = if let (1, Some(b)) = (w, &mut self.br3) {
+            b.victory(origin, self.screen_right.cross(Vec3::Y), self.wins[1] >= self.rounds)
+        } else if let (1, Some(d)) = (w, &mut self.doa2) {
             d.victory(self.wins[1] as usize).clamp(180, 600)
         } else if w == 1 {
             self.virtua.crossover_victory(&self.setup, self.wins[1] as usize).clamp(180, 600)
         } else if let Some(t) = &mut self.t4 {
             let (frames, paired) = t.crossover_victory(&self.views[1]);
-            if paired {
+            if paired && self.br3.is_none() {
                 self.result_pair = Some((super::retarget::Rig::character(&t.characters[1], Some(t.crossover_scale())), super::retarget::Rig::vf4(&self.setup.fighters[0].joints)));
                 match super::result_contact::ContactPose::new(&t.characters[0], &self.setup.fighters[0]) {
                     Ok(contact) => self.result_contact = Some(contact),
@@ -119,7 +130,13 @@ impl Match {
         } else if let Some(r) = &self.tekken.rounds {
             let pick = self.wins.iter().sum::<u32>() as usize % 4;
             let alias = r.win_pose(pick, self.tekken.bodies[0].model_record, self.frame);
-            self.tekken.fight.fighters[0].play_alias(alias);
+            // Tag sets the solo winner's heading from the stage light before
+            // starting the camera, independent of the defeated opponent.
+            self.tekken.pose_places(0, false, [alias; 2]);
+            if self.doa2_cage.is_some() {
+                self.tekken.fight.fighters[0].position = origin.with_y(0.) * crate::UNITS;
+                self.tekken.fight.fighters[0].floor = origin.y * crate::UNITS;
+            }
             let cam = EndCam::winner(self.tekken.camera.data(), &self.tekken.subject(0), self.wins[0] % 2 == 1, 0, &mut |_| 0);
             self.tekken.camera_mode = crate::CameraMode::End { cam, who: 0 };
             self.tekken.step_camera_only();
@@ -169,7 +186,9 @@ impl Match {
     }
 
     fn step_result_pose(&mut self, seat: usize) {
-        if let (1, Some(d)) = (seat, &mut self.doa2) {
+        if let (1, Some(b)) = (seat, &mut self.br3) {
+            b.pose_step();
+        } else if let (1, Some(d)) = (seat, &mut self.doa2) {
             d.pose_step(&self.views[0]);
         } else if seat == 1 {
             self.virtua.crossover_pose_step(&self.setup);
@@ -193,6 +212,10 @@ impl Match {
         }
         if self.timeout_loser_frames > 0 && self.phase_frame == self.timeout_loser_frames {
             self.start_winner_pose();
+            // The incoming BR3 clip and its sound cues start at tick zero.
+            if self.winner == Some(1) && self.br3.is_some() {
+                return;
+            }
         }
         if let Some(focus) = self.result_focus() {
             self.step_result_pose(focus);
@@ -209,7 +232,9 @@ impl Match {
             }
         } else {
             self.step_result_pose(0);
-            if let Some(d) = &mut self.doa2 {
+            if let Some(b) = &mut self.br3 {
+                b.pose_step();
+            } else if let Some(d) = &mut self.doa2 {
                 d.pose_step(&self.views[0]);
             } else {
                 self.virtua.crossover_step(&self.setup, Buttons::default(), &self.views[0], self.screen_right);

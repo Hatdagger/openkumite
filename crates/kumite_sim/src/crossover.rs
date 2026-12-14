@@ -19,6 +19,20 @@ pub struct Sweep {
     pub radius: f32,
 }
 
+impl Sweep {
+    /// Follow the same material points along a moving limb on both frames.
+    /// Space samples by at most one radius, including the ends.
+    pub fn along(self, end: Self) -> impl Iterator<Item = Self> {
+        let length = self.from.distance(end.from).max(self.to.distance(end.to));
+        let radius = self.radius.min(end.radius).max(0.001);
+        let n = ((length / radius).ceil() as u32).clamp(1, 32);
+        (0..=n).map(move |k| {
+            let t = k as f32 / n as f32;
+            Self { from: self.from.lerp(end.from, t), to: self.to.lerp(end.to, t), radius: self.radius + (end.radius - self.radius) * t }
+        })
+    }
+}
+
 /// Horizontal force transferred across engines; vertical launch physics stay native.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Impulse {
@@ -109,16 +123,54 @@ pub struct Grab {
 
 impl Grab {
     pub fn touches(&self, victim: &View) -> bool {
-        victim.health > 0 && !victim.invulnerable && !victim.down && !victim.air && !victim.crouch && self.volumes.iter().any(|s| victim.hurt.iter().any(|h| touches(*s, *h)))
+        victim.health > 0 && !victim.invulnerable && !victim.down && !victim.air && !victim.crouch && self.volumes.iter().any(|s| victim.hurt.iter().any(|h| impact(*s, *h).is_some()))
     }
 }
 
-/// Relative swept spheres, including fast strikes crossing a moving victim.
-fn touches(a: Sweep, b: Sweep) -> bool {
+impl View {
+    /// The Tekken adapters supply one snapshot per step. Advance matching
+    /// hurt spheres from the previous displayed pose, after stage corrections.
+    pub fn sweep_from(&mut self, previous: &[Sweep]) {
+        if self.hurt.len() == previous.len() {
+            for (sphere, old) in self.hurt.iter_mut().zip(previous) {
+                sphere.from = old.to;
+            }
+        }
+    }
+}
+
+/// First contact of two spheres on the same frame interval. Return the
+/// shared surface point, even for a point strike against a large sphere.
+fn impact(a: Sweep, b: Sweep) -> Option<(f32, Vec3)> {
     let p = a.from - b.from;
-    let d = (a.to - a.from) - (b.to - b.from);
-    let t = if d.length_squared() > 1e-10 { (-p.dot(d) / d.length_squared()).clamp(0.0, 1.0) } else { 0.0 };
-    (p + t * d).length_squared() <= (a.radius + b.radius).powi(2)
+    let d = (a.to - b.to) - p;
+    let radius = a.radius + b.radius;
+    let c = p.length_squared() - radius * radius;
+    let t = if c <= 0. {
+        0.
+    } else {
+        let approach = -p.dot(d);
+        if approach <= 0. {
+            return None;
+        }
+        let discriminant = approach * approach - d.length_squared() * c;
+        if discriminant < 0. {
+            return None;
+        }
+        // Smaller quadratic root, avoiding cancellation near the surface.
+        c / (approach + discriminant.sqrt())
+    };
+    if !(0.0..=1.0).contains(&t) {
+        return None;
+    }
+    let a_center = a.from.lerp(a.to, t);
+    let b_center = b.from.lerp(b.to, t);
+    let point = if radius > 0. { a_center.lerp(b_center, a.radius / radius) } else { a_center };
+    Some((t, point))
+}
+
+fn first_impact(strikes: &[Sweep], hurt: &[Sweep]) -> Option<Vec3> {
+    strikes.iter().flat_map(|s| hurt.iter().filter_map(move |h| impact(*s, *h))).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, point)| point)
 }
 
 /// Separation along the fighters' horizontal axis for overlapping native body
@@ -145,11 +197,14 @@ pub fn contacts(pair: [&View; 2]) -> Vec<Contact> {
     for a in 0..2 {
         let (me, victim) = (pair[a], pair[1 - a]);
         let Some(attack) = &me.attack else { continue };
+        if me.health <= 0 {
+            continue;
+        }
         if victim.health <= 0 || victim.invulnerable || (attack.level == Level::High && victim.crouch) || (attack.level == Level::Low && victim.air) || (victim.down != (attack.level == Level::Ground))
         {
             continue;
         }
-        let point = attack.volumes.iter().find_map(|s| victim.hurt.iter().find(|h| touches(*s, **h)).map(|h| (h.to + s.to) * 0.5));
+        let point = first_impact(&attack.volumes, &victim.hurt);
         let Some(point) = point else { continue };
         let front = victim.forward.dot(me.position - victim.position) > 0.0;
         let level_guard = match attack.level {
@@ -239,6 +294,10 @@ impl Fight {
         let gd = self.data.clone();
         let f = &mut self.fighters[0];
         let before = f.root();
+        // Several views can be requested within a tick (walls, grabs, hit
+        // reactions). Only advancing the controller may change the start
+        // of a Tag pair whose first bone is the previous-frame endpoint.
+        f.last_bones = anim.volumes(f, &gd).map(|body| body.bones).unwrap_or_default();
         f.opponent = Opponent {
             root: other.position * 1000.0,
             position: other.position * 1000.0,
@@ -275,8 +334,8 @@ impl Fight {
         if let Some(w) = self.walls.clone() {
             let f = &mut self.fighters[0];
             let now = f.root();
-            if w.blocked(now) && !w.blocked(before) {
-                f.position += Vec3::new(before.x - now.x, 0.0, before.z - now.z);
+            if w.crosses_wall(before, now) {
+                f.shift_on_stage(Vec3::new(before.x - now.x, 0.0, before.z - now.z));
             }
         }
         if let Some(floor) = self.floor.clone() {
@@ -289,17 +348,16 @@ impl Fight {
         }
     }
 
-    pub fn crossover_view(&mut self, body: &BodyVolumes) -> View {
+    pub fn crossover_view(&self, body: &BodyVolumes) -> View {
         self.crossover_view_at(body, 0)
     }
 
-    pub fn crossover_view_at(&mut self, body: &BodyVolumes, side: usize) -> View {
+    pub fn crossover_view_at(&self, body: &BodyVolumes, side: usize) -> View {
         let gd = &self.data;
-        let f = &mut self.fighters[side];
+        let f = &self.fighters[side];
         let m = f.current_move(gd).clone();
         let mut segments = f.attack_segments(gd);
         segments.extend(f.pair_segments(gd, &body.bones));
-        f.last_bones.clone_from(&body.bones);
         let p = f.posture(gd);
         let crouched = usize::from(f.opponent.posture & posture::CROUCHING != 0);
         let reaction = |slot| gd.reactions.entries.get(m.reaction.index).and_then(|e| e.victims.get(slot)).and_then(|a| f.resolve(*a)).and_then(|c| f.moves(gd, c.bank).moves.get(c.index));
@@ -450,6 +508,34 @@ impl Fight {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn first_surface_contact_is_independent_of_volume_order() {
+        let jab = Sweep { from: Vec3::NEG_X, to: Vec3::X, radius: 0.05 };
+        let arm = Sweep { from: Vec3::NEG_X * 0.35, to: Vec3::NEG_X * 0.35, radius: 0.1 };
+        let chest = Sweep { from: Vec3::ZERO, to: Vec3::ZERO, radius: 0.2 };
+        let slow = Sweep { to: Vec3::ZERO, ..jab };
+        for (strikes, body) in [([jab, slow], [arm, chest]), ([slow, jab], [chest, arm])] {
+            let p = first_impact(&strikes, &body);
+            assert!(p.is_some_and(|p| p.distance(Vec3::NEG_X * 0.45) < 0.00001));
+        }
+        let point = Sweep { radius: 0., ..jab };
+        assert!(impact(point, chest).is_some_and(|(t, p)| (t - 0.4).abs() < 0.00001 && (p.x + 0.2).abs() < 0.00001));
+    }
+
+    #[test]
+    fn two_moving_spheres_must_cross_at_the_same_time() {
+        let jab = Sweep { from: Vec3::NEG_X, to: Vec3::X, radius: 0.05 };
+        let step = Sweep { from: Vec3::NEG_Z, to: Vec3::Z, radius: 0.1 };
+        assert!(impact(jab, step).is_some());
+        assert!(impact(jab, Sweep { to: Vec3::Z * 3., ..step }).is_none());
+        assert!(impact(jab, Sweep { from: Vec3::Y * 0.151, to: Vec3::Y * 0.151, ..step }).is_none());
+        assert!(impact(jab, jab).is_some_and(|(time, point)| time == 0. && point == jab.from));
+        let mut body = View { hurt: vec![Sweep { from: step.to, ..step }], ..Default::default() };
+        body.sweep_from(&[Sweep { to: step.from, ..step }]);
+        assert!(impact(jab, body.hurt[0]).is_some());
+    }
+
     #[test]
     fn body_push_uses_limb_positions_and_vertical_clearance() {
         let body = |p| Sweep { from: p, to: p, radius: 0.2 };
@@ -498,7 +584,9 @@ mod tests {
         };
         let a = View { position: Vec3::NEG_X, forward: Vec3::X, health: 10000, hurt: vec![Sweep { from: Vec3::Y, to: Vec3::Y, radius: 0.2 }], attack: Some(attack), ..Default::default() };
         let mut b = View { position: Vec3::X, forward: Vec3::NEG_X, ..a.clone() };
-        assert_eq!(contacts([&a, &b]).len(), 2);
+        let trade = contacts([&a, &b]);
+        assert_eq!(trade.len(), 2);
+        assert!(trade[0].point.distance(Vec3::new(-0.2, 1., 0.)) < 1e-5);
         b.guard = true;
         assert!(contacts([&a, &b])[0].blocked);
         b.crouch = true;

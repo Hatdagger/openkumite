@@ -3018,19 +3018,29 @@ fn in_box(a: Vec3, b: Vec3, s: &Sphere) -> bool {
 }
 
 fn segment_hits(a: Vec3, b: Vec3, s: &Sphere) -> bool {
+    segment_contact(a, b, s).is_some()
+}
+
+// Return the first point on the clipped cylinder. Projecting the full
+// 3D segment toward its centre can put a spark inside the victim or
+// outside the height band that actually passed the hit test.
+fn segment_contact(a: Vec3, b: Vec3, s: &Sphere) -> Option<Vec3> {
+    if !a.is_finite() || !b.is_finite() || !s.centre.is_finite() || !s.radius.is_finite() || s.radius < 0. {
+        return None;
+    }
     let (lo, hi) = (s.centre.y - s.radius, s.centre.y + s.radius);
     let (mut t0, mut t1) = (0.0f32, 1.0f32);
     let dy = b.y - a.y;
     if dy.abs() < 1e-6 {
         if a.y < lo || a.y > hi {
-            return false;
+            return None;
         }
     } else {
         let (ta, tb) = ((lo - a.y) / dy, (hi - a.y) / dy);
         t0 = t0.max(ta.min(tb));
         t1 = t1.min(ta.max(tb));
         if t0 > t1 {
-            return false;
+            return None;
         }
     }
     // closest horizontal distance on the clipped part
@@ -3038,7 +3048,19 @@ fn segment_hits(a: Vec3, b: Vec3, s: &Sphere) -> bool {
     let (p0, p1, c) = (p(t0), p(t1), glam::Vec2::new(s.centre.x, s.centre.z));
     let d = p1 - p0;
     let t = if d.length_squared() > 0.0 { ((c - p0).dot(d) / d.length_squared()).clamp(0.0, 1.0) } else { 0.0 };
-    (p0 + d * t).distance(c) <= s.radius
+    if (p0 + d * t).distance(c) > s.radius {
+        return None;
+    }
+    let offset = p0 - c;
+    let outside = offset.length_squared() - s.radius * s.radius;
+    let entry = if outside <= 0.0 || t == 0.0 {
+        0.0
+    } else {
+        let approach = -offset.dot(d);
+        let disc = approach * approach - d.length_squared() * outside;
+        (outside / (approach + disc.max(0.0).sqrt())).min(t)
+    };
+    Some(a.lerp(b, t0 + (t1 - t0) * entry))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -3070,7 +3092,7 @@ pub struct HitEvent {
     pub limb: u32,
     /// The attacker was ki-charged (its heavy-hit sparks are blue).
     pub ki: bool,
-    /// Where it struck (game units, world; the closest point of the strike to the struck sphere).
+    /// Where it struck (game units, world; entry into the first eligible hurt volume).
     pub point: Vec3,
     pub victim: usize,
     /// Victim's health afterwards (whole points).
@@ -3160,13 +3182,54 @@ impl Walls {
 
     /// Whether a point (game units) is in a blocked cell (off the grid counts as blocked).
     pub fn blocked(&self, p: Vec3) -> bool {
-        let x = ((p.x / 1000.0 - self.origin[0]) / self.cell).floor();
-        let z = ((p.z / 1000.0 - self.origin[1]) / self.cell).floor();
-        if x < 0.0 || z < 0.0 || x >= self.size[0] as f32 || z >= self.size[1] as f32 {
+        let [x, z] = self.grid(p).map(f32::floor);
+        !(x >= 0.0 && z >= 0.0 && x < self.size[0] as f32 && z < self.size[1] as f32) || self.cell_blocked(x as usize, z as usize)
+    }
+
+    fn grid(&self, p: Vec3) -> [f32; 2] {
+        [(p.x / 1000.0 - self.origin[0]) / self.cell, (p.z / 1000.0 - self.origin[1]) / self.cell]
+    }
+
+    fn cell_blocked(&self, x: usize, z: usize) -> bool {
+        self.rows.get(z).and_then(|r| r.get(x / 8)).is_none_or(|b| b >> (x % 8) & 1 != 0)
+    }
+
+    /// Walk every cell entered by the root, including narrow walls
+    /// between two open endpoints. Allow a blocked spawn to move out.
+    fn crosses_wall(&self, from: Vec3, to: Vec3) -> bool {
+        if self.blocked(from) {
+            return false;
+        }
+        if self.blocked(to) {
             return true;
         }
-        let (x, z) = (x as usize, z as usize);
-        self.rows.get(z).and_then(|r| r.get(x / 8)).is_none_or(|b| b >> (x % 8) & 1 != 0)
+        let start = self.grid(from);
+        let end = self.grid(to);
+        let mut cell = start.map(|v| v as usize);
+        let goal = end.map(|v| v as usize);
+        while cell != goal {
+            let [tx, tz] = [0, 1].map(|axis| {
+                if cell[axis] == goal[axis] {
+                    return f32::INFINITY;
+                }
+                let edge = cell[axis] + usize::from(cell[axis] < goal[axis]);
+                (edge as f32 - start[axis]) / (end[axis] - start[axis])
+            });
+            // A corner shared by two cells enters the diagonal cell.
+            for (axis, cross) in [tx <= tz, tz <= tx].into_iter().enumerate() {
+                if cross {
+                    if cell[axis] < goal[axis] {
+                        cell[axis] += 1;
+                    } else {
+                        cell[axis] -= 1;
+                    }
+                }
+            }
+            if self.cell_blocked(cell[0], cell[1]) {
+                return true;
+            }
+        }
+        false
     }
 }
 
@@ -4115,7 +4178,10 @@ impl Fight {
         self.ball_step(&gd, &[&bodies[0], &bodies[1]]);
         // a fighter stopped by a wall: the push between the two moves the other one instead
         if self.keep_off_walls(roots_before) && self.link.is_none() && pair {
-            self.separate(bodies.each_ref());
+            // Rebuild the contact poses after moving the stopped fighter
+            // back to the safe side. The input bodies predate this tick.
+            let placed: [Option<BodyVolumes>; 2] = std::array::from_fn(|i| anims[i].volumes(&self.fighters[i], &gd));
+            self.separate([placed[0].as_ref().unwrap_or(&bodies[0]), placed[1].as_ref().unwrap_or(&bodies[1])]);
             self.keep_off_walls(roots_before);
         }
         // a Tekken 4 arena: each one on its floor, under its root as it now stands
@@ -4147,7 +4213,16 @@ impl Fight {
             self.breaks.step();
             for (_, r) in self.breaks.records.iter().enumerate().filter(|(k, _)| was.get(*k) == Some(&false) && self.breaks.ended(*k)) {
                 if let Some(w) = self.walls.as_mut() {
-                    std::sync::Arc::make_mut(w).free(&r.cells);
+                    let walls = std::sync::Arc::make_mut(w);
+                    walls.free(&r.cells);
+                    // Keep segment indices stable for the other scripts.
+                    // These zero-length segments no longer push the body
+                    // or block a path to one of the stage's spectators.
+                    for &k in &r.walls {
+                        if let Some(s) = walls.segments.get_mut(k) {
+                            *s = [0.0; 6];
+                        }
+                    }
                 }
             }
         }
@@ -4206,10 +4281,10 @@ impl Fight {
         let mut stopped = false;
         for (f, b) in self.fighters.iter_mut().zip(before) {
             let now = f.root();
-            if !w.blocked(now) || w.blocked(b) {
+            if !w.crosses_wall(b, now) {
                 continue;
             }
-            f.position += Vec3::new(b.x - now.x, 0.0, b.z - now.z);
+            f.shift_on_stage(Vec3::new(b.x - now.x, 0.0, b.z - now.z));
             stopped = true;
         }
         stopped
@@ -4663,11 +4738,9 @@ impl Fight {
             let half = if whole { 1 } else { 2 };
             if t3 {
                 // (cut down in the game's z, OpenKumite's negated)
-                f.position.x += (d[0] >> (half - 1)) as f32;
-                f.position.z -= (-d[1] >> (half - 1)) as f32;
+                f.shift_on_stage(Vec3::new((d[0] >> (half - 1)) as f32, 0.0, -(-d[1] >> (half - 1)) as f32));
             } else {
-                f.position.x += (d[0] / half) as f32;
-                f.position.z += (d[1] / half) as f32;
+                f.shift_on_stage(Vec3::new((d[0] / half) as f32, 0.0, (d[1] / half) as f32));
             }
             // (Tekken 3's +0xD5: this fighter's push vector is not nothing)
             f.pushed = !t3 || d != [0, 0];
@@ -4722,14 +4795,16 @@ impl Fight {
             }
             // segment by segment, each against spheres 0..13 in order: the first contact decides the zone (0x80047CBC)
             // (Tekken 3: the PS1's box test first)
-            let contact = segs.iter().find_map(|(p, q)| bodies[1 - a].hurt.iter().find(|s| (gd.tag_juggles || in_box(*p, *q, s)) && segment_hits(*p, *q, s)).map(|s| (s, *p, *q)));
-            if let Some((s, p, q)) = contact {
-                // the strike's closest point to the sphere centre, pulled onto the sphere surface
-                let d = q - p;
-                let t = if d.length_squared() > 0.0 { ((s.centre - p).dot(d) / d.length_squared()).clamp(0.0, 1.0) } else { 1.0 };
-                let on_seg = p + d * t;
-                let point = s.centre + (on_seg - s.centre).clamp_length_max(s.radius);
-                hits.push((a, s.zone, point, q - p));
+            let contact = segs.iter().find_map(|&(p, q)| {
+                bodies[1 - a].hurt.iter().find_map(|s| {
+                    if !gd.tag_juggles && !in_box(p, q, s) {
+                        return None;
+                    }
+                    segment_contact(p, q, s).map(|point| (a, s.zone, point, q - p))
+                })
+            });
+            if let Some(hit) = contact {
+                hits.push(hit);
             }
         }
         // an attack on its last active frame without contact whiffed (+0xD2, 0x80044374)
@@ -5232,6 +5307,34 @@ pub(crate) fn step_objects(objects: &mut objects::Objects, gd: &GameData, fighte
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fast_step_cannot_skip_a_blocked_cell_or_cut_a_corner() {
+        let mut walls = Walls { origin: [0., 0.], cell: 0.1, size: [4, 3], rows: vec![vec![2], vec![0], vec![0]], segments: vec![] };
+        let a = Vec3::new(50., 0., 50.);
+        let b = Vec3::new(350., 0., 50.);
+        assert!(walls.crosses_wall(a, b));
+        assert!(walls.crosses_wall(b, a));
+        assert!(walls.crosses_wall(a, b + Vec3::Z * 110.));
+        assert!(!walls.crosses_wall(a, a + Vec3::new(200., 0., 200.)));
+        assert!(!walls.crosses_wall(a + Vec3::X * 100., b));
+        walls.free(&[[1, 0]]);
+        assert!(!walls.crosses_wall(a, b));
+        assert!(walls.crosses_wall(a, b + Vec3::X * 100.));
+    }
+
+    #[test]
+    fn strike_entry_stays_on_the_path_and_in_the_height_band() {
+        let s = Sphere { centre: Vec3::ZERO, radius: 100., zone: 1 };
+        for axis in [Vec3::X, Vec3::NEG_X, Vec3::Y, Vec3::NEG_Z] {
+            let p = axis * 100.;
+            assert_eq!(segment_contact(p * 2., -p * 2., &s), Some(p));
+            assert_eq!(segment_contact(p, p, &s), Some(p));
+        }
+        let start = Vec3::new(90., 200., 0.);
+        assert_eq!(segment_contact(start, start - Vec3::Y * 400., &s), Some(start - Vec3::Y * 100.));
+        assert!(!segment_hits(start, start + Vec3::X, &s));
+    }
 
     #[test]
     fn tekken_tags_root_is_scaled_and_cut_as_the_ps2s() {

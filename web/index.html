@@ -18,6 +18,8 @@
   body { display: flex; align-items: center; justify-content: center; }
   canvas { width: 960px; height: 720px; outline: none; }
   /* the Game data screen (app/src/gamedata): the engine's canvas over the whole window, the game's page bits hidden */
+  /* Beast renders to the viewport and follows the canvas resize observer, including rotation. */
+  body.beast canvas { width: 100vw !important; height: 100dvh !important; touch-action: none; }
   body.data canvas { position: fixed; inset: 0; touch-action: none; }
   body.data #pad, body.data #foot, body.data #tip, body.data #data-btn, body.data #rotate { display: none !important; }
   #error a { color: #fff; }
@@ -510,6 +512,7 @@
         if (at && !blobs.has(url)) blobs.set(url, URL.createObjectURL(at));
         return blobs.get(url);
       },
+      packedSize(url) { return packed(url)?.size; },
       has(url) { const at = packed(url); return at === undefined ? undefined : !!at; },
       // still arriving: bytes so far, bytes expected, files
       progress() {
@@ -608,7 +611,11 @@
   // the main game (the Game data screen's MAIN GAME, app/src/save.rs): 'ttt', 't4', 'vf4', else Tekken 3
   const mainGame = () => { try { return localStorage.getItem('openkumite_game'); } catch { return null; } };
   // (Tekken 4 plays on Tekken Tag Tournament's game root, as app/src/packs.rs game_root)
+  const mountedGame = mainGame();
+  const beast = () => ['br1', 'br2', 'br3'].includes(mainGame());
   const tttRoot = () => ['ttt', 't4'].includes(mainGame());
+  document.body.classList.toggle('beast', beast());
+  if (beast()) document.getElementById('hint').textContent = 'Click for keyboard and sound · WASD to move · J K L I to fight · Enter to start · F10 for Game data';
   if (mainGame() === 'vf4') document.getElementById('hint').textContent = 'Click the picture for keyboard and sound · arrows = move, J = guard, K = punch, L = kick, Enter = START, Esc = back · gamepads';
   // the conversion this browser keeps: the Tekken 3 pack (assets), and over it, once installed (convert_worker.js),
   // the Tekken 2 pack's assets/ and the extras (the packs installed: what they add to or change in it, and the whole's
@@ -616,6 +623,27 @@
   // its pack's extras/ (installed on the games' data as they are now: app/src/packs.rs ttt_layers); its files and
   // size, or null
   const stored = async () => {
+    if (beast()) {
+      const ps2 = mainGame() === 'br3';
+      const base = await pack(ps2 ? 'br3' : 'br2');
+      if (!base?.files.has('manifest.json')) return null;
+      if (ps2) {
+        let manifest;
+        try { manifest = JSON.parse(await base.files.get('manifest.json').text()); } catch { return null; }
+        const boot = manifest?.game === 'Bloody Roar 3 (Europe) SLES-50203' ? 'game/SLES_502.03'
+          : manifest?.game === 'Bloody Roar 3 (USA) SLUS-20212' ? 'game/SLUS_202.12' : null;
+        if (!boot || manifest.format !== 2 || !base.files.has(boot) || !base.files.has('game/image00/ISSHIKI/TITLE/TITLE.SEQ')) return null;
+      } else {
+        // The two PS1 modes read the same packs, with BR1 files mounted under br1/.
+        if (!base.files.has('engine/tables.okt')) return null;
+        const extra = await pack('br1');
+        if (extra?.files.has('manifest.json') && extra.files.has('engine/tables.okt')) {
+          for (const [p, file] of extra.files) base.files.set('br1/' + p, file);
+          base.size += extra.size;
+        } else if (mainGame() === 'br1') return null;
+      }
+      return base;
+    }
     if (mainGame() === 'vf4') {
       const vf4 = await pack('vf4');
       if (!vf4?.files.has('manifest.json')) return null;
@@ -715,6 +743,7 @@
     const files = converted(all);
     if (!files) return message('That folder has no manifest.json, so it isn’t a converted game. Drop the folder kumite_converter wrote.');
     const manifest = JSON.parse(await files.find(([p]) => p === 'manifest.json')[1].text());
+    if (/^Bloody Roar/.test(manifest.game ?? '')) return message('Choose the original disc image in Game data for Bloody Roar.');
     const name = manifest.pack === 'vf4' ? 'vf4' : 'assets';
     storing = true;
     setup.dataset.state = 'copying';
@@ -834,11 +863,11 @@
   const DISC_FILES = ['.cue', '.bin', '.iso', '.chd', '.ccd', '.img', '.mds', '.mdf', '.ecm', '.pbp', '.wav',
     '.zip', '.7z', '.tar', '.gz', '.tgz', '.xz', '.txz', '.zst', '.tzst'];
   const ARCHIVE = /\.(zip|7z|tar|gz|tgz|xz|txz|zst|tzst)$/i;
-  const NAMES = { t3: 'Tekken 3', t2: 'Tekken 2', cs: 'Counter-Strike', t3arcade: 'Tekken 3 arcade', ttt: 'Tekken Tag Tournament (beta)', t4: 'Tekken 4 (beta)', vf4: 'Virtua Fighter 4 Evolution (alpha)' }; // (beta: as app/src/gamedata/mod.rs beta)
-  const PARTS = ['t3', 't2', 'cs', 't3arcade', 'ttt', 't4', 'vf4'];
+  const NAMES = { t3: 'Tekken 3', t2: 'Tekken 2', cs: 'Counter-Strike', t3arcade: 'Tekken 3 arcade', ttt: 'Tekken Tag Tournament (beta)', t4: 'Tekken 4 (beta)', vf4: 'Virtua Fighter 4 Evolution (alpha)', br1: 'Bloody Roar', br2: 'Bloody Roar 2', br3: 'Bloody Roar 3' }; // (beta: as app/src/gamedata/mod.rs beta)
+  const PARTS = ['t3', 't2', 'cs', 't3arcade', 'ttt', 't4', 'vf4', 'br1', 'br2', 'br3'];
   // what a conversion writes (its pack and the extras it installs), and an archive's image unpacked
-  const NEEDED = { t3: 1.5e9, t2: 1.8e9, cs: 0.2e9, t3arcade: 0.03e9, ttt: 0.75e9, t4: 4.0e9, vf4: 3.0e9 };
-  const STORES = { t3: ['assets.pack', 'assets.idx'], t2: ['t2.pack', 't2.idx'], cs: ['cs.pack', 'cs.idx'], t3arcade: ['arcade.pack', 'arcade.idx'], ttt: ['ttt.pack', 'ttt.idx'], t4: ['t4.pack', 't4.idx'], vf4: ['vf4.pack', 'vf4.idx'] };
+  const NEEDED = { t3: 1.5e9, t2: 1.8e9, cs: 0.2e9, t3arcade: 0.03e9, ttt: 0.75e9, t4: 4.0e9, vf4: 3.0e9, br1: 1.5e9, br2: 1.5e9, br3: 3.0e9 };
+  const STORES = { t3: ['assets.pack', 'assets.idx'], t2: ['t2.pack', 't2.idx'], cs: ['cs.pack', 'cs.idx'], t3arcade: ['arcade.pack', 'arcade.idx'], ttt: ['ttt.pack', 'ttt.idx'], t4: ['t4.pack', 't4.idx'], vf4: ['vf4.pack', 'vf4.idx'], br1: ['br1.pack', 'br1.idx'], br2: ['br2.pack', 'br2.idx'], br3: ['br3.pack', 'br3.idx'] };
   const fileSize = async (name) => { try { return (await (await (await root()).getFileHandle(name)).getFile()).size; } catch { return 0; } };
   // the files picked or dropped for a part as [name, File]: a disc image's (the converter finds the image among
   // them), or the Half-Life folder's levels and textures by path below the folder
@@ -852,7 +881,7 @@
     ? all.filter(([p]) => /\.(bsp|wad)$/i.test(p)).map(([p, f]) => [p.split('/').slice(1).join('/') || p, f])
     : all.filter(([p]) => DISC_FILES.some((e) => p.toLowerCase().endsWith(e))).map(([p, f]) => [p.split('/').pop(), f]);
   const okData = window.okData = {
-    loading: true, state: null, sizes: { t3: 0, t2: 0, cs: 0, t3arcade: 0, ttt: 0, t4: 0, vf4: 0 },
+    loading: true, state: null, sizes: { t3: 0, t2: 0, cs: 0, t3arcade: 0, ttt: 0, t4: 0, vf4: 0, br1: 0, br2: 0, br3: 0 },
     job: null, outcome: null, pending: null, picking: null, message: null,
     dropped: null, hovering: false, changed: false, open: false, worker: null,
     // what each part's next conversion leaves out, as the player chose it (none: what its pack left out)
@@ -860,12 +889,12 @@
     snapshot() {
       const s = this.state;
       const parts = {};
-      for (const p of PARTS) parts[p] = { converted: !!s?.[p], size: this.sizes[p], manifest: s?.[p] ?? null, outdated: !!s?.outdated?.includes(p), skip: this.skips[p] ?? null };
+      for (const p of PARTS) parts[p] = { converted: !!s?.[p], size: this.sizes[p], manifest: p.startsWith('br') ? null : s?.[p] ?? null, outdated: !!s?.outdated?.includes(p), skip: this.skips[p] ?? null };
       const job = this.job && { kind: this.job.kind, part: this.job.part, seconds: (Date.now() - this.job.started) / 1000, log: this.job.log, cancelling: !!this.job.cancelling };
       return JSON.stringify({
-        loading: this.loading, parts, playable: mainGame() === 'vf4' ? !!s?.vf4 : mainGame() === 'ttt' ? !!s?.ttt : mainGame() === 't4' ? !!(s?.ttt && s?.t4?.fighters?.length) : !!(s?.t3 && s?.installed), main: ['ttt', 't4', 'vf4'].includes(mainGame()) ? mainGame() : 't3', job, outcome: this.outcome,
+        loading: this.loading, parts, playable: beast() ? !!(s?.[mainGame()] && (mainGame() !== 'br1' || s.br2)) : mainGame() === 'vf4' ? !!s?.vf4 : mainGame() === 'ttt' ? !!s?.ttt : mainGame() === 't4' ? !!(s?.ttt && s?.t4?.fighters?.length) : !!(s?.t3 && s?.installed), main: ['ttt', 't4', 'vf4', 'br1', 'br2', 'br3'].includes(mainGame()) ? mainGame() : 't3', job, outcome: this.outcome,
         pending: this.pending && { part: this.pending.part, image: this.pending.image, needed: this.pending.needed, free: this.pending.free },
-        picking: this.picking, dropped: !!this.dropped, hovering: this.hovering, message: this.message, changed: this.changed,
+        picking: this.picking, dropped: !!this.dropped, hovering: this.hovering, message: this.message, changed: this.changed || mountedGame !== mainGame(),
       });
     },
     // the page as the screen needs it (the canvas over the window, no pad, no hints), or as the game does
@@ -915,7 +944,8 @@
       // writes over: the part's own packs (read now: the sizes kept may be from before a job or not read yet), and an
       // archive's image or a copy left by a job stopped short
       const { quota = 0, usage = 0 } = await navigator.storage.estimate().catch(() => ({}));
-      const own = [...STORES[part], ...(part === 't3' ? ['extras.pack', 'extras.idx'] : []), 'unpacked.tmp', 'assets.pack.new', 'assets.idx.new'];
+      // A Bloody Roar replacement keeps the previous pack until its new index is committed.
+      const own = [...(part.startsWith('br') ? [] : STORES[part]), ...(part === 't3' ? ['extras.pack', 'extras.idx'] : []), 'unpacked.tmp', 'assets.pack.new', 'assets.idx.new'];
       const reclaimed = (await Promise.all(own.map(fileSize))).reduce((a, b) => a + b, 0);
       const free = Math.max(0, quota - usage + reclaimed);
       const pending = { part, files, image, needed: Math.round(needed), free: Math.round(free) };
@@ -974,6 +1004,7 @@
         const done = { t3: 'Tekken 3 is converted: the game can start.', t2: 'Tekken 2 is converted: its fighters are in the roster.', cs: 'Counter-Strike is converted: its levels are arenas now.',
           t3arcade: 'The arcade stages are converted: they replace the PlayStation ones (OPTION, GRAPHICS, STAGES chooses).', ttt: 'Tekken Tag Tournament (beta) is converted.',
           t4: 'Tekken 4 (beta) is converted: MAIN GAME plays it, and its arenas join Tekken Tag\'s once OPTIONS, GAME OPTIONS, TEKKEN 4 ARENAS is ON.',
+          br1: d.done?.br2 ? 'Bloody Roar is converted.' : 'Bloody Roar is converted. Install Bloody Roar 2 as well to play.', br2: 'Bloody Roar 2 is converted.', br3: 'Bloody Roar 3 is converted.',
           vf4: 'Virtua Fighter 4 Evolution (alpha) is converted: select it as the main game to play.' };
         const message = ok ? done[j.part] : d.cancelled ? (j.kind === 'convert' ? `${NAMES[j.part]} was not converted. Convert it again whenever you like.` : 'Stopped.')
           : d.quota ? 'Not enough space in this browser for that. Free some disk space, then try again.' : d.error;
@@ -1008,11 +1039,11 @@
   } catch (e) { fail(`Cannot read the folder "${folder.name}" (${e.message}).`); }
   // no game data here yet: the game starts on its Game data screen (the engine's; this page its host: okData)
   // (Tekken Tag Tournament or Tekken 4 the main game: their packs alone)
-  const noData = tttRoot() ? !kept : !local && !(serverAssets && (await fetch('assets/manifest.json', { method: 'HEAD' }).then((r) => r.ok, () => false)));
+  const noData = (tttRoot() || beast()) ? !kept : !local && !(serverAssets && (await fetch('assets/manifest.json', { method: 'HEAD' }).then((r) => r.ok, () => false)));
   window.okNoData = noData;
   okData.refresh();
   let preload = [];
-  if (!noData && mainGame() !== 'vf4' && !location.hash.includes('nopreload')) {
+  if (!noData && !beast() && mainGame() !== 'vf4' && !location.hash.includes('nopreload')) {
     try { preload = await (await fetch('preload.json')).json(); } catch (e) { /* none: everything as read */ }
   }
   const wanted = [[WASM, 0], ...preload];
@@ -1039,6 +1070,23 @@
   __okfs.forget(WASM);
   // (not fetched ahead: by its versioned name, not the glue's own guess without the version)
   init({ module_or_path: wasm ?? WASM }).then(() => {
+    // The chosen resolution can leave too little room for a wrapped hint.
+    // Keep it measurable while hidden so resizing restores it automatically.
+    const foot = document.getElementById('foot');
+    const fitHint = new ResizeObserver(() => {
+      const canvas = document.querySelector('canvas');
+      const overlaps = canvas && canvas.getBoundingClientRect().bottom > foot.getBoundingClientRect().top;
+      foot.style.visibility = overlaps ? 'hidden' : '';
+    });
+    const watchCanvas = () => {
+      const canvas = document.querySelector('canvas');
+      if (canvas) fitHint.observe(canvas);
+    };
+    fitHint.observe(document.body);
+    fitHint.observe(foot);
+    new MutationObserver(watchCanvas).observe(document.body, { childList: true });
+    watchCanvas();
+
     // the canvas winit adds takes the keyboard once clicked
     const focus = () => { const c = document.querySelector('canvas'); if (c) { c.tabIndex = 0; c.focus(); } };
     document.addEventListener('click', focus);

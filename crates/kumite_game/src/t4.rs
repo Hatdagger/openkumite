@@ -217,6 +217,7 @@ pub struct T4Fight {
     crossover_floor: f32,
     crossover_scale: f32,
     pub ground: Arc<Vec<Vec3>>,
+    soles: [crate::feet::Soles; 2],
     /// The fight area's middle (mm, x / z) and P1's facing there, its spots ([`T4Fight::set_area`]).
     centre: [f32; 2],
     facing: u16,
@@ -489,6 +490,7 @@ impl T4Fight {
             crossover_floor: 0.0,
             crossover_scale: 1.0,
             ground,
+            soles: Default::default(),
             centre: [0.0; 2],
             facing: 0x4000,
             spots: None,
@@ -837,7 +839,8 @@ impl T4Fight {
                 }
             }
         }
-        let place = if self.ground.is_empty() { place } else { crate::feet::plant_joints(ch, &[], LEGS, PELVIS, &mut pose, place, self.ground.as_chunks::<3>().0, y / crate::UNITS) };
+        let place =
+            if self.ground.is_empty() { place } else { crate::feet::plant_cached(ch, &[], LEGS, PELVIS, &mut pose, place, self.ground.as_chunks::<3>().0, y / crate::UNITS, Some(&self.soles[k])) };
         crate::t4rig::apply_helpers(&mut pose, &self.bones[k], &self.parents[k]);
         // the fingers by the hands' poses (file bones 54-68 the left, 69-83 the right mirrored per joint: 0x184028)
         if !self.lists[k].hands.is_empty() {

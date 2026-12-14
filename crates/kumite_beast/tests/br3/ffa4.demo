@@ -1,0 +1,7 @@
+# BR3 demo: a FREE FOR ALL of four computers (engine addition: the 4-fighter modes, `fight::br3::multi`): Yugo,
+# Alice and the hidden Kohryu and Uranus (open by default) on stage 4, every one played by the game's AI, with some
+# variety; the match to its end.
+start multi ffa 12,1,13,14 4
+frames 19500
+seed 7
+variety 2

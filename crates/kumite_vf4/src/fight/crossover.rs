@@ -240,6 +240,10 @@ impl Fight {
         let f = &self.f[i];
         let info = s.info(i, &f.mot.name);
         let active = !f.hit_done && matches!(f.state, State::Attack | State::Throw) && info.is_some_and(|m| f.mot.f as i32 >= m.hit_start.unwrap_or(1) && (f.mot.f as i32) < m.hit_end.unwrap_or(0));
+        // Match Fight::resolve. Only the first grounded frame uses
+        // the counter pose. Later frames and airborne hits use the two
+        // displayed samples, including movement resolved by the arena.
+        let first = !f.air && info.and_then(|m| m.hit_start).is_some_and(|start| f.mot.f as i32 == start);
         let attack = info.and_then(|m| m.attack.map(|a| (m, a))).filter(|(_, a)| active && a.attr & 4 == 0 && !(8..=10).contains(&a.hit_level)).map(|(m, a)| Attack {
             name: f.mot.name.clone(),
             level: match a.hit_level {
@@ -262,7 +266,13 @@ impl Fight {
             rise: None,
             knockdown: a.flags & (0x400 | 0x800) != 0 || (a.damage >= 30 && a.flags & 0x8000 == 0),
             unblockable: a.flags & 0x10000 != 0,
-            volumes: (0..26).filter(|i| f.atk & (1 << i) != 0).map(|i| Sweep { from: f.cur[i], to: f.acur[i], radius: f.r[i] }).collect(),
+            volumes: (0..26)
+                .filter(|i| f.atk & (1 << i) != 0)
+                .map(|i| {
+                    let (from, to) = if first { (f.cur[i], f.acur[i]) } else { (f.prev[i], f.cur[i]) };
+                    Sweep { from, to, radius: f.r[i] }
+                })
+                .collect(),
         });
         View {
             position: f.pos,

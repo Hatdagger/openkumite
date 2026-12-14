@@ -36,11 +36,14 @@ pub enum Part {
     /// Dead or Alive 2 Hardcore (PlayStation 2): a game of its own, a pack converted outside the game (doa2conv), listed
     /// only once installed.
     Doa2,
+    Br1,
+    Br2,
+    Br3,
 }
 
 impl Part {
     /// (the games of their own last: the parts' indices before them hold)
-    pub const ALL: [Part; 8] = [Part::T3, Part::T2, Part::Cs, Part::Arcade, Part::Ttt, Part::T4, Part::Vf4, Part::Doa2];
+    pub const ALL: [Part; 11] = [Part::T3, Part::T2, Part::Cs, Part::Arcade, Part::Ttt, Part::T4, Part::Vf4, Part::Doa2, Part::Br1, Part::Br2, Part::Br3];
     /// The packs with an `assets/` folder the game reads as it is, the first first.
     pub const LAYERED: [Part; 3] = [Part::T2, Part::Cs, Part::Arcade];
     /// The packs, in their install order (kumite_converter's: Counter-Strike's then Tekken 2's).
@@ -55,6 +58,9 @@ impl Part {
             Part::Ttt => "Tekken Tag Tournament",
             Part::T4 => "Tekken 4",
             Part::Vf4 => "Virtua Fighter 4 Evolution",
+            Part::Br1 => "Bloody Roar",
+            Part::Br2 => "Bloody Roar 2",
+            Part::Br3 => "Bloody Roar 3",
             Part::Doa2 => "Dead or Alive 2 Hardcore",
         }
     }
@@ -69,6 +75,9 @@ impl Part {
             Part::Ttt => ok_tekken_tag_converter::pack::KIND,
             Part::T4 => ok_tekken4_converter::pack::KIND,
             Part::Vf4 => ok_vf4_converter::pack::KIND,
+            Part::Br1 => "br1",
+            Part::Br2 => "br2",
+            Part::Br3 => "br3",
             Part::Doa2 => kumite_doa2::KIND,
         }
     }
@@ -78,7 +87,14 @@ impl Part {
     /// format never hides a game or its modes.
     pub fn manifest(self, pack: &dyn Vfs) -> Option<Value> {
         let m: Value = serde_json::from_slice(&pack.read("manifest.json").ok()?).ok()?;
-        (m["format"].is_i64() && (self == Part::T3 || m["pack"] == self.kind())).then_some(m)
+        // Beast manifests identify the disc by title and serial instead of a pack key.
+        let correct_disc = match self {
+            Part::Br1 => m["game"] == "Bloody Roar (USA) SCUS-94199",
+            Part::Br2 => m["game"] == "Bloody Roar II (USA) SCUS-94424",
+            Part::Br3 => matches!(m["game"].as_str(), Some("Bloody Roar 3 (USA) SLUS-20212" | "Bloody Roar 3 (Europe) SLES-50203")),
+            _ => return (m["format"].is_i64() && (self == Part::T3 || m["pack"] == self.kind())).then_some(m),
+        };
+        (correct_disc && m["format"] == self.format()).then_some(m)
     }
 
     /// The format its converter writes now.
@@ -92,6 +108,9 @@ impl Part {
             Part::T4 => ok_tekken4_converter::pack::FORMAT,
             Part::Vf4 => ok_vf4_converter::pack::FORMAT,
             Part::Doa2 => kumite_doa2::FORMAT,
+            Part::Br1 => 4,
+            Part::Br2 => 3,
+            Part::Br3 => 2,
         }
     }
 
@@ -121,7 +140,7 @@ impl Part {
             Part::T2 => &ok_tekken2_converter::pack::OPTIONAL,
             Part::Ttt => &ok_tekken_tag_converter::pack::OPTIONAL,
             Part::T4 => &ok_tekken4_converter::pack::OPTIONAL,
-            Part::Cs | Part::Arcade | Part::Vf4 | Part::Doa2 => &[],
+            Part::Cs | Part::Arcade | Part::Vf4 | Part::Doa2 | Part::Br1 | Part::Br2 | Part::Br3 => &[],
         }
     }
 
@@ -132,7 +151,7 @@ impl Part {
             Part::T2 => ok_tekken2_converter::pack::optional(path),
             Part::Ttt => path.strip_prefix("assets/").and_then(ok_tekken_tag_converter::pack::optional),
             Part::T4 => path.strip_prefix("assets/").and_then(ok_tekken4_converter::pack::optional),
-            Part::Cs | Part::Arcade | Part::Vf4 | Part::Doa2 => None,
+            Part::Cs | Part::Arcade | Part::Vf4 | Part::Doa2 | Part::Br1 | Part::Br2 | Part::Br3 => None,
         }
     }
 
@@ -171,6 +190,9 @@ pub enum Game {
     T4,
     Vf4,
     Doa2,
+    Br1,
+    Br2,
+    Br3,
 }
 
 impl Game {
@@ -182,6 +204,9 @@ impl Game {
             Game::T4 => Part::T4,
             Game::Vf4 => Part::Vf4,
             Game::Doa2 => Part::Doa2,
+            Game::Br1 => Part::Br1,
+            Game::Br2 => Part::Br2,
+            Game::Br3 => Part::Br3,
         }
     }
 }
@@ -200,6 +225,9 @@ pub struct Manifests {
     pub t4: Option<Value>,
     pub vf4: Option<Value>,
     pub doa2: Option<Value>,
+    pub br1: Option<Value>,
+    pub br2: Option<Value>,
+    pub br3: Option<Value>,
 }
 
 impl Manifests {
@@ -213,6 +241,9 @@ impl Manifests {
             Part::T4 => self.t4.as_ref(),
             Part::Vf4 => self.vf4.as_ref(),
             Part::Doa2 => self.doa2.as_ref(),
+            Part::Br1 => self.br1.as_ref(),
+            Part::Br2 => self.br2.as_ref(),
+            Part::Br3 => self.br3.as_ref(),
         }
     }
 
@@ -253,7 +284,7 @@ pub fn install(base: &dyn Vfs, packs: &[(Part, &dyn Vfs)], extras: &dyn Vfs, log
         match part {
             Part::T2 => m.t2 = man,
             Part::Cs => m.cs = man,
-            Part::T3 | Part::Arcade | Part::Ttt | Part::T4 | Part::Vf4 | Part::Doa2 => {}
+            Part::T3 | Part::Arcade | Part::Ttt | Part::T4 | Part::Vf4 | Part::Doa2 | Part::Br1 | Part::Br2 | Part::Br3 => {}
         }
     }
     let Some(t3) = m.t3.clone() else { return Ok(()) };
@@ -285,7 +316,7 @@ pub fn install(base: &dyn Vfs, packs: &[(Part, &dyn Vfs)], extras: &dyn Vfs, log
                 ok_tekken2_converter::pack::install(&ctx, p).context("Tekken 2")?;
                 installed.insert("t2".into(), man["source"].clone());
             }
-            Part::T3 | Part::Arcade | Part::Ttt | Part::T4 | Part::Vf4 | Part::Doa2 => {}
+            Part::T3 | Part::Arcade | Part::Ttt | Part::T4 | Part::Vf4 | Part::Doa2 | Part::Br1 | Part::Br2 | Part::Br3 => {}
         }
     }
     // the base's manifest with the packs (as kumite_converter wrote it with extras) and what they were installed from;

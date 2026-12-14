@@ -35,6 +35,7 @@ pub struct Root {
 enum Now {
     Data(Box<Data>),
     Game(Box<App>),
+    Beast(Box<crate::beast::Play>),
     Vf4(Box<crate::vf4front::Play>),
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     Doa2(Box<crate::doa2play::Play>),
@@ -61,6 +62,15 @@ impl Root {
         Self { root, args, now: Now::Doa2(Box::new(game)) }
     }
 
+    pub fn beast(root: PathBuf, args: Vec<String>) -> Self {
+        #[cfg(not(target_arch = "wasm32"))]
+        let game_root = packs::game_root(&root, packs::game());
+        #[cfg(target_arch = "wasm32")]
+        let game_root = root.clone();
+        let play = crate::beast::Play::new(game_root, args.clone());
+        Self { root, args, now: Now::Beast(Box::new(play)) }
+    }
+
     pub fn vf4(root: PathBuf, args: Vec<String>) -> Self {
         #[cfg(not(target_arch = "wasm32"))]
         let game_root = packs::game_root(&root, packs::Game::Vf4);
@@ -84,6 +94,14 @@ impl Root {
     /// From one to the other: the game asked for the screen; the screen's Play.
     fn switch(&mut self, event_loop: &ActiveEventLoop) {
         match &mut self.now {
+            Now::Beast(app) if app.game_data => {
+                let mut d = Data::new(&self.root, app.window.take(), None);
+                d.message = app.message.take();
+                self.now = Now::Data(Box::new(d));
+                if let Now::Data(d) = &mut self.now {
+                    d.resumed(event_loop);
+                }
+            }
             Now::Vf4(app) if app.game_data => {
                 self.now = Now::Data(Box::new(Data::new(&self.root, app.window.take(), app.renderer.take())));
             }
@@ -111,6 +129,15 @@ impl Root {
                 let root = packs::game_root(&self.root, packs::activate(&self.root).game);
                 #[cfg(target_arch = "wasm32")]
                 let root = self.root.clone();
+                if crate::beast::selected() {
+                    let mut play = crate::beast::Play::new(root, self.args.clone());
+                    play.window = d.window.take();
+                    self.now = Now::Beast(Box::new(play));
+                    if let Now::Beast(play) = &mut self.now {
+                        play.resumed(event_loop);
+                    }
+                    return;
+                }
                 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
                 if crate::save::main_game().as_deref() == Some("doa2") {
                     let mut app = crate::doa2play::Play::new(&root, &self.args);
@@ -162,6 +189,7 @@ impl ApplicationHandler for Root {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         match &mut self.now {
             Now::Game(app) => app.resumed(event_loop),
+            Now::Beast(app) => app.resumed(event_loop),
             Now::Vf4(app) => app.resumed(event_loop),
             #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
             Now::Doa2(app) => app.resumed(event_loop),
@@ -172,6 +200,7 @@ impl ApplicationHandler for Root {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         match &mut self.now {
             Now::Game(app) => app.window_event(event_loop, id, event),
+            Now::Beast(app) => app.window_event(event_loop, id, event),
             Now::Vf4(app) => app.window_event(event_loop, id, event),
             #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
             Now::Doa2(app) => app.window_event(event_loop, id, event),
@@ -183,6 +212,7 @@ impl ApplicationHandler for Root {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         match &mut self.now {
             Now::Game(app) => app.about_to_wait(event_loop),
+            Now::Beast(app) => app.about_to_wait(event_loop),
             Now::Vf4(app) => app.about_to_wait(event_loop),
             #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
             Now::Doa2(app) => app.about_to_wait(event_loop),
@@ -269,15 +299,15 @@ impl Data {
     }
 
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.window.is_some() {
+        if self.window.is_some() && self.renderer.is_some() {
             return;
         }
         let attrs = Window::default_attributes().with_title("OpenKumite: game data").with_inner_size(winit::dpi::LogicalSize::new(960.0, 680.0));
         // in a browser: a canvas added to the page
         #[cfg(target_arch = "wasm32")]
         let attrs = winit::platform::web::WindowAttributesExtWebSys::with_append(attrs, true);
-        let window = match event_loop.create_window(attrs) {
-            Ok(w) => Arc::new(w),
+        let window = match self.window.take().map(Ok).unwrap_or_else(|| event_loop.create_window(attrs).map(Arc::new)) {
+            Ok(w) => w,
             Err(e) => {
                 log::error!("no window: {e}");
                 event_loop.exit();

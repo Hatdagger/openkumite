@@ -531,7 +531,9 @@ fn sweep(a: (Vec3, Vec3), b: (Vec3, Vec3), rr: f32) -> Option<(Vec3, f32, f32)> 
     let dv = a.1 - b.1 - d0;
     let aa = dv.dot(dv);
     if aa == 0.0 {
-        return None;
+        // A held pose or equal translations can still have a live
+        // strike inside a hurt sphere. There is no time to project.
+        return (d0.length_squared() <= rr * rr).then_some((d0, 0.0, 0.0));
     }
     let bb = d0.dot(dv);
     let cc = d0.dot(d0) - rr * rr;
@@ -2855,7 +2857,7 @@ impl Fight {
                 if atk {
                     continue;
                 }
-                let t = -bb / aa;
+                let t = if aa == 0.0 { 0.0 } else { -bb / aa };
                 let dd = d0.dot(d0);
                 let d2 = if t <= 0.0 {
                     dd
@@ -4126,6 +4128,17 @@ impl Fight {
 mod tests {
     use super::{Stage, Wall, PI};
     use glam::Vec3;
+
+    #[test]
+    fn equal_motion_keeps_existing_contact_but_cannot_close_a_gap() {
+        for delta in [Vec3::ZERO, Vec3::Y + Vec3::Z] {
+            let held = (Vec3::ZERO, delta);
+            let other = |x| (Vec3::X * x, Vec3::X * x + delta);
+            assert!(super::sweep(held, other(0.1), 0.2).is_some());
+            assert!(super::sweep(held, other(0.2), 0.2).is_some());
+            assert!(super::sweep(held, other(0.201), 0.2).is_none());
+        }
+    }
 
     #[test]
     #[allow(clippy::unwrap_used)]

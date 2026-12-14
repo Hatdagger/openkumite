@@ -356,6 +356,12 @@ pub fn mix(events: &[(u64, Event)], steps: u64, music_volume: f32) -> Vec<f32> {
         }
     }
     for (n, (step, e)) in events.iter().enumerate() {
+        if let Event::Pcm(samples, volume) = e {
+            for (o, s) in out.iter_mut().skip(sample_of(*step)).zip(samples.iter()) {
+                *o += s * volume;
+            }
+            continue;
+        }
         let Event::Sfx(path, volume, speed, voice, loop_at) = e else { continue };
         let Some(s) = clip(path) else { continue };
         let at = sample_of(*step);
@@ -418,6 +424,15 @@ mod tests {
         assert_eq!(hardware(false, || Ok(1)), Some(1));
         assert_eq!(hardware(true, || -> Result<i32> { panic!("not tried when the software one is asked for") }), None);
         assert_eq!(hardware(false, || -> Result<i32> { anyhow::bail!("no hardware encoder") }), None);
+    }
+
+    #[test]
+    fn decoded_stereo_cue_plays_once_at_its_recorded_frame() {
+        let events = vec![(1, Event::Pcm(vec![0.3, -0.4, 0.2, 0.1].into(), 0.5))];
+        let out = mix(&events, 2, 0.);
+        let start = sample_of(1);
+        assert_eq!(&out[start..start + 4], &[0.15, -0.2, 0.1, 0.05]);
+        assert!(out[..start].iter().chain(&out[start + 4..]).all(|&s| s == 0.));
     }
 
     #[test]

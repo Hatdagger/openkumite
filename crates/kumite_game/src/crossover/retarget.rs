@@ -130,6 +130,64 @@ fn doa2(name: &str) -> Option<Joint> {
     })
 }
 
+fn br3_joint(b: &super::br3::Bone) -> Option<Joint> {
+    use Joint::*;
+    Some(match b.slot? {
+        1 => Hips,
+        4 => Waist,
+        5 => Chest,
+        6 => Head,
+        7 => CollarL,
+        8 => ArmL,
+        9 => ElbowL,
+        10 => HandL,
+        11 => CollarR,
+        12 => ArmR,
+        13 => ElbowR,
+        14 => HandR,
+        15 => ThighL,
+        16 => KneeL,
+        17 => FootL,
+        18 => ThighR,
+        19 => KneeR,
+        20 => FootR,
+        _ => return None,
+    })
+}
+
+impl super::Match {
+    /// DOA2 water tracks the pelvis, head, feet and hands. Read the displayed
+    /// skeleton so lifted partners, form changes and replay use the same pose.
+    pub fn water_joints(&self, seat: usize) -> [Vec3; 6] {
+        use Joint::*;
+        let own;
+        let pose = if let Some(paired) = &self.pose_override[seat] {
+            paired
+        } else {
+            own = self.own_world_pose(seat);
+            &own
+        };
+        let targets = [Hips, Head, FootR, FootL, HandR, HandL];
+        let mut points = [self.views[seat].position; 6];
+        for (i, m) in pose.iter().enumerate() {
+            let kind = if seat == 0 {
+                let ch = self.t4.as_ref().map_or(&self.tekken.bodies[0].character, |t| &*t.characters[0]);
+                ch.nodes.get(i).and_then(|n| tekken(&n.name, self.t4.is_some()))
+            } else if let Some(b) = &self.br3 {
+                b.bones().get(i).and_then(br3_joint)
+            } else if let Some(ch) = &self.doa2_character {
+                ch.nodes.get(i).and_then(|n| doa2(&n.name))
+            } else {
+                self.setup.fighters[0].joints.get(i).and_then(|n| virtua(&n.name))
+            };
+            if let Some(j) = kind.and_then(|k| targets.iter().position(|&t| t == k)) {
+                points[j] = m.w_axis.truncate();
+            }
+        }
+        points
+    }
+}
+
 pub(crate) struct Rig {
     bind: Vec<Mat4>,
     parent: Vec<Option<usize>>,
@@ -177,6 +235,12 @@ impl Rig {
     }
     pub fn doa2(c: &Character) -> Self {
         Self { kind: c.nodes.iter().map(|n| doa2(&n.name)).collect(), ..Self::character(c, None) }
+    }
+    pub fn br3(bones: &[super::br3::Bone]) -> Self {
+        // The arm and leg chains are adjacent slots in the original BR3 rig.
+        let parent: Vec<_> = bones.iter().map(|b| b.parent).collect();
+        let kind = bones.iter().map(br3_joint).collect();
+        Self { order: order(&parent), parent, units: 1., bind: bones.iter().map(|b| b.inverse_bind.inverse()).collect(), kind, torso_driver: None }
     }
     pub fn vf4(joints: &[kumite_vf4::data::Joint]) -> Self {
         let mut parent: Vec<_> = joints.iter().map(|j| j.parent).collect();

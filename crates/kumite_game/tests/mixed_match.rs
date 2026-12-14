@@ -69,9 +69,9 @@ fn original_fighters_exchange_hits_block_and_finish_rounds() {
     m.phase = Phase::Fight;
     m.rounds = 1;
     for frame in 0..2400 {
-        // Native limb push spheres can keep the roots beyond 0.85 m.
-        // Akira can jab from here instead of walking forever into the body.
-        let far = m.views[0].position.distance(m.views[1].position) > 1.1;
+        // Use the same jab approach as the sparring controller. Paul's
+        // push spheres can stop Akira's walk with the roots 1.13 m apart.
+        let far = m.views[0].position.distance(m.views[1].position) > 1.25;
         m.step((Pad { right: true, ..Default::default() }, Buttons { left: far, p: !far && frame % 30 == 0, ..Default::default() }));
         if m.phase != Phase::Fight {
             break;
@@ -208,6 +208,10 @@ fn special_commands_resolve_on_both_sides() {
 fn exhibition_uses_varied_native_attacks() {
     use kumite_game::crossover::sparring::Sparring;
     let mut m = paul_akira();
+    // Start outside striking distance to exercise approaches as well as close attacks.
+    m.spawn[0].x = -1.4;
+    m.spawn[1].x = 1.4;
+    m.reset_round();
     let mut ai = Sparring::default();
     let mut was_down = [false; 2];
     let mut recovered = [false; 2];
@@ -1258,6 +1262,9 @@ fn exhibition_goh_grapples_and_hwoarang_chains_kicks() {
     let root = std::path::PathBuf::from(std::env::var_os("OK_CROSSOVER_ROOT").unwrap());
     let mut m = pair("hwoarang", "JDK", None);
     m.t4 = Some(kumite_game::t4::T4Fight::load(&root.join("packs/t4/assets"), [6, 6], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
+    // Give Goh room to approach before the first kick string.
+    m.spawn[0].x = -1.4;
+    m.spawn[1].x = 1.4;
     m.reset_round();
     let mut ai = Sparring::default();
     for _ in 0..14000 {
@@ -1514,16 +1521,32 @@ fn goh_ko_settles_without_flipping_his_grounded_body() {
     assert!(grounded > 30);
 }
 
-#[test]
-#[ignore = "requires converted TTT, T4 and VF4 packs"]
-fn hwoarang_sits_on_an_animated_goh_through_the_complete_victory() {
-    use kumite_game::crossover::sparring::Sparring;
+// Exercise the complete paired pose independently of which CPU wins or
+// how many voice samples the fight plays before the victory draw. Hwoarang
+// has eight native finishes. Enter the normal result flow until it picks
+// the two-person celebration, keeping the game's deterministic RNG.
+fn hwoarang_paired_result() -> Match {
     let root = std::path::PathBuf::from(std::env::var_os("OK_CROSSOVER_ROOT").unwrap());
     let mut m = pair("hwoarang", "JDK", None);
     m.t4 = Some(kumite_game::t4::T4Fight::load(&root.join("packs/t4/assets"), [6, 6], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
-    m.reset_round();
-    m.start_intros();
-    let mut ai = Sparring::default();
+    for _ in 0..32 {
+        m.reset_round();
+        m.winner = Some(0);
+        m.wins = [1, 0];
+        m.phase = Phase::Ko;
+        m.phase_frame = 89;
+        m.step(Default::default());
+        if m.result_paired() {
+            return m;
+        }
+    }
+    panic!("Hwoarang never selected the paired finish");
+}
+
+#[test]
+#[ignore = "requires converted TTT, T4 and VF4 packs"]
+fn hwoarang_sits_on_an_animated_goh_through_the_complete_victory() {
+    let mut m = hwoarang_paired_result();
     let mut frames = 0;
     let mut last_frame = 0;
     let mut hip_height = (f32::MAX, f32::MIN);
@@ -1531,8 +1554,7 @@ fn hwoarang_sits_on_an_animated_goh_through_the_complete_victory() {
     let mut camera_travel = 0.0f32;
     let mut seated = 0;
     for _ in 0..6000 {
-        let pads = ai.step(&m);
-        m.step(pads);
+        m.step(Default::default());
         if m.result_paired() {
             let t = m.t4.as_ref().unwrap();
             let [winner, loser] = t.fight.p.each_ref();
@@ -1572,22 +1594,15 @@ fn hwoarang_sits_on_an_animated_goh_through_the_complete_victory() {
 #[test]
 #[ignore = "requires converted TTT, T4 and VF4 packs"]
 fn paired_victory_legs_clear_the_foreign_mesh_without_snapping() {
-    use kumite_game::crossover::sparring::Sparring;
-    let root = std::path::PathBuf::from(std::env::var_os("OK_CROSSOVER_ROOT").unwrap());
-    let mut m = pair("hwoarang", "JDK", None);
-    m.t4 = Some(kumite_game::t4::T4Fight::load(&root.join("packs/t4/assets"), [6, 6], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
-    m.reset_round();
-    m.start_intros();
+    let mut m = hwoarang_paired_result();
     let model = kumite_assets::vf4::Model::from_glb(&std::fs::read(&m.setup.fighters[0].model).unwrap()).unwrap();
     let slots: Vec<_> = model.joints.iter().map(|n| m.setup.fighters[0].joints.iter().position(|j| &j.name == n).unwrap()).collect();
     let skin_point = |v: &kumite_assets::SkinVertex, skin: &[glam::Mat4]| v.joints.iter().zip(v.weights).map(|(&j, w)| skin[j as usize].transform_point3(Vec3::from(v.pos)) * w).sum::<Vec3>();
-    let mut ai = Sparring::default();
     let mut previous: Option<Vec<Vec3>> = None;
     let (mut frames, mut samples) = (0, 0);
     let (mut jump, mut penetration, mut uncorrected) = (0.0f32, 0.0f32, 0.0f32);
     for _ in 0..2700 {
-        let pads = ai.step(&m);
-        m.step(pads);
+        m.step(Default::default());
         if !m.result_paired() {
             if frames > 0 {
                 break;
@@ -1905,7 +1920,11 @@ fn a_winner_off_the_ring_after_the_fight_falls_to_the_floor_outside() {
         m.t4.as_mut().unwrap().fight.cpu_control = m.phase == Phase::Fight;
         m.step(pads);
         for k in 0..2 {
-            let winner_off = m.phase == Phase::Ko && m.winner == Some(k) && m.setup.stage.crossover_ringout(&m.views[k].hurt);
+            // After the KO the floor follows the root. A toe beyond the
+            // rail while standing on the ring must not start a fall.
+            let [x0, x1, z0, z1] = m.setup.stage.ring.unwrap();
+            let p = m.views[k].position;
+            let winner_off = m.phase == Phase::Ko && m.winner == Some(k) && (p.x < x0 || p.x > x1 || p.z < z0 || p.z > z1);
             off[k] = if winner_off { off[k] + 1 } else { 0 };
             if off[k] == 40 {
                 let low = m.views[k].hurt.iter().map(|b| b.to.y - b.radius).fold(f32::INFINITY, f32::min);
@@ -2053,7 +2072,7 @@ fn doa2_holds_place_t4_jin_where_doa2_places_the_held_side() {
 fn the_match_result_ends_with_the_win_pose_not_a_still_tail() {
     // both CPUs on the Arena: each match's last result (Jin's T4 win, Kasumi's DOA2 win) ends while the winner still moves
     let mut checked = 0;
-    for (x, z) in [(1.0, 0.0), (0.8, 0.0), (1.2, 0.0), (1.0, 1.0)] {
+    for (x, z) in [(1.0, 0.0), (0.8, 0.0), (1.2, 0.0), (1.0, 1.0), (1.4, 0.0)] {
         let mut m = jin_and_kasumi("ARE", [true, true]);
         let y = m.spawn[0].y;
         m.spawn = [Vec3::new(-x, y, -z), Vec3::new(x, y, z)];

@@ -1,4 +1,6 @@
 //! Native command-line experiment. Does not select a main game or write records.
+mod br3;
+mod cage;
 use super::*;
 use anyhow::{bail, ensure};
 use glam::Vec3;
@@ -101,8 +103,11 @@ impl Doa2Body {
 struct Runtime {
     app: Box<App>,
     game: Match,
-    vf: vf4front::SoloBody,
+    vf: Option<vf4front::SoloBody>,
+    br3: Option<br3::Body>,
+    br3_cpu: Option<br3::cpu::Cpu>,
     doa2: Option<Doa2Body>,
+    doa_stage: Option<cage::Arena>,
     vf_stage: Option<vf4front::Arena>,
     ttt: SkinnedModel,
     renderer: Renderer,
@@ -140,7 +145,20 @@ impl Runtime {
         let ttt_root = root.join("packs/ttt/assets");
         let vf4_root = root.join("packs/vf4/assets");
         let t4_root = root.join("packs/t4/assets");
-        let requested = arg(args, "--stage").unwrap_or_else(|| "t4:statue".into());
+        let opponent = arg(args, "--opponent").unwrap_or_else(|| "vf4:AKI".into());
+        let br3_choice = opponent.strip_prefix("br3:");
+        let doa_root = root.join("packs/doa2/assets");
+        let requested = arg(args, "--stage").unwrap_or_else(|| {
+            if br3_choice.is_none() {
+                "t4:statue".into()
+            } else if cage::night_rig_available(&doa_root) {
+                "doa2:stage44".into()
+            } else if doa_root.join("models/stage/stage36.glb").is_file() {
+                "doa2:stage36".into()
+            } else {
+                "ttt:yoshimitsu-a".into()
+            }
+        });
         let player = arg(args, "--player").unwrap_or_else(|| "ttt:paul".into());
         let t4_player = player.starts_with("t4:");
         for (name, p) in [("TTT", &ttt_root), ("VF4", &vf4_root)] {
@@ -156,7 +174,6 @@ impl Runtime {
         save::set_read_only();
         let app_args = vec!["openkumite".into(), "--mute".into()];
         let mut app = new_app(ttt_root.clone(), app_args)?.context("could not initialize crossover assets")?;
-        let opponent = arg(args, "--opponent").unwrap_or_else(|| "vf4:AKI".into());
         let name = player.strip_prefix("ttt:").or_else(|| player.strip_prefix("t4:")).context("crossover P1 must be ttt:NAME or t4:NAME")?;
         // `t4:NAME`: Tekken 4's own fighter, played and drawn from its pack; Tag's namesake only sizes him (a fighter
         // Tag has not keeps Tekken 4's size, Tag's first fighter then holding the Tag seat his replaces, unseen)
@@ -176,7 +193,7 @@ impl Runtime {
         let fighter = app.roster.characters.get(index).context("Tekken Tag's roster is empty")?;
         let model = *fighter.costumes.get(costume).context("fighter has no model")?;
         let manifest: serde_json::Value = serde_json::from_slice(&std::fs::read(root.join("packs/vf4/manifest.json"))?)?;
-        // `doa2:NAME[:NN]`: a Dead or Alive 2 fighter (its costume NN, default 00); the VF4 seat then only brings its stage
+        // `doa2:NAME[:NN]`: a Dead or Alive 2 fighter (its costume NN, default 00).
         let doa2 = match opponent.strip_prefix("doa2:") {
             Some(spec) => {
                 let (who, nn) = spec.split_once(':').unwrap_or((spec, "00"));
@@ -188,14 +205,26 @@ impl Runtime {
             }
             None => None,
         };
-        let vf_name = match &doa2 {
-            Some(_) => manifest["fighters"].as_array().and_then(|f| f.first()).and_then(|f| f["dir"].as_str()).context("VF4 pack has no fighters")?.to_string(),
-            None => opponent.strip_prefix("vf4:").context("crossover P2 must be vf4:CODE (for example vf4:AKI) or doa2:NAME")?.to_uppercase(),
+        let vf_name = match doa2.is_some() || br3_choice.is_some() {
+            true => manifest["fighters"].as_array().and_then(|f| f.first()).and_then(|f| f["dir"].as_str()).context("VF4 pack has no fighters")?.to_string(),
+            false => opponent.strip_prefix("vf4:").context("crossover P2 must be vf4:CODE, doa2:NAME or br3:NAME")?.to_uppercase(),
         };
         let vf_display = manifest["fighters"].as_array().into_iter().flatten().find(|f| f["dir"] == vf_name).and_then(|f| f["name"].as_str()).unwrap_or(&vf_name).to_uppercase();
-        let names = [t4_fighter.as_ref().map_or(&fighter.name, |f| &f.1).to_uppercase(), doa2.as_ref().map_or(vf_display, |d| d.0 .3.to_string())];
+        let mut names = [t4_fighter.as_ref().map_or(&fighter.name, |f| &f.1).to_uppercase(), doa2.as_ref().map_or(vf_display, |d| d.0 .3.to_string())];
         renderer.set_settings(kumite_render::RenderSettings { smooth_textures: true, ..Default::default() });
-        let (mut game, scene, vf_stage, mut track, title) = if let Some(name) = requested.strip_prefix("vf4:") {
+        let mut doa_stage = None;
+        let (mut game, scene, vf_stage, mut track, title) = if let Some(name) = requested.strip_prefix("doa2:") {
+            let number = match name {
+                "36" | "stage36" => 36,
+                "38" | "stage38" => 38,
+                "44" | "stage44" => 44,
+                _ => bail!("DOA2 crossover stages are doa2:stage36, doa2:stage38 and doa2:stage44"),
+            };
+            let mut game = Match::load(&app.assets, model, &vf4_root, &vf_name)?;
+            doa_stage = Some(cage::Arena::load(&renderer, &doa_root, &mut game, number)?);
+            let track = doa2play::Sounds::load(&doa_root).and_then(|s| s.music(0));
+            (game, None, None, track, format!("DOA2 Stage {number}"))
+        } else if let Some(name) = requested.strip_prefix("vf4:") {
             let record = manifest["stages"]
                 .as_array()
                 .into_iter()
@@ -224,7 +253,7 @@ impl Runtime {
             let track = app.sound.as_ref().and_then(|s| s.arena_music(id)).cloned();
             (game, Some(scene), None, track, stage["name"].as_str().unwrap_or(stage_name).to_string())
         } else {
-            let stage_name = requested.strip_prefix("t4:").context("crossover stage must be t4:NAME or vf4:NAME/CODE")?;
+            let stage_name = requested.strip_prefix("t4:").context("crossover stage must be ttt:NAME, t4:NAME, vf4:NAME/CODE or doa2:stage36/38/44")?;
             let arenas = ttt::t4_arenas(&ttt_root);
             let (stage, title) = arenas
                 .iter()
@@ -255,6 +284,10 @@ impl Runtime {
             game.spawn = [Vec3::new(p[0], game.spawn[0].y, p[1]), Vec3::new(p[2], game.spawn[1].y, p[3])];
         }
         for p in &mut game.spawn {
+            if let Some(g) = &game.doa2_ground {
+                p.y = g.height(p.x, p.z);
+                ensure!(p.y.is_finite(), "invalid DOA2 ground");
+            }
             if let Some(f) = &game.floor {
                 p.y = f.under(*p * 1000.0, 0.0) / 1000.0;
             }
@@ -263,6 +296,15 @@ impl Runtime {
             }
             ensure!(game.walls.as_ref().is_none_or(|w| !w.blocked(*p * 1000.0)), "spawn lies outside the T4 walk grid: {p:?}");
         }
+        ensure!(game.spawn.iter().all(|&p| p.distance_squared(game.cage_position(p)) < 1e-8), "spawn lies outside the DOA2 boundary");
+        let br3 = if let Some(choice) = br3_choice {
+            let (body, fighter) = br3::Body::load(&renderer, &root.join("packs/br3"), choice, doa_stage.is_some(), !args.iter().any(|a| a == "--mute"))?;
+            names[1].clone_from(&body.name);
+            game.br3 = Some(fighter);
+            Some(body)
+        } else {
+            None
+        };
         let doa2 = match doa2 {
             Some(((fighter, prefix, chr, _), nn, doa2_root)) => {
                 let folder = format!("{prefix}{nn:02}");
@@ -307,7 +349,7 @@ impl Runtime {
             game.start_intros();
         }
         let ttt = skinned_character(&renderer, game.t4.as_ref().map_or(&game.tekken.bodies[0].character, |t| &*t.characters[0]), if t4_player { usize::MAX } else { model }, t4_player);
-        let vf = vf4front::SoloBody::load(&renderer, &game.setup)?;
+        let vf = if br3.is_none() && doa2.is_none() { Some(vf4front::SoloBody::load(&renderer, &game.setup)?) } else { None };
         let ui = debug::EguiLayer::new(renderer.device(), renderer.overlay_format(), None);
         let hud_root = if let Some(p) = arg(args, "--hud-assets") {
             PathBuf::from(p)
@@ -332,6 +374,9 @@ impl Runtime {
             data.extra_names.insert(hud_info.models[i], names[i].clone());
         }
         let mut hud = hud::Hud::new(data);
+        if game.br3.is_some() {
+            hud.beast = Some(hud::beast::Gauge::load(&ui.ctx, &root.join("packs/br3"))?);
+        }
         hud.reset(&hud_info);
         let vfx = kumite_game::vfx::Vfx::new(&app.assets);
         ensure!(vfx.data.as_ref().is_some_and(|d| !d.bursts.is_empty()), "TTT effect paths missing from converted pack");
@@ -346,6 +391,11 @@ impl Runtime {
                 }
             }
         }
+        let mut sparring = kumite_game::crossover::sparring::Sparring::default();
+        if ai[0] && br3.is_some() && !t4_player {
+            sparring.enable_tag_followups(app.ai.clone(), game.tekken.copy_seed);
+        }
+        let br3_cpu = br3.as_ref().filter(|_| ai[1]).map(|body| br3::cpu::Cpu::load(&root.join("packs/br3"), &body.code)).transpose()?;
         if let Some(t4) = game.t4.as_mut().filter(|_| ai[0]) {
             // Tekken 4's own CPU plays its seat, at VS BATTLE's level with the default GAME DIFFICULTY (t4front's cpu_level)
             t4.set_cpu([true, false], kumite_sim::t4::cpu::Level { mode: 2, difficulty: 1, stage: 7 });
@@ -364,13 +414,20 @@ impl Runtime {
         }
         app.scene = scene;
         log::info!("crossover-v1: {} vs {} on {title}; spawn {:?}", names[0], names[1], game.spawn);
-        let se = serde_json::from_slice(&std::fs::read(vf4_root.join("audio/se.json"))?)?;
-        let sound_ids = serde_json::from_slice(&std::fs::read(vf4_root.join("gameplay/sounds.json"))?)?;
+        let (se, sound_ids) = if br3.is_some() && !vf4_root.join("audio/se.json").is_file() {
+            (Default::default(), Default::default())
+        } else {
+            let table = |name: &str| std::fs::read(vf4_root.join(name)).with_context(|| format!("missing VF4 {name}, reconvert the VF4 pack"));
+            (serde_json::from_slice(&table("audio/se.json")?)?, serde_json::from_slice(&table("gameplay/sounds.json")?)?)
+        };
         Ok(Self {
             app,
             game,
             vf,
+            br3,
+            br3_cpu,
             doa2,
+            doa_stage,
             vf_stage,
             ttt,
             renderer,
@@ -378,7 +435,7 @@ impl Runtime {
             names,
             stage_name: title,
             ai,
-            sparring: Default::default(),
+            sparring,
             scripts: (p1, p2),
             input_frame: 0,
             audio,
@@ -402,22 +459,31 @@ impl Runtime {
         })
     }
 
+    fn pause(&mut self, paused: bool) {
+        self.paused = paused;
+        if let Some(a) = &self.audio {
+            a.pause(paused);
+        }
+    }
+
     fn step(&mut self, mut pads: (Pad, Buttons)) {
         if self.paused {
             return;
         }
         let frame = self.input_frame;
-        if self.game.phase == CrossPhase::Fight {
+        if self.game.phase == CrossPhase::Fight && !self.game.changing_form() {
             self.input_frame += 1;
         }
         if let Some(t4) = &mut self.game.t4 {
             t4.fight.cpu_control = self.ai[0] && self.scripts.0.get(frame).is_none() && self.game.phase == CrossPhase::Fight;
         }
-        let automated = self.sparring.step(&self.game);
+        let automated = self.sparring.step_enabled(&self.game, [self.ai[0] && self.scripts.0.get(frame).is_none(), self.ai[1] && self.br3_cpu.is_none() && self.scripts.1.get(frame).is_none()]);
         if self.ai[0] {
             pads.0 = automated.0;
         }
-        if self.ai[1] {
+        if let (Some(cpu), Some(fighter)) = (&mut self.br3_cpu, &self.game.br3) {
+            pads.1 = cpu.step(&self.game, fighter, self.scripts.1.get(frame).is_some());
+        } else if self.ai[1] {
             pads.1 = automated.1;
         }
         if let Some(p) = self.scripts.0.get(frame).or_else(|| if self.ai[0] { None } else { self.scripts.0.last() }) {
@@ -430,24 +496,31 @@ impl Runtime {
         let phase = self.game.phase;
         self.preparation_frames += u64::from(phase == CrossPhase::Ready);
         let vf_was = (self.game.views[1].air, self.game.views[1].down);
+        let changing = self.game.changing_form();
+        let gauge = self.game.br3.as_ref().map(|b| b.energy());
         self.game.step(pads);
-        match (&mut self.doa2, &self.game.doa2) {
-            (Some(body), Some(x)) => body.step(x),
-            _ => self.vf.step(&self.game.setup, &self.game.virtua, self.game.pose_override[1].as_deref()),
+        if let (Some(body), Some(x)) = (&mut self.doa2, &self.game.doa2) {
+            body.step(x);
+        } else if let Some(vf) = &mut self.vf {
+            vf.step(&self.game.setup, &self.game.virtua, self.game.pose_override[1].as_deref());
         }
         // (no TTT landing dust for a DOA2 fighter: its sprites show as grey panels around her on the floor)
-        let vf_landed = self.game.doa2.is_none() && ((vf_was.0 && !self.game.views[1].air) || (!vf_was.1 && self.game.views[1].down));
+        let vf_landed = self.game.br3.is_none() && self.game.doa2.is_none() && ((vf_was.0 && !self.game.views[1].air) || (!vf_was.1 && self.game.views[1].down));
         self.hud.crossover_step(&self.game);
         self.effects(vf_landed);
-        self.sounds(phase, before);
+        if !changing {
+            self.sounds(phase, before, gauge);
+        }
         if let Some(stage) = &mut self.vf_stage {
             stage.step(&self.game.setup, &self.game.virtua);
+        } else if let Some(stage) = &mut self.doa_stage {
+            stage.step(&self.game);
         } else {
             self.app.step_arena(false);
         }
     }
 
-    fn sounds(&mut self, phase: CrossPhase, before: (String, f32)) {
+    fn sounds(&mut self, phase: CrossPhase, before: (String, f32), gauge: Option<i32>) {
         let Some(audio) = &mut self.audio else {
             return;
         };
@@ -457,6 +530,32 @@ impl Runtime {
         let g = &self.game;
         if g.phase == CrossPhase::Replay {
             return;
+        }
+        if matches!(g.phase, CrossPhase::Intro | CrossPhase::Result) {
+            if let (Some(b), Some(sounds)) = (g.br3.as_ref().filter(|b| b.presenting()), self.br3.as_ref().and_then(|body| body.sounds.as_ref())) {
+                if let Some(line) = b.voice().and_then(|entry| sounds.voices.get(&entry)).filter(|line| !line.is_empty()) {
+                    audio.pcm(line);
+                    self.voice_count[1] += 1;
+                    self.sound_count += 1;
+                }
+                if b.change_frame() == Some(0) {
+                    audio.pcm(&sounds.release);
+                    self.sound_count += 1;
+                }
+            }
+        }
+        if phase == CrossPhase::Fight && g.phase == CrossPhase::Fight {
+            if let (Some(previous), Some(b), Some(sounds)) = (gauge, &g.br3, self.br3.as_ref().and_then(|body| body.sounds.as_ref())) {
+                use kumite_game::crossover::br3::{FULL, READY};
+                if b.change_frame() == Some(0) {
+                    audio.pcm(if b.beast() { &sounds.change } else { &sounds.revert });
+                    self.sound_count += 1;
+                }
+                if [READY, FULL].iter().any(|&mark| previous < mark && b.energy() >= mark) {
+                    audio.pcm(&sounds.ready);
+                    self.sound_count += 1;
+                }
+            }
         }
         let events = Self::hit_events(g);
         if g.phase != CrossPhase::Over {
@@ -507,7 +606,7 @@ impl Runtime {
         }
         let m = &g.virtua.f[0].mot;
         let from = if m.name == before.0 { before.1 } else { -1.0 };
-        if let Some(info) = g.setup.info(0, &m.name).filter(|_| g.doa2.is_none()) {
+        if let Some(info) = g.setup.info(0, &m.name).filter(|_| g.br3.is_none() && g.doa2.is_none()) {
             for e in info.timeline.iter().filter(|e| e.kind == "sound2" && e.frame as f32 > from && e.frame as f32 <= m.f) {
                 if let Some(voice) = vf4front::character_voice(&self.vf_root, &self.sound_ids, &self.se, g.setup.fighters[0].char_id, 1, e.id) {
                     audio.sound(&voice);
@@ -534,7 +633,7 @@ impl Runtime {
     }
 
     fn hit_events(g: &Match) -> Vec<kumite_sim::HitEvent> {
-        g.hits
+        g.displayed_hits()
             .iter()
             .map(|h| {
                 let delta = h.attack.volumes.iter().map(|s| s.to - s.from).max_by(|a, b| a.length_squared().total_cmp(&b.length_squared())).unwrap_or(Vec3::ZERO);
@@ -563,13 +662,18 @@ impl Runtime {
 
     fn effects(&mut self, vf_landed: bool) {
         let g = &self.game;
-        if g.phase == CrossPhase::Ready && g.phase_frame <= 1 {
+        if (g.phase == CrossPhase::Ready && g.phase_frame <= 1) || (matches!(g.phase, CrossPhase::Intro | CrossPhase::Replay | CrossPhase::Result) && g.phase_frame == 0) {
             self.vfx.clear();
+        }
+        // The KO replay displays two ticks per recorded sample. Keep the
+        // burst on the in-between frame without spawning or advancing it twice.
+        if g.phase == CrossPhase::Replay && g.phase_frame > 1 && g.phase_frame % 2 == 1 {
+            return;
         }
         let events = Self::hit_events(g);
         let (pose, place) = g.tekken.pose(0);
         let character = &g.tekken.bodies[0].character;
-        let actors = if g.t4.is_none() && (g.phase == CrossPhase::Fight || g.phase == CrossPhase::Ko) { vec![(&g.tekken.fight.fighters[0], 0, 1)] } else { vec![] };
+        let actors = if g.t4.is_none() && !g.changing_form() && (g.phase == CrossPhase::Fight || g.phase == CrossPhase::Ko) { vec![(&g.tekken.fight.fighters[0], 0, 1)] } else { vec![] };
         self.vfx.step_actors(
             &events,
             &[g.tekken.bodies[0].model_record, usize::MAX],
@@ -582,7 +686,7 @@ impl Runtime {
         if vf_landed {
             self.vfx.burst_at(3, g.views[1].position, None, false, 0.0);
         }
-        if !self.vfx.sprites().is_empty() {
+        if !self.vfx.sprites().is_empty() || g.br3.as_ref().and_then(|b| b.change_frame()).is_some() {
             self.effect_frames += 1;
         }
     }
@@ -632,6 +736,15 @@ impl Runtime {
                 if let Some(f) = fov {
                     cam.fov_y = f;
                 }
+            } else if winner == 0 && intro.is_some() && game.doa2_cage.is_some() {
+                // The Tag team shot looks back at the fighter. In the cage
+                // orbit on the facing side and leave room for the landing.
+                let u = (game.phase_frame as f32 / 90.).clamp(0., 1.);
+                let t = u * u * (3. - 2. * u);
+                let (x, z) = (1.18 - t).sin_cos();
+                let base = game.solo_origin();
+                cam.target = base + Vec3::Y * (0.96 + 0.56 * (1. - u * 3.).max(0.));
+                cam.eye = cam.target + Vec3::new(x, 0., z) * (5.5 - 2.15 * t) + Vec3::Y * 0.18;
             } else if winner == 0 {
                 let (eye, forward, fov) = kumite_game::view_camera(&game.tekken.camera.view);
                 cam.eye = eye;
@@ -644,6 +757,8 @@ impl Runtime {
                 cam.eye = eye;
                 cam.target = target;
                 cam.fov_y = fov;
+            } else if let (Some(f), Some(body)) = (&game.br3, &self.br3) {
+                body.shots.frame(&mut cam, f, pair[1], game.views[1].forward, r.aspect());
             } else if game.doa2.is_some() {
                 // a DOA2 entrance: a front view of the fighter as her motion turns her (the game's own camera is not
                 // crossed), head to feet
@@ -672,7 +787,7 @@ impl Runtime {
         if let Some(winner) = celebrating {
             // The source director assumes its own floor. Raised foreign arenas
             // must not put a Tekken winner shot below the platform.
-            let floor = game.spawn[winner].y;
+            let floor = game.doa2_ground.as_ref().map_or(game.spawn[winner].y, |g| g.height(pair[winner].x, pair[winner].z));
             if cam.eye.y < floor + 0.25 {
                 cam.eye.y = floor + 0.6;
                 cam.target = pair[winner] + Vec3::Y;
@@ -681,24 +796,6 @@ impl Runtime {
         let pitch = self.vfx.shake_pitch() as f32 * std::f32::consts::TAU / 4096.0;
         cam.target = cam.eye + glam::Quat::from_axis_angle(game.screen_right, pitch) * (cam.target - cam.eye);
         cam.hit_light = self.vfx.hit_light().map(|(c, k, p)| (c.map(|v| v * k), p));
-        self.eye = cam.eye;
-        if let Some(scene) = scene.as_deref_mut() {
-            scene.eye = cam.eye;
-            scene.view_proj = cam.projection(r.aspect()) * cam.view();
-            scene.fighters = pair.map(|p| p + Vec3::Y).to_vec();
-            for ghost in &mut scene.ghosts {
-                let on = ghosted(ghost.bounds, &ghost.triangles, cam.eye, &pair);
-                if on != ghost.on {
-                    ghost.on = on;
-                    let (show, hide, vertices) = if on { (ghost.faint, ghost.opaque, &ghost.faded) } else { (ghost.opaque, ghost.faint, &ghost.vertices) };
-                    r.move_mesh(&mut scene.sky[show], vertices);
-                    let gone = vertices.iter().map(|v| StaticVertex { pos: [0.0; 3], ..*v }).collect::<Vec<_>>();
-                    r.move_mesh(&mut scene.sky[hide], &gone);
-                }
-            }
-            scene.place_people(r, Vec3::ZERO, None, None);
-            scene.animate(r);
-        }
         let (mut pose, mut place) = game.t4.as_ref().map_or_else(|| game.tekken.pose(0), |t| t.crossover_pose(0));
         if let Some(world) = &game.pose_override[0] {
             pose.clone_from(world);
@@ -707,17 +804,53 @@ impl Runtime {
             place = kumite_game::feet::plant(&game.tekken.bodies[0], &mut pose, place, scene.ground.as_chunks::<3>().0, game.tekken.shown_floor(0));
         }
         let character = game.t4.as_ref().map_or(&game.tekken.bodies[0].character, |t| &*t.characters[0]);
-        r.update_bones(&self.ttt, &character.skin_matrices(&pose, place));
+        let skin = character.skin_matrices(&pose, place);
+        if let Some(arena) = &self.doa_stage {
+            if celebrating.is_none() {
+                // A Tag hit reaction also uses an override, but only a
+                // paired action should change how the camera frames a lift.
+                let partner = if game.br3.is_some() { game.pose_override[1].as_deref() } else { game.pose_override.iter().find_map(Option::as_deref) };
+                let height = self.br3.as_ref().map_or(0., |b| b.height);
+                cage::frame_duel(&mut cam, r.aspect(), pair, height, partner);
+            }
+            if game.br3.is_some() && intro.is_none() && celebrating != Some(1) && game.pose_override[1].is_none() {
+                if celebrating == Some(0) {
+                    // Costumes can extend well above the head joint, particularly
+                    // Paul's hair. Frame the same mesh we submit to the renderer.
+                    let points =
+                        character.vertices.iter().map(|v| v.joints.iter().zip(v.weights).filter(|(_, w)| *w > 0.).map(|(&j, w)| skin[usize::from(j)].transform_point3(v.pos.into()) * w).sum());
+                    cage::frame_tekken(&mut cam, points, true);
+                } else {
+                    let points = pose.iter().map(|m| place.transform_point3(m.w_axis.truncate()));
+                    cage::frame_tekken(&mut cam, points, false);
+                }
+            }
+            arena.camera(&mut cam, pair, celebrating.map_or(mid, |i| pair[i]) + Vec3::Y);
+        }
+        self.eye = cam.eye;
+        if let Some(scene) = scene.as_deref_mut() {
+            scene.eye = cam.eye;
+            scene.view_proj = cam.projection(r.aspect()) * cam.view();
+            scene.fighters = pair.map(|p| p + Vec3::Y).to_vec();
+            scene.update_ghosts(&pair);
+            scene.place_people(r, Vec3::ZERO, None, None);
+            scene.animate(r);
+        }
+        r.update_bones(&self.ttt, &skin);
         let mut models = vec![];
         if celebrating != Some(1) {
             models.push(&self.ttt);
         }
-        let vf_models = match (&self.doa2, &game.doa2) {
-            (Some(body), Some(x)) => body.draw(r, x, game.pose_override[1].as_deref(), cam.light.as_ref()),
-            _ => self.vf.draw(r, &game.setup, &game.virtua, game.pose_override[1].as_deref())?,
+        let paired = game.pose_override[1].as_deref();
+        let opponent = if let (Some(body), Some(f)) = (&self.br3, &game.br3) {
+            body.draw(r, f, paired)
+        } else if let (Some(body), Some(x)) = (&self.doa2, &game.doa2) {
+            body.draw(r, x, paired, cam.light.as_ref())
+        } else {
+            self.vf.as_ref().context("missing opponent body")?.draw(r, &game.setup, &game.virtua, paired)?
         };
         if celebrating != Some(0) || game.result_paired() {
-            models.extend(vf_models);
+            models.extend(opponent);
         }
         if let Some(scene) = &scene {
             models.extend(scene.people.iter().filter(|p| p.walker.now().is_some() && !p.hidden.get()).filter_map(|p| p.body().map(|b| &b.2)));
@@ -747,9 +880,16 @@ impl Runtime {
                 }
             }
         }
+        if paired.is_none() && (matches!(game.phase, CrossPhase::Fight | CrossPhase::Ko | CrossPhase::Replay) || game.result_focus() == Some(1)) {
+            if let (Some(body), Some(f)) = (&self.br3, &game.br3) {
+                body.change.draw(f, game.views[1].position, &mut cam, &mut sheets);
+            }
+        }
         let particles =
             kumite_render::Particles { texture: &self.effect_texture, alpha: &alpha, additive: &add, flat_alpha: &[], flat_add: &[], soft_alpha: &soft, soft_add: &[], sheets: &sheets, under: &[] };
-        let (sky, statics) = if let Some(stage) = &mut self.vf_stage {
+        let (sky, statics) = if let Some(stage) = &mut self.doa_stage {
+            (vec![], stage.meshes(r, &cam, self.names.each_ref().map(String::as_str), game.replay_age()))
+        } else if let Some(stage) = &mut self.vf_stage {
             (vec![], stage.meshes(r, &game.setup, &game.virtua))
         } else {
             let scene = scene.as_ref().context("crossover stage missing")?;
@@ -761,7 +901,20 @@ impl Runtime {
 
     fn report(&self, args: &[String]) -> Result<()> {
         let g = &self.game;
-        let report = serde_json::json!({"rules":"crossover-v1","t4_body_scale":g.t4.as_ref().map(|t|t.crossover_scale()),"cpu_decisions":self.sparring.decisions(),"fighters":self.names,"stage":self.stage_name,"frame":g.frame,"phase":format!("{:?}",g.phase),"health":g.views.each_ref().map(|v|v.health),"wins":g.wins,"hits":g.hit_count,"attacks_observed":g.attacks_seen,"air_frames":g.air_frames,"down_frames":g.down_frames,"blocks":g.blocked_count,"walls":g.wall_contacts,"sounds":self.sound_count,"voice_events":self.voice_count,"ring_outs":g.ring_outs,"throws":g.throws,"effect_frames":self.effect_frames,"grapple_camera_frames":self.grapple_camera_frames,"preparation_frames":self.preparation_frames,"hud":"tekken3","camera_eye":self.eye.to_array(),"positions":g.views.each_ref().map(|v|v.position.to_array()),"motions":[g.t4.as_ref().map_or_else(||g.tekken.fight.fighters[0].animation(&g.tekken.fight.data).0.to_string(),|t|format!("t4_{:04x}",t.lists[0].motion_of(t.fight.p[0].mv))),g.doa2.as_ref().map_or_else(||g.virtua.f[0].mot.name.clone(),|d|format!("doa2_{:03x}",d.f.sides[0].action))]});
+        let mut decisions = self.sparring.decisions();
+        if let Some(cpu) = &self.br3_cpu {
+            decisions[1] = cpu.decisions;
+        }
+        let mut report = serde_json::json!({"rules":"crossover-v1","t4_body_scale":g.t4.as_ref().map(|t|t.crossover_scale()),"cpu_decisions":decisions,"fighters":self.names,"stage":self.stage_name,"frame":g.frame,"phase":format!("{:?}",g.phase),"health":g.views.each_ref().map(|v|v.health),"wins":g.wins,"hits":g.hit_count,"attacks_observed":g.attacks_seen,"air_frames":g.air_frames,"down_frames":g.down_frames,"blocks":g.blocked_count,"walls":g.wall_contacts,"sounds":self.sound_count,"voice_events":self.voice_count,"ring_outs":g.ring_outs,"throws":g.throws,"effect_frames":self.effect_frames,"grapple_camera_frames":self.grapple_camera_frames,"preparation_frames":self.preparation_frames,"hud":"tekken3","camera_eye":self.eye.to_array(),"positions":g.views.each_ref().map(|v|v.position.to_array()),"motions":[g.t4.as_ref().map_or_else(||g.tekken.fight.fighters[0].animation(&g.tekken.fight.data).0.to_string(),|t|format!("t4_{:04x}",t.lists[0].motion_of(t.fight.p[0].mv))),if let Some(b)=&g.br3 {format!("br3_{}{:03}",if b.beast(){"beast_"}else{""},b.motion())} else {g.doa2.as_ref().map_or_else(||g.virtua.f[0].mot.name.clone(),|d|format!("doa2_{:03x}",d.f.sides[0].action))}]});
+        if let Some(stage) = &self.doa_stage {
+            report["doa2_stage"] = stage.report();
+        }
+        if let Some(b) = &g.br3 {
+            report["br3"] = serde_json::json!({
+                "native_cpu": self.br3_cpu.is_some(), "motion_frame": b.motion_frame(), "energy": b.energy(), "ready": b.can_transform(),
+                "beast": b.beast(), "hyper": b.hyper(), "spent": b.spent()
+            });
+        }
         log::info!("crossover result: {report}");
         if let Some(p) = arg(args, "--report") {
             std::fs::write(p, serde_json::to_vec_pretty(&report)?)?;
@@ -775,7 +928,7 @@ fn vf_script(s: &str) -> Result<Vec<Buttons>> {
     for token in s.split(',').filter(|s| !s.is_empty()) {
         let (keys, n) = token.split_once('*').unwrap_or((token, "1"));
         let n = n.parse::<usize>()?;
-        ensure!(n <= 36000 && out.len() + n <= 216000, "VF4 script too long");
+        ensure!(n <= 36000 && out.len() + n <= 216000, "P2 script too long");
         let mut p = Buttons::default();
         for key in keys.split('+') {
             match key {
@@ -787,7 +940,7 @@ fn vf_script(s: &str) -> Result<Vec<Buttons>> {
                 "g" => p.g = true,
                 "p" => p.p = true,
                 "k" => p.k = true,
-                _ => bail!("unknown VF4 script input {key}"),
+                _ => bail!("unknown P2 script input {key}"),
             }
         }
         out.extend(std::iter::repeat_n(p, n));
@@ -861,9 +1014,10 @@ impl ApplicationHandler for Play {
             return;
         }
         let start = (|| -> Result<_> {
-            let w = Arc::new(el.create_window(Window::default_attributes().with_title("OpenKumite · TTT × VF4 crossover").with_inner_size(winit::dpi::PhysicalSize::new(self.size.0, self.size.1)))?);
+            let w = Arc::new(el.create_window(Window::default_attributes().with_title("OpenKumite · Crossover").with_inner_size(winit::dpi::PhysicalSize::new(self.size.0, self.size.1)))?);
             let r = Renderer::new(w.clone(), self.size.0, self.size.1)?;
             let run = Runtime::load(&self.root, &self.args, r)?;
+            w.set_title(&format!("OpenKumite · {} vs {} · {}", run.names[0], run.names[1], run.stage_name));
             Ok((w, run))
         })();
         match start {
@@ -881,10 +1035,7 @@ impl ApplicationHandler for Play {
             WindowEvent::Focused(false) => {
                 self.keys.clear();
                 if let Some(r) = &mut self.run {
-                    r.paused = true;
-                    if let Some(a) = &r.audio {
-                        a.pause(true);
-                    }
+                    r.pause(true);
                 }
             }
             WindowEvent::Resized(s) => {
@@ -901,15 +1052,16 @@ impl ApplicationHandler for Play {
                                 KeyCode::Escape => el.exit(),
                                 KeyCode::Space => {
                                     if let Some(r) = &mut self.run {
-                                        r.paused = !r.paused;
-                                        if let Some(a) = &r.audio {
-                                            a.pause(r.paused);
-                                        }
+                                        r.pause(!r.paused);
                                     }
                                 }
                                 KeyCode::Enter => {
                                     if let Some(r) = &mut self.run {
+                                        r.pause(false);
                                         r.game.rematch();
+                                        if let Some(stage) = &mut r.doa_stage {
+                                            stage.restart();
+                                        }
                                         r.game.start_intros();
                                         r.input_frame = 0;
                                     }
@@ -927,6 +1079,10 @@ impl ApplicationHandler for Play {
                 self.last = Instant::now();
                 self.lag += elapsed;
                 let on = |k| self.keys.contains(&k);
+                let Some(run) = &mut self.run else {
+                    return;
+                };
+                let beast = run.game.br3.is_some() && on(KeyCode::KeyH);
                 let pads = (
                     Pad {
                         up: on(KeyCode::KeyW),
@@ -942,13 +1098,10 @@ impl ApplicationHandler for Play {
                         left: on(KeyCode::ArrowLeft),
                         right: on(KeyCode::ArrowRight),
                         g: on(KeyCode::KeyJ),
-                        p: on(KeyCode::KeyK),
-                        k: on(KeyCode::KeyL),
+                        p: beast || on(KeyCode::KeyK),
+                        k: beast || on(KeyCode::KeyL),
                     },
                 );
-                let Some(run) = &mut self.run else {
-                    return;
-                };
                 while self.lag >= 1.0 / 60.0 {
                     run.step(pads);
                     self.lag -= 1.0 / 60.0;

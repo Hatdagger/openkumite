@@ -20,10 +20,13 @@ pub enum Part {
     T4,
     Vf4,
     Doa2,
+    Br1,
+    Br2,
+    Br3,
 }
 
 impl Part {
-    pub const ALL: [Part; 8] = [Part::T3, Part::T2, Part::Cs, Part::Arcade, Part::Ttt, Part::T4, Part::Vf4, Part::Doa2];
+    pub const ALL: [Part; 11] = [Part::T3, Part::T2, Part::Cs, Part::Arcade, Part::Ttt, Part::T4, Part::Vf4, Part::Doa2, Part::Br1, Part::Br2, Part::Br3];
 
     /// Its short name (the page's, the packs').
     pub fn kind(self) -> &'static str {
@@ -35,6 +38,9 @@ impl Part {
             Part::Ttt => "ttt",
             Part::T4 => "t4",
             Part::Vf4 => "vf4",
+            Part::Br1 => "br1",
+            Part::Br2 => "br2",
+            Part::Br3 => "br3",
             Part::Doa2 => "doa2",
         }
     }
@@ -205,7 +211,11 @@ impl WebHost {
             // (the page starts again on the other game's data: index.html's `stored`)
             Command::MainGame(p) if !self.busy() => {
                 crate::save::set_main_game(p.kind());
-                Self::reload();
+                // Stay on the requested disc's setup page. Play reloads with the new mounts after conversion.
+                let missing = |part: Part| !self.last["parts"][part.kind()]["converted"].as_bool().unwrap_or(false);
+                if !missing(p) && (p != Part::Br1 || !missing(Part::Br2)) {
+                    Self::reload();
+                }
             }
             other => return Some(other),
         }

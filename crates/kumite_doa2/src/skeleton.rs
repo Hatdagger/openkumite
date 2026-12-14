@@ -929,6 +929,20 @@ fn ik(f: &mut Fight, g: &Ground, p: usize) {
 /// 0x52F1D0: the slots of the other side's bones (with [64E440] -1; else 0x4F1AF8, the same slot)
 pub(crate) const PAIRS: [u8; 16] = [0, 1, 2, 9, 10, 11, 12, 13, 14, 3, 4, 5, 6, 7, 8, 15];
 
+/// Pelvis shape 15 is recorded before the horizontal wall correction.
+/// Use its displaced location only for contact, leaving the native root
+/// and replay data at the point the skeleton task sampled them.
+pub(crate) fn body_point(side: &crate::commands::Side, slot: usize, mut point: [f32; 4]) -> [f32; 4] {
+    if slot == 15 {
+        for axis in [0, 2] {
+            if side.sk.nudge[axis] != 0.0 {
+                point[axis] += side.pos[axis] - side.sk.root.0[3][axis];
+            }
+        }
+    }
+    point
+}
+
 /// 0x278790 (the hit task 0x279118, after the motion task, but in phases 3 / 5 or with [64E452]): both +0x3E cleared;
 /// per player with +0x39 1 and no hit yet ([64E438]), 0x278870: the first of its attack spheres on (0x48C250's kind
 /// 1, slot by [64EDF8]) that touches one of the foe's hit shapes (0x48C290's kind 1 sphere 0x278C28, 3 capsule
@@ -950,14 +964,14 @@ pub fn contacts(f: &mut Fight) {
         }
         let hit = (0..15).find_map(|i| {
             let on = s.sc.hp19[slot(s, i)][0];
-            if on == 0 {
+            if on != 1 || s.sk.hit_radius[i] < 0.0 {
                 return None;
             }
             let (at, r) = (s.sk.hits[i], s.sk.hit_radius[i]);
             (0..16)
                 .find(|&j| match (on, foe.sc.hp20[slot(foe, j)][0]) {
-                    (1, 1) => touch_sphere(at, foe.sk.spheres[j], r + foe.sk.radius[j]),
-                    (1, 3) => touch_capsule(foe.sk.capsules[j], at, foe.sk.cap_radius[j] + r),
+                    (1, 1) if foe.sk.radius[j] >= 0.0 => touch_sphere(at, body_point(foe, j, foe.sk.spheres[j]), r + foe.sk.radius[j]),
+                    (1, 3) if foe.sk.cap_radius[j] >= 0.0 => touch_capsule(foe.sk.capsules[j].map(|end| body_point(foe, j, end)), at, foe.sk.cap_radius[j] + r),
                     _ => false,
                 })
                 .map(|j| (i, j))
@@ -1050,6 +1064,10 @@ pub fn shapes(f: &mut Fight, d: &Fighter, p: usize) {
                     let sk = &mut s.sk;
                     sk.hits[i] = m.apply([if sk.mirror != 0 { -x } else { x }, y, -z], 1.0);
                     sk.hit_radius[i] = r;
+                } else {
+                    // A missing record must not reuse the last active
+                    // attack at this slot. Zero is a valid point strike.
+                    s.sk.hit_radius[i] = -1.0;
                 }
             }
         }
@@ -1066,12 +1084,18 @@ fn hit_shape(f: &mut Fight, d: &Fighter, p: usize, slot: usize, pair: usize, m: 
     let sk = &mut s.sk;
     match kind {
         1 => {
-            let Some(&[x, y, z, r]) = d.spheres.get(usize::from(at)) else { return };
+            let Some(&[x, y, z, r]) = d.spheres.get(usize::from(at)) else {
+                sk.radius[slot] = -1.0;
+                return;
+            };
             sk.spheres[slot] = m.apply([if mirror { -x } else { x }, y, -z], 1.0);
             sk.radius[slot] = r;
         }
         3 => {
-            let Some(&[x, y, z, x2, y2, z2, r]) = d.capsules.get(usize::from(at)) else { return };
+            let Some(&[x, y, z, x2, y2, z2, r]) = d.capsules.get(usize::from(at)) else {
+                sk.cap_radius[slot] = -1.0;
+                return;
+            };
             let (x, x2) = if mirror { (0.0 - x, 0.0 - x2) } else { (x, x2) };
             sk.capsules[slot] = [m.apply([x, y, -z], 1.0), m.apply([x2, y2, -z2], 1.0)];
             sk.cap_radius[slot] = r;
@@ -1180,6 +1204,52 @@ pub fn wings(f: &mut Fight, d: &Fighter, p: usize) {
             m.rot_y(flip(a[1]));
             m.rot_x(a[0]);
             sk.bones[first + i] = m;
+        }
+    }
+}
+
+#[cfg(test)]
+mod collision_tests {
+    use super::*;
+
+    #[test]
+    fn wall_nudge_keeps_the_pelvis_shape_with_the_body_once() {
+        for kind in [1, 3] {
+            let mut f = Fight::default();
+            let s = &mut f.sides[1];
+            s.sc.hp20[15] = [kind, 0];
+            s.sk.nudged = 1;
+            s.sk.nudge = [1.0, 0.0, -0.25];
+            s.sk.capsules[15][1][1] = 0.4;
+            for _ in 0..2 {
+                shapes(&mut f, &Fighter::default(), 1);
+                let sk = &f.sides[1].sk;
+                let query = |p| body_point(&f.sides[1], 15, p);
+                assert_eq!(sk.root.0[3][0], 0.);
+                assert_eq!(sk.bones[0].0[3][0], 1.);
+                if kind == 1 {
+                    assert_eq!(query(sk.spheres[15])[..3], [1., 0., -0.25]);
+                } else {
+                    assert_eq!(query(sk.capsules[15][0])[..3], [1., 0., -0.25]);
+                    assert_eq!(query(sk.capsules[15][1])[..3], [1., 0.4, -0.25]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_missing_shape_cannot_replay_the_last_hit() {
+        let mut f = Fight::default();
+        let data = Fighter { hit_spheres: vec![[0., 0., 0., 0.1]], spheres: vec![[0., 0., 0., 0.1]], ..Default::default() };
+        f.sides[0].b39 = 1;
+        for (attack, hurt, expected) in [(0, 0, 1), (1, 0, 0), (0, 1, 0), (0, 0, 1)] {
+            f.sides[0].sc.e438 = 0;
+            f.sides[0].sc.hp19[0] = [1, attack];
+            f.sides[1].sc.hp20[0] = [1, hurt];
+            shapes(&mut f, &data, 0);
+            shapes(&mut f, &data, 1);
+            contacts(&mut f);
+            assert_eq!(f.sides[0].b3e, expected);
         }
     }
 }

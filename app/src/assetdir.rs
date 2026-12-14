@@ -17,7 +17,12 @@ pub fn find(args: &[String], env: &dyn Fn(&str) -> Option<OsString>, exe: Option
     let places = places(env, exe, os);
     // (a place with Tekken Tag Tournament's or Virtua Fighter 4's pack alone holds game data too)
     let own = |d: &Path, p| crate::packs::dir(p, d).join("manifest.json").is_file();
-    if let Some(dir) = places.iter().find(|d| d.join("manifest.json").is_file() || own(d, crate::packs::Part::Ttt) || own(d, crate::packs::Part::Vf4)) {
+    if let Some(dir) = places.iter().find(|d| {
+        d.join("manifest.json").is_file()
+            || own(d, crate::packs::Part::Ttt)
+            || own(d, crate::packs::Part::Vf4)
+            || [crate::packs::Part::Br1, crate::packs::Part::Br2, crate::packs::Part::Br3].into_iter().any(|p| own(d, p))
+    }) {
         return Ok(dir.clone());
     }
     let list: String = places.iter().map(|d| format!("\n  {}", d.display())).collect();

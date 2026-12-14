@@ -8,6 +8,8 @@ use egui::Color32;
 use kumite_game::bout::{Announcement, Bout, Phase};
 use serde_json::Value;
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+pub mod beast;
 pub mod tag;
 
 /// Who plays and how the fight is shown.
@@ -380,6 +382,8 @@ impl HudData {
 
 pub struct Hud {
     pub data: HudData,
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    pub beast: Option<beast::Gauge>,
     /// Tekken Tag with Tekken 3's HUD in its extras (`Art::t3`): its layout for Tekken 3's modes, the names in its
     /// font on its plates.
     pub t3: Option<HudData>,
@@ -425,7 +429,14 @@ struct BallHud {
 
 impl Hud {
     pub fn new(data: HudData) -> Self {
-        Self { data, t3: None, state: HudState::default(), view_proj: None }
+        Self {
+            data,
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            beast: None,
+            t3: None,
+            state: HudState::default(),
+            view_proj: None,
+        }
     }
 
     /// Original Tekken 3 artwork and bar animation driven by a mixed match.
@@ -447,11 +458,42 @@ impl Hud {
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     pub fn crossover_draw(&self, ctx: &egui::Context, art: &Art, game: &kumite_game::crossover::Match, info: &HudInfo, paused: bool) {
         use kumite_game::crossover::Phase;
+        let v = View::fit_wide(ctx.content_rect());
+        let overlay = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("crossover_round")));
+        if paused {
+            art.text(&overlay, &v, 1, 0, 154., 220., "PAUSE", Color32::WHITE);
+        } else if game.br3.is_some() {
+            // BR3 screen fade 0x12c6c8, kind 1. The opening, replay and
+            // next-round cuts use 30, 10 and 15 ticks respectively.
+            let length = match game.phase {
+                Phase::Intro if game.intro_focus() == Some(0) => 30,
+                Phase::Replay => 10,
+                Phase::Ready if game.wins != [0, 0] => 15,
+                _ => 0,
+            };
+            if game.phase_frame < length {
+                let alpha = 255 * (length - game.phase_frame) / length;
+                overlay.rect_filled(ctx.content_rect(), 0., Color32::from_black_alpha(alpha as u8));
+            }
+        }
         if game.phase == Phase::Intro {
             return;
         }
         let d = &self.data;
-        let v = View::fit_wide(ctx.content_rect());
+        // A replay shows earlier poses. Do not cover them with the final
+        // health, timer and gauges or draw the replay call across the bars.
+        if game.phase == Phase::Replay {
+            if !paused {
+                d.replay.draw(&overlay, &v, art);
+            }
+            return;
+        }
+        if game.br3.is_some() && matches!(game.phase, Phase::Result | Phase::Over) {
+            if !paused {
+                self.result(d, &overlay, &v, art, game.winner, info);
+            }
+            return;
+        }
         let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::unique("crossover_hud"))).with_clip_rect(v.clip());
         for i in 0..2 {
             draw_bar(d, &painter, &v, art, d.bar_xy[i], i, self.state.shown[i], self.state.trail[i]);
@@ -463,13 +505,18 @@ impl Hud {
                 art.sprite(&painter, &v, &["exe"], &t, d.gem_size[0], d.gem_size[1], d.gem_x[i] + d.gem_step[i] * k as f32, d.gem_y, Color32::WHITE);
             }
         }
+        if let (Some(gauge), Some(fighter)) = (&self.beast, &game.br3) {
+            gauge.draw(&painter, fighter);
+        }
         timer(d, &painter, &v, art, game.clock);
-        crate::debug::mark_under(&painter);
-        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("crossover_round")));
+        // VF4 stages can place foreground geometry in front of the camera.
+        if !game.vf4_walls && game.doa2_cage.is_none() {
+            crate::debug::mark_under(&painter);
+        }
         if paused {
-            art.text(&painter, &v, 1, 0, 154.0, 220.0, "PAUSE", Color32::WHITE);
             return;
         }
+        let painter = overlay;
         match game.phase {
             Phase::Ready if game.phase_frame < 30 => {
                 if game.wins.iter().all(|&w| w + 1 >= game.rounds) {
@@ -499,13 +546,8 @@ impl Hud {
                 };
                 t.draw(&painter, &v, art);
             }
-            Phase::Replay => {
-                if game.phase_frame & 16 == 0 {
-                    d.replay.draw(&painter, &v, art);
-                }
-            }
             Phase::Result | Phase::Over => self.result(d, &painter, &v, art, game.winner, info),
-            Phase::Intro | Phase::Fight => {}
+            Phase::Intro | Phase::Fight | Phase::Replay => {}
         }
     }
 

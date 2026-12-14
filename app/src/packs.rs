@@ -15,6 +15,9 @@
 //!                      and pictures read as they are by Tekken Tag Tournament
 //! ROOT/packs/vf4/      the Virtua Fighter 4 Evolution pack (ok_vf4_converter: its disc alone); a game of its own, its
 //!                      `assets/` the game root when it is the main game, with no layers
+//! ROOT/packs/br1/      Bloody Roar fighters and stages, shared by both PS1 entries
+//! ROOT/packs/br2/      Bloody Roar 2, the required base for either PS1 entry
+//! ROOT/packs/br3/      Bloody Roar 3, independent of the PS1 entries
 //! ```
 //!
 //! The game reads the layers ([`activate`]: kumite_fs): a file of ROOT from `extras/`, else a pack's `assets/` (the
@@ -48,6 +51,8 @@ pub fn dir(part: Part, root: &Path) -> PathBuf {
 pub fn game_root(root: &Path, game: Game) -> PathBuf {
     match game {
         Game::T3 => root.to_path_buf(),
+        Game::Br1 | Game::Br2 => dir(Part::Br2, root),
+        Game::Br3 => dir(Part::Br3, root),
         Game::Ttt | Game::T4 => dir(Part::Ttt, root).join(kumite_packs::ASSETS),
         Game::Vf4 => dir(Part::Vf4, root).join(kumite_packs::ASSETS),
         Game::Doa2 => dir(Part::Doa2, root).join(kumite_packs::ASSETS),
@@ -61,6 +66,9 @@ pub fn game() -> Game {
         Some(k) if k == Part::T4.kind() => Game::T4,
         Some(k) if k == Part::Vf4.kind() => Game::Vf4,
         Some(k) if k == Part::Doa2.kind() => Game::Doa2,
+        Some("br1") => Game::Br1,
+        Some("br2") => Game::Br2,
+        Some("br3") => Game::Br3,
         _ => Game::T3,
     }
 }
@@ -82,11 +90,33 @@ pub struct State {
     pub ttt_installed: bool,
 }
 
+/// Use the same validation for an installed pack and a replacement before committing it.
+fn checked_manifest(p: Part, path: &Path) -> Option<Value> {
+    let manifest = p.manifest(&StdFs(path.to_owned()))?;
+    match p {
+        Part::Br1 if !kumite_beast::assets::manifest::check_dir_br1(path).usable() => None,
+        Part::Br2 if !kumite_beast::assets::manifest::check_dir(path).usable() => None,
+        Part::Br3 if !kumite_beast::assets::br3::check_dir(path).0.usable() => None,
+        _ => Some(manifest),
+    }
+}
+
 impl State {
     pub fn of(root: &Path, game: Game) -> Self {
-        let m = |p: Part| p.manifest(&StdFs(dir(p, root)));
-        let manifests =
-            kumite_packs::Manifests { t3: m(Part::T3), t2: m(Part::T2), cs: m(Part::Cs), arcade: m(Part::Arcade), ttt: m(Part::Ttt), t4: m(Part::T4), vf4: m(Part::Vf4), doa2: m(Part::Doa2) };
+        let m = |p| checked_manifest(p, &dir(p, root));
+        let manifests = kumite_packs::Manifests {
+            t3: m(Part::T3),
+            t2: m(Part::T2),
+            cs: m(Part::Cs),
+            arcade: m(Part::Arcade),
+            ttt: m(Part::Ttt),
+            t4: m(Part::T4),
+            vf4: m(Part::Vf4),
+            doa2: m(Part::Doa2),
+            br1: m(Part::Br1),
+            br2: m(Part::Br2),
+            br3: m(Part::Br3),
+        };
         let installed = manifests.installed(&StdFs(root.join(EXTRAS)));
         let ttt_installed = kumite_packs::ttt_installed(&StdFs(game_root(root, Game::Ttt)), &StdFs(root.to_path_buf()), &StdFs(dir(Part::Ttt, root).join(EXTRAS)));
         Self { manifests, installed, game, ttt_assets: game_root(root, Game::Ttt).is_dir(), vf4_assets: game_root(root, Game::Vf4).is_dir(), ttt_installed }
@@ -108,6 +138,9 @@ impl State {
             Game::Ttt => self.manifests.ttt.is_some() && self.ttt_assets,
             // (its fighters: a pack of format 6 on)
             Game::T4 => self.manifests.ttt.is_some() && self.ttt_assets && self.manifests.t4.as_ref().is_some_and(|m| m["fighters"].as_array().is_some_and(|f| !f.is_empty())),
+            Game::Br1 => self.manifests.br1.is_some() && self.manifests.br2.is_some(),
+            Game::Br2 => self.manifests.br2.is_some(),
+            Game::Br3 => self.manifests.br3.is_some(),
             Game::Vf4 => self.manifests.vf4.is_some() && self.vf4_assets,
             // (the desktop only: no browser or Android front yet)
             Game::Doa2 => cfg!(not(any(target_arch = "wasm32", target_os = "android"))) && self.manifests.doa2.is_some(),
@@ -151,7 +184,7 @@ pub fn activate(root: &Path) -> State {
         Game::T3 if state.installed => layers(root, &state),
         Game::T3 => Vec::new(),
         Game::Ttt | Game::T4 => ttt_layers(root, &state),
-        Game::Vf4 | Game::Doa2 => Vec::new(),
+        Game::Vf4 | Game::Doa2 | Game::Br1 | Game::Br2 | Game::Br3 => Vec::new(),
     };
     kumite_fs::set_layers(&game_root(root, state.game), layers);
     state
@@ -274,6 +307,48 @@ pub fn run(root: &Path, job: &Job, log: &(dyn Fn(&str) + Sync), cancel: &AtomicB
                     ok_tekken4_converter::pack::convert(&ctx, disc.data()?, &skip).inspect_err(|_| drop(remove(&dir(Part::T4, root))))?;
                 }
                 // (its own disc reading: an image, an archive of one or a folder of its files)
+                Part::Br1 | Part::Br2 | Part::Br3 => {
+                    let name = from.file_name().and_then(|n| n.to_str()).context("Select a disc image")?;
+                    let parent = from.parent().context("Missing disc directory")?;
+                    let staging = dir(*part, root).with_extension("part");
+                    let previous = dir(*part, root).with_extension("old");
+                    let dest = dir(*part, root);
+                    if !dest.exists() && previous.exists() {
+                        std::fs::rename(&previous, &dest)?;
+                    }
+                    remove(&staging)?;
+                    let temp = StdFs(staging.clone());
+                    let writer = Cancellable { inner: &temp, cancel };
+                    let ctx = Ctx { out: &writer, log, jobs };
+                    let result = kumite_br_packs::convert(
+                        &ctx,
+                        part.kind(),
+                        &ok_converter_common::disc::StdFolder(parent.to_owned()),
+                        name,
+                        || Ok(std::sync::Arc::new(ok_converter_common::disc::TempStore::new(root)?)),
+                        || cancel.load(Ordering::Relaxed),
+                    );
+                    if cancel.load(Ordering::Relaxed) {
+                        remove(&staging)?;
+                        bail!(CANCELLED)
+                    }
+                    result.inspect_err(|_| drop(remove(&staging)))?;
+                    if checked_manifest(*part, &staging).is_none() {
+                        remove(&staging)?;
+                        bail!("The disc produced an incomplete or incompatible pack");
+                    }
+                    remove(&previous)?;
+                    if dest.exists() {
+                        std::fs::rename(&dest, &previous)?;
+                    }
+                    if let Err(e) = std::fs::rename(&staging, &dest) {
+                        if previous.exists() {
+                            std::fs::rename(&previous, &dest)?;
+                        }
+                        return Err(e.into());
+                    }
+                    remove(&previous)?;
+                }
                 Part::Vf4 => ok_vf4_converter::pack::convert(&ctx, from).inspect_err(|_| drop(remove(&dir(Part::Vf4, root))))?,
                 // (its own disc reading, as Virtua Fighter 4's; shortcut: doa2conv's pack has no cancel, it runs to its end)
                 Part::Doa2 => ok_doa2_converter::pack::convert(from, &dir(Part::Doa2, root), log).inspect_err(|_| drop(remove(&dir(Part::Doa2, root))))?,
@@ -294,7 +369,11 @@ pub fn run(root: &Path, job: &Job, log: &(dyn Fn(&str) + Sync), cancel: &AtomicB
         install_ttt(root, log, cancel)?;
     }
     // (the arcade, Tekken Tag Tournament, Tekken 4, Virtua Fighter 4 and Dead or Alive 2 packs are not installed: nothing of the extras changes with them)
-    if matches!(job, Job::Convert(Part::Arcade | Part::Ttt | Part::T4 | Part::Vf4 | Part::Doa2, ..) | Job::Remove(Part::Arcade | Part::Ttt | Part::T4 | Part::Vf4 | Part::Doa2)) {
+    if matches!(
+        job,
+        Job::Convert(Part::Arcade | Part::Ttt | Part::T4 | Part::Vf4 | Part::Doa2 | Part::Br1 | Part::Br2 | Part::Br3, ..)
+            | Job::Remove(Part::Arcade | Part::Ttt | Part::T4 | Part::Vf4 | Part::Doa2 | Part::Br1 | Part::Br2 | Part::Br3)
+    ) {
         return Ok(());
     }
     install(root, log, cancel)
@@ -332,6 +411,68 @@ pub fn size_of(dir: &Path) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bloody_roar_game_dependencies() {
+        for mask in 0..8 {
+            let pack = |bit| (mask & bit != 0).then(|| serde_json::json!({}));
+            let mut state = State { manifests: kumite_packs::Manifests { br1: pack(1), br2: pack(2), br3: pack(4), ..Default::default() }, ..Default::default() };
+            for (game, required) in [(Game::Br1, 3), (Game::Br2, 2), (Game::Br3, 4)] {
+                state.game = game;
+                assert_eq!(state.ready(), mask & required == required, "{game:?} mask {mask}");
+            }
+        }
+    }
+
+    #[test]
+    fn br3_rejects_wrong_disc_without_replacing_a_pack() {
+        let root = std::env::temp_dir().join(format!("ok_br_reject_{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let dest = dir(Part::Br3, &root);
+        std::fs::create_dir_all(&dest).unwrap();
+        let original = dest.join("manifest.json");
+        std::fs::write(&original, b"previous").unwrap();
+        let bad = root.join("invalid.bin");
+        std::fs::write(&bad, b"invalid").unwrap();
+        let path = std::env::var_os("OPENKUMITE_BR3_WRONG_DISC").map(PathBuf::from);
+        let result = run(&root, &Job::Convert(Part::Br3, path.clone().unwrap_or(bad), vec![]), &|_| {}, &AtomicBool::new(false));
+        let err = result.unwrap_err();
+        if path.is_some() {
+            assert!(err.to_string().contains("SLUS-20212") && err.to_string().contains("SLES-50203"), "{err}");
+        }
+        assert_eq!(std::fs::read(original).unwrap(), b"previous");
+        assert!(!dest.with_extension("part").exists());
+        assert!(!dest.with_extension("old").exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Opt in with the paths to the player's original images. Never write into a supplied install.
+    #[test]
+    fn bloody_roar_disc_conversion() {
+        let base = std::env::var_os("OPENKUMITE_BR_TEST_ROOT").map(PathBuf::from);
+        let root = base.clone().unwrap_or_else(std::env::temp_dir).join(format!("ok_br_{}", std::process::id()));
+        let mut have = Vec::new();
+        for (key, part) in [("OPENKUMITE_BR1_DISC", Part::Br1), ("OPENKUMITE_BR2_DISC", Part::Br2), ("OPENKUMITE_BR3_DISC", Part::Br3)] {
+            let Some(path) = std::env::var_os(key) else { continue };
+            if have.is_empty() {
+                assert!(!root.exists());
+            }
+            run(&root, &Job::Convert(part, path.into(), vec![]), &|s| eprintln!("{s}"), &AtomicBool::new(false)).unwrap();
+            assert!(State::of(&root, Game::Br2).get(part).is_some());
+            have.push(part);
+        }
+        if have.is_empty() {
+            return;
+        }
+        assert_eq!(State::of(&root, Game::Br1).ready(), have.contains(&Part::Br1) && have.contains(&Part::Br2));
+        assert_eq!(State::of(&root, Game::Br2).ready(), have.contains(&Part::Br2));
+        assert_eq!(State::of(&root, Game::Br3).ready(), have.contains(&Part::Br3));
+        if base.is_none() {
+            std::fs::remove_dir_all(root).unwrap()
+        } else {
+            eprintln!("Converted test packs at {}", root.display());
+        }
+    }
 
     /// An installed Dead or Alive 2 pack is found and starts on the desktop; its converter writes the format the
     /// engine reads.

@@ -311,3 +311,39 @@ fn our_stage_two_is_the_games() {
         }
     }
 }
+
+/// Stage 38/44 cloud records from SLUS-20071 saves at 0x5F7B80 and 0x5F7B90.
+/// The V displacements are from the first vertex of each live mesh minus the saved UVs at 0x5CE5E8.
+#[test]
+fn rig_cloud_scrolling_matches_the_ps2_and_wraps() {
+    use kumite_doa2::{camera::stage_task, commands::Fight, ground::Ground};
+    let g = Ground::default();
+    for (stage, elapsed, left, offsets) in [
+        (38, 204, [515, 35], [0.283313, 0.849987]),
+        (38, 364, [355, 115], [0.505519, 0.516659]),
+        (38, 706, [13, 13], [0.980484, 0.941652]),
+        (38, 185, [534, 54], [0.256926, 0.770822]),
+        (44, 289, [1150, 190], [0.200645, 0.602074]),
+        (44, 441, [998, 38], [0.306175, 0.918736]),
+    ] {
+        let mut f = Fight { e2e0: stage, e4df: 1, ..Default::default() };
+        let periods = if stage == 38 { [720, 240] } else { [1440, 480] };
+        for _ in 0..elapsed {
+            stage_task(&mut f, &g);
+        }
+        let got = f.rig.cloud_offsets(stage);
+        for i in 0..2 {
+            assert_eq!(periods[i] - 1 - f.rig.clouds[i], left[i]);
+            // The PS2 adds a float to each vertex every frame. We compute a single offset from the tick.
+            assert!((got[i] - offsets[i]).abs() < 0.0002);
+        }
+        f.e452 = 1;
+        stage_task(&mut f, &g);
+        assert_eq!(got, f.rig.cloud_offsets(stage));
+        f.e452 = 0;
+        for _ in elapsed..periods[0] {
+            stage_task(&mut f, &g);
+        }
+        assert_eq!(f.rig.clouds, [0, 0]);
+    }
+}

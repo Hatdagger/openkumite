@@ -1842,6 +1842,34 @@ pub struct Storm {
     pub splash: [(u16, i16); 8],
 }
 
+/// Stage 38/44 drawing state alongside the water. Nothing here drives the fighters.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RigMotion {
+    /// Elapsed ticks of the two cloud texture scrolls at 0x5F7B80 and 0x5F7B90.
+    pub clouds: [u16; 2],
+    /// Vertical offsets shared by the six arms (0x361090) and wheel sets (0x360A58).
+    pub arm_y: f32,
+    pub wheel_y: f32,
+}
+
+impl RigMotion {
+    /// 0x3606B0 and 0x36D610 set the two V steps and the counters' reload values (period minus one).
+    pub fn cloud_periods(stage: u8) -> [u16; 2] {
+        if stage == 44 {
+            [1440, 480]
+        } else {
+            [720, 240]
+        }
+    }
+
+    /// 0x30B3F0 advances only V, resetting each layer to its original UVs on the last tick.
+    /// Evaluate from elapsed ticks so a skipped draw or a replay seek needs no previous mesh.
+    pub fn cloud_offsets(&self, stage: u8) -> [f32; 2] {
+        let periods = Self::cloud_periods(stage);
+        std::array::from_fn(|i| f32::from(self.clouds[i]) / f32::from(periods[i]))
+    }
+}
+
 /// 0x360790's parts that keep state or take random numbers, in its order: 0x362028 (the smoke by the intro's side;
 /// [5F7B40] the bolts' set: 1, all six), 0x361910 (the flash), 0x361B20 (the bolts, a random number for each one not
 /// striking: 1 in 120 strikes), 0x361ED0 (the shake 2 at the cycle's 0x6A), 0x361090 and 0x360A58 (a float each).
@@ -1864,6 +1892,9 @@ fn thirty_eight(f: &mut Fight, g: &Ground) {
     s.was_e308 = f.e308;
     if f.e452 != 0 {
         return;
+    }
+    for (tick, period) in f.rig.clouds.iter_mut().zip(RigMotion::cloud_periods(f.e2e0)) {
+        *tick = (*tick + 1) % period;
     }
     // 0x361910: a bolt 3..5 struck the frame before (its frames 0) flashes for 90 frames
     if s.flash.0 != 0 {
@@ -1908,10 +1939,10 @@ fn thirty_eight(f: &mut Fight, g: &Ground) {
             s.smoke.0 = 0;
         }
     }
-    f.rng_f();
-    if f.s38.smoke.0 == 0 {
-        f.rng_f();
-    }
+    // The draw routines consume these two rolls before the splash task.
+    // The intro smoke replaces the ordinary wheel routine.
+    f.rig.arm_y = (f.rng_f() - 0.5) * 0.01;
+    f.rig.wheel_y = if f.s38.smoke.0 == 0 { (f.rng_f() - 0.5) * 0.015 } else { 0.0 };
     splashes(f, g, f32::from_bits(0x4039_999A));
     // 0x3609CC: the water drawn while [5F7B44] is 0; it counts down, 90 again when [64E4CE] changes
     let w = &mut f.water;

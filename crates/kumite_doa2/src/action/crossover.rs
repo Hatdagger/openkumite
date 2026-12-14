@@ -29,7 +29,7 @@ pub struct Cross {
     /// Health in basis points of the full health (the external match's).
     pub health: i32,
     before: u16,
-    hits_was: [[f32; 4]; 15],
+    previous: Option<[crate::vmath::Mat; 16]>,
     /// Per level (b4e: 0/1 high, 2 mid, 3 low) and knockdown: an action of this fighter's own attacks, its damage,
     /// its frames to its first active frame (+0x39 1) and its hold kind (the attack record's +0x18: 0..5 a hold of its
     /// height catches it, even a punch, odd a kick; 0xFFEB.. a miss, 0x2C1A68) and its reaction's rise (Attack::rise).
@@ -134,7 +134,7 @@ impl Cross {
             floor,
             health: 10000,
             before: 0,
-            hits_was: [[0.0; 4]; 15],
+            previous: None,
             proxies,
             down,
             paired: false,
@@ -174,6 +174,7 @@ impl Cross {
     }
 
     pub fn place(&mut self, at: Vec3, opponent: Vec3) {
+        self.previous = None;
         let way = u32::from(way(opponent - at));
         let s = &mut self.f.sides[0];
         s.pos = at.to_array();
@@ -276,7 +277,8 @@ impl Cross {
         (self.before, self.before_in) = (pad[0], pad[1]);
         // no damage taken off ([64FDAB] 1), the round clock held ([64E5A6] 5), no hits unless asked ([64FBBA] 2)
         (self.f.fdab, self.f.e5a6, self.f.fbba) = (1, 5, if hits { 0 } else { 2 });
-        self.hits_was = self.f.sides[0].sk.hits;
+        let sk = &self.f.sides[0].sk;
+        self.previous = Some(std::array::from_fn(|i| if i == 15 { sk.root } else { sk.bones[i] }));
         let taken = |s: &Side| s.fd78.wrapping_add(s.fd80);
         let was = taken(&self.f.sides[1]);
         crate::frame(&mut self.f, [&self.d[0], &self.d[1]], &self.c, &self.tiers, pads, None);
@@ -291,7 +293,9 @@ impl Cross {
             let touch = holding
                 && (0..15).any(|i| {
                     let slot = if s.sc.e440 == -1 { usize::from(crate::skeleton::PAIRS[i]) } else { i };
-                    s.sc.hp19[slot][0] == 1 && foreign.iter().any(|b| crate::skeleton::touch_sphere(s.sk.hits[i], [b.to.x, b.to.y, b.to.z, 0.0], s.sk.hit_radius[i] + b.radius))
+                    s.sc.hp19[slot][0] == 1
+                        && s.sk.hit_radius[i] >= 0.0
+                        && foreign.iter().any(|b| crate::skeleton::touch_sphere(s.sk.hits[i], [b.to.x, b.to.y, b.to.z, 0.0], s.sk.hit_radius[i] + b.radius))
                 });
             if s.b3e == 1 || touch {
                 (s.b3e, s.sc.e438) = (u8::from(touch), 0);
@@ -395,6 +399,7 @@ impl Cross {
     }
 
     pub fn release(&mut self, position: Vec3, facing: Vec3, health: i32, down: bool) {
+        self.previous = None;
         self.paired = false;
         self.health = health.max(0);
         let s = &mut self.f.sides[0];
@@ -411,7 +416,12 @@ impl Cross {
         for (p, d) in s.pos.iter_mut().zip(d.to_array()) {
             *p += d;
         }
-        for h in self.hits_was.iter_mut().chain(&mut s.sk.hits) {
+        // Boundary and push corrections happen after the native pose
+        // was sampled. Translate that pose and its shapes together, never
+        // the preceding frame's start of sweep.
+        let sk = &mut s.sk;
+        let matrices = sk.bones.iter_mut().chain([&mut sk.root]).map(|bone| &mut bone.0[3]);
+        for h in matrices.chain(&mut sk.hits).chain(&mut sk.spheres).chain(sk.capsules.iter_mut().flatten()).chain(&mut sk.joints) {
             for (p, d) in h.iter_mut().zip(d.to_array()) {
                 *p += d;
             }
@@ -440,23 +450,34 @@ impl Cross {
         self.hurt(0)
     }
 
+    // Native hit slots are written only while live. Their stored positions
+    // can be from another attack or even the world origin. Evaluate this
+    // frame's offset on the last bone, also when a hit slot first turns on.
+    fn sweep(&self, p: usize, slot: usize, to: Vec3, radius: f32) -> Sweep {
+        let sk = &self.f.sides[p].sk;
+        let mut from = to;
+        if let Some(old) = self.previous.as_ref().filter(|_| p == 0) {
+            let m = if slot == 15 { sk.root } else { sk.bones[slot] };
+            let local = m.rigid_inverse().apply(to.to_array(), 1.);
+            from = Vec3::from_slice(&old[slot].apply([local[0], local[1], local[2]], 1.)[..3]);
+        }
+        Sweep { from, to, radius }
+    }
+
     fn hurt(&self, p: usize) -> Vec<Sweep> {
         let s = &self.f.sides[p];
         let mut v = Vec::new();
         for j in 0..16 {
+            let centre = |point| Vec3::from_slice(&crate::skeleton::body_point(s, j, point)[..3]);
             let pair = if s.sc.e440 == -1 { usize::from(*crate::skeleton::PAIRS.get(j).unwrap_or(&(j as u8))) } else { j };
             match s.sc.hp20.get(pair).map(|k| k[0]) {
-                Some(1) => {
-                    let c = Vec3::from_slice(&s.sk.spheres[j][..3]);
-                    v.push(Sweep { from: c, to: c, radius: s.sk.radius[j] });
+                Some(1) if s.sk.radius[j] >= 0.0 => {
+                    let c = centre(s.sk.spheres[j]);
+                    v.push(self.sweep(p, j, c, s.sk.radius[j]));
                 }
-                Some(3) => {
-                    let [a, b] = s.sk.capsules[j].map(|p| Vec3::from_slice(&p[..3]));
-                    // a capsule as spheres along it
-                    for k in 0..=3 {
-                        let c = a.lerp(b, k as f32 / 3.0);
-                        v.push(Sweep { from: c, to: c, radius: s.sk.cap_radius[j] });
-                    }
+                Some(3) if s.sk.cap_radius[j] >= 0.0 => {
+                    let [a, b] = s.sk.capsules[j].map(|pos| self.sweep(p, j, centre(pos), s.sk.cap_radius[j]));
+                    v.extend(a.along(b));
                 }
                 _ => {}
             }
@@ -497,10 +518,7 @@ impl Cross {
                 // the counter blows' 1.25 (0x2CDBD0)
                 counter_percent: 125,
                 unblockable: false,
-                volumes: (0..15)
-                    .filter(|&i| s.sc.hp19[pair(i)][0] == 1)
-                    .map(|i| Sweep { from: Vec3::from_slice(&self.hits_was[i][..3]), to: Vec3::from_slice(&s.sk.hits[i][..3]), radius: s.sk.hit_radius[i] })
-                    .collect(),
+                volumes: (0..15).filter(|&i| s.sc.hp19[pair(i)][0] == 1 && s.sk.hit_radius[i] >= 0.0).map(|i| self.sweep(p, i, Vec3::from_slice(&s.sk.hits[i][..3]), s.sk.hit_radius[i])).collect(),
             }
         });
         let way = s.b1c as i32;

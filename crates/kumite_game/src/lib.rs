@@ -90,6 +90,8 @@ pub struct Body {
     pub flaps: bool,
     /// Tekken Tag: each slot's twist copies (`upperarm_A.1`...) and their slot's node: drawn with its matrix (0x3478F0).
     pub twins: Vec<(usize, usize)>,
+    /// Bind-pose geometry, shared by the live, wall and replay poses.
+    soles: feet::Soles,
 }
 
 /// The joints of the bone slots, slot by slot (the arcade engine's matrix slots; Tekken Tag's converter names them so).
@@ -652,6 +654,7 @@ fn load_body(assets: &Assets, record: usize, rules: &serde_json::Value, index: &
         springs: if tag { springs(id) } else { Vec::new() },
         flaps: id == 20,
         twins,
+        soles: Default::default(),
     };
     // the copying character: its own moveset is never played; outside a bout's rounds it stays the setup's fighter
     // shortcut: Force's bosses and the tag brawl's draw their fighter too (0x800B2770), here they keep this one,
@@ -810,6 +813,7 @@ fn copy_body(own: &Body, donor: &Character, id: i64) -> Body {
         springs: Vec::new(),
         flaps: false,
         twins: own.twins.clone(),
+        soles: own.soles.clone(),
     }
 }
 
@@ -1852,6 +1856,7 @@ impl Game {
         // a Tekken 4 arena: the bodies off its walls, as drawn (the hands', the head's and the looks' turns too) and as
         // the K.O. replay will show this frame (no head turns)
         if let Some(w) = self.fight.walls.clone().filter(|w| !w.segments.is_empty()) {
+            let people: Vec<Vec3> = self.people.iter().filter_map(|p| p.now()).map(|p| p.2 * UNITS).collect();
             for i in 0..2 {
                 let nodes: Vec<Vec3> = [true, false]
                     .into_iter()
@@ -1860,8 +1865,16 @@ impl Game {
                         pose.into_iter().map(move |m| place.transform_point3(m.w_axis.truncate()) * UNITS)
                     })
                     .collect();
-                let people: Vec<Vec3> = self.people.iter().filter_map(|p| p.now()).map(|p| p.2 * UNITS).collect();
-                self.fight.fighters[i].t4_keep_out(&w, &nodes, &people);
+                let fighter = &mut self.fight.fighters[i];
+                let was = fighter.root();
+                fighter.t4_keep_out(&w, &nodes, &people);
+                if fighter.root() != was {
+                    // The floor sampled in the fight pass predates this
+                    // correction. A KO replay stores the result below.
+                    if let Some(floor) = &self.fight.floor {
+                        fighter.floor = floor.under(fighter.root(), fighter.floor);
+                    }
+                }
             }
         }
         // (the arena's tasks come first in the task list, started as it loads: person 71's draw before the dust's)

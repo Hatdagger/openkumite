@@ -2,6 +2,7 @@
 //! and its walls (the edges 0x306090 / 0x307290 read).
 
 use crate::vmath::{atan2, cos16, div, sin16, tan16};
+use glam::Vec2;
 use serde_json::Value;
 
 /// The ground 0x305668 / 0x3059A8 read ([650784..]: cell, base, min x / z, max x / z, rows [65079C], row length
@@ -44,7 +45,84 @@ pub struct Wall {
     pub off: u32,
 }
 
+/// The closed fighting boundary, inset by the fighter's clearance.
+#[derive(Clone, Debug)]
+pub struct Cage(Vec<Vec2>);
+
+impl Cage {
+    /// Slide along the nearest segment or stop at its corner. The rig has
+    /// recessed panels, so a point can be behind one face and still inside.
+    pub fn confine(&self, x: f32, z: f32) -> [f32; 2] {
+        let p = Vec2::new(x, z);
+        let mut nearest = p;
+        let mut distance = f32::INFINITY;
+        let mut inside = false;
+        for (i, &a) in self.0.iter().enumerate() {
+            let b = self.0[(i + 1) % self.0.len()];
+            let edge = b - a;
+            if (a.y > z) != (b.y > z) && x < a.x + (z - a.y) * edge.x / edge.y {
+                inside = !inside;
+            }
+            let t = ((p - a).dot(edge) / edge.length_squared()).clamp(0., 1.);
+            let q = a + edge * t;
+            let d = p.distance_squared(q);
+            if d < distance {
+                nearest = q;
+                distance = d;
+            }
+        }
+        if inside {
+            p.to_array()
+        } else {
+            nearest.to_array()
+        }
+    }
+}
+
 impl Ground {
+    /// Stage 36 has eight solid edges and eight longer 0xfe guides.
+    pub fn cage(&self, margin: f32) -> Option<Cage> {
+        self.boundary(12, 8, margin)
+    }
+
+    /// The day and night rigs use the same 54 clockwise solid edges.
+    pub fn rig(&self, margin: f32) -> Option<Cage> {
+        self.boundary(11, 54, margin)
+    }
+
+    fn boundary(&self, kind: u8, n: usize, margin: f32) -> Option<Cage> {
+        let walls: Vec<_> = self.edges.iter().filter(|e| e.kind == kind).collect();
+        if walls.len() != n || !margin.is_finite() || margin < 0. {
+            return None;
+        }
+        let mut points = Vec::with_capacity(n);
+        let first = walls[0].a;
+        let mut next = first;
+        for i in 0..n {
+            let e = walls.iter().find(|e| e.a == next)?;
+            points.push(Vec2::from(*self.points.get(usize::from(e.a))?));
+            if (e.b == first) != (i + 1 == n) {
+                return None;
+            }
+            next = e.b;
+        }
+        if kind == 11 {
+            points.reverse();
+        }
+        // Intersect the two inward-offset lines at each vertex. Both
+        // layouts see every panel from the origin, even at a recess.
+        let mut corners = Vec::with_capacity(n);
+        for (i, &p) in points.iter().enumerate() {
+            let a = (p - points[(i + n - 1) % n]).try_normalize()?.perp();
+            let b = (points[(i + 1) % n] - p).try_normalize()?.perp();
+            if (kind == 12 && a.perp_dot(b) <= 0.0) || -p.dot(b) <= margin {
+                return None;
+            }
+            corners.push(p + (a + b) * (margin / (1.0 + a.dot(b))));
+        }
+        corners.iter().enumerate().all(|(i, p)| p.perp_dot(corners[(i + 1) % n]) > 0.).then_some(Cage(corners))
+    }
+
     /// From a variant of the pack's `stage_data/index.json` "ground" and the stage's data file; None when not that
     /// shape.
     pub fn new(g: &Value, data: &[u8]) -> Option<Ground> {
@@ -556,6 +634,84 @@ impl Ground {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cage_keeps_fast_steps_inside_all_eight_faces() {
+        let mut g = Ground {
+            points: vec![[1., 3.], [-1., 3.], [-3., 1.], [-3., -1.], [-1., -3.], [1., -3.], [3., -1.], [3., 1.]],
+            edges: (0..8).map(|a| Edge { a, b: (a + 1) % 8, kind: 12, angle: 0 }).collect(),
+            ..Default::default()
+        };
+        g.edges.reverse();
+        g.edges.push(Edge { a: 0, b: 4, kind: 254, angle: 0 });
+        let cage = g.cage(0.4).unwrap();
+        assert_eq!(cage.confine(1., -1.), [1., -1.]);
+        for x in -12..=12 {
+            for z in -12..=12 {
+                let [a, b] = cage.confine(x as f32, z as f32).map(f32::abs);
+                assert!(a.max(b) <= 2.6001);
+                assert!(a + b <= 4.0001 - 0.4 * 2f32.sqrt());
+            }
+        }
+        g.edges[1].kind = 254;
+        assert!(g.cage(0.4).is_none());
+    }
+
+    #[test]
+    fn rig_follows_recesses_and_confines_every_panel() {
+        let mut g = Ground {
+            points: (0..54)
+                .map(|i| {
+                    let r = if i % 9 == 0 { 9. } else { 10. };
+                    (Vec2::from_angle(-(i as f32) * std::f32::consts::TAU / 54.) * r).to_array()
+                })
+                .collect(),
+            edges: (0..54).map(|a| Edge { a, b: (a + 1) % 54, kind: 11, angle: 0 }).collect(),
+            ..Default::default()
+        };
+        g.edges.reverse();
+        let cage = g.rig(0.45).unwrap();
+        assert_eq!(cage.confine(8., 0.), [8., 0.]);
+        // A recessed vertex projects sideways onto the nearer panel.
+        let q = Vec2::from(cage.confine(9., 0.));
+        assert!((q.distance(Vec2::new(9., 0.)) - 0.45).abs() < 1e-5);
+        for (i, &a) in cage.0.iter().enumerate() {
+            let b = cage.0[(i + 1) % 54];
+            let mid = a.midpoint(b);
+            let outward = (a - b).normalize().perp();
+            let inner = mid - outward * 0.1;
+            assert_eq!(cage.confine(inner.x, inner.y), inner.to_array());
+            let outer = mid + outward * 0.1;
+            let q = Vec2::from(cage.confine(outer.x, outer.y));
+            assert!(q.distance(mid) < 1e-5);
+            assert!(q.distance(Vec2::from(cage.confine(q.x, q.y))) < 1e-5);
+        }
+        g.edges[1].b = g.edges[1].a;
+        assert!(g.rig(0.45).is_none());
+    }
+
+    #[test]
+    #[ignore = "needs the DOA2 Hardcore pack's assets directory in OK_DOA2_ASSETS"]
+    fn both_rigs_keep_clearance_against_the_exported_walls() {
+        let root = std::path::PathBuf::from(std::env::var_os("OK_DOA2_ASSETS").unwrap()).join("stage_data");
+        let index: Value = serde_json::from_slice(&std::fs::read(root.join("index.json")).unwrap()).unwrap();
+        for stage in [38, 44] {
+            let data = std::fs::read(root.join(format!("s{stage}_dat.bin"))).unwrap();
+            let ground = Ground::new(&index[format!("stage{stage}")]["ground"][0], &data).unwrap();
+            let rig = ground.rig(0.45).unwrap();
+            assert_eq!(rig.0.len(), 54);
+            for edge in ground.edges.iter().filter(|e| e.kind == 11) {
+                let (a, b) = ground.ends(edge);
+                let (a, b) = (Vec2::from(a), Vec2::from(b));
+                let out = (b - a).normalize().perp();
+                let mid = a.midpoint(b);
+                let p = mid + out * 0.2;
+                let q = Vec2::from(rig.confine(p.x, p.y));
+                assert!((mid - out * 0.45).distance(q) < 1e-4);
+                assert!(ground.height(q.x, q.y) > ground.height(0., 0.));
+            }
+        }
+    }
 
     #[test]
     fn the_ground_weighs_its_grid_and_is_flat_off_it() {

@@ -59,6 +59,81 @@ fn run(a: &Assets) -> Run {
 }
 
 #[test]
+fn the_winning_team_holds_its_pose_after_match_point() {
+    let Some(a) = assets() else { return };
+    let mut b = tag_bout(&a, LAW);
+    b.wins[0] = b.rounds_to_win - 1;
+    b.game.fight.fighters[1].health = kumite_sim::ONE;
+    paul_jabs(&a, &SoundData::load(&a).unwrap(), &mut b, &mut SoundState::default());
+    for _ in 0..1500 {
+        if matches!(b.phase, Phase::MatchOver { .. }) {
+            break;
+        }
+        b.step([Pad::default(); 2]);
+    }
+    assert_eq!(b.phase, Phase::MatchOver { winner: Some(0) });
+    let pose = |b: &Bout| b.game.fight.fighters.each_ref().map(|f| (f.alias, f.frame, f.root()));
+    let held = pose(&b);
+    assert!((4770..=4773).contains(&held[0].0));
+    for _ in 0..120 {
+        b.step([Pad::default(); 2]);
+        assert_eq!(pose(&b), held);
+    }
+}
+
+#[test]
+fn start_skips_the_character_entrance_and_keeps_the_round_call() {
+    let Some(a) = assets() else { return };
+    for team in [false, true] {
+        let mut g = Game::load(&a, [PAUL, LEI]).unwrap();
+        if team {
+            g.start_tag([kumite_game::Actor::load(&a, LAW).unwrap(), kumite_game::Actor::load(&a, JIN).unwrap()]);
+        }
+        let mut b = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, true);
+        b.team_intro = team;
+        for _ in 0..12 {
+            b.step([Pad::default(); 2]);
+        }
+        assert!(b.in_entrance());
+        let clock = b.game.fight.clock;
+        b.step([Pad::default(), Pad { start: true, ..Default::default() }]);
+        assert_eq!((b.phase, b.phase_frame), (Phase::Call, 61));
+        assert!(!b.game.camera.in_intro() && !b.in_entrance());
+        assert_eq!(b.game.fight.fighters.each_ref().map(|f| f.alias), [5, 5]);
+        for _ in 61..150 {
+            b.step([Pad::default(); 2]);
+        }
+        assert_eq!((b.phase, b.game.fight.clock), (Phase::Fight, clock));
+        b.step([Pad::default(); 2]);
+        assert_eq!(b.game.fight.clock, clock - 1);
+    }
+}
+
+#[test]
+fn a_lethal_hit_at_a_wall_keeps_the_ko_reaction() {
+    let Some(a) = assets() else { return };
+    let mut g = Game::load(&a, [PAUL, LEI]).unwrap();
+    let walls = kumite_sim::Walls { origin: [-2.; 2], cell: 1., size: [4; 2], rows: vec![vec![0]; 4], segments: vec![[-1., -0.3, 1., -0.3, 0., 1.]] };
+    g.fight.walls = Some(std::sync::Arc::new(walls));
+    let f = &mut g.fight.fighters[0];
+    f.position = glam::Vec3::ZERO;
+    f.offset = glam::Vec3::ZERO;
+    f.yaw = 0.;
+    let push = kumite_sim::Pushback { curve: kumite_sim::data::PushbackCurve { index: 0, constant_frames: 1, velocity: 10, impulses: [0; 8] }, frame: 0, direction: -glam::Vec2::Y, tag: None };
+    f.pushback = Some(push.clone());
+    let clips = g.bodies[0].character.clip("t4wall_672").is_some();
+    g.crossover_arena(glam::Vec3::ZERO, Some(5));
+    assert_eq!(g.fight.fighters[0].t4wall.hit.is_some(), clips);
+    let f = &mut g.fight.fighters[0];
+    f.health = 0;
+    f.pushback = Some(push);
+    g.crossover_arena(glam::Vec3::ZERO, Some(5));
+    let f = &g.fight.fighters[0];
+    assert!(f.t4wall.hit.is_none() && f.t4wall.since.is_none());
+    assert!(f.pushback.is_some(), "the KO reaction keeps its knockback");
+}
+
+#[test]
 fn paul_against_lei() {
     let Some(root) = std::env::var_os("OK_TTT_ASSETS") else {
         eprintln!("skipped: OK_TTT_ASSETS (a Tekken Tag assets/ folder) is not set");
@@ -3604,4 +3679,33 @@ fn a_win_pose_partner_starts_its_own_fingers_and_springs() {
     }
     g.reset_round();
     fresh(&g, "True Ogre in round 2");
+}
+
+#[test]
+fn tag_foot_placement_matches_uncached_geometry_on_t4_stages() {
+    let (Some(a), Some(pack)) = (assets(), std::env::var_os("OK_T4_PACK")) else { return };
+    let root = std::path::Path::new(&pack).join("assets/t4");
+    let mut g = Game::load(&a, [PAUL, LEI]).unwrap();
+    let legs = [["thigh_A", "shin_A", "foot_A"], ["thigh_B", "shin_B", "foot_B"]];
+    for id in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 16] {
+        let stage = kumite_assets::Stage::load(&root.join(format!("stage_{id:02}.glb"))).unwrap();
+        let (mut cached, mut direct) = (std::time::Duration::ZERO, std::time::Duration::ZERO);
+        for _ in 0..18 {
+            g.step([Pad { right: true, ..Pad::default() }, Pad::default()]);
+            for i in 0..2 {
+                let (mut pose, place) = g.pose(i);
+                let mut baseline = pose.clone();
+                let b = &g.bodies[i];
+                let floor = g.shown_floor(i);
+                let start = std::time::Instant::now();
+                let a = kumite_game::feet::plant(b, &mut pose, place, &stage.ground, floor);
+                cached += start.elapsed();
+                let start = std::time::Instant::now();
+                let r = kumite_game::feet::plant_joints(&b.character, &b.twins, legs, "pelvis", &mut baseline, place, &stage.ground, floor);
+                direct += start.elapsed();
+                assert!(a == r && pose == baseline, "stage {id}, player {i}");
+            }
+        }
+        eprintln!("stage {id} {} faces, cached {cached:?}, direct {direct:?}", stage.ground.len());
+    }
 }

@@ -1275,8 +1275,12 @@ pub fn ground_face(ground: &[[Vec3; 3]], x: f32, z: f32, up: f32) -> Option<(f32
                 return None;
             }
             let (v, w) = (g.perp_dot(f) / d, e.perp_dot(g) / d);
-            let n = (b - a).cross(c - a).normalize_or_zero();
-            (v >= 0.0 && w >= 0.0 && v + w <= 1.0).then_some((a.y + v * (b.y - a.y) + w * (c.y - a.y), n * n.y.signum()))
+            // Only normalize the face under the sample. Most stage
+            // triangles miss every point of the sole.
+            (v >= 0.0 && w >= 0.0 && v + w <= 1.0).then(|| {
+                let n = (b - a).cross(c - a).normalize_or_zero();
+                (a.y + v * (b.y - a.y) + w * (c.y - a.y), n * n.y.signum())
+            })
         })
         .filter(|g| g.0 <= up)
         .reduce(|a, b| if b.0 > a.0 { b } else { a })

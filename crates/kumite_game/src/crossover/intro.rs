@@ -11,12 +11,25 @@ impl Match {
         self.start_intro(0);
     }
 
+    // Anchor travelling solo motions at the centre of enclosed DOA2
+    // arenas, clear of custom spawns on sloped decking or against a fence.
+    pub fn solo_origin(&self) -> Vec3 {
+        let mid = self.spawn[0].midpoint(self.spawn[1]);
+        if self.doa2_cage.is_some() {
+            Vec3::Y * self.doa2_ground.as_ref().map_or(mid.y, |g| g.height(0., 0.))
+        } else {
+            mid
+        }
+    }
+
     fn start_intro(&mut self, seat: usize) {
         self.phase = Phase::Intro;
         self.phase_frame = 0;
         self.intro_seat = seat;
-        let position = (self.spawn[0] + self.spawn[1]) * 0.5;
-        self.intro_frames = if let (1, Some(d)) = (seat, &mut self.doa2) {
+        let position = self.solo_origin();
+        self.intro_frames = if let (1, Some(b)) = (seat, &mut self.br3) {
+            b.entrance(position, self.screen_right.cross(Vec3::Y))
+        } else if let (1, Some(d)) = (seat, &mut self.doa2) {
             d.intro(position, -self.screen_right.cross(Vec3::Y)).clamp(1, 900)
         } else if seat == 1 {
             self.virtua.crossover_intro(&self.setup, position, 0).clamp(1, 900)
@@ -26,6 +39,7 @@ impl Match {
         } else {
             let f = &mut self.tekken.fight.fighters[0];
             f.position = position.with_y(0.0) * crate::UNITS;
+            f.floor = position.y * crate::UNITS;
             let alias = f.moveset.fixed.round_start[0];
             f.play_alias(alias);
             // Starting a move normally turns toward the fight opponent. The
@@ -76,7 +90,9 @@ impl Match {
         } else {
             self.tekken.crossover_step(Pad::default(), &self.views[1]);
         }
-        if let Some(d) = &mut self.doa2 {
+        if let Some(b) = &mut self.br3 {
+            b.pose_step();
+        } else if let Some(d) = &mut self.doa2 {
             d.pose_step(&self.views[0]);
         } else {
             self.virtua.crossover_pose_step(&self.setup);
@@ -95,7 +111,9 @@ impl Match {
             t.sounds.clear();
         }
         let finished = if self.intro_seat == 1 {
-            if let Some(d) = &mut self.doa2 {
+            if let Some(b) = &mut self.br3 {
+                b.pose_step();
+            } else if let Some(d) = &mut self.doa2 {
                 let mut target = self.views[0].clone();
                 target.position = self.views[1].position + Vec3::Z * 2.0;
                 d.pose_step(&target);

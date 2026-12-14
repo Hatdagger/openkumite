@@ -208,7 +208,7 @@ const DOA2_HERE: bool = cfg!(not(any(target_arch = "wasm32", target_os = "androi
 /// Leaving it: drop the game here.
 pub fn release_stage(p: Part) -> Option<&'static str> {
     match p {
-        Part::Vf4 | Part::Doa2 => Some("ALPHA"),
+        Part::Vf4 | Part::Doa2 | Part::Br1 | Part::Br2 | Part::Br3 => Some("ALPHA"),
         Part::Ttt | Part::T4 => Some("BETA"),
         _ => None,
     }
@@ -229,6 +229,9 @@ pub fn part_title(p: Part) -> String {
         Part::Ttt => "TEKKEN TAG TOURNAMENT",
         Part::T4 => "TEKKEN 4",
         Part::Vf4 => "VIRTUA FIGHTER 4 EVOLUTION",
+        Part::Br1 => "BLOODY ROAR",
+        Part::Br2 => "BLOODY ROAR 2",
+        Part::Br3 => "BLOODY ROAR 3",
         Part::Doa2 => "DEAD OR ALIVE 2 HARDCORE",
     };
     release_stage(p).map_or(t.into(), |s| format!("{t} ({s})"))
@@ -244,6 +247,9 @@ fn part_about(p: Part) -> &'static str {
         Part::T4 => "PlayStation 2, Europe (SCES-50878). A game of its own, and arenas for Tekken Tag. Optional.",
         Part::Vf4 if cfg!(target_arch = "wasm32") => "PlayStation 2, USA (SLUS-20616). A game of its own: convert its disc here, or import its converted pack folder.",
         Part::Vf4 => "PlayStation 2, USA (SLUS-20616). A game of its own: needed only as the main game.",
+        Part::Br1 => "PlayStation, USA (SCUS-94199). Four fighters and eleven stages. Also requires Bloody Roar 2.",
+        Part::Br2 => "PlayStation, USA (SCUS-94424). Optional fighters and stages from Bloody Roar if installed.",
+        Part::Br3 => "PlayStation 2, USA (SLUS-20212) or Europe (SLES-50203). Local multiplayer.",
         Part::Doa2 => "PlayStation 2, USA (SLUS-20071) or Japan (SLPS-25026). A game of its own: needed only as the main game; on the desktop.",
     }
 }
@@ -253,6 +259,7 @@ fn part_input(p: Part, folders: bool) -> &'static str {
         (Part::Cs, _) => "Choose the Half-Life folder (with cstrike/ and valve/).",
         (Part::Arcade, true) => "Choose the folder that holds its ROM set, MAME's tekken3.zip: a folder of its own, not Download itself.",
         (Part::Arcade, false) => "Choose its ROM set: MAME's tekken3.zip.",
+        (Part::Br1 | Part::Br2 | Part::Br3, false) => "Choose its .cue with the .bin files beside it, or a .bin, .iso, .chd, .zip or .7z file.",
         (Part::Ttt | Part::T4 | Part::Vf4 | Part::Doa2, false) => "Choose its disc image: the .cue (its .bin file beside it), .iso, .chd, or a .zip of it.",
         (_, true) => "Choose the folder that holds its disc image (a folder of its own, not Download itself): .cue with its .bin files, .chd, .iso, .pbp, or a .zip or .7z of them.",
         _ => "Choose its disc image: the .cue (its .bin files beside it), .chd, .iso, .pbp, .ccd, .mds, .ecm, or a .zip, .7z, .tar, .gz, .xz or .zst of it.",
@@ -277,7 +284,7 @@ pub fn optional(p: Part) -> &'static [(&'static str, &'static str, u64)] {
         Part::T2 => &[("endings", "ENDING MOVIES", 267_000_000), ("music", "MUSIC", 668_000_000)],
         Part::Ttt => &[("endings", "ENDINGS", 178_000_000), ("opening", "OPENING MOVIE", 89_000_000), ("movies", "ARCADE MOVIE", 30_000_000), ("music", "MUSIC", 209_000_000)],
         Part::T4 => &[("music", "MUSIC", 230_000_000), ("movies", "MOVIES", 2_000_000_000)],
-        Part::Cs | Part::Arcade | Part::Vf4 | Part::Doa2 => &[],
+        Part::Cs | Part::Arcade | Part::Vf4 | Part::Doa2 | Part::Br1 | Part::Br2 | Part::Br3 => &[],
     }
 }
 
@@ -746,7 +753,9 @@ impl Screen {
             Act::MainGame => self.go(Page::MainGame, Some(Act::ChooseMain(status.main)), status),
             Act::ChooseMain(p) => {
                 self.commands.push(Command::MainGame(p));
-                if status.parts[part_index(p)].converted {
+                if p == Part::Br1 && status.parts[part_index(p)].converted && !status.parts[part_index(Part::Br2)].converted {
+                    self.go(Page::Game(Part::Br2), None, status);
+                } else if status.parts[part_index(p)].converted {
                     self.go(Page::Home, Some(Act::MainGame), status);
                 } else {
                     self.go(Page::Game(p), None, status);
@@ -809,7 +818,7 @@ impl Screen {
                                 (_, true) => (format!("{} · PARTLY", gb(pv.size)), ORANGE),
                                 _ => (gb(pv.size), GREEN),
                             }
-                        } else if p == status.main {
+                        } else if p == status.main || (p == Part::Br2 && status.main == Part::Br1) {
                             ("NEEDED".into(), ORANGE)
                         } else {
                             ("OPTIONAL".into(), GREY)
@@ -829,7 +838,7 @@ impl Screen {
                 v
             }
             Page::MainGame => {
-                let mut rows: Vec<_> = [Part::T3, Part::Ttt, Part::T4, Part::Vf4, Part::Doa2]
+                let mut rows: Vec<_> = [Part::T3, Part::Ttt, Part::T4, Part::Vf4, Part::Doa2, Part::Br1, Part::Br2, Part::Br3]
                     .into_iter()
                     .filter(|&p| p != Part::Doa2 || DOA2_HERE || status.parts[part_index(p)].converted)
                     .map(|p| Row {
@@ -1006,6 +1015,8 @@ impl Screen {
                     say(&painter, &mut y, "OpenKumite plays the games you own. It converts them once, here on this device, and keeps the result. Nothing is uploaded.", small, GREY);
                     if status.loading {
                         say(&painter, &mut y, "Looking at the game data…", small, WHITE);
+                    } else if status.main == Part::Br1 && !status.playable {
+                        say(&painter, &mut y, "Bloody Roar requires data from both Bloody Roar and Bloody Roar 2.", small, ORANGE);
                     } else if status.main == Part::Ttt && status.parts[part_index(Part::Ttt)].converted && !status.playable {
                         say(&painter, &mut y, &format!("{NOT_YET}."), small, ORANGE);
                     }
@@ -1074,6 +1085,7 @@ impl Screen {
         // (rows that would run under the hints: closer together)
         let row_h = ((screen.bottom() - 34.0 * u - top) / n.max(1.0)).clamp(row_h * 0.5, row_h);
         self.hits.clear();
+        let label_size = (28.0 * u).min(row_h * 0.86);
         let pulse = 0.75 + 0.25 * (t * 3.0).sin();
         for (k, r) in rows.iter().enumerate() {
             let rect = Rect::from_min_size(pos2(screen.left(), top + k as f32 * row_h), vec2(screen.width(), row_h));
@@ -1091,13 +1103,13 @@ impl Screen {
             };
             if let Some((note, c)) = &r.right {
                 // a game: its name left, its state right, inside the column
-                painter.text(pos2(left + 12.0 * u, rect.center().y), Align2::LEFT_CENTER, &r.text, display(28.0 * u), colour);
+                painter.text(pos2(left + 12.0 * u, rect.center().y), Align2::LEFT_CENTER, &r.text, display(label_size), colour);
                 painter.text(pos2(left + col - 12.0 * u, rect.center().y), Align2::RIGHT_CENTER, note, text(small), if r.on { *c } else { DIM });
                 if let Act::Part(p) = r.act {
                     self.drop_targets.push((rect, p));
                 }
             } else {
-                painter.text(rect.center(), Align2::CENTER_CENTER, &r.text, display(28.0 * u), colour);
+                painter.text(rect.center(), Align2::CENTER_CENTER, &r.text, display(label_size), colour);
             }
         }
         // files over the window: where they would go
@@ -1357,6 +1369,31 @@ mod tests {
         s.key(&PhysicalKey::Code(KeyCode::Enter));
         run(&mut s, &st);
         assert_eq!(s.page, Page::Game(Part::Cs));
+    }
+
+    #[test]
+    fn bloody_roar_entries_route_to_the_first_missing_disc() {
+        for game in [Part::Br1, Part::Br2, Part::Br3] {
+            for installed in 0..8 {
+                let mut st = status();
+                for (part, bit) in [(Part::Br1, 1), (Part::Br2, 2), (Part::Br3, 4)] {
+                    st.parts[part_index(part)].converted = installed & bit != 0;
+                }
+                let mut s = Screen::new();
+                s.go(Page::MainGame, Some(Act::ChooseMain(game)), &st);
+                run(&mut s, &st);
+                assert_eq!(s.rows(&st)[s.focus].act, Act::ChooseMain(game));
+                s.key(&PhysicalKey::Code(KeyCode::Enter));
+                assert_eq!(run(&mut s, &st), vec![Command::MainGame(game)]);
+                let expected = match game {
+                    Part::Br1 if installed & 1 == 0 => Page::Game(Part::Br1),
+                    Part::Br1 | Part::Br2 if installed & 2 == 0 => Page::Game(Part::Br2),
+                    Part::Br3 if installed & 4 == 0 => Page::Game(Part::Br3),
+                    _ => Page::Home,
+                };
+                assert_eq!(s.page, expected);
+            }
+        }
     }
 
     #[test]

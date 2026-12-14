@@ -741,6 +741,8 @@ pub struct Fight {
     pub chests: [crate::face::Chest; 2],
     /// the water's rings and splashes as drawn (crate::camera::Water)
     pub water: crate::camera::Water,
+    /// Stage 38/44's cloud phases and machinery offsets as drawn.
+    pub rig: crate::camera::RigMotion,
 }
 
 /// An effect slot (0x487EC0 + 0x30 slot): +0 1 / 2 on (2: just started), +0x28 its frames (kind 3), +0x2C the kind,

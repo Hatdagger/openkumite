@@ -10,7 +10,7 @@
 //!
 //! The stores, by number: 0, 1 the base's pack and index; 2, 3 Tekken 2's; 4, 5 Counter-Strike's; 6, 7 the extras';
 //! 8 the scratch file an archive (.zip, .7z, ...) is unpacked into while a job converts (emptied after it); 9, 10
-//! the arcade stages' pack and index; 11, 12 Tekken Tag Tournament's.
+//! the arcade stages' pack and index, 11–16 Tekken Tag Tournament, Tekken 4 and VF4, 17–22 Bloody Roar 1–3.
 
 use anyhow::{anyhow, bail, Context, Result};
 use kumite_packs::Part;
@@ -160,6 +160,9 @@ fn pack(part: Option<Part>) -> Result<PackVfs> {
         Some(Part::Ttt) => 11,
         Some(Part::T4) => 13,
         Some(Part::Vf4) => 15,
+        Some(Part::Br1) => 17,
+        Some(Part::Br2) => 19,
+        Some(Part::Br3) => 21,
         // (Dead or Alive 2 plays on the desktop only so far)
         Some(Part::Doa2) => bail!("Dead or Alive 2 Hardcore is not in the browser yet"),
         None => 6,
@@ -195,7 +198,19 @@ pub fn state() -> Result<String, String> {
 
 fn manifests() -> Result<kumite_packs::Manifests> {
     let m = |p: Part| -> Result<Option<Value>> { Ok(p.manifest(&pack(Some(p))?)) };
-    Ok(kumite_packs::Manifests { t3: m(Part::T3)?, t2: m(Part::T2)?, cs: m(Part::Cs)?, arcade: m(Part::Arcade)?, ttt: m(Part::Ttt)?, t4: m(Part::T4)?, vf4: m(Part::Vf4)?, doa2: None })
+    Ok(kumite_packs::Manifests {
+        t3: m(Part::T3)?,
+        t2: m(Part::T2)?,
+        cs: m(Part::Cs)?,
+        arcade: m(Part::Arcade)?,
+        ttt: m(Part::Ttt)?,
+        t4: m(Part::T4)?,
+        vf4: m(Part::Vf4)?,
+        doa2: None,
+        br1: m(Part::Br1)?,
+        br2: m(Part::Br2)?,
+        br3: m(Part::Br3)?,
+    })
 }
 
 fn state_json() -> Result<Value> {
@@ -206,8 +221,10 @@ fn state_json() -> Result<Value> {
     let ttt = pack(Some(Part::Ttt))?;
     let ttt_installed = kumite_packs::ttt_installed(&Sub { inner: &ttt, prefix: "assets".into() }, &pack(Some(Part::T3))?, &Sub { inner: &ttt, prefix: "extras".into() });
     let outdated: Vec<&str> = Part::ALL.into_iter().filter(|p| m.get(*p).is_some_and(|v| p.outdated(v))).map(Part::kind).collect();
-    Ok(json!({"t3": m.t3, "t2": m.t2, "cs": m.cs, "t3arcade": m.arcade, "ttt": m.ttt, "t4": m.t4, "vf4": m.vf4, "installed": installed, "ttt_installed": ttt_installed, "outdated": outdated,
-              "fingerprint": manifest.as_ref().and_then(|v| v["fingerprint"].as_str())}))
+    Ok(
+        json!({"t3": m.t3, "t2": m.t2, "cs": m.cs, "t3arcade": m.arcade, "ttt": m.ttt, "t4": m.t4, "vf4": m.vf4, "br1": m.br1, "br2": m.br2, "br3": m.br3, "installed": installed, "ttt_installed": ttt_installed, "outdated": outdated,
+              "fingerprint": manifest.as_ref().and_then(|v| v["fingerprint"].as_str())}),
+    )
 }
 
 fn job(options: &str) -> Result<String> {
@@ -275,6 +292,21 @@ fn job(options: &str) -> Result<String> {
                         // pack is read back empty and cut off)
                         out.checkpoint(&[])?;
                     }
+                    Part::Br1 | Part::Br2 | Part::Br3 => {
+                        let folder = Picked(files.clone());
+                        let image = main_image(&folder).context("Select a disc image or an archive of it")?;
+                        // Forget the old entries in memory only. Writes append to the pack, so opening it
+                        // after a cancelled job or wrong disc restores the previous index and drops the tail.
+                        for entry in out.list("")? {
+                            out.remove_all(&entry.name)?;
+                        }
+                        kumite_br_packs::convert(&ctx, part.kind(), &folder, &image, || Ok(Arc::new(Opfs(SCRATCH))), || false)?;
+                        if part.manifest(&out).is_none() {
+                            bail!("The disc produced an incompatible pack");
+                        }
+                        out.checkpoint(&[])?;
+                        out.compact()?;
+                    }
                     Part::Vf4 => {
                         ok_vf4_converter::pack::convert_disc(&ctx, disc()?)?;
                         // The native exporter writes files but has no packed-store
@@ -288,7 +320,7 @@ fn job(options: &str) -> Result<String> {
             // (the unpacked archive's space given back)
             let _ = Opfs(SCRATCH).truncate(0);
             // (a pack cut off is no pack: emptied; Tekken 3's goes on from its last step next time)
-            if converted.is_err() && part != Part::T3 {
+            if converted.is_err() && !matches!(part, Part::T3 | Part::Br1 | Part::Br2 | Part::Br3) {
                 let _ = out.remove_all("").and_then(|()| out.checkpoint(&[]));
             }
             converted?;
@@ -319,7 +351,7 @@ fn job(options: &str) -> Result<String> {
         ttt.checkpoint(&[])?;
     }
     // (the arcade, Tekken Tag Tournament, Tekken 4 and VF4 packs are not installed: nothing of the extras changes with them)
-    if [Part::Arcade.kind(), Part::Ttt.kind(), Part::T4.kind(), Part::Vf4.kind()].contains(&o["part"].as_str().unwrap_or_default()) {
+    if [Part::Arcade.kind(), Part::Ttt.kind(), Part::T4.kind(), Part::Vf4.kind(), Part::Br1.kind(), Part::Br2.kind(), Part::Br3.kind()].contains(&o["part"].as_str().unwrap_or_default()) {
         return Ok(state_json()?.to_string());
     }
     let base = pack(Some(Part::T3))?;
