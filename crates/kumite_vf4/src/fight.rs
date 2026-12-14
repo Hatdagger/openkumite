@@ -479,6 +479,9 @@ pub struct Setup {
 #[derive(Clone, Debug)]
 pub struct Fight {
     pub f: [Fighter; 2],
+    // On contact the PS2 still displays the motion that was tested. Damage
+    // and locks apply immediately. A reaction's first visible frame is 1.
+    contact_pose: [Option<Box<Fighter>>; 2],
     pub phase: Phase,
     pub pt: i32,
     pub time: i32,
@@ -826,6 +829,11 @@ impl Fighter {
 }
 
 impl Fight {
+    /// Pose to render this tick. Simulation, damage and input always use `f`.
+    pub fn displayed(&self, side: usize) -> &Fighter {
+        self.contact_pose[side].as_deref().unwrap_or(&self.f[side])
+    }
+
     /// Broken panel at a world-space point on the breakable fence.
     pub fn fence_broken(&self, position: Vec3) -> bool {
         self.broken[fence_segment(position)]
@@ -834,6 +842,7 @@ impl Fight {
     pub fn new(s: &Setup) -> Self {
         let mut fight = Self {
             f: [Fighter::new(0), Fighter::new(1)],
+            contact_pose: [None, None],
             phase: Phase::Ready,
             pt: 0,
             time: ROUND_TIME * FPS,
@@ -943,7 +952,10 @@ impl Fight {
         let rebase_hips = !self.f[i].air && flags(&self.f[i].mot.name).is_some_and(|flags| flags & 0x10 == 0);
         let hip_correction = if rebase_hips { (s.hips(i, &self.f[i]) - self.f[i].pos) * Vec3::new(1.0, 0.0, 1.0) } else { Vec3::ZERO };
         let root = m.root(0.0, mirror);
-        let walk_root = state == Some(State::Walk) && flags(name).is_some_and(|flags| flags & 8 == 0) && flags(&self.f[i].mot.name).is_some_and(|flags| flags & 0x10 != 0);
+        // A walk entered from neutral rebases on its own first sample.
+        // A running transition must keep the accumulated dash displacement.
+        let walk_root =
+            state == Some(State::Walk) && self.f[i].state != State::Stand && flags(name).is_some_and(|flags| flags & 8 == 0) && flags(&self.f[i].mot.name).is_some_and(|flags| flags & 0x10 != 0);
         let root0 = match (flags(name), flags(&self.f[i].mot.name)) {
             _ if walk_root => self.f[i].mot.root_prev,
             (Some(new), Some(old)) if new & 8 != 0 && old & 0x10 != 0 => self.f[i].mot.root_prev,
@@ -1059,6 +1071,7 @@ impl Fight {
     }
 
     fn reset_round(&mut self, s: &Setup) {
+        self.contact_pose = [None, None];
         self.broken = [false; 24];
         // (PCSX2, training: 1P at x -1, 2P at +1, z 0)
         let gap = START_GAP / 2.0;
@@ -1101,6 +1114,7 @@ impl Fight {
     /// Both fighters stood `gap` metres apart about the ring's centre (along x, as the round starts), facing each
     /// other, the fight on.
     pub fn place(&mut self, s: &Setup, gap: f32) {
+        self.contact_pose = [None, None];
         let y = s.stage.floor_y;
         self.f[0].pos = Vec3::new(-gap / 2.0, y, 0.0);
         self.f[1].pos = Vec3::new(gap / 2.0, y, 0.0);
@@ -1368,6 +1382,7 @@ impl Fight {
     }
 
     fn step_driver(&mut self, s: &Setup, pads: [Buttons; 2], external: bool) {
+        self.contact_pose = [None, None];
         self.contacts.clear();
         self.frame += 1;
         let before = [0, 1].map(|i| self.f[i].mot.f);
@@ -1566,7 +1581,7 @@ impl Fight {
         }
         for i in 0..if external { 1 } else { 2 } {
             self.tick(s, i, posture_threat[i]);
-            self.jump_floor_contact(s, i);
+            self.floor_contact(s, i);
             if let Some(m) = s.info(i, &self.f[i].mot.name) {
                 self.f[i].crouch = m.crouching_at(self.f[i].mot.f as i32, self.f[i].mot.len);
             }
@@ -2564,7 +2579,10 @@ impl Fight {
             f.vel.y -= g * f.gmul;
         }
         let landing_y = f.pos.y + if jump_moved { f.vel.y } else { 0.0 };
-        if f.air && (((jumping && jump.is_none()) || f.target_flight) || !(f.vel.y < 0.0 && landing_y <= floor + air.map_or(0.0, |a| a.land_h))) {
+        // A launched body can pass its authored root height before any of
+        // its limbs reach the floor. Resolve the new pose after displacement.
+        let test_body = f.state == State::Falling && !f.out && air.is_some() && !s.fighters[i].spheres.is_empty();
+        if f.air && (test_body || (jumping && jump.is_none()) || f.target_flight || !(f.vel.y < 0.0 && landing_y <= floor + air.map_or(0.0, |a| a.land_h))) {
             if !jump_moved {
                 f.pos += f.vel;
                 f.vel.y -= g * f.gmul;
@@ -2723,9 +2741,10 @@ impl Fight {
     /// when an eligible body sphere touches the floor and the hips are no
     /// more than 0.1 m above the authored landing height. Keep this frame's
     /// airborne placement; act_rc_jump enters its grounded phase next frame.
-    fn jump_floor_contact(&mut self, s: &Setup, i: usize) {
+    fn floor_contact(&mut self, s: &Setup, i: usize) {
         let f = &self.f[i];
-        if !f.air || (f.jump_phase != Some(1) && !f.target_flight) || f.vel.y >= 0.0 || f.out {
+        let falling = f.state == State::Falling && !f.target_flight && f.jump_phase.is_none();
+        if !f.air || (!falling && f.jump_phase != Some(1) && !f.target_flight) || f.vel.y >= 0.0 || f.out {
             return;
         }
         // Ordinary jumps retain their separately verified flight/anchor
@@ -2737,9 +2756,26 @@ impl Fight {
         if f.pos.y > s.stage.floor_y + air.land_h + 0.1 {
             return;
         }
-        if self.body_touches_floor(s, i) {
-            self.f[i].air = false;
-            self.f[i].landed = true;
+        // A below-floor root also terminates an overshoot on a fast fall.
+        if !(falling && f.pos.y <= s.stage.floor_y) && !self.body_touches_floor(s, i) {
+            return;
+        }
+        if falling {
+            self.contact_pose[i] = Some(Box::new(f.clone()));
+        }
+        let f = &mut self.f[i];
+        f.air = false;
+        f.landed = true;
+        if falling {
+            f.pos.y = s.stage.floor_y;
+            f.vel.y = 0.0;
+            f.state = State::Landed;
+            if let Some((m, _)) = s.motion(i, &f.mot.name) {
+                f.mot.root_prev = m.root((f.mot.f.max(air.land_frame as f32) - 1.0).max(0.0), f.mot.mirror);
+            }
+            if let Some(from) = f.down_after_landing.take() {
+                self.down(s, i, &from);
+            }
         }
     }
 
@@ -3193,9 +3229,13 @@ impl Fight {
                 self.f[a].vm.nage = request;
             }
             self.f[a].throw_hit = true;
-            let caught_motion = self.f[v].mot.name.clone();
+            // At grab contact the PS2 still shows both unpaired poses.
+            // Only a successful catch replaces them on the following tick.
+            let poses = self.f.each_ref().map(|f| Box::new(f.clone()));
             self.throw_connect(s, a, 0);
             if self.f[v].state == State::Thrown {
+                let caught_motion = poses[v].mot.name.clone();
+                self.contact_pose = poses.map(Some);
                 // rcc_attack_hit_sub_nage (0x1f91b8/0x1f9254) stops
                 // the receiver's current voice when a grab succeeds.
                 // Paired continuations do not repeat this contact event.
@@ -3308,6 +3348,7 @@ impl Fight {
             name = list.iter().find(|n| s.motion(v, n).is_some()).map(|n| n.to_string());
         }
         let name = name.unwrap_or_default();
+        self.contact_pose[v] = Some(Box::new(self.f[v].clone()));
         self.play(s, v, &name, false, End::Fall, Some(if down { State::Falling } else { State::Hitstun }));
         // (rcc_set_down sets the lock too: set_dc_HIT's)
         self.f[v].stun = stun;
@@ -3594,6 +3635,7 @@ impl Fight {
             }
         }
         let name = self.reaction(s, v, fl, GUARD + usize::from(crouch), crouch, false).map(|(name, _)| name).filter(|n| s.motion(v, n).is_some()).unwrap_or_else(|| "GU_TA_00".into());
+        self.contact_pose[v] = Some(Box::new(self.f[v].clone()));
         self.play(s, v, &name, false, End::None, Some(State::Blockstun));
         self.f[v].stun = stun;
         self.hs = self.hs.max((stun + 3).min(34));

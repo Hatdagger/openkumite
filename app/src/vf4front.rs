@@ -357,7 +357,7 @@ impl Body {
         if !self.pieces.iter().any(|p| p.cloth.is_some()) {
             return;
         }
-        let pose = override_pose.map_or_else(|| setup.pose(i, &fight.f[i]), |p| p.to_vec());
+        let pose = override_pose.map_or_else(|| setup.pose(i, fight.displayed(i)), |p| p.to_vec());
         let bones: Vec<_> = self.joints.iter().map(|(j, ib)| pose.get(*j).copied().unwrap_or(Mat4::IDENTITY) * *ib).collect();
         let data = &setup.fighters[i];
         let spheres: Vec<_> = data
@@ -979,7 +979,7 @@ impl Scene {
     }
 
     fn face_motion(&self, i: usize) -> Option<&kumite_vf4::data::Motion> {
-        let id = self.setup.info(i, &self.fight.f[i].mot.name)?.face_motion?;
+        let id = self.setup.info(i, &self.fight.displayed(i).mot.name)?.face_motion?;
         self.setup.motion(i, self.setup.name_of(i, id)?).map(|(m, _)| m)
     }
 
@@ -988,8 +988,9 @@ impl Scene {
         // Free Training's original settings show the stage without fighters
         // or their shadows. Keep their frozen gameplay state for resuming.
         let hide_fighters = self.training.as_ref().is_some_and(|t| t.active());
+        let mut count_plate = None;
         for i in 0..if hide_fighters { 0 } else { 2 } {
-            let f = &self.fight.f[i];
+            let f = self.fight.displayed(i);
             let lighting = self.search_lights.as_ref().zip(self.camera.light).map(|(lights, mut base)| {
                 let (centre, tilt) = self.setup.light_anchor(i, f);
                 let view = self.camera.eye - self.camera.target;
@@ -1001,6 +1002,23 @@ impl Scene {
             });
             let mut worlds = self.setup.pose(i, f);
             let data = &self.setup.fighters[i];
+            if i == 1 {
+                if let Some(count) = self.command.as_ref().and_then(|c| c.opponent_countdown()) {
+                    // lttsDispCountOnHead (0x31ffe0) projects the neck plus
+                    // half a metre into the 640 x 480 training viewport.
+                    if let Some(head) = data.joints.iter().position(|j| j.name == "j_kubi").and_then(|j| worlds.get(j)) {
+                        let point = head.w_axis.truncate() + Vec3::Y * 0.5;
+                        let clip = self.camera.projection(4.0 / 3.0) * self.camera.view() * point.extend(1.0);
+                        if clip.w > 0.0 {
+                            let x = 320.0 * (1.0 + clip.x / clip.w) - 64.0;
+                            // The gameplay matrix already includes the 16-line
+                            // vertical crop, so map Y into its 448 display lines.
+                            let y = 224.0 * (1.0 - clip.y / clip.w);
+                            count_plate = Some((count, [x.trunc(), y.trunc()]));
+                        }
+                    }
+                }
+            }
             if let Some(motion) = self.face_motion(i) {
                 if let Some(head) = data.joints.iter().position(|j| j.name == "j_kubi") {
                     let skin = worlds[head] * Mat4::from_cols_array(&data.joints[head].inv_bind);
@@ -1074,7 +1092,7 @@ impl Scene {
                     .as_ref()
                     .filter(|_| self.face_motion(i).is_some())
                     .map(|t| t.body.as_ref())
-                    .or_else(|| self.fight.f[i].face.expression().checked_sub(1).and_then(|n| b.faces.get(n)).filter(|f| !f.pieces.is_empty()));
+                    .or_else(|| self.fight.displayed(i).face.expression().checked_sub(1).and_then(|n| b.faces.get(n)).filter(|f| !f.pieces.is_empty()));
                 b.pieces.iter().filter(move |p| (!p.expression || face.is_none()) && p.group.as_ref().is_none_or(|g| s.contains(g))).chain(face.into_iter().flat_map(|f| &f.pieces)).map(|p| &p.model)
             })
             .collect();
@@ -1104,7 +1122,7 @@ impl Scene {
                     h.draw(ctx, fight);
                 }
                 if let (Some(command), Some(front)) = (command, command_front.as_mut()) {
-                    front.draw_command(ctx, command);
+                    front.draw_command(ctx, command, count_plate);
                     if matches!(command.page, kumite_vf4::command::Page::Practice | kumite_vf4::command::Page::Demo) {
                         h.draw_drinks(ctx, fight, true);
                     }
@@ -1205,7 +1223,10 @@ fn draw_title(ctx: &egui::Context, pic: &mut Option<egui::TextureHandle>, root: 
 
 /// The PS2's picture: its textures filtered (the GS's bilinear).
 fn settings() -> kumite_render::RenderSettings {
-    kumite_render::RenderSettings { smooth_textures: true, ..Default::default() }
+    // Smooth silhouettes at desktop resolutions. The renderer falls back
+    // to the highest supported sample count for the adapter.
+    let msaa = if cfg!(any(target_arch = "wasm32", target_os = "android")) { 1 } else { 4 };
+    kumite_render::RenderSettings { smooth_textures: true, msaa, ..Default::default() }
 }
 
 /// 48 kHz stereo float samples as a 16-bit WAV.
@@ -1323,9 +1344,10 @@ pub fn shot(root: &Path, args: &[String], out: &Path) -> Result<()> {
         }
         // (each rig joint's world place too, by name: the PS2's joint matrices beside them)
         let f = |i: usize| {
+            let displayed = scene.fight.displayed(i);
             let joints: serde_json::Map<String, serde_json::Value> =
-                scene.setup.fighters[i].joints.iter().zip(scene.setup.pose(i, &scene.fight.f[i])).map(|(j, m)| (j.name.clone(), serde_json::json!(m.w_axis.truncate().to_array()))).collect();
-            serde_json::json!({"motion": scene.fight.f[i].mot.name, "frame": scene.fight.f[i].mot.f, "hp": scene.fight.f[i].hp, "damage_taken": scene.fight.f[i].damage_taken, "combo": scene.fight.f[i].combo, "combo_damage": scene.fight.f[i].combo_damage, "pos": scene.fight.f[i].pos.to_array(), "yaw": scene.fight.f[i].yaw, "state": format!("{:?}", scene.fight.f[i].state), "stance": scene.fight.f[i].stance, "mirror": scene.fight.f[i].mot.mirror, "joints": joints})
+                scene.setup.fighters[i].joints.iter().zip(scene.setup.pose(i, displayed)).map(|(j, m)| (j.name.clone(), serde_json::json!(m.w_axis.truncate().to_array()))).collect();
+            serde_json::json!({"motion": displayed.mot.name, "frame": displayed.mot.f, "hp": scene.fight.f[i].hp, "damage_taken": scene.fight.f[i].damage_taken, "combo": scene.fight.f[i].combo, "combo_damage": scene.fight.f[i].combo_damage, "pos": displayed.pos.to_array(), "yaw": displayed.yaw, "state": format!("{:?}", scene.fight.f[i].state), "stance": scene.fight.f[i].stance, "mirror": displayed.mot.mirror, "joints": joints})
         };
         let cam = (scene.camera.eye.to_array(), scene.camera.target.to_array());
         let sounds: Vec<_> = scene.sounds.iter().map(|s| serde_json::json!({"file":s.file.strip_prefix(&scene.root).unwrap_or(&s.file),"volume":s.volume,"voice":s.voice})).collect();
@@ -1388,30 +1410,119 @@ mod window {
         Buttons { left: a.left || b.left, right: a.right || b.right, up: a.up || b.up, down: a.down || b.down, g: a.g || b.g, p: a.p || b.p, k: a.k || b.k }
     }
 
+    // SLUS-20616, loGetKeyMapOnce (0x193b20). The fight bindings are
+    // different from the physical buttons checked in Console_MainSel_Update.
+    fn vf4_buttons(has: impl Fn(B) -> bool) -> Buttons {
+        Buttons {
+            g: has(B::West) || has(B::L1) || has(B::L2) || has(B::R2),
+            p: has(B::South) || has(B::North) || has(B::L1) || has(B::L2) || has(B::R1),
+            k: has(B::East) || has(B::L2) || has(B::R1) || has(B::R2),
+            ..Default::default()
+        }
+    }
+
+    // The profile menu belongs to the pad that opened it. Keep P2's
+    // selection, confirmation and cancel keys separate even for Select.
+    fn pad_key(side: usize, b: B, selection: Option<&crate::vf4menu::Selection>, demo: bool) -> Option<KeyCode> {
+        use KeyCode::*;
+        if side > 1 {
+            return None;
+        }
+        let versus = selection.is_some_and(|s| s.action == 6);
+        let key = |first, second| if versus && side == 1 { second } else { first };
+        let choosing = selection.is_some_and(|s| s.menus[side].is_none());
+        Some(match b {
+            B::Up => key(ArrowUp, KeyT),
+            B::Down => key(ArrowDown, KeyG),
+            B::Left => key(ArrowLeft, KeyF),
+            B::Right => key(ArrowRight, KeyH),
+            B::Select if versus => key(Backspace, KeyV),
+            B::Select => Escape,
+            B::Start => key(Enter, KeyX),
+            // cmtrCpudemoDisp (0x328958): L2/R2 cycle the demonstrations.
+            B::L2 if demo => ArrowLeft,
+            B::R2 if demo => ArrowRight,
+            // Any mapped P/K/G confirms a character, including the shoulders.
+            B::West | B::North if !choosing => key(KeyJ, KeyZ),
+            B::South | B::East | B::North | B::West => key(KeyK, KeyX),
+            B::L1 | B::R1 | B::L2 | B::R2 if choosing => key(KeyK, KeyX),
+            _ => return None,
+        })
+    }
+
+    // A touch or key can be pressed and released between two simulation
+    // ticks. Keep that first press until a tick actually samples the input.
+    #[derive(Default)]
+    struct FightKeys {
+        down: std::collections::HashSet<KeyCode>,
+        tapped: std::collections::HashSet<KeyCode>,
+    }
+
+    impl FightKeys {
+        fn clear(&mut self) {
+            self.down.clear();
+            self.tapped.clear();
+        }
+
+        fn event(&mut self, c: KeyCode, state: ElementState) {
+            if state == ElementState::Pressed {
+                if self.down.insert(c) {
+                    self.tapped.insert(c);
+                }
+            } else {
+                self.down.remove(&c);
+            }
+        }
+
+        fn take(&mut self) -> [Buttons; 2] {
+            use KeyCode::*;
+            let k = |c| self.down.contains(&c) || self.tapped.contains(&c);
+            let keys = [
+                Buttons { left: k(ArrowLeft), right: k(ArrowRight), up: k(ArrowUp), down: k(ArrowDown), g: k(KeyJ), p: k(KeyK), k: k(KeyL) },
+                Buttons { left: k(KeyF), right: k(KeyH), up: k(KeyT), down: k(KeyG), g: k(KeyZ), p: k(KeyX), k: k(KeyC) },
+            ];
+            self.tapped.clear();
+            keys
+        }
+    }
+
     // A window can poll several times between two fight ticks. Remember
     // short taps until the next tick and keep held buttons across ticks.
     #[derive(Default)]
     struct FightPads {
         held: [Buttons; 2],
         taps: [Buttons; 2],
+        // Keep the physical buttons separate. A fresh Triangle can punch
+        // even if Cross is still held from character selection.
+        menu_held: [Vec<B>; 2],
     }
 
     impl FightPads {
+        fn start_fight(&mut self) {
+            self.held = Default::default();
+            self.taps = Default::default();
+        }
+
         fn update(&mut self, side: usize, d: kumite_sim::input::Pad, held: &[B], playing: bool, presses: &mut Vec<(usize, B)>) {
             let old = self.held[side];
-            let has = |b| held.contains(&b);
-            let now = Buttons { left: d.left, right: d.right, up: d.up, down: d.down, g: has(B::West), p: has(B::South) || has(B::North), k: has(B::East) || has(B::North) };
+            let blocked = &mut self.menu_held[side];
+            if playing {
+                // Native input can deliver release and re-press in one poll.
+                blocked.retain(|&b| held.contains(&b) && !presses.contains(&(side, b)));
+            } else {
+                blocked.clear();
+                blocked.extend_from_slice(held);
+            }
+            let now = Buttons { left: d.left, right: d.right, up: d.up, down: d.down, ..vf4_buttons(|b| held.contains(&b) && !blocked.contains(&b)) };
             self.held[side] = now;
             if playing {
                 let tap = |b| presses.contains(&(side, b));
                 let buttons = Buttons {
-                    left: now.left && !old.left,
-                    right: now.right && !old.right,
-                    up: now.up && !old.up,
-                    down: now.down && !old.down,
-                    g: tap(B::West),
-                    p: tap(B::South) || tap(B::North),
-                    k: tap(B::East) || tap(B::North),
+                    left: tap(B::Left) || (now.left && !old.left),
+                    right: tap(B::Right) || (now.right && !old.right),
+                    up: tap(B::Up) || (now.up && !old.up),
+                    down: tap(B::Down) || (now.down && !old.down),
+                    ..vf4_buttons(tap)
                 };
                 self.taps[side] = combine(self.taps[side], buttons);
             } else {
@@ -1454,10 +1565,10 @@ mod window {
         pub(crate) game_data: bool,
         scene: Option<Scene>,
         fight_args: Vec<String>,
-        held: std::collections::HashSet<KeyCode>,
+        held: FightKeys,
         script: Vec<Buttons>,
         p1_script: Vec<Buttons>,
-        gamepads: crate::gamepad::Gamepads,
+        pub(crate) gamepads: crate::gamepad::Gamepads,
         controls: crate::controls::Controls,
         pads: FightPads,
         #[cfg(target_arch = "wasm32")]
@@ -1574,6 +1685,20 @@ mod window {
             if let Some((front, _)) = self.menu.as_mut() {
                 front.selection = Some(selection);
             }
+        }
+
+        fn command_demo(&self) -> bool {
+            self.scene.as_ref().and_then(|s| s.command.as_ref()).is_some_and(|c| c.page == kumite_vf4::command::Page::Demo)
+        }
+
+        fn pad_menu_active(&self) -> bool {
+            self.title.is_some()
+                || self.menu_active
+                || self.pause.active()
+                || self.training_active()
+                || self.vs_session.showing_result
+                || self.arcade.as_ref().is_some_and(|a| a.state() != kumite_vf4::arcade::State::Fighting)
+                || self.command_demo()
         }
 
         fn training_active(&self) -> bool {
@@ -1725,7 +1850,7 @@ mod window {
             }
             self.scene = Some(scene);
             self.versus = self.fight_args.iter().any(|a| a == "--vs");
-            self.pads = Default::default();
+            self.pads.start_fight();
             self.held.clear();
             self.menu_active = false;
             (self.clock, self.steps) = (web_time::Instant::now(), 0);
@@ -1790,8 +1915,8 @@ mod window {
                         }
                         return Ok(());
                     }
-                    if select && !s.ready[side] {
-                        s.open_menu(side);
+                    if select {
+                        s.select_button(side);
                         return Ok(());
                     }
                     if c == KeyCode::Escape {
@@ -1812,7 +1937,7 @@ mod window {
                             front.profiles.moved(side, s.slots);
                         }
                         // All three attack/guard buttons decide in the retail
-                        // character selector, including Triangle/Guard.
+                        // character selector, including Square/Guard.
                         if confirm || matches!(c, KeyCode::KeyJ | KeyCode::KeyZ | KeyCode::KeyX | KeyCode::KeyC) {
                             s.ready[side] = true;
                             if let (Some(audio), Some(file)) = (self.audio.as_mut(), selector_confirm.as_ref()) {
@@ -1990,7 +2115,7 @@ mod window {
                 }
                 return;
             }
-            if self.training_active() || self.scene.as_ref().and_then(|s| s.command.as_ref()).is_some_and(|c| c.page == kumite_vf4::command::Page::Demo) {
+            if self.training_active() || self.command_demo() {
                 if state == ElementState::Pressed && !repeat {
                     if let Err(e) = self.training_key(c) {
                         self.error = Some(e);
@@ -2059,30 +2184,15 @@ mod window {
                 }
                 return;
             }
-            if state == ElementState::Pressed {
-                self.held.insert(c);
-            } else {
-                self.held.remove(&c);
+            if !repeat {
+                self.held.event(c, state);
             }
         }
 
         fn pads(&mut self) -> [Buttons; 2] {
-            let k = |c| self.held.contains(&c);
-            let keyboard = Buttons {
-                left: k(KeyCode::ArrowLeft),
-                right: k(KeyCode::ArrowRight),
-                up: k(KeyCode::ArrowUp),
-                down: k(KeyCode::ArrowDown),
-                g: k(KeyCode::KeyJ),
-                p: k(KeyCode::KeyK),
-                k: k(KeyCode::KeyL),
-            };
-            let p1 = self.p1_script.get(self.steps as usize).copied().unwrap_or(keyboard);
-            let p2 = if self.versus {
-                Buttons { left: k(KeyCode::KeyF), right: k(KeyCode::KeyH), up: k(KeyCode::KeyT), down: k(KeyCode::KeyG), g: k(KeyCode::KeyZ), p: k(KeyCode::KeyX), k: k(KeyCode::KeyC) }
-            } else {
-                self.script.get(self.steps as usize).copied().unwrap_or_default()
-            };
+            let [first, second] = self.held.take();
+            let p1 = self.p1_script.get(self.steps as usize).copied().unwrap_or(first);
+            let p2 = if self.versus { second } else { self.script.get(self.steps as usize).copied().unwrap_or_default() };
             self.pads.take([p1, p2], self.versus)
         }
     }
@@ -2142,6 +2252,8 @@ mod window {
             self.occluded = true;
             self.held.clear();
             self.touch.clear();
+            self.pads = Default::default();
+            self.gamepads.release_all();
             if let Some(a) = &self.audio {
                 a.pause(true);
             }
@@ -2180,8 +2292,9 @@ mod window {
                         return;
                     }
                 }
-                if matches!(event, WindowEvent::Focused(false)) {
+                if matches!(event, WindowEvent::Focused(false) | WindowEvent::Occluded(true)) {
                     self.touch.clear();
+                    self.gamepads.release_all();
                 }
             }
             let layer = if let Some((layer, _)) = self.title.as_mut() {
@@ -2198,10 +2311,14 @@ mod window {
             }
             match event {
                 WindowEvent::CloseRequested => el.exit(),
-                WindowEvent::Focused(false) => self.held.clear(),
+                WindowEvent::Focused(false) => {
+                    self.held.clear();
+                    self.pads = Default::default();
+                }
                 WindowEvent::Occluded(hidden) => {
                     self.occluded = hidden;
                     self.held.clear();
+                    self.pads = Default::default();
                     if !hidden {
                         // Resume at the same simulation frame, with no hidden
                         // time or stale held input replayed into the fight.
@@ -2463,48 +2580,21 @@ mod window {
                 let mut presses: Vec<_> = self.gamepads.poll(&self.controls).into_iter().map(|(p, b, _)| (p, b)).collect();
                 let directions = self.gamepads.pads4(&self.controls);
                 let held = self.gamepads.held();
-                let menu = self.title.is_some()
-                    || self.menu_active
-                    || self.pause.active()
-                    || self.training_active()
-                    || self.vs_session.showing_result
-                    || self.arcade.as_ref().is_some_and(|a| a.state() != kumite_vf4::arcade::State::Fighting)
-                    || self.scene.as_ref().and_then(|s| s.command.as_ref()).is_some_and(|c| c.page == kumite_vf4::command::Page::Demo);
+                let menu = self.pad_menu_active();
+                let demo = self.command_demo();
                 for i in 0..2 {
                     self.pads.update(i, directions[i].unwrap_or_default(), held[i].as_deref().unwrap_or_default(), !menu, &mut presses);
                 }
                 for (side, button) in presses {
-                    if side > 1 {
-                        continue;
-                    }
-                    let c = match button {
-                        B::Up => KeyCode::ArrowUp,
-                        B::Down => KeyCode::ArrowDown,
-                        B::Left => KeyCode::ArrowLeft,
-                        B::Right => KeyCode::ArrowRight,
-                        B::South | B::North => KeyCode::KeyK,
-                        B::East => KeyCode::KeyL,
-                        B::West => KeyCode::KeyJ,
-                        B::Start => KeyCode::Enter,
-                        B::Select => KeyCode::Escape,
-                        _ => continue,
-                    };
-                    let c = if side == 1 && self.menu.as_ref().and_then(|(f, _)| f.selection.as_ref()).is_some_and(|s| s.action == 6) {
-                        match c {
-                            KeyCode::ArrowUp => KeyCode::KeyT,
-                            KeyCode::ArrowDown => KeyCode::KeyG,
-                            KeyCode::ArrowLeft => KeyCode::KeyF,
-                            KeyCode::ArrowRight => KeyCode::KeyH,
-                            KeyCode::KeyJ => KeyCode::KeyZ,
-                            KeyCode::KeyK | KeyCode::Enter => KeyCode::KeyX,
-                            KeyCode::KeyL => KeyCode::KeyC,
-                            _ => c,
-                        }
-                    } else {
-                        c
-                    };
+                    let selection = self.menu.as_ref().and_then(|(f, _)| f.selection.as_ref());
+                    let Some(c) = pad_key(side, button, selection, demo) else { continue };
                     if menu || matches!(c, KeyCode::Enter | KeyCode::Escape) {
                         self.key(el, c, ElementState::Pressed, false);
+                        // Menu presses are one-shot keys without key-up events.
+                        // Never deliver the rest of a chord to a new fight.
+                        if self.pad_menu_active() != menu || self.command_demo() != demo {
+                            break;
+                        }
                     }
                 }
             }
@@ -2543,6 +2633,10 @@ mod window {
 
     impl Play {
         pub(crate) fn new(root: &Path, args: &[String]) -> Self {
+            Self::with_gamepads(root, args, crate::gamepad::Gamepads::new())
+        }
+
+        pub(crate) fn with_gamepads(root: &Path, args: &[String], gamepads: crate::gamepad::Gamepads) -> Self {
             #[cfg(not(target_arch = "wasm32"))]
             if let Some(message) = crate::save::lock() {
                 log::warn!("{message}");
@@ -2569,7 +2663,7 @@ mod window {
                 held: Default::default(),
                 script,
                 p1_script,
-                gamepads: crate::gamepad::Gamepads::new(),
+                gamepads,
                 controls: Default::default(),
                 pads: Default::default(),
                 #[cfg(target_arch = "wasm32")]
@@ -2602,13 +2696,102 @@ mod window {
         fn taps_survive_polls_once_and_second_pad_plays_only_in_versus() {
             let mut pads = FightPads::default();
             let keys = [Buttons::default(); 2];
-            pads.update(0, Default::default(), &[], true, &mut vec![(0, B::North)]);
+            pads.update(0, Default::default(), &[], true, &mut vec![(0, B::R1)]);
             pads.update(0, Default::default(), &[], true, &mut vec![]);
             pads.update(1, kumite_sim::input::Pad { right: true, ..Default::default() }, &[B::West], true, &mut vec![]);
             assert_eq!(pads.take(keys, false), [Buttons { p: true, k: true, ..Default::default() }, keys[1]]);
             assert_eq!(pads.take(keys, true), [keys[0], Buttons { g: true, right: true, ..Default::default() }]);
             pads.update(1, Default::default(), &[], true, &mut vec![]);
             assert_eq!(pads.take(keys, true), keys);
+        }
+
+        #[test]
+        fn selecting_a_character_does_not_complete_the_first_punch_exercise() {
+            let mut pads = FightPads::default();
+            let keys = [Buttons::default(); 2];
+            for side in 0..2 {
+                pads.update(side, Default::default(), &[B::South], false, &mut vec![(side, B::South)]);
+            }
+            pads.start_fight();
+            for side in 0..2 {
+                pads.update(side, Default::default(), &[B::South], true, &mut vec![]);
+            }
+            assert_eq!(pads.take(keys, true), keys);
+            // A different physical punch should work immediately, as should
+            // the same button after release (even within one native poll).
+            pads.update(0, Default::default(), &[B::South, B::North], true, &mut vec![(0, B::North)]);
+            pads.update(1, Default::default(), &[B::South], true, &mut vec![(1, B::South)]);
+            assert_eq!(pads.take(keys, true), [Buttons { p: true, ..Default::default() }; 2]);
+            pads.update(0, Default::default(), &[B::South], true, &mut vec![]);
+            pads.update(1, Default::default(), &[], true, &mut vec![]);
+            assert_eq!(pads.take(keys, true), keys);
+            pads.update(0, Default::default(), &[], true, &mut vec![]);
+            pads.update(0, Default::default(), &[B::South], true, &mut vec![(0, B::South)]);
+            assert!(pads.take(keys, false)[0].p);
+        }
+
+        #[test]
+        fn evolution_default_bindings_match_the_ps2_on_both_sides() {
+            // P, K and G in the translated pad at 0x74cc40, SLUS-20616 (C9DEF513).
+            let map = [(B::North, 0x10), (B::South, 0x10), (B::West, 0x80), (B::East, 0x20), (B::L1, 0x90), (B::L2, 0xb0), (B::R1, 0x30), (B::R2, 0xa0)];
+            for side in 0..2 {
+                for (button, mask) in map {
+                    let mut pads = FightPads::default();
+                    let expected = Buttons { g: mask & 0x80 != 0, p: mask & 0x10 != 0, k: mask & 0x20 != 0, ..Default::default() };
+                    pads.update(side, Default::default(), &[button], true, &mut vec![(side, button)]);
+                    for _ in 0..2 {
+                        let sampled = pads.take(Default::default(), true);
+                        assert_eq!(sampled[side], expected, "{button:?}");
+                        assert_eq!(sampled[1 - side], Buttons::default());
+                    }
+                    pads.update(side, Default::default(), &[], true, &mut vec![(side, button)]);
+                    assert_eq!(pads.take(Default::default(), true)[side], expected);
+                    assert_eq!(pads.take(Default::default(), true), [Buttons::default(); 2]);
+                }
+            }
+        }
+
+        #[test]
+        fn short_keyboard_and_touch_inputs_survive_until_exactly_one_tick() {
+            let mut keys = FightKeys::default();
+            for key in [KeyCode::KeyJ, KeyCode::KeyK, KeyCode::KeyC, KeyCode::ArrowRight] {
+                keys.event(key, ElementState::Pressed);
+                keys.event(key, ElementState::Released);
+            }
+            assert_eq!(keys.take(), [Buttons { g: true, p: true, right: true, ..Default::default() }, Buttons { k: true, ..Default::default() }]);
+            assert_eq!(keys.take(), [Buttons::default(); 2]);
+            keys.event(KeyCode::KeyL, ElementState::Pressed);
+            keys.clear();
+            assert_eq!(keys.take(), [Buttons::default(); 2]);
+        }
+
+        #[test]
+        fn menu_cancel_buttons_decide_characters_and_profiles_belong_to_the_correct_side() {
+            use KeyCode::*;
+            for (button, key) in [(B::L2, ArrowLeft), (B::R2, ArrowRight)] {
+                assert_eq!(pad_key(0, button, None, true), Some(key));
+                assert_eq!(pad_key(0, button, None, false), None);
+            }
+            let mut select = crate::vf4menu::Selection::new(6);
+            for button in [B::North, B::West] {
+                assert_eq!(pad_key(0, button, None, false), Some(KeyJ));
+                assert_eq!(pad_key(1, button, None, false), Some(KeyJ));
+                assert_eq!(pad_key(0, button, Some(&select), false), Some(KeyK));
+                assert_eq!(pad_key(1, button, Some(&select), false), Some(KeyX));
+            }
+            assert_eq!(pad_key(0, B::Select, Some(&select), false), Some(Backspace));
+            assert_eq!(pad_key(1, B::Select, Some(&select), false), Some(KeyV));
+            select.ready[1] = true;
+            select.select_button(1);
+            assert_eq!(select.ready, [false; 2]);
+            assert_eq!(select.menus, [None; 2]);
+            select.select_button(1);
+            assert_eq!(select.menus, [None, Some(0)]);
+            assert_eq!(pad_key(1, B::North, Some(&select), false), Some(KeyZ));
+            assert_eq!(pad_key(0, B::North, Some(&select), false), Some(KeyK));
+            assert_eq!(pad_key(1, B::East, Some(&select), false), Some(KeyX));
+            assert_eq!(pad_key(1, B::Up, Some(&select), false), Some(KeyT));
+            assert_eq!(pad_key(2, B::Start, Some(&select), false), None);
         }
 
         #[test]

@@ -40,11 +40,11 @@ impl Records {
 /// The two built-in profiles are selected independently for every character.
 /// If both sides use the same character, switching exchanges their profiles.
 #[derive(Clone, Debug)]
-pub struct Profiles(pub [[usize; 15]; 2]);
+pub struct Profiles(pub [[usize; crate::menu::ROSTER.len()]; 2]);
 
 impl Default for Profiles {
     fn default() -> Self {
-        Self([[0; 15], [1; 15]])
+        Self([[0; crate::menu::ROSTER.len()], [1; crate::menu::ROSTER.len()]])
     }
 }
 
@@ -54,7 +54,7 @@ impl Profiles {
     }
 
     pub fn switch(&mut self, side: usize, characters: [usize; 2]) {
-        if side >= 2 || characters.iter().any(|&c| c >= 15) {
+        if side >= 2 || characters.iter().any(|&c| c >= crate::menu::ROSTER.len()) {
             return;
         }
         let character = characters[side];
@@ -65,7 +65,7 @@ impl Profiles {
     }
 
     pub fn moved(&mut self, side: usize, characters: [usize; 2]) {
-        if side < 2 && characters[0] == characters[1] && characters[0] < 15 {
+        if side < 2 && characters[0] == characters[1] && characters[0] < crate::menu::ROSTER.len() {
             self.0[side][characters[side]] = 1 - self.0[1 - side][characters[side]];
         }
     }
@@ -152,6 +152,20 @@ impl Versus {
 #[cfg(test)]
 mod tests {
     use super::{Action, Personal, Profiles, Records, Versus};
+
+    #[test]
+    fn dural_has_independent_profiles_and_never_blocks_the_other_side() {
+        let mut profiles = Profiles::default();
+        profiles.switch(0, [0, 15]);
+        assert_eq!(profiles.selected(0, 0), 1);
+        assert_eq!(profiles.selected(1, 15), 1);
+        profiles.switch(1, [15, 15]);
+        assert_eq!([profiles.selected(0, 15), profiles.selected(1, 15)], [1, 0]);
+        let mut records = Records::default();
+        records.finish(["DUR", "DUR"], [profiles.selected(0, 15), profiles.selected(1, 15)], Some(1));
+        assert_eq!(records.get(1, "DUR").losses, 1);
+        assert_eq!(records.get(0, "DUR").wins, 1);
+    }
 
     #[test]
     fn switching_profiles_is_per_character_and_exchanges_a_mirror_match() {

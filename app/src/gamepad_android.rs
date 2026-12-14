@@ -110,6 +110,18 @@ impl Gamepads {
         true
     }
 
+    /// Android may deliver the release to a different activity while we
+    /// are suspended. Keep the seats, but discard all input from before.
+    pub fn release_all(&mut self) {
+        self.touch.lift();
+        for (_, held) in &mut self.pads {
+            held.clear();
+        }
+        self.pressed.clear();
+        self.tapped = Default::default();
+        self.steps = Default::default();
+    }
+
     /// Every finger off the on-screen pad (the app in the background: no lift will come for those down).
     pub fn lift_fingers(&mut self) {
         self.touch.lift();

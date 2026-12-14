@@ -360,7 +360,8 @@ pub struct Screen {
     /// Navigation asked since the last frame.
     nav: Vec<Nav>,
     shift: bool,
-    gamepads: Option<crate::gamepad::Gamepads>,
+    // The launcher hands its live device assignments to the VF4 window.
+    pub(crate) gamepads: Option<crate::gamepad::Gamepads>,
     controls: Controls,
     /// The job's progress, kept across frames (its log read once).
     progress: Option<(Kind, Progress, usize)>,

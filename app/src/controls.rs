@@ -149,6 +149,27 @@ pub fn raw_menu_key(b: PadButton) -> Option<Key> {
 /// Stick deflection that counts as a direction.
 pub const DEAD_ZONE: f32 = 0.5;
 
+/// The player of pad `id`: its seat, else the first whose pad is gone (a new pad after P1's leaves plays P1),
+/// else the next.
+#[cfg(not(target_os = "android"))]
+pub(crate) fn seat<T: Copy + PartialEq + std::fmt::Display>(order: &mut Vec<T>, id: T, connected: impl Fn(T) -> bool) -> usize {
+    if let Some(p) = order.iter().position(|&g| g == id) {
+        return p;
+    }
+    let p = match order.iter().position(|&g| !connected(g)) {
+        Some(p) => {
+            order[p] = id;
+            p
+        }
+        None => {
+            order.push(id);
+            order.len() - 1
+        }
+    };
+    log::info!("gamepad {id} plays P{}", p + 1);
+    p
+}
+
 /// One player's gamepad: the eight configurable buttons' commands (the d-pad and the left stick move, SELECT
 /// goes back, START starts), and the vibration.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

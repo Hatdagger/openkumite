@@ -100,23 +100,30 @@ impl Gamepads {
         Self { order: Vec::new(), last: Default::default(), tapped: [Pad::default(); 4], steps: [Step::default(); 4], rumble: [(0, 0.0, None); 4] }
     }
 
-    fn player(&mut self, index: u32) -> Option<usize> {
-        if !self.order.contains(&index) {
-            self.order.push(index);
-            log::info!("gamepad {index} plays P{}", self.order.len());
-        }
-        self.order.iter().position(|&g| g == index).filter(|&p| p < 4)
-    }
-
     /// The buttons pressed since the last poll (player, button, its menu key); taps latched for the next step.
     pub fn poll(&mut self, controls: &Controls) -> Vec<(usize, PadButton, Option<Key>)> {
         let mut out = Vec::new();
-        for (index, state) in read() {
-            // (a pad joins with its first press)
-            if !self.order.contains(&index) && state.held.is_empty() {
+        let now = read();
+        let connected = |index| now.iter().any(|(id, _)| *id == index);
+        // A replacement pad must see its first press even if the old one
+        // disconnected while holding the same button. Leave P2 in place.
+        for (p, &index) in self.order.iter().enumerate().take(4) {
+            if !connected(index) {
+                self.last[p] = State::default();
+                self.tapped[p] = Pad::default();
+                self.steps[p] = Step::default();
+                self.rumble[p] = (0, 0.0, None);
+            }
+        }
+        for (index, state) in &now {
+            let deflected = state.stick.0.abs().max(state.stick.1.abs()) > crate::controls::DEAD_ZONE;
+            if !self.order.contains(index) && state.held.is_empty() && !deflected {
                 continue;
             }
-            let Some(player) = self.player(index) else { continue };
+            let player = crate::controls::seat(&mut self.order, *index, connected);
+            if player >= 4 {
+                continue;
+            }
             for &b in &state.held {
                 if !self.last[player].held.contains(&b) {
                     let layout = controls.pad(player);
@@ -124,7 +131,7 @@ impl Gamepads {
                     self.tapped[player] = merge(self.tapped[player], layout.pad(std::iter::once(b), (0.0, 0.0)).0);
                 }
             }
-            self.last[player] = state;
+            self.last[player].clone_from(state);
         }
         out
     }

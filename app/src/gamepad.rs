@@ -2,7 +2,7 @@
 //! the player's KEY CONFIGURATION says ([`crate::controls::PadLayout`]; by default the original's: square LP,
 //! triangle RP, cross LK, circle RK, START, SELECT back); the d-pad or the left stick moves.
 
-use crate::controls::{merge, raw_menu_key, Controls, PadButton, Step};
+use crate::controls::{merge, raw_menu_key, seat, Controls, PadButton, Step};
 use crate::menu::Key;
 use gilrs::{Axis, Button, EventType, GamepadId, Gilrs};
 use kumite_sim::input::Pad;
@@ -208,26 +208,6 @@ impl Gamepads {
         self.tapped = [Pad::default(); 4];
         out
     }
-}
-
-/// The player of pad `id`: its seat, else the first whose pad is gone (a new pad after P1's leaves plays P1),
-/// else the next.
-fn seat<T: Copy + PartialEq + std::fmt::Display>(order: &mut Vec<T>, id: T, connected: impl Fn(T) -> bool) -> usize {
-    if let Some(p) = order.iter().position(|&g| g == id) {
-        return p;
-    }
-    let p = match order.iter().position(|&g| !connected(g)) {
-        Some(p) => {
-            order[p] = id;
-            p
-        }
-        None => {
-            order.push(id);
-            order.len() - 1
-        }
-    };
-    log::info!("gamepad {id} plays P{}", p + 1);
-    p
 }
 
 #[cfg(test)]

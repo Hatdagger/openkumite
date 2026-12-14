@@ -149,9 +149,13 @@ impl Root {
                     return;
                 }
                 if crate::save::main_game().as_deref() == Some("vf4") {
-                    let mut app = crate::vf4front::Play::new(&root, &self.args);
+                    // Keep the launcher pad order. Do not turn a held Play press into another Start.
+                    let mut pads = d.screen.gamepads.take().unwrap_or_else(crate::gamepad::Gamepads::new);
+                    pads.pads4(&Default::default());
+                    let mut app = crate::vf4front::Play::with_gamepads(&root, &self.args, pads);
                     if let (Some(w), Some(r)) = (d.window.take(), d.renderer.take()) {
                         if let Err(e) = app.attach(w, r) {
+                            d.screen.gamepads = Some(app.gamepads);
                             d.window = app.window.take();
                             d.renderer = app.renderer.take();
                             d.message = Some(format!("The game did not start: {e:#}"));

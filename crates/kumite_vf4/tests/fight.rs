@@ -34,20 +34,12 @@ fn vanessa_dash_and_grab_keep_original_motion_centres() {
         let Some(start) = dash_start else { continue };
         let Some(row) = reference["rows"].as_array().unwrap().iter().find(|row| row["frame"].as_u64() == Some(fight.frame - start)) else { continue };
         for seat in 0..2 {
-            let motion_row = if fight.f[seat].mot.f == 0.0 {
-                // The native simulation stages a paired request at counter
-                // zero on contact; retail still reports the grab until the
-                // following frame. Check its queued identity against that
-                // next row, but keep this frame's measured position check.
-                reference["rows"].as_array().unwrap().iter().find(|row| row["frame"].as_u64() == Some(fight.frame - start + 1)).unwrap()
-            } else {
-                assert_eq!(fight.f[seat].mot.f as u64, row["motions"][seat][1].as_u64().unwrap());
-                row
-            };
-            assert_eq!(s.info(seat, &fight.f[seat].mot.name).unwrap().id as u64, motion_row["motions"][seat][0].as_u64().unwrap());
+            let visible = fight.displayed(seat);
+            assert_eq!(visible.mot.f as u64, row["motions"][seat][1].as_u64().unwrap(), "frame {} seat {seat}", fight.frame - start);
+            assert_eq!(s.info(seat, &visible.mot.name).unwrap().id as u64, row["motions"][seat][0].as_u64().unwrap());
             let expected = glam::Vec3::from_array(std::array::from_fn(|axis| row["hips"][seat][axis].as_f64().unwrap() as f32));
             let tolerance = if row["motions"][0][0] == 416 { 0.0015 } else { 0.004 };
-            assert!(s.hips(seat, &fight.f[seat]).distance(expected) < tolerance, "relative frame {} seat {seat}", fight.frame - start);
+            assert!(s.hips(seat, visible).distance(expected) < tolerance, "relative frame {} seat {seat}", fight.frame - start);
         }
         checked += 1;
     }
@@ -514,6 +506,32 @@ fn leaping_throw_entries_and_paired_playback_match_original_motion_counters() {
 }
 
 #[test]
+fn wolf_response_walk_uses_the_distance_before_switching_exercises() {
+    use kumite_vf4::command::{Commands, Page, Training};
+    let Some(s) = setup(["WOL", "DUR"], "TRA1") else { return };
+    let root = std::env::var_os("OK_VF4_ASSETS").unwrap();
+    let mut training = Training::new(Commands::load(std::path::Path::new(&root), 9).unwrap(), 9);
+    training.exercise = training.commands.entries.iter().position(|e| e.id == 77).unwrap();
+    training.page = Page::List;
+    training.input(kumite_vf4::training::Input::Confirm);
+    let mut fight = Fight::training(&s);
+    // US Evolution saves for Wolf 77..80. Each has response preset 30.
+    // Dural walks in from the standard start only on the first exercise.
+    for (id, ticks, motion, counter) in [(77, 21, 6412, 18), (78, 22, 6393, 23), (79, 22, 6393, 23), (80, 22, 6393, 23)] {
+        if id != 77 {
+            training.input(kumite_vf4::training::Input::Horizontal(1));
+        }
+        assert_eq!(training.current().id, id);
+        for _ in 0..ticks {
+            let pads = training.before(&s, &mut fight, Buttons::default());
+            fight.step(&s, pads);
+        }
+        let f = &fight.f[1];
+        assert_eq!((s.info(1, &f.mot.name).unwrap().id, f.mot.f as u32), (motion, counter), "Wolf {id}");
+    }
+}
+
+#[test]
 fn akira_deflection_followups_accept_pre_contact_input_at_original_attack_timing() {
     use kumite_vf4::command::{Commands, Page, Training};
     let Some(s) = setup(["AKI", "DUR"], "TRA1") else { return };
@@ -522,37 +540,62 @@ fn akira_deflection_followups_accept_pre_contact_input_at_original_attack_timing
     for case in reference["cases"].as_array().unwrap() {
         let id = case["exercise"].as_u64().unwrap() as u16;
         let rows = case["rows"].as_array().unwrap();
-        let mut training = Training::new(Commands::load(std::path::Path::new(&root), 0).unwrap(), 0);
-        training.exercise = training.commands.entries.iter().position(|e| e.id == id).unwrap();
-        training.page = Page::List;
-        training.input(kumite_vf4::training::Input::Confirm);
-        let mut fight = Fight::training(&s);
-        let mut start = None;
-        let mut checked = 0;
-        let mut recognized = false;
-        for _ in 0..200 {
-            let pads = training.before(&s, &mut fight, Buttons::default());
-            fight.step(&s, pads);
-            let f = &fight.f[0];
-            let motion = s.info(0, &f.mot.name).unwrap().id;
-            if u64::from(motion) == rows[0][1].as_u64().unwrap() {
-                start.get_or_insert(fight.frame);
+        for cycle in [false, true] {
+            if cycle && id != 106 {
+                continue;
             }
-            recognized |= f.move_memory.numbers[0] == id;
-            let Some(start) = start else { continue };
-            let frame = fight.frame - start;
-            let Some(row) = rows.get(frame as usize) else { break };
-            assert_eq!([motion as u64, f.mot.f as u64], [row[1].as_u64().unwrap(), row[2].as_u64().unwrap()], "Akira {id} at {frame}");
-            // Other opponent rows retain known posture/contact/landing
-            // ordering discrepancies; actor parity must not hide those.
-            if (id == 71 && (43..68).contains(&frame)) || (id == 106 && frame >= 42) {
-                let victim = &fight.f[1];
-                assert_eq!([s.info(1, &victim.mot.name).unwrap().id as u64, victim.mot.f as u64], [row[3].as_u64().unwrap(), row[4].as_u64().unwrap()], "Akira {id} opponent at {frame}");
+            let mut training = Training::new(Commands::load(std::path::Path::new(&root), 0).unwrap(), 0);
+            let selected = training.commands.entries.iter().position(|e| e.id == id).unwrap();
+            // Exercise the shoulder-change path separately from starting a list item.
+            training.exercise = if cycle { selected - 1 } else { selected };
+            training.page = Page::List;
+            training.input(kumite_vf4::training::Input::Confirm);
+            if cycle {
+                training.input(kumite_vf4::training::Input::Horizontal(1));
             }
-            checked += 1;
+            assert_eq!(training.current().id, id);
+            let mut fight = Fight::training(&s);
+            let mut start = None;
+            let mut checked = 0;
+            let mut recognized = false;
+            for _ in 0..200 {
+                let pads = training.before(&s, &mut fight, Buttons::default());
+                fight.step(&s, pads);
+                // SLUS-20616 saves during the countdown, before the fixture
+                // starts. F+0x8c/94 are the horizontal motion centres.
+                if let Some((counter, x, z)) = match (id, cycle, fight.frame) {
+                    (71, false, 13) => Some((10, 0.49717, -0.04225)),
+                    (106, true, 14) => Some((11, 0.45874, -0.04426)),
+                    _ => None,
+                } {
+                    assert!(training.show_countdown_help());
+                    assert_eq!(training.opponent_countdown(), Some(3));
+                    let victim = &fight.f[1];
+                    assert_eq!((s.info(1, &victim.mot.name).unwrap().id, victim.mot.f as u32), (6412, counter));
+                    let hip = s.hips(1, victim);
+                    assert!((hip.x - x).hypot(hip.z - z) < 0.004, "Akira {id} approach at {hip:?}");
+                }
+                let f = &fight.f[0];
+                let motion = s.info(0, &f.mot.name).unwrap().id;
+                if u64::from(motion) == rows[0][1].as_u64().unwrap() {
+                    start.get_or_insert(fight.frame);
+                }
+                recognized |= f.move_memory.numbers[0] == id;
+                let Some(start) = start else { continue };
+                let frame = fight.frame - start;
+                let Some(row) = rows.get(frame as usize) else { break };
+                assert_eq!([motion as u64, f.mot.f as u64], [row[1].as_u64().unwrap(), row[2].as_u64().unwrap()], "Akira {id} at {frame}");
+                // The PS2 sample for 106 enters via R2. Also cover direct
+                // list entry from the first paired frame of the follow-up.
+                if id == 71 || cycle || frame >= 42 {
+                    let victim = fight.displayed(1);
+                    assert_eq!([s.info(1, &victim.mot.name).unwrap().id as u64, victim.mot.f.round() as u64], [row[3].as_u64().unwrap(), row[4].as_u64().unwrap()], "Akira {id} opponent at {frame}");
+                }
+                checked += 1;
+            }
+            assert_eq!(checked, rows.len());
+            assert!(recognized, "Akira {id}");
         }
-        assert_eq!(checked, rows.len());
-        assert!(recognized, "Akira {id}");
     }
 }
 
@@ -1096,11 +1139,7 @@ fn goh_clinch_inputs_and_release_follow_the_original_pairs() {
             let Some(row) = case["rows"].as_array().unwrap().get(frame as usize) else { break };
             for seat in 0..2 {
                 assert_eq!(ids[seat], row[1 + seat * 2].as_u64().unwrap() as u32, "command {command} frame {frame}, seat {seat}, log {:?}", fight.log);
-                // Idle reset phases differ by one frame; every paired pose
-                // and transition is checked at its exact authored frame.
-                if !matches!(ids[seat], 5846 | 6393) {
-                    assert_eq!(fight.f[seat].mot.f as u64, row[2 + seat * 2].as_u64().unwrap(), "command {command} frame {frame}, seat {seat}");
-                }
+                assert_eq!(fight.f[seat].mot.f as u64, row[2 + seat * 2].as_u64().unwrap(), "command {command} frame {frame}, seat {seat}");
             }
             checked += 1;
         }
@@ -1135,16 +1174,11 @@ fn goh_counter_hit_followup_starts_both_throw_roles_like_ps2() {
         let frame = fight.frame - start;
         let Some(row) = reference["rows"].as_array().unwrap().get(frame as usize) else { break };
         assert_eq!([ids[0], fight.f[0].mot.f as u32], [row[1].as_u64().unwrap() as u32, row[2].as_u64().unwrap() as u32], "player at {frame}");
-        // The idle loop begins one frame earlier in the native reset. Check
-        // its identity, then exact frames once Dural starts the counter kick.
-        // On the contact frame the native renderer exposes reaction frame 0;
-        // the original capture still has the pre-reaction kick. Check the
-        // actual paired throw from the following frame, plus its lead-in.
-        if frame < 22 {
-            assert_eq!(ids[1], row[3].as_u64().unwrap() as u32, "idle opponent at {frame}");
-        } else if frame != 23 {
-            assert_eq!([ids[1], fight.f[1].mot.f as u32], [row[3].as_u64().unwrap() as u32, row[4].as_u64().unwrap() as u32], "opponent at {frame}");
-        }
+        // The contact tick still displays the kick even though the hit
+        // has already resolved. The paired throw begins on the next tick.
+        let visible = fight.displayed(1);
+        let motion = s.info(1, &visible.mot.name).unwrap().id;
+        assert_eq!([motion, visible.mot.f as u32], [row[3].as_u64().unwrap() as u32, row[4].as_u64().unwrap() as u32], "opponent at {frame}");
         if frame >= 24 {
             assert_eq!(fight.f[0].state, State::Throw);
             assert_eq!(fight.f[1].state, State::Thrown);

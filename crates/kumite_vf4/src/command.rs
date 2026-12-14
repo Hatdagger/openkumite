@@ -224,6 +224,20 @@ impl Layout {
         Ok(data)
     }
 
+    /// entCmdTrnNoActCheck (0x2d34c4..0x2d35f8) can leave the forward
+    /// task running while the response attack counts down. Only the held
+    /// tail of CM_F_F (0x4a9670) survives the position reset. Replaying
+    /// both forward edges would start a dash instead of a walk.
+    fn response_walk(&self, opponent: u16, gap: f32) -> Option<(u32, Step)> {
+        if !(30..53).contains(&(opponent & 0x1fff)) || gap <= 1.5 {
+            return None;
+        }
+        let (hold, lead) = self.ground_approach.as_ref()?.steps.split_last()?;
+        // The reset tick itself consumes one frame of the lead-in.
+        let wait = lead.iter().map(|s| s.frames).sum::<u32>().saturating_sub(1);
+        Some((wait, hold.clone()))
+    }
+
     /// cmtrResetRobPosition (0x327370), in the original priority order.
     fn pair(&self, player: u16, opponent: u16, character: usize) -> Option<[Placement; 2]> {
         let (p, o) = (player & 0x1fff, opponent & 0x1fff);
@@ -549,6 +563,7 @@ pub struct Training {
     saved_drinks: Option<[u8; 2]>,
     dummy_exercise: usize,
     dummy_wait: u32,
+    response_walk: Option<(u32, Step)>,
     dummy_step: usize,
     dummy_left: u32,
     dummy_started: bool,
@@ -599,6 +614,7 @@ impl Training {
             saved_drinks: None,
             dummy_exercise: usize::MAX,
             dummy_wait: 61,
+            response_walk: None,
             dummy_step: 0,
             dummy_left: 0,
             dummy_started: false,
@@ -635,6 +651,21 @@ impl Training {
     pub fn current(&self) -> &Exercise {
         &self.commands.entries[self.exercise]
     }
+    /// cmtrCpudemoDisp 0x328a10 tests byte 17 bit 0 of this entry.
+    pub fn show_countdown_help(&self) -> bool {
+        self.page == Page::Demo && self.current().u16 & 0x100 != 0
+    }
+
+    /// entCmdTrnAttackMode (0x2d22b8) and the down-attack task display
+    /// 3, 2, 1 over the opponent for twenty ticks each. The first wait
+    /// tick enters the task. The attack starts after the last count.
+    pub fn opponent_countdown(&self) -> Option<u8> {
+        if !matches!(self.page, Page::Demo | Page::Practice) || self.reset || self.dummy_exercise != self.exercise || self.dummy_step != 0 || self.dummy_left != 0 || self.dummy_wait >= 60 {
+            return None;
+        }
+        Some((self.dummy_wait / 20) as u8 + 1)
+    }
+
     pub fn paused(&self) -> bool {
         !matches!(self.page, Page::Practice | Page::Demo)
     }
@@ -662,6 +693,10 @@ impl Training {
             (Page::Demo, Input::Horizontal(d)) => {
                 self.exercise = (self.exercise as i32 + d).rem_euclid(self.commands.entries.len() as i32) as usize;
                 self.restart_demo();
+                // cmtrCpudemoDisp returns after changing exercises (0x328a04).
+                // The dummy starts its new cycle, but the player's countdown
+                // first runs on the next tick. Automatic repeats use the normal delay.
+                self.demo_wait = self.demo_wait.saturating_add(1);
             }
             (Page::Demo, Input::Start | Input::Back | Input::Confirm) => {
                 self.page = Page::List;
@@ -728,8 +763,10 @@ impl Training {
             } else if let Some(saved) = self.saved_drinks.take() {
                 drinks = saved;
             }
-            *fight = crate::fight::Fight::training(setup);
             let (player, opponent) = ((self.current().u16 >> 16) as u16, self.current().u20 as u16);
+            // Sample the old gap before the preset moves the fighters.
+            self.response_walk = if self.page == Page::Demo { self.commands.layout.as_ref().and_then(|layout| layout.response_walk(opponent, fight.dist())) } else { None };
+            *fight = crate::fight::Fight::training(setup);
             if let Some(pair) = self.commands.layout.as_ref().and_then(|l| l.pair(player, opponent, self.character)) {
                 let positions = pair.map(|p| glam::Vec3::from(p.position));
                 let yaws = pair.map(|p| -f32::from(p.yaw) / 65536.0 * std::f32::consts::TAU);
@@ -943,6 +980,7 @@ impl Training {
             || matches!(fight.f[1].state, State::Hitstun | State::Thrown | State::Falling | State::Down)
         {
             self.dummy_wait = 61;
+            self.response_walk = None;
             self.dummy_step = 0;
             self.dummy_left = 0;
             self.dummy_started = false;
@@ -990,8 +1028,17 @@ impl Training {
         }
         if self.dummy_wait > 0 {
             self.dummy_wait -= 1;
+            if let Some((wait, hold)) = &mut self.response_walk {
+                if *wait > 0 {
+                    *wait -= 1;
+                } else if hold.frames > 0 {
+                    hold.frames -= 1;
+                    return Self::dummy_buttons(setup, fight, hold.pad);
+                }
+            }
             return Buttons::default();
         }
+        self.response_walk = None;
         let step = &steps[self.dummy_step];
         let pad = step.pad;
         self.dummy_left += 1;
@@ -1158,6 +1205,33 @@ mod tests {
             {"id":34,"name_key":"K","u12":0,"u16":0,"steps":[{"pad":4,"frames":3}]}],
             "menu_order":[32,33,34],"motion_pairs":[[100,32],[101,34]]}))
         .unwrap()
+    }
+
+    #[test]
+    fn countdown_uses_the_attack_clock_and_the_authored_help_flag() {
+        let mut data = commands();
+        data.entries[0].u16 |= 0x100;
+        let mut t = Training::new(data, 0);
+        t.page = Page::Demo;
+        t.reset = false;
+        t.exercise = 1;
+        assert!(!t.show_countdown_help());
+        t.exercise = 0;
+        t.dummy_exercise = t.exercise;
+        assert!(t.show_countdown_help());
+        for (ticks, expected) in [(61, None), (60, None), (59, Some(3)), (40, Some(3)), (39, Some(2)), (20, Some(2)), (19, Some(1)), (0, Some(1))] {
+            t.dummy_wait = ticks;
+            assert_eq!(t.opponent_countdown(), expected);
+        }
+        t.dummy_left = 1;
+        assert_eq!(t.opponent_countdown(), None);
+        t.dummy_left = 0;
+        t.dummy_step = 1;
+        assert_eq!(t.opponent_countdown(), None);
+        t.dummy_step = 0;
+        t.open();
+        assert_eq!(t.opponent_countdown(), None);
+        assert!(!t.show_countdown_help());
     }
 
     #[test]
