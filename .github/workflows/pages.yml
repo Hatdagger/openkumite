@@ -62,7 +62,7 @@ jobs:
       - id: deployment
         uses: actions/deploy-pages@v5
 
-  # the same site on Cloudflare
+  # the same site on Cloudflare, with the game compressed to fit the static asset limit
   cloudflare:
     needs: build
     concurrency:
@@ -78,6 +78,8 @@ jobs:
         with:
           name: site
           path: site
+      - name: Compress the game for Cloudflare
+        run: gzip -n -6 site/pkg/openkumite_bg.wasm
       - name: Deploy
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -86,3 +88,16 @@ jobs:
         run: |
           npx --yes wrangler@4.163.0 deploy -c packaging/cloudflare/play.jsonc --message "$TAG"
           echo "### $TAG on https://play.openkumiteengine.dev" >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify the game served to browsers
+        run: |
+          version=$(cat site/pkg/version.txt)
+          url="https://play.openkumiteengine.dev/pkg/openkumite_bg.wasm?v=$version"
+          for attempt in {1..6}; do
+            echo "Checking $url (attempt $attempt of 6)"
+            if curl -fsSL --max-time 90 --compressed "$url" -o game.wasm &&
+              gzip -dc site/pkg/openkumite_bg.wasm.gz | cmp - game.wasm; then
+              exit 0
+            fi
+            sleep 10
+          done
+          exit 1
