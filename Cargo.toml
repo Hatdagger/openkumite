@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/kumite_br_packs", "crates/kumite_beast", "crates/kumite_fs", "crates/kumite_assets", "crates/kumite_game", "crates/kumite_sim", "crates/kumite_render", "crates/kumite_net", "crates/kumite_packs", "crates/kumite_vf4", "crates/kumite_doa2", "crates/kumite_convert_web", "crates/serve", "app"]
+members = ["crates/kumite_catalog", "crates/kumite_br_packs", "crates/kumite_beast", "crates/kumite_fs", "crates/kumite_assets", "crates/kumite_game", "crates/kumite_sim", "crates/kumite_render", "crates/kumite_net", "crates/kumite_packs", "crates/kumite_vf4", "crates/kumite_doa2", "crates/kumite_convert_web", "crates/serve", "app"]
 exclude = ["fuzz"]
 
 [workspace.package]
@@ -10,6 +10,7 @@ publish = false
 version = "0.9.2"
 
 [workspace.dependencies]
+kumite_catalog = { path = "crates/kumite_catalog" }
 kumite_br_packs = { path = "crates/kumite_br_packs" }
 kumite_beast = { path = "crates/kumite_beast" }
 kumite_assets = { path = "crates/kumite_assets" }

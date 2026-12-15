@@ -11,81 +11,27 @@
 //! ([`Game::Doa2`]).
 
 use anyhow::{Context, Result};
+use kumite_catalog::PackState;
 use ok_converter_common::io::{Ctx, Layered, Sub, Vfs};
 use serde_json::{json, Value};
 
-/// The game data's parts.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Part {
-    /// Tekken 3: the game (required), the base.
-    #[default]
-    T3,
-    /// Tekken 2: its fighters (optional), a pack.
-    T2,
-    /// Counter-Strike: its levels as arenas (optional), a pack.
-    Cs,
-    /// Tekken 3, the arcade game: its stages in place of the PlayStation game's (optional), a pack read as it is.
-    Arcade,
-    /// Tekken Tag Tournament (PlayStation 2): a game of its own (needed when it is the main game), a pack.
-    Ttt,
-    /// Tekken 4 (PlayStation 2): its arenas for Tekken Tag Tournament (optional), a pack read as it is; its fighters
-    /// for Tekken 4 as the main game.
-    T4,
-    /// Virtua Fighter 4 Evolution (PlayStation 2): a game of its own (needed when it is the main game), a pack.
-    Vf4,
-    /// Dead or Alive 2 Hardcore (PlayStation 2): a game of its own, a pack converted outside the game (doa2conv), listed
-    /// only once installed.
-    Doa2,
-    Br1,
-    Br2,
-    Br3,
+pub use kumite_catalog::{Game, Part};
+
+/// Converter-specific operations on a catalog part.
+pub trait Pack: Sized + Copy {
+    fn manifest(self, pack: &dyn Vfs) -> Option<Value>;
+    fn format(self) -> i64;
+    fn full_from(self) -> i64;
+    fn outdated(self, manifest: &Value) -> bool;
+    fn optional(self) -> &'static [(&'static str, u64)];
+    fn strip(self, pack: &dyn Vfs, what: &str) -> Result<()>;
 }
 
-impl Part {
-    /// (the games of their own last: the parts' indices before them hold)
-    pub const ALL: [Part; 11] = [Part::T3, Part::T2, Part::Cs, Part::Arcade, Part::Ttt, Part::T4, Part::Vf4, Part::Doa2, Part::Br1, Part::Br2, Part::Br3];
-    /// The packs with an `assets/` folder the game reads as it is, the first first.
-    pub const LAYERED: [Part; 3] = [Part::T2, Part::Cs, Part::Arcade];
-    /// The packs in installation order, Counter-Strike first and then Tekken 2.
-    pub const PACKS: [Part; 2] = [Part::Cs, Part::T2];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Part::T3 => "Tekken 3",
-            Part::T2 => "Tekken 2",
-            Part::Cs => "Counter-Strike",
-            Part::Arcade => "Tekken 3 arcade",
-            Part::Ttt => "Tekken Tag Tournament",
-            Part::T4 => "Tekken 4",
-            Part::Vf4 => "Virtua Fighter 4 Evolution",
-            Part::Br1 => "Bloody Roar",
-            Part::Br2 => "Bloody Roar 2",
-            Part::Br3 => "Bloody Roar 3",
-            Part::Doa2 => "Dead or Alive 2 Hardcore",
-        }
-    }
-
-    /// The pack's short name (its folder under packs/, its manifest's "pack").
-    pub fn kind(self) -> &'static str {
-        match self {
-            Part::T3 => "t3",
-            Part::T2 => ok_tekken2_converter::pack::KIND,
-            Part::Cs => ok_hl_cs_converter::pack::KIND,
-            Part::Arcade => ok_tekken3_arcade_converter::pack::KIND,
-            Part::Ttt => ok_tekken_tag_converter::pack::KIND,
-            Part::T4 => ok_tekken4_converter::pack::KIND,
-            Part::Vf4 => ok_vf4_converter::pack::KIND,
-            Part::Br1 => "br1",
-            Part::Br2 => "br2",
-            Part::Br3 => "br3",
-            Part::Doa2 => kumite_doa2::KIND,
-        }
-    }
-
+impl Pack for Part {
     /// A pack's manifest: of this part (the Tekken 3 pack's has no "pack"), of any format. An older conversion plays
-    /// as it is, marked ([`Part::outdated`]: the Game data screen asks to convert it again), so a converter's new
+    /// as it is, marked ([`Pack::outdated`]: the Game data screen asks to convert it again), so a converter's new
     /// format never hides a game or its modes.
-    pub fn manifest(self, pack: &dyn Vfs) -> Option<Value> {
+    fn manifest(self, pack: &dyn Vfs) -> Option<Value> {
         let m: Value = serde_json::from_slice(&pack.read("manifest.json").ok()?).ok()?;
         // Beast manifests identify the disc by title and serial instead of a pack key.
         let correct_disc = match self {
@@ -98,7 +44,7 @@ impl Part {
     }
 
     /// The format its converter writes now.
-    pub fn format(self) -> i64 {
+    fn format(self) -> i64 {
         match self {
             Part::T3 => ok_tekken3_converter::convert_all::FORMAT,
             Part::T2 => ok_tekken2_converter::pack::FORMAT,
@@ -119,22 +65,22 @@ impl Part {
     /// installed again by [`ttt_stamp`]; 20 the command lists, which an older pack's pause and Practice leave out; 21
     /// the samples' loop points, without which a sample plays once, as before), so its players need not convert their
     /// disc again for them.
-    pub fn full_from(self) -> i64 {
+    fn full_from(self) -> i64 {
         match self.format() {
             18..=22 if self == Part::T3 => 17,
             f => f,
         }
     }
 
-    /// A manifest of an older conversion than [`Part::full_from`] (Tekken 3's format 9 brought Gon's fire and gas
+    /// A manifest of an older conversion than [`Pack::full_from`] (Tekken 3's format 9 brought Gon's fire and gas
     /// pictures): what the new one adds is missing until it is converted again.
-    pub fn outdated(self, manifest: &Value) -> bool {
+    fn outdated(self, manifest: &Value) -> bool {
         manifest["format"].as_i64().is_some_and(|f| f < self.full_from())
     }
 
     /// What its conversion can leave out (the converter's `skip`; the manifest's "skipped") and about how many bytes
     /// each is: the game plays without them.
-    pub fn optional(self) -> &'static [(&'static str, u64)] {
+    fn optional(self) -> &'static [(&'static str, u64)] {
         match self {
             Part::T3 => &ok_tekken3_converter::convert_all::OPTIONAL,
             Part::T2 => &ok_tekken2_converter::pack::OPTIONAL,
@@ -144,27 +90,16 @@ impl Part {
         }
     }
 
-    /// The part of [`Part::optional`] a file of its pack (its path in the pack) is in.
-    fn optional_of(self, path: &str) -> Option<&'static str> {
-        match self {
-            Part::T3 => ok_tekken3_converter::convert_all::optional(path),
-            Part::T2 => ok_tekken2_converter::pack::optional(path),
-            Part::Ttt => path.strip_prefix("assets/").and_then(ok_tekken_tag_converter::pack::optional),
-            Part::T4 => path.strip_prefix("assets/").and_then(ok_tekken4_converter::pack::optional),
-            Part::Cs | Part::Arcade | Part::Vf4 | Part::Doa2 | Part::Br1 | Part::Br2 | Part::Br3 => None,
-        }
-    }
-
-    /// Removes the part `what` of [`Part::optional`] from its converted pack: its files, then the manifest's "skipped"
+    /// Removes the part `what` of [`Pack::optional`] from its converted pack: its files, then the manifest's "skipped"
     /// names it, as a conversion that left it out writes it (the fingerprint covers none of them). Adding it back
     /// takes converting the disc again.
-    pub fn strip(self, pack: &dyn Vfs, what: &str) -> Result<()> {
+    fn strip(self, pack: &dyn Vfs, what: &str) -> Result<()> {
         let mut m = self.manifest(pack).context("no pack")?;
         // (where the optional files are: the movies, the music, Tekken Tag's endings, Tekken 4's songs)
         for dir in ["video", "audio/music", "assets/video", "assets/audio/music", "assets/endings", "assets/t4/music"] {
             for e in pack.list(dir).unwrap_or_default() {
                 let path = format!("{dir}/{}", e.name);
-                if !e.is_dir && self.optional_of(&path) == Some(what) {
+                if !e.is_dir && optional_of(self, &path) == Some(what) {
                     pack.remove_all(&path)?;
                 }
             }
@@ -178,36 +113,46 @@ impl Part {
     }
 }
 
-/// The main game: the one the game plays (the Game data screen's MAIN GAME).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Game {
-    #[default]
-    T3,
-    Ttt,
-    /// Tekken 4: its fighters by its own rules (kumite_sim::t4) on its arenas.
-    /// shortcut: played over Tekken Tag Tournament's game root (its front end, HUD, sounds), the Tekken 4 pack a layer
-    /// of it; upgrade: Tekken 4's own front end from its pack (the Tekken 4 work's PLAN.md phases 8-9).
-    T4,
-    Vf4,
-    Doa2,
-    Br1,
-    Br2,
-    Br3,
+/// The part of [`Pack::optional`] a file of its pack (its path in the pack) is in.
+fn optional_of(part: Part, path: &str) -> Option<&'static str> {
+    match part {
+        Part::T3 => ok_tekken3_converter::convert_all::optional(path),
+        Part::T2 => ok_tekken2_converter::pack::optional(path),
+        Part::Ttt => path.strip_prefix("assets/").and_then(ok_tekken_tag_converter::pack::optional),
+        Part::T4 => path.strip_prefix("assets/").and_then(ok_tekken4_converter::pack::optional),
+        Part::Cs | Part::Arcade | Part::Vf4 | Part::Doa2 | Part::Br1 | Part::Br2 | Part::Br3 => None,
+    }
 }
 
-impl Game {
-    /// Its part (its pack).
-    pub fn part(self) -> Part {
-        match self {
-            Game::T3 => Part::T3,
-            Game::Ttt => Part::Ttt,
-            Game::T4 => Part::T4,
-            Game::Vf4 => Part::Vf4,
-            Game::Doa2 => Part::Doa2,
-            Game::Br1 => Part::Br1,
-            Game::Br2 => Part::Br2,
-            Game::Br3 => Part::Br3,
+/// Check the minimum files needed to mount a recognized pack. Callers can reject a manifest
+/// after additional runtime validation (for example, Beast's native full file-size check).
+pub fn pack_state(part: Part, pack: &dyn Vfs, manifest: Option<&Value>) -> PackState {
+    let Some(m) = manifest else {
+        return if pack.exists("manifest.json") { PackState::Incomplete } else { PackState::Missing };
+    };
+    let readable = |manifest: &Value| manifest["format"].as_u64().is_some_and(|format| format >= kumite_catalog::MIN_TEKKEN_ASSET_FORMAT);
+    let complete = match part {
+        Part::T3 => readable(m),
+        Part::Ttt => pack.read("assets/manifest.json").ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).as_ref().is_some_and(readable),
+        // VF4 reads its outer pack manifest when a legacy install has no inner copy.
+        Part::Vf4 => pack.exists("assets/gameplay/reactions.json"),
+        // Older arenas-only T4 packs still work as a Tag overlay.
+        Part::T4 => m["fighters"].as_array().is_some_and(|fighters| !fighters.is_empty()),
+        Part::Br1 | Part::Br2 => pack.exists("engine/tables.okt"),
+        Part::Br3 => {
+            let boot = match m["game"].as_str() {
+                Some("Bloody Roar 3 (Europe) SLES-50203") => "game/SLES_502.03",
+                Some("Bloody Roar 3 (USA) SLUS-20212") => "game/SLUS_202.12",
+                _ => return PackState::Incomplete,
+            };
+            pack.exists(boot) && pack.exists("game/image00/ISSHIKI/TITLE/TITLE.SEQ")
         }
+        Part::T2 | Part::Cs | Part::Arcade | Part::Doa2 => true,
+    };
+    if complete {
+        PackState::Available
+    } else {
+        PackState::Incomplete
     }
 }
 
@@ -370,6 +315,21 @@ pub fn install_ttt(game: &dyn Vfs, base: &dyn Vfs, extras: &dyn Vfs, log: &(dyn 
 mod tests {
     use super::*;
     use ok_converter_common::io::StdFs;
+
+    #[test]
+    fn catalog_ids_match_converter_formats() {
+        for (part, kind) in [
+            (Part::T2, ok_tekken2_converter::pack::KIND),
+            (Part::Cs, ok_hl_cs_converter::pack::KIND),
+            (Part::Arcade, ok_tekken3_arcade_converter::pack::KIND),
+            (Part::Ttt, ok_tekken_tag_converter::pack::KIND),
+            (Part::T4, ok_tekken4_converter::pack::KIND),
+            (Part::Vf4, ok_vf4_converter::pack::KIND),
+            (Part::Doa2, kumite_doa2::KIND),
+        ] {
+            assert_eq!(part.kind(), kind);
+        }
+    }
 
     /// A pack of an older format is found and marked out of date; another part's, or a manifest without a format, is
     /// none.

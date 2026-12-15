@@ -613,50 +613,44 @@
       return { files: new Map([...map].map(([p, [at, n]]) => [p, typed(p, file, at, n)])), size: file.size };
     } catch (e) { return null; /* none (or no OPFS: a private window) */ }
   };
-  // the main game (the Game data screen's MAIN GAME, app/src/save.rs): 'ttt', 't4', 'vf4', else Tekken 3
-  const mainGame = () => { try { return localStorage.getItem('openkumite_game'); } catch { return null; } };
-  // (Tekken 4 plays on Tekken Tag Tournament's game root, as app/src/packs.rs game_root)
-  const mountedGame = mainGame();
-  const beast = () => ['br1', 'br2', 'br3'].includes(mainGame());
-  const tttRoot = () => ['ttt', 't4'].includes(mainGame());
-  document.body.classList.toggle('beast', beast());
-  if (beast()) document.getElementById('hint').textContent = 'Click for keyboard and sound · WASD to move · J K L I to fight · Enter to start · F10 for Game data';
-  if (mainGame() === 'vf4') document.getElementById('hint').textContent = 'Click the picture for keyboard and sound · arrows = move, J = guard, K = punch, L = kick, Enter = START, Esc = back · gamepads';
+  // The catalog keys distinguish a known but unavailable game from an obsolete save ID.
+  const mainGame = (state) => {
+    try {
+      const id = localStorage.getItem('openkumite_game')?.trim();
+      return id && (!state?.playable || Object.hasOwn(state.playable, id)) ? id : 't3';
+    } catch { return 't3'; }
+  };
   // the conversion this browser keeps: the Tekken 3 pack (assets), and over it, once installed (convert_worker.js),
   // the Tekken 2 pack's assets/ and the extras (the packs installed: what they add to or change in it, and the whole's
   // manifest.json); with Tekken Tag Tournament (or Tekken 4) the main game, its pack's assets/ under the arcade pack's assets/ under
   // its pack's extras/ (installed on the games' data as they are now: app/src/packs.rs ttt_layers); its files and
   // size, or null
-  const stored = async () => {
-    if (beast()) {
-      const ps2 = mainGame() === 'br3';
+  const stored = async (state) => {
+    // The worker checks the pack files and resolves the game before we build its mount.
+    if (!state?.playable?.[mountedGame]) return null;
+    if (beast) {
+      const ps2 = mountedGame === 'br3';
       const base = await pack(ps2 ? 'br3' : 'br2');
       if (!base?.files.has('manifest.json')) return null;
-      if (ps2) {
-        let manifest;
-        try { manifest = JSON.parse(await base.files.get('manifest.json').text()); } catch { return null; }
-        const boot = manifest?.game === 'Bloody Roar 3 (Europe) SLES-50203' ? 'game/SLES_502.03'
-          : manifest?.game === 'Bloody Roar 3 (USA) SLUS-20212' ? 'game/SLUS_202.12' : null;
-        if (!boot || manifest.format !== 2 || !base.files.has(boot) || !base.files.has('game/image00/ISSHIKI/TITLE/TITLE.SEQ')) return null;
-      } else {
-        // The two PS1 modes read the same packs, with BR1 files mounted under br1/.
-        if (!base.files.has('engine/tables.okt')) return null;
+      if (!ps2 && state.playable.br1) {
+        // BR2 can also use the BR1 fighters and stages.
         const extra = await pack('br1');
-        if (extra?.files.has('manifest.json') && extra.files.has('engine/tables.okt')) {
+        if (!extra?.files.has('manifest.json') && mountedGame === 'br1') return null;
+        if (extra?.files.has('manifest.json')) {
           for (const [p, file] of extra.files) base.files.set('br1/' + p, file);
           base.size += extra.size;
-        } else if (mainGame() === 'br1') return null;
+        }
       }
       return base;
     }
-    if (mainGame() === 'vf4') {
+    if (mountedGame === 'vf4') {
       const vf4 = await pack('vf4');
       if (!vf4?.files.has('manifest.json')) return null;
       const files = new Map([...vf4.files].filter(([p]) => p.startsWith('assets/')).map(([p, b]) => [p.slice(7), b]));
       files.set('manifest.json', vf4.files.get('manifest.json'));
       return { files, size: vf4.size };
     }
-    if (tttRoot()) {
+    if (mountedGame === 'ttt' || mountedGame === 't4') {
       const ttt = await pack('ttt');
       const under = (p, dir) => [...(p?.files ?? [])].filter(([f]) => f.startsWith(dir)).map(([f, b]) => [f.slice(dir.length), b]);
       const files = new Map(under(ttt, 'assets/'));
@@ -669,17 +663,13 @@
       size += arcade?.size ?? 0;
       // (the Tekken 4 pack's arenas as they are, and its manifest: app/src/ttt.rs t4_manifest)
       const t4 = await pack('t4');
+      if (mountedGame === 't4' && !t4?.files.has('manifest.json')) return null;
       if (t4?.files.has('manifest.json')) {
         for (const [p, b] of under(t4, 'assets/')) files.set(p, b);
         files.set('t4/manifest.json', t4.files.get('manifest.json'));
         size += t4.size;
       }
-      const json = async (b) => { try { return JSON.parse(await b.text()); } catch { return null; } };
-      const extras = new Map(under(ttt, 'extras/'));
-      const installed = extras.has('manifest.json') && (await json(extras.get('manifest.json')))?.installed;
-      const t3 = (await pack('assets'))?.files.get('manifest.json');
-      const t3fp = t3 ? ((await json(t3))?.fingerprint ?? null) : null;
-      if (installed?.ttt === (await json(files.get('manifest.json')))?.fingerprint && (installed?.t3 ?? null) === t3fp) for (const [p, b] of extras) files.set(p, b);
+      if (state.ttt_installed) for (const [p, b] of under(ttt, 'extras/')) files.set(p, b);
       return { files, size };
     }
     const base = await pack('assets');
@@ -687,7 +677,7 @@
     const files = new Map(base.files);
     let size = base.size;
     const extras = await pack('extras');
-    if (extras?.files.has('manifest.json')) {
+    if ((state.t2 || state.cs) && state.installed && extras?.files.has('manifest.json')) {
       const t2 = await pack('t2');
       for (const [p, b] of t2?.files ?? []) if (p.startsWith('assets/')) files.set(p.slice(7), b);
       for (const [p, b] of extras.files) files.set(p, b);
@@ -892,28 +882,34 @@
     skips: {},
     snapshot() {
       const s = this.state;
+      const main = mainGame(s);
       const parts = {};
-      for (const p of PARTS) parts[p] = { converted: !!s?.[p], size: this.sizes[p], manifest: p.startsWith('br') ? null : s?.[p] ?? null, outdated: !!s?.outdated?.includes(p), skip: this.skips[p] ?? null };
+      for (const p of PARTS) parts[p] = { converted: !!s?.[p], incomplete: !!s?.incomplete?.includes(p), size: this.sizes[p], manifest: p.startsWith('br') ? null : s?.[p] ?? null, outdated: !!s?.outdated?.includes(p), skip: this.skips[p] ?? null };
       const job = this.job && { kind: this.job.kind, part: this.job.part, seconds: (Date.now() - this.job.started) / 1000, log: this.job.log, cancelling: !!this.job.cancelling };
       return JSON.stringify({
-        loading: this.loading, parts, playable: beast() ? !!(s?.[mainGame()] && (mainGame() !== 'br1' || s.br2)) : mainGame() === 'vf4' ? !!s?.vf4 : mainGame() === 'ttt' ? !!s?.ttt : mainGame() === 't4' ? !!(s?.ttt && s?.t4?.fighters?.length) : !!(s?.t3 && s?.installed), main: ['ttt', 't4', 'vf4', 'br1', 'br2', 'br3'].includes(mainGame()) ? mainGame() : 't3', job, outcome: this.outcome,
+        loading: this.loading, parts, playable: !!s?.playable?.[main], main, job, outcome: this.outcome,
+        installed: !!s?.installed, ttt_installed: !!s?.ttt_installed,
         pending: this.pending && { part: this.pending.part, image: this.pending.image, needed: this.pending.needed, free: this.pending.free },
-        picking: this.picking, dropped: !!this.dropped, hovering: this.hovering, message: this.message, changed: this.changed || mountedGame !== mainGame(),
+        picking: this.picking, dropped: !!this.dropped, hovering: this.hovering, message: this.message, changed: this.changed || mountedGame !== main,
       });
     },
     // the page as the screen needs it (the canvas over the window, no pad, no hints), or as the game does
     active(on) { document.body.classList.toggle('data', !!on); },
     takeOpen() { const o = this.open; this.open = false; return o; },
     async refresh() {
+      this.loading = true;
       if (!storable) { this.loading = false; this.message = 'This browser can’t keep game data here (a private window?). Open the page in a normal window.'; return; }
-      const r = await job({ job: 'state' }, () => {});
+      const r = await job({ job: 'state' }, () => {}).catch((e) => ({ error: e.message }));
       this.state = r.done ?? null;
-      for (const p of PARTS) this.sizes[p] = (await Promise.all(STORES[p].map(fileSize))).reduce((a, b) => a + b, 0) + (p === 't3' ? (await fileSize('extras.pack')) + (await fileSize('extras.idx')) : 0);
+      if (r.error) this.message = "Cannot inspect game data. " + r.error;
+      await Promise.all(PARTS.map(async (p) => {
+        const names = p === 't3' ? [...STORES[p], 'extras.pack', 'extras.idx'] : STORES[p];
+        this.sizes[p] = (await Promise.all(names.map(fileSize))).reduce((a, b) => a + b, 0);
+      }));
       this.loading = false;
-      // (packs whose Tekken 3 changed, or cut off: installed again)
-      if (this.state?.t3 && !this.state.installed && !this.job && (this.state.t2 || this.state.cs)) this.run({ job: 'install' }, 'install');
-      // (Tekken Tag Tournament's extras made on games' data as it was before: what the Tekken 3 pack brings, again)
-      else if (this.state?.ttt && !this.state.ttt_installed && !this.job) this.run({ job: 'install' }, 'install');
+    },
+    installLayers() {
+      if (this.state?.install && !this.job) this.run({ job: 'install' }, 'install');
     },
     pick(part) {
       this.message = null;
@@ -994,6 +990,7 @@
     async finish(j, d) {
       if (this.job !== j) return;
       this.job = null;
+      this.loading = true;
       this.skips = {};
       this.changed = true;
       // (an archive's unpacked image: the converter empties it as it ends; a worker stopped short leaves it)
@@ -1015,6 +1012,7 @@
         this.outcome = { kind: j.kind, part: j.part, ok, cancelled: !!d.cancelled, message, log: j.log };
       }
       await this.refresh();
+      if (ok && j.kind !== 'install') this.installLayers();
     },
   };
   for (const part of PARTS) {
@@ -1028,9 +1026,18 @@
 
   // Try browser storage, a previously authorized folder (Chrome or Edge), then the server's assets/
   // unless the build disables them with --no-server-assets.
-  const kept = await stored();
+  __okfs.prefetch(WASM);
+  await okData.refresh();
+  const mountedGame = mainGame(okData.state);
+  const beast = ['br1', 'br2', 'br3'].includes(mountedGame);
+  document.body.classList.toggle('beast', beast);
+  if (beast) document.getElementById('hint').textContent = 'Click for keyboard and sound · WASD to move · J K L I to fight · Enter to start · F10 for Game data';
+  if (mountedGame === 'vf4') document.getElementById('hint').textContent = 'Click the picture for keyboard and sound · arrows = move, J = guard, K = punch, L = kick, Enter = START, Esc = back · gamepads';
+  const kept = await stored(okData.state);
   if (kept) { local = kept.files; $('data-btn').hidden = false; }
-  let folder = !local && window.showDirectoryPicker ? await idb('get', 'folder').catch(() => null) : null;
+  // The legacy folder and server mounts contain only Tekken 3. They cannot satisfy another selection.
+  const external = mountedGame === 't3' && !okData.state?.t3 && !okData.state?.incomplete?.includes('t3');
+  let folder = external && !local && window.showDirectoryPicker ? await idb('get', 'folder').catch(() => null) : null;
   if (folder && (await folder.queryPermission({ mode: 'read' }).catch(() => 'denied')) !== 'granted') {
     // (on a later visit the browser asks again)
     const name = folder.name.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -1042,12 +1049,11 @@
     if (folder) local = await folderFiles(folder);
   } catch (e) { fail(`Cannot read the folder "${folder.name}" (${e.message}).`); }
   // no game data here yet: the game starts on its Game data screen (the engine's; this page its host: okData)
-  // (Tekken Tag Tournament or Tekken 4 the main game: their packs alone)
-  const noData = (tttRoot() || beast()) ? !kept : !local && !(serverAssets && (await fetch('assets/manifest.json', { method: 'HEAD' }).then((r) => r.ok, () => false)));
+  const noData = !local && !(external && serverAssets && (await fetch('assets/manifest.json', { method: 'HEAD' }).then((r) => r.ok, () => false)));
   window.okNoData = noData;
-  okData.refresh();
+  okData.installLayers();
   let preload = [];
-  if (!noData && !beast() && mainGame() !== 'vf4' && !location.hash.includes('nopreload')) {
+  if (!noData && !beast && mountedGame !== 'vf4' && !location.hash.includes('nopreload')) {
     try { preload = await (await fetch('preload.json')).json(); } catch (e) { /* none: everything as read */ }
   }
   const wanted = [[WASM, 0], ...preload];

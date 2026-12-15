@@ -13,7 +13,8 @@
 //! the arcade stages' pack and index, 11–16 Tekken Tag Tournament, Tekken 4 and VF4, 17–22 Bloody Roar 1–3.
 
 use anyhow::{anyhow, bail, Context, Result};
-use kumite_packs::Part;
+use kumite_catalog::{Game, Inventory, PackState, Part};
+use kumite_packs::Pack;
 use ok_converter_common::disc::{main_image, Disc, Folder};
 use ok_converter_common::io::{list_paths, path_exists, Ctx, DiscFile, Entry, PackVfs, ReadSeek, Store, Sub, Vfs};
 use serde_json::{json, Value};
@@ -171,7 +172,7 @@ fn pack(part: Option<Part>) -> Result<PackVfs> {
 }
 
 fn part(name: &str) -> Result<Part> {
-    Part::ALL.into_iter().find(|p| p.kind() == name).with_context(|| format!("no part {name}"))
+    Part::from_kind(name).with_context(|| format!("no part {name}"))
 }
 
 #[wasm_bindgen(start)]
@@ -189,6 +190,7 @@ pub fn run(options: &str) -> Result<String, String> {
 }
 
 /// The game data's state, JSON: `{"t3": manifest | null, "t2": ..., "cs": ..., "t3arcade": ..., "ttt": ..., "installed": bool,
+/// "playable": one boolean per game ID, "incomplete": pack IDs, "install": whether to update layers,
 /// "ttt_installed": bool (Tekken Tag Tournament's extras), "outdated": the kinds of the parts converted by an older
 /// version, "fingerprint": the game's (the extras' when installed, else the base's)}`.
 #[wasm_bindgen]
@@ -196,8 +198,13 @@ pub fn state() -> Result<String, String> {
     state_json().map(|v| v.to_string()).map_err(|e| format!("{e:#}"))
 }
 
-fn manifests() -> Result<kumite_packs::Manifests> {
-    let m = |p: Part| -> Result<Option<Value>> { Ok(p.manifest(&pack(Some(p))?)) };
+fn manifests(inventory: &mut Inventory) -> Result<kumite_packs::Manifests> {
+    let mut m = |p: Part| -> Result<Option<Value>> {
+        let files = pack(Some(p))?;
+        let manifest = p.manifest(&files);
+        inventory.set(p, kumite_packs::pack_state(p, &files, manifest.as_ref()));
+        Ok(manifest)
+    };
     Ok(kumite_packs::Manifests {
         t3: m(Part::T3)?,
         t2: m(Part::T2)?,
@@ -214,17 +221,24 @@ fn manifests() -> Result<kumite_packs::Manifests> {
 }
 
 fn state_json() -> Result<Value> {
-    let m = manifests()?;
+    let mut inventory = Inventory::default();
+    let m = manifests(&mut inventory)?;
     let extras = pack(None)?;
     let installed = m.installed(&extras);
     let manifest: Option<Value> = if m.has_packs() && installed { serde_json::from_slice(&extras.read("manifest.json")?).ok() } else { m.t3.clone() };
     let ttt = pack(Some(Part::Ttt))?;
     let ttt_installed = kumite_packs::ttt_installed(&Sub { inner: &ttt, prefix: "assets".into() }, &pack(Some(Part::T3))?, &Sub { inner: &ttt, prefix: "extras".into() });
-    let outdated: Vec<&str> = Part::ALL.into_iter().filter(|p| m.get(*p).is_some_and(|v| p.outdated(v))).map(Part::kind).collect();
-    Ok(
-        json!({"t3": m.t3, "t2": m.t2, "cs": m.cs, "t3arcade": m.arcade, "ttt": m.ttt, "t4": m.t4, "vf4": m.vf4, "br1": m.br1, "br2": m.br2, "br3": m.br3, "installed": installed, "ttt_installed": ttt_installed, "outdated": outdated,
-              "fingerprint": manifest.as_ref().and_then(|v| v["fingerprint"].as_str())}),
-    )
+    inventory.installed = installed;
+    inventory.ttt_installed = ttt_installed;
+    let outdated: Vec<_> = Part::ALL.into_iter().filter(|p| m.get(*p).is_some_and(|v| p.outdated(v))).map(Part::kind).collect();
+    let incomplete: Vec<_> = Part::ALL.into_iter().filter(|p| inventory.get(*p) == PackState::Incomplete).map(Part::kind).collect();
+    let playable: BTreeMap<_, _> = Game::ALL.into_iter().map(|g| (g.part().kind(), inventory.resolve(g).playable())).collect();
+    Ok(json!({
+        "t3": m.t3, "t2": m.t2, "cs": m.cs, "t3arcade": m.arcade, "ttt": m.ttt, "t4": m.t4, "vf4": m.vf4,
+        "br1": m.br1, "br2": m.br2, "br3": m.br3, "installed": installed, "ttt_installed": ttt_installed,
+        "playable": playable, "incomplete": incomplete, "install": inventory.needs_install(), "outdated": outdated,
+        "fingerprint": manifest.as_ref().and_then(|v| v["fingerprint"].as_str()),
+    }))
 }
 
 fn job(options: &str) -> Result<String> {

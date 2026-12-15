@@ -27,9 +27,15 @@ levels from Half-Life and arcade stages from MAME’s `tekken3.zip`.
 
 ## Repository layout
 
+For the planned engine structure, see the [redesign proposal](REDESIGN_PROPOSAL.md#source-structure-and-developer-workflow).
+The [launcher guide](#changing-launch-requirements) describes what is implemented now.
+
 | Path | What it is |
 |---|---|
 | `app/` | `openkumite`, the game: window, 60 Hz loop, input, menus and screens, HUD, modes, saves, audio, movies, online rooms, debug tools |
+| [`crates/kumite_catalog/`](crates/kumite_catalog/src/lib.rs) | Game IDs, pack IDs and the rules for deciding whether a game can start |
+| [`crates/kumite_packs/`](crates/kumite_packs/src/lib.rs) | Manifest checks, runtime file checks and pack installation |
+| [`crates/kumite_convert_web/`](crates/kumite_convert_web/src/lib.rs) | Browser worker that converts discs and inspects browser storage |
 | `crates/kumite_sim/` | Deterministic 60 Hz fight simulation driven only by the converted JSON game data (no renderer) |
 | `crates/kumite_game/` | Game layer tying the assets to the simulation (bouts, tag, Force mode, effects, sound); no GPU, so fights run headless |
 | `crates/kumite_vf4/` | Virtua Fighter 4 Evolution's own deterministic 60 Hz fight rules, from its converted move data |
@@ -645,6 +651,30 @@ fuzzing needs nightly and `cargo-fuzz`.
 
 Code rules (workspace lints): no `unsafe` (except the macOS haptics FFI), and no `unwrap` / `expect` / `panic!` on
 anything that comes from outside: the game must never crash on bad files or network packets.
+
+### Changing launch requirements
+
+Start with [`Game::required` and `Inventory::resolve`](crates/kumite_catalog/src/resolve.rs).
+The catalog is a small Rust crate with no dependencies. It takes facts about installed packs and returns
+the next action. For example, Tekken 4 with fighters and no Tag Tournament pack returns
+`Decision::Install(Part::Ttt)`. Game data highlights **Tekken Tag Tournament** and marks it **NEEDED**.
+An existing Tag pack missing its assets manifest returns `Decision::Repair(Part::Ttt)` instead.
+
+* Change shared pack requirements in the catalog. Keep file and format checks in
+  [`pack_state`](crates/kumite_packs/src/lib.rs). Native Beast installs also go through the runtime's full manifest check.
+* [Desktop and Android](app/src/packs.rs) and the [browser worker](crates/kumite_convert_web/src/lib.rs)
+  build the same inventory. The [Game data screen](app/src/gamedata/mod.rs) owns the labels and navigation.
+* Add an example to the [shared cases](crates/kumite_catalog/tests/launch_cases.json).
+  These synthetic files exercise startup decisions without a disc. They cannot run a fight.
+
+Run the catalog checks alone for a quick edit. The other commands exercise the launcher and browser worker.
+
+```sh
+cargo test --locked -p kumite_catalog
+cargo test --locked --release -p openkumite --lib launch_cases_agree
+sh web/build.sh --fast --no-server-assets
+node web/test-launch.mjs
+```
 
 ### Conversion libraries for developers
 

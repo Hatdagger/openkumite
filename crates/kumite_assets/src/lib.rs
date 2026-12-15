@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// The converted data's layout this engine reads (manifest.json `format`).
-pub const FORMAT: u64 = 8;
+pub use kumite_catalog::MIN_TEKKEN_ASSET_FORMAT as FORMAT;
 
 /// Asset root (`assets/` from convert_all).
 #[derive(Clone, Debug)]

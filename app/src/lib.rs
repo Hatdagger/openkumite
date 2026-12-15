@@ -11755,7 +11755,7 @@ pub fn main() -> Result<()> {
         return crossover::run(root, args);
     }
     let state = packs::activate(&root);
-    if state.game == packs::Game::T3 && !state.installed {
+    if state.game == packs::Game::T3 && !state.inventory.installed {
         log::warn!("the packs in {} are not installed: Tekken 3 alone", root.display());
     }
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
@@ -11763,7 +11763,7 @@ pub fn main() -> Result<()> {
         return datascreen::Root::data(root, args).run();
     }
     let game_root = packs::game_root(&root, state.game);
-    anyhow::ensure!(game_root.is_dir(), "{}: its pack has no {}", gamedata::NOT_YET, game_root.display());
+    anyhow::ensure!(game_root.is_dir(), "{} data is incomplete. Missing directory {}", state.game.part().name(), game_root.display());
     #[cfg(not(target_os = "android"))]
     if beast::selected() {
         anyhow::ensure!(state.ready(), "Please convert the required Bloody Roar discs in Game data");

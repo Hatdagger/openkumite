@@ -15,14 +15,8 @@ pub fn find(args: &[String], env: &dyn Fn(&str) -> Option<OsString>, exe: Option
         return given("OPENKUMITE_ASSETS", &dir, env);
     }
     let places = places(env, exe, os);
-    // (a place with Tekken Tag Tournament's or Virtua Fighter 4's pack alone holds game data too)
-    let own = |d: &Path, p| crate::packs::dir(p, d).join("manifest.json").is_file();
-    if let Some(dir) = places.iter().find(|d| {
-        d.join("manifest.json").is_file()
-            || own(d, crate::packs::Part::Ttt)
-            || own(d, crate::packs::Part::Vf4)
-            || [crate::packs::Part::Br1, crate::packs::Part::Br2, crate::packs::Part::Br3].into_iter().any(|p| own(d, p))
-    }) {
+    // A partial install belongs in Game data too, even when a shared base is missing.
+    if let Some(dir) = places.iter().find(|d| kumite_catalog::Game::ALL.into_iter().any(|g| crate::packs::dir(g.part(), d).join("manifest.json").is_file())) {
         return Ok(dir.clone());
     }
     let list: String = places.iter().map(|d| format!("\n  {}", d.display())).collect();
@@ -147,6 +141,13 @@ mod tests {
         assert_eq!(find(&none, &env, Some(&exe), "macos").unwrap(), bundle);
         std::fs::remove_file(bundle.join("manifest.json")).unwrap();
         assert_eq!(find(&none, &env, Some(&exe), "macos").unwrap(), user);
+        for game in kumite_catalog::Game::ALL {
+            let pack = crate::packs::dir(game.part(), &bundle);
+            std::fs::create_dir_all(&pack).unwrap();
+            std::fs::write(pack.join("manifest.json"), "{}").unwrap();
+            assert_eq!(find(&none, &env, Some(&exe), "macos").unwrap(), bundle, "{game:?}");
+            std::fs::remove_file(pack.join("manifest.json")).unwrap();
+        }
         let with_env = |k: &str| if k == "OPENKUMITE_ASSETS" { Some(bundle.clone().into_os_string()) } else { env(k) };
         assert_eq!(find(&none, &with_env, Some(&exe), "macos").unwrap(), bundle);
         let args = ["openkumite".to_string(), "--assets".into(), " ~/Library/Application Support/OpenKumite/assets ".into()];

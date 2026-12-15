@@ -54,8 +54,8 @@ Object.assign(self, {
 });
 
 onmessage = async ({ data }) => {
-  const root = await navigator.storage.getDirectory();
   try {
+    const root = await navigator.storage.getDirectory();
     const { run, state } = await ready;
     // the packs this job writes (locked while it runs); the others it reads from a snapshot, which leaves them to
     // the game (a Tekken 2 job beside the game playing on Tekken 3's)

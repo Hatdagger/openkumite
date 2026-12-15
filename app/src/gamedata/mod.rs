@@ -16,13 +16,11 @@ pub mod progress;
 pub mod web;
 
 use crate::controls::{Controls, PadButton};
-#[cfg(not(target_arch = "wasm32"))]
-pub use crate::packs::Part;
 use egui::{pos2, vec2, Align2, Color32, FontFamily, FontId, Pos2, Rect, Shape, Stroke};
+pub use kumite_catalog::Part;
+use kumite_catalog::{Decision, Game, Inventory, PackState};
 use progress::{clock, Kind, Progress};
 use std::path::PathBuf;
-#[cfg(target_arch = "wasm32")]
-pub use web::Part;
 use web_time::Instant;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent};
 use winit::keyboard::{KeyCode, NativeKeyCode, PhysicalKey};
@@ -30,7 +28,6 @@ use winit::keyboard::{KeyCode, NativeKeyCode, PhysicalKey};
 /// A part as the screen shows it.
 #[derive(Clone, Debug, Default)]
 pub struct PartView {
-    pub converted: bool,
     /// Bytes on the device.
     pub size: u64,
     /// What its copy did not hold (`kumite_packs::missing_note`).
@@ -93,9 +90,9 @@ pub struct Abilities {
 /// The game data as the host knows it.
 #[derive(Clone, Debug, Default)]
 pub struct Status {
-    /// Tekken 3, Tekken 2, Counter-Strike, the arcade stages, Tekken Tag Tournament, Tekken 4, Virtua Fighter 4 (`Part::ALL`'s order).
+    /// Presentation details in `Part::ALL` order.
     pub parts: [PartView; Part::ALL.len()],
-    pub playable: bool,
+    pub inventory: Inventory,
     /// The selected standalone game.
     pub main: Part,
     /// Not known yet (the browser asks its worker).
@@ -114,6 +111,28 @@ pub struct Status {
     /// A message for the player (a pick that failed, ...), until the next command.
     pub message: Option<String>,
     pub can: Abilities,
+}
+
+impl Status {
+    fn present(&self, part: Part) -> bool {
+        self.inventory.get(part) != PackState::Missing
+    }
+
+    fn decision(&self, part: Part) -> Decision {
+        Game::from_part(part).map_or(Decision::Unsupported, |game| self.inventory.resolve(game))
+    }
+
+    fn launch_hint(&self) -> Option<String> {
+        let game = self.main.name();
+        match self.decision(self.main) {
+            Decision::Install(p) if p != self.main => Some(format!("Install {} to play {game}.", p.name())),
+            Decision::Install(p) => Some(format!("Choose the {} disc to convert it.", p.name())),
+            Decision::Repair(p) => Some(format!("{} data is incomplete. Convert it again to play {game}.", p.name())),
+            Decision::InstallLayers => Some("Finish installing the Tekken 3 packs before playing.".into()),
+            Decision::Unsupported => Some(format!("{game} is unavailable on this platform.")),
+            Decision::Ready | Decision::RefreshExtras => None,
+        }
+    }
 }
 
 /// What the player asked for.
@@ -201,7 +220,7 @@ const ORANGE: Color32 = Color32::from_rgb(255, 179, 107);
 const RED: Color32 = Color32::from_rgb(255, 107, 107);
 
 /// Dead or Alive 2 converts and plays on the desktop only.
-const DOA2_HERE: bool = cfg!(not(any(target_arch = "wasm32", target_os = "android")));
+const DOA2_HERE: bool = Game::Doa2.supported();
 
 /// Development label for Game data, conversion messages and menus.
 /// Keep the browser's conversion messages in web/index.html in sync.
@@ -219,20 +238,11 @@ pub fn stage_note(p: Part) -> String {
 }
 
 pub fn part_title(p: Part) -> String {
-    let t = match p {
-        Part::T3 => "TEKKEN 3",
-        Part::T2 => "TEKKEN 2",
-        Part::Cs => "COUNTER-STRIKE",
-        Part::Arcade => "TEKKEN 3 ARCADE",
-        Part::Ttt => "TEKKEN TAG TOURNAMENT",
-        Part::T4 => "TEKKEN 4",
-        Part::Vf4 => "VIRTUA FIGHTER 4 EVOLUTION",
-        Part::Br1 => "BLOODY ROAR",
-        Part::Br2 => "BLOODY ROAR 2",
-        Part::Br3 => "BLOODY ROAR 3",
-        Part::Doa2 => "DEAD OR ALIVE 2 HARDCORE",
-    };
-    release_stage(p).map_or(t.into(), |s| format!("{t} ({s})"))
+    let title = p.name().to_ascii_uppercase();
+    match release_stage(p) {
+        Some(stage) => format!("{title} ({stage})"),
+        None => title,
+    }
 }
 
 fn part_about(p: Part) -> &'static str {
@@ -241,8 +251,8 @@ fn part_about(p: Part) -> &'static str {
         Part::T2 => "PlayStation, USA v1.1. Its fighters join the roster, with their stages, music and endings. Optional.",
         Part::Cs => "Half-Life with Counter-Strike. Its levels become arenas, and two more Tekken Force stages. Optional.",
         Part::Arcade => "The arcade game (Namco System 12). Its 3D stages replace the PlayStation game's. Optional.",
-        Part::Ttt => "PlayStation 2, USA v2.00 (SLUS-20001). A game of its own: needed only as the main game.",
-        Part::T4 => "PlayStation 2, Europe (SCES-50878). A game of its own, and arenas for Tekken Tag. Optional.",
+        Part::Ttt => "PlayStation 2, USA v2.00 (SLUS-20001). Required for Tekken Tag Tournament and Tekken 4.",
+        Part::T4 => "PlayStation 2, Europe (SCES-50878). Requires Tekken Tag Tournament. Its arenas are optional in Tag Tournament.",
         Part::Vf4 if cfg!(target_arch = "wasm32") => "PlayStation 2, USA (SLUS-20616). A game of its own: convert its disc here, or import its converted pack folder.",
         Part::Vf4 => "PlayStation 2, USA (SLUS-20616). A game of its own: needed only as the main game.",
         Part::Br1 => "PlayStation, USA (SCUS-94199). Four fighters and eleven stages. Also requires Bloody Roar 2.",
@@ -293,9 +303,6 @@ pub fn skipped(manifest: &serde_json::Value) -> Vec<String> {
 
 /// A part converted by an older version, as the screen says it.
 pub const OUTDATED: &str = "Converted by an older OpenKumite: it plays as before, without what this version adds until it is converted again (CONVERT AGAIN).";
-
-/// Tekken Tag Tournament the main game, converted, but not playable (a pack without its assets/): what the game says.
-pub const NOT_YET: &str = "Tekken Tag Tournament's game data is incomplete; convert it again";
 
 pub fn gb(bytes: u64) -> String {
     format!("{:.1} GB", bytes as f64 / 1e9)
@@ -558,11 +565,12 @@ impl Screen {
         self.pads();
         self.follow(status);
         let rows = self.rows(status);
-        // another set of rows (the job's page came, its outcome): the focus on the first
+        // On entry highlight the disc that will unblock Play. Preserve explicit navigation and pointer focus.
         let acts: Vec<Act> = rows.iter().map(|r| r.act).collect();
         if acts != self.acts {
             if !self.went {
-                self.focus = 0;
+                let next = status.decision(status.main).required_part().map(Act::Part);
+                self.focus = acts.iter().position(|act| Some(*act) == next).unwrap_or(0);
             }
             self.acts = acts;
         }
@@ -596,7 +604,7 @@ impl Screen {
                 Page::Home => rows.get(self.focus).and_then(|r| if let Act::Part(p) = r.act { Some(p) } else { None }),
             };
             // (a disc image's: not the arcade ROM set's part)
-            let first = [Part::T3, Part::T2, Part::Cs].into_iter().find(|p| !status.parts[part_index(*p)].converted).unwrap_or(Part::T3);
+            let first = [Part::T3, Part::T2, Part::Cs].into_iter().find(|p| !status.present(*p)).unwrap_or(Part::T3);
             let part = at.or(page).unwrap_or(first);
             if status.job.is_none() {
                 self.commands.push(Command::Drop(part, std::mem::take(&mut self.drops)));
@@ -739,7 +747,7 @@ impl Screen {
                 let mut skip = pv.skip.clone().unwrap_or_else(|| pv.skipped.clone());
                 let leaving = !skip.iter().any(|s| s == name);
                 // (what a converted pack holds is removed now, after the question)
-                if leaving && pv.converted && !pv.skipped.iter().any(|s| s == name) {
+                if leaving && status.present(p) && !pv.skipped.iter().any(|s| s == name) {
                     return self.go(Page::Remove(p, Some(k)), Some(Act::Back), status);
                 }
                 if leaving {
@@ -752,12 +760,10 @@ impl Screen {
             Act::MainGame => self.go(Page::MainGame, Some(Act::ChooseMain(status.main)), status),
             Act::ChooseMain(p) => {
                 self.commands.push(Command::MainGame(p));
-                if p == Part::Br1 && status.parts[part_index(p)].converted && !status.parts[part_index(Part::Br2)].converted {
-                    self.go(Page::Game(Part::Br2), None, status);
-                } else if status.parts[part_index(p)].converted {
-                    self.go(Page::Home, Some(Act::MainGame), status);
+                if let Some(part) = status.decision(p).required_part() {
+                    self.go(Page::Game(part), None, status);
                 } else {
-                    self.go(Page::Game(p), None, status);
+                    self.go(Page::Home, Some(Act::MainGame), status);
                 }
             }
             Act::Seen => {
@@ -803,10 +809,10 @@ impl Screen {
             };
             if o.ok {
                 if let Some(p) = game {
-                    if status.parts[part_index(p)].converted {
+                    if status.decision(p).playable() {
                         v.push(row(&format!("PLAY {}", part_title(p)), true, Act::ChooseMain(p)));
                     }
-                } else if status.playable {
+                } else if status.decision(status.main).playable() {
                     v.push(row("PLAY", true, Act::Play));
                 }
             }
@@ -820,16 +826,18 @@ impl Screen {
                 let mut v: Vec<Row> = Part::ALL
                     .into_iter()
                     // (Dead or Alive 2: on the desktop, elsewhere listed once installed)
-                    .filter(|&p| p != Part::Doa2 || DOA2_HERE || status.parts[part_index(p)].converted)
+                    .filter(|&p| p != Part::Doa2 || DOA2_HERE || status.present(p))
                     .map(|p| {
                         let pv = &status.parts[part_index(p)];
-                        let right = if pv.converted {
+                        let right = if status.inventory.get(p) == PackState::Incomplete {
+                            ("INCOMPLETE".into(), ORANGE)
+                        } else if status.present(p) {
                             match (pv.outdated, pv.note.is_some()) {
                                 (true, _) => (format!("{} · OUT OF DATE", gb(pv.size)), ORANGE),
                                 (_, true) => (format!("{} · PARTLY", gb(pv.size)), ORANGE),
                                 _ => (gb(pv.size), GREEN),
                             }
-                        } else if p == status.main || (p == Part::Br2 && status.main == Part::Br1) {
+                        } else if Game::from_part(status.main).is_some_and(|game| game.required().any(|part| part == p)) {
                             ("NEEDED".into(), ORANGE)
                         } else {
                             ("OPTIONAL".into(), GREY)
@@ -842,16 +850,17 @@ impl Screen {
                 if let Some(label) = status.can.import {
                     v.push(row(label, !busy && !picking && !status.loading, Act::Import));
                 }
-                v.push(row("PLAY", status.playable && !busy, Act::Play));
+                v.push(row("PLAY", status.decision(status.main).playable() && !busy && !status.loading, Act::Play));
                 if status.can.quit {
                     v.push(row("QUIT", !busy, Act::Quit));
                 }
                 v
             }
             Page::MainGame => {
-                let mut rows: Vec<_> = [Part::T3, Part::Ttt, Part::T4, Part::Vf4, Part::Doa2, Part::Br1, Part::Br2, Part::Br3]
+                let mut rows: Vec<_> = Game::ALL
                     .into_iter()
-                    .filter(|&p| p != Part::Doa2 || DOA2_HERE || status.parts[part_index(p)].converted)
+                    .map(Game::part)
+                    .filter(|&p| p != Part::Doa2 || DOA2_HERE || status.present(p))
                     .map(|p| Row {
                         text: part_title(p),
                         on: !busy && !status.loading,
@@ -859,7 +868,9 @@ impl Screen {
                         right: Some((
                             if p == status.main {
                                 "SELECTED"
-                            } else if status.parts[part_index(p)].converted {
+                            } else if status.inventory.get(p) == PackState::Incomplete {
+                                "INCOMPLETE"
+                            } else if status.present(p) {
                                 "CONVERTED"
                             } else {
                                 "NOT CONVERTED"
@@ -874,7 +885,7 @@ impl Screen {
             }
             Page::Game(p) => {
                 let pv = &status.parts[part_index(p)];
-                let choose = match (p, status.can.folders, pv.converted) {
+                let choose = match (p, status.can.folders, status.present(p)) {
                     (_, _, true) => "CONVERT AGAIN",
                     (Part::Cs, _, _) | (_, true, _) => "CHOOSE FOLDER",
                     (Part::Arcade, _, _) => "CHOOSE ROM SET",
@@ -884,7 +895,7 @@ impl Screen {
                 let skip = pv.skip.clone().unwrap_or_else(|| pv.skipped.clone());
                 for (k, &(name, label, size)) in optional(p).iter().enumerate() {
                     let has = |l: &[String]| l.iter().any(|s| s == name);
-                    let right = match (has(&skip), pv.converted && has(&pv.skipped)) {
+                    let right = match (has(&skip), status.present(p) && has(&pv.skipped)) {
                         (true, true) => ("LEFT OUT".to_string(), GREY),
                         (true, false) => (format!("SKIP · SAVES {} MB", size / 1_000_000), GREY),
                         (false, true) => ("ADD BACK: CONVERT AGAIN".into(), ORANGE),
@@ -892,7 +903,7 @@ impl Screen {
                     };
                     v.push(Row { text: label.into(), on: !busy && !picking, act: Act::Skip(p, k), right: Some(right) });
                 }
-                if pv.converted {
+                if status.present(p) {
                     v.push(row("REMOVE", !busy && !picking, Act::AskRemove(p, None)));
                 }
                 v.push(row("BACK", true, Act::Back));
@@ -1026,10 +1037,8 @@ impl Screen {
                     say(&painter, &mut y, "OpenKumite plays the games you own. It converts them once, here on this device, and keeps the result. Nothing is uploaded.", small, GREY);
                     if status.loading {
                         say(&painter, &mut y, "Looking at the game data…", small, WHITE);
-                    } else if status.main == Part::Br1 && !status.playable {
-                        say(&painter, &mut y, "Bloody Roar requires data from both Bloody Roar and Bloody Roar 2.", small, ORANGE);
-                    } else if status.main == Part::Ttt && status.parts[part_index(Part::Ttt)].converted && !status.playable {
-                        say(&painter, &mut y, &format!("{NOT_YET}."), small, ORANGE);
+                    } else if let Some(hint) = status.launch_hint() {
+                        say(&painter, &mut y, &hint, small, ORANGE);
                     }
                 }
                 Page::MainGame => {
@@ -1038,7 +1047,9 @@ impl Screen {
                 Page::Game(p) => {
                     let pv = &status.parts[part_index(p)];
                     say(&painter, &mut y, part_about(p), small, GREY);
-                    if pv.converted {
+                    if status.inventory.get(p) == PackState::Incomplete {
+                        say(&painter, &mut y, "The data is incomplete. Choose CONVERT AGAIN to repair it.", small, ORANGE);
+                    } else if status.present(p) {
                         say(&painter, &mut y, &format!("Converted: {} on this device.", gb(pv.size)), small, GREEN);
                         if pv.outdated {
                             say(&painter, &mut y, OUTDATED, small, ORANGE);
@@ -1174,7 +1185,7 @@ impl Screen {
 }
 
 fn part_index(p: Part) -> usize {
-    Part::ALL.iter().position(|q| *q == p).unwrap_or(0)
+    p as usize
 }
 
 /// A message as a sentence: its first letter a capital (the converters' errors begin in lower case).
@@ -1356,7 +1367,8 @@ mod tests {
         s.nav.extend([Nav::Down, Nav::Go]);
         assert_eq!(run(&mut s, &st), vec![Command::Skip(Part::T3, vec!["endings".into()])]);
         let mut s = Screen::new();
-        st.parts[0] = PartView { converted: true, skipped: vec!["music".into()], ..Default::default() };
+        st.inventory.set(Part::T3, PackState::Available);
+        st.parts[0] = PartView { skipped: vec!["music".into()], ..Default::default() };
         s.page = Page::Game(Part::T3);
         run(&mut s, &st);
         s.nav.extend([Nav::Down, Nav::Go]);
@@ -1391,13 +1403,62 @@ mod tests {
         assert_eq!(s.page, Page::Game(Part::Cs));
     }
 
+    /// The web worker reads these same synthetic inventories in web/test-launch.mjs.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn launch_cases_agree_on_startup_play_and_repair_navigation() {
+        use crate::packs;
+        let cases: Vec<serde_json::Value> = serde_json::from_str(include_str!("../../../crates/kumite_catalog/tests/launch_cases.json")).unwrap();
+        for (i, case) in cases.iter().enumerate() {
+            let root = std::env::temp_dir().join(format!("ok_launch_{}_{i}", std::process::id()));
+            std::fs::create_dir(&root).unwrap();
+            for (id, files) in case["packs"].as_object().unwrap() {
+                let pack = packs::dir(Part::from_kind(id).unwrap(), &root);
+                for (path, value) in files.as_object().unwrap() {
+                    let file = pack.join(path);
+                    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                    std::fs::write(file, value.to_string()).unwrap();
+                }
+            }
+            let game = Game::saved(case["game"].as_str());
+            let state = packs::State::of(&root, game);
+            std::fs::remove_dir_all(root).unwrap();
+            let main = game.part();
+            let st = Status { main, inventory: state.inventory, ..status() };
+            let mut screen = Screen::new();
+            let rows = screen.rows(&st);
+            let play = case["play"] == true;
+            let name = &case["name"];
+            assert_eq!(state.ready(), play, "{name}");
+            assert_eq!(state.playable(), play, "{name}");
+            assert_eq!(rows.iter().any(|row| row.act == Act::Play && row.on), play, "{name}");
+            run(&mut screen, &st);
+            let focused = rows[screen.focus].act;
+            screen.act(Act::ChooseMain(main), &st);
+            if play {
+                assert_eq!(screen.page, Page::Home, "{name}");
+                assert!(st.launch_hint().is_none());
+            } else {
+                let repair = case["repair"].is_string();
+                let target = Part::from_kind(case[if repair { "repair" } else { "install" }].as_str().unwrap()).unwrap();
+                assert_eq!(focused, Act::Part(target), "{name}");
+                assert_eq!(screen.page, Page::Game(target), "{name}");
+                let row = rows.iter().find(|row| row.act == Act::Part(target)).unwrap();
+                assert_eq!(row.right.as_ref().unwrap().0, if repair { "INCOMPLETE" } else { "NEEDED" }, "{name}");
+                assert!(st.launch_hint().unwrap().contains(target.name()), "{name}");
+            }
+        }
+    }
+
     #[test]
     fn bloody_roar_entries_route_to_the_first_missing_disc() {
         for game in [Part::Br1, Part::Br2, Part::Br3] {
             for installed in 0..8 {
                 let mut st = status();
                 for (part, bit) in [(Part::Br1, 1), (Part::Br2, 2), (Part::Br3, 4)] {
-                    st.parts[part_index(part)].converted = installed & bit != 0;
+                    if installed & bit != 0 {
+                        st.inventory.set(part, PackState::Available);
+                    }
                 }
                 let mut s = Screen::new();
                 s.go(Page::MainGame, Some(Act::ChooseMain(game)), &st);
@@ -1437,7 +1498,9 @@ mod tests {
         for converted in [false, true] {
             let mut s = Screen::new();
             let mut st = status();
-            st.parts[part_index(Part::Vf4)].converted = converted;
+            if converted {
+                st.inventory.set(Part::Vf4, PackState::Available);
+            }
             run(&mut s, &st);
             s.focus = s.rows(&st).iter().position(|r| r.act == Act::MainGame).unwrap();
             s.key(&PhysicalKey::Code(KeyCode::Enter));
@@ -1460,7 +1523,9 @@ mod tests {
         for converted in [false, true] {
             let mut s = Screen::new();
             let mut st = status();
-            st.parts[part_index(Part::Doa2)].converted = converted;
+            if converted {
+                st.inventory.set(Part::Doa2, PackState::Available);
+            }
             run(&mut s, &st);
             assert!(s.rows(&st).iter().any(|r| r.act == Act::Part(Part::Doa2)));
             s.focus = s.rows(&st).iter().position(|r| r.act == Act::MainGame).unwrap();
@@ -1480,8 +1545,10 @@ mod tests {
                 let mut s = Screen::new();
                 let mut st = status();
                 st.main = Part::Vf4;
-                st.playable = playable;
-                st.parts[part_index(p)].converted = true;
+                if playable {
+                    st.inventory.set(st.main, PackState::Available);
+                }
+                st.inventory.set(p, PackState::Available);
                 st.outcome = Some(Outcome { kind: Kind::Convert(p), ok: true, cancelled: false, message: String::new(), log: vec![] });
                 run(&mut s, &st);
                 assert!(s.rows(&st)[0].text.contains(&part_title(p)));
@@ -1500,8 +1567,8 @@ mod tests {
         s.key(&PhysicalKey::Code(KeyCode::ArrowUp));
         s.key(&PhysicalKey::Code(KeyCode::Enter));
         assert_eq!(run(&mut s, &st), vec![Command::Quit]);
-        st.playable = true;
-        st.parts[0].converted = true;
+        st.inventory.installed = true;
+        st.inventory.set(Part::T3, PackState::Available);
         s.key(&PhysicalKey::Code(KeyCode::ArrowUp));
         s.key(&PhysicalKey::Code(KeyCode::Enter));
         assert_eq!(run(&mut s, &st), vec![Command::Play]);
@@ -1600,15 +1667,16 @@ mod tests {
         let mut pend = st.clone();
         pend.pending = Some(Pending { part: Part::T2, image: "Tekken 2 (USA) (v1.1).7z".into(), needed: 2_700_000_000, free: 1_100_000_000 });
         shots.push(("5-space", pend, vec![], false));
+        st.inventory.set(Part::T3, PackState::Available);
         st.parts[0] = PartView {
-            converted: true,
             size: 1_400_000_000,
             note: Some("Without movies and XA music: the disc image did not hold them. Convert again from a full image (.cue with its .bin files, .chd, ...) to add them.".into()),
             outdated: false,
             ..Default::default()
         };
-        st.parts[1] = PartView { converted: true, size: 1_700_000_000, note: None, outdated: false, ..Default::default() };
-        st.playable = true;
+        st.inventory.set(Part::T2, PackState::Available);
+        st.parts[1] = PartView { size: 1_700_000_000, note: None, outdated: false, ..Default::default() };
+        st.inventory.installed = true;
         let mut done = st.clone();
         done.outcome = Some(Outcome { kind: Kind::Convert(Part::T2), ok: true, cancelled: false, message: "Tekken 2 is converted: its fighters are in the roster.".into(), log: t3_log.clone() });
         shots.push(("6-done", done, vec![], false));
@@ -1624,21 +1692,24 @@ mod tests {
         shots.push(("8-home-converted", st.clone(), vec![], true));
         shots.push(("9-remove", st.clone(), vec![Nav::Down, Nav::Go, Nav::Down, Nav::Go], false));
         let mut ttt = st.clone();
-        ttt.parts[4] = PartView { converted: true, size: 1_700_000_000, note: None, outdated: false, ..Default::default() };
+        ttt.inventory.set(Part::Ttt, PackState::Available);
+        ttt.parts[4] = PartView { size: 1_700_000_000, note: None, outdated: false, ..Default::default() };
         ttt.main = Part::Ttt;
         shots.push(("10-main-game", ttt.clone(), vec![], false));
         let mut t4 = ttt.clone();
-        t4.parts[5] = PartView { converted: true, size: 3_800_000_000, note: None, outdated: false, ..Default::default() };
+        t4.inventory.set(Part::T4, PackState::Available);
+        t4.parts[5] = PartView { size: 3_800_000_000, note: None, outdated: false, ..Default::default() };
         t4.main = Part::T4;
         shots.push(("10-main-game-t4", t4.clone(), vec![], false));
         shots.push(("10-t4-page", t4.clone(), vec![Nav::Down, Nav::Down, Nav::Down, Nav::Down, Nav::Down, Nav::Go], false));
         let mut vf4 = t4;
-        vf4.parts[6] = PartView { converted: true, size: 2_500_000_000, note: None, outdated: false, ..Default::default() };
+        vf4.inventory.set(Part::Vf4, PackState::Available);
+        vf4.parts[6] = PartView { size: 2_500_000_000, note: None, outdated: false, ..Default::default() };
         vf4.main = Part::Vf4;
         assert_eq!(part_title(vf4.main), "VIRTUA FIGHTER 4 EVOLUTION (ALPHA)");
         shots.push(("10-main-game-vf4", vf4.clone(), vec![], false));
         shots.push(("10-vf4-page", vf4, vec![Nav::Down; 6].into_iter().chain([Nav::Go]).collect(), false));
-        ttt.playable = false;
+        ttt.inventory.set(Part::Ttt, PackState::Incomplete);
         shots.push(("10-ttt-incomplete", ttt, vec![], false));
         let mut old = st.clone();
         old.parts[0].outdated = true;
@@ -1649,7 +1720,8 @@ mod tests {
         slim.parts[0].skip = Some(vec!["endings".into(), "opening".into()]);
         shots.push(("13-skip-before-converting", slim, vec![Nav::Go, Nav::Down], false));
         let mut slim = st.clone();
-        slim.parts[4] = PartView { converted: true, size: 680_000_000, skipped: vec!["endings".into(), "opening".into()], skip: Some(vec!["opening".into()]), ..Default::default() };
+        slim.inventory.set(Part::Ttt, PackState::Available);
+        slim.parts[4] = PartView { size: 680_000_000, skipped: vec!["endings".into(), "opening".into()], skip: Some(vec!["opening".into()]), ..Default::default() };
         shots.push(("14-converted-slim", slim.clone(), vec![Nav::Down, Nav::Down, Nav::Down, Nav::Down, Nav::Go, Nav::Down], false));
         shots.push(("15-remove-music", slim, vec![Nav::Down, Nav::Down, Nav::Down, Nav::Down, Nav::Go, Nav::Down, Nav::Down, Nav::Down, Nav::Down, Nav::Go], false));
         for (w, h, tag) in [(1280u32, 720u32, ""), (800, 360, "-phone")] {

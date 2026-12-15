@@ -6,6 +6,7 @@
 use crate::gamedata::progress::Kind;
 use crate::gamedata::{Abilities, JobView, Outcome, PartView, Pending, Status};
 use crate::packs::{self, Job, Part, State};
+use kumite_packs::Pack;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -92,7 +93,7 @@ impl Jobs {
     pub fn new(root: &Path) -> Self {
         let mut j = Self { root: root.to_path_buf(), state: State::default(), sizes: [0; Part::ALL.len()], running: None, outcome: None, pending: None, message: None, skip: Default::default() };
         j.refresh();
-        if (j.state.get(Part::T3).is_some() && !j.state.installed) || (j.state.ttt_assets && !j.state.ttt_installed) {
+        if j.state.inventory.needs_install() {
             j.start(Job::Install, None);
         }
         j
@@ -204,7 +205,7 @@ impl Jobs {
                         Part::Arcade => "The arcade stages are converted: they replace the PlayStation ones (OPTION, GRAPHICS, STAGES chooses).",
                         Part::Ttt => &format!("Tekken Tag Tournament{} is converted.", crate::gamedata::stage_note(*p)),
                         Part::T4 => &format!(
-                            "Tekken 4{} is converted: MAIN GAME plays it, and its arenas join Tekken Tag's once OPTIONS, GAME OPTIONS, TEKKEN 4 ARENAS is ON.",
+                            "Tekken 4{} is converted. It requires Tekken Tag Tournament to play. Turn on TEKKEN 4 ARENAS in Tag Tournament to use its arenas there.",
                             crate::gamedata::stage_note(*p)
                         ),
                         Part::Vf4 => &format!("Virtua Fighter 4 Evolution{} is converted: MAIN GAME plays it.", crate::gamedata::stage_note(*p)),
@@ -238,7 +239,6 @@ impl Jobs {
             let m = self.state.get(p);
             let k = Part::ALL.iter().position(|q| *q == p).unwrap_or(0);
             PartView {
-                converted: m.is_some(),
                 size: self.sizes[k],
                 note: m.and_then(crate::gamedata::missing_note),
                 outdated: m.is_some_and(|m| p.outdated(m)),
@@ -255,7 +255,7 @@ impl Jobs {
         });
         Status {
             parts,
-            playable: self.state.playable(),
+            inventory: self.state.inventory,
             main: self.state.game.part(),
             loading: false,
             job,

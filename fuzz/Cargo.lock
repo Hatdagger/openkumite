@@ -616,10 +616,15 @@ dependencies = [
  "anyhow",
  "glam",
  "gltf",
+ "kumite_catalog",
  "kumite_fs",
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "kumite_catalog"
+version = "0.9.2"
 
 [[package]]
 name = "kumite_doa2"

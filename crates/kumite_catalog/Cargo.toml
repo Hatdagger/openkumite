@@ -1,0 +1,10 @@
+[package]
+name = "kumite_catalog"
+description = "Game and pack identities and launch requirements shared by OpenKumite and its browser worker"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

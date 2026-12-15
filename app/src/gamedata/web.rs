@@ -5,52 +5,16 @@
 
 use super::progress::Kind;
 use super::{Abilities, Command, JobView, Outcome, PartView, Pending, Status};
+use kumite_catalog::{Game, Inventory, PackState, Part};
 use serde_json::Value;
 use wasm_bindgen::{JsCast, JsValue};
-
-/// The games (natively `kumite_packs::Part`; the browser's game has no converters in it: their names only).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum Part {
-    #[default]
-    T3,
-    T2,
-    Cs,
-    Arcade,
-    Ttt,
-    T4,
-    Vf4,
-    Doa2,
-    Br1,
-    Br2,
-    Br3,
-}
-
-impl Part {
-    pub const ALL: [Part; 11] = [Part::T3, Part::T2, Part::Cs, Part::Arcade, Part::Ttt, Part::T4, Part::Vf4, Part::Doa2, Part::Br1, Part::Br2, Part::Br3];
-
-    /// Its short name (the page's, the packs').
-    pub fn kind(self) -> &'static str {
-        match self {
-            Part::T3 => "t3",
-            Part::T2 => "t2",
-            Part::Cs => "cs",
-            Part::Arcade => "t3arcade",
-            Part::Ttt => "ttt",
-            Part::T4 => "t4",
-            Part::Vf4 => "vf4",
-            Part::Br1 => "br1",
-            Part::Br2 => "br2",
-            Part::Br3 => "br3",
-            Part::Doa2 => "doa2",
-        }
-    }
-}
 
 /// Browser support for copying logs, dropping files and importing a converted folder.
 const CAN: Abilities = Abilities { quit: false, folders: false, copy: true, drop: true, import: Some("USE A CONVERTED FOLDER") };
 
 pub struct WebHost {
     last: Value,
+    inventory: Inventory,
 }
 
 fn bridge() -> Option<js_sys::Object> {
@@ -69,13 +33,9 @@ fn call(name: &str, args: &[JsValue]) -> Option<JsValue> {
     f.apply(&o, &a).map_err(|e| log::error!("okData.{name}: {e:?}")).ok()
 }
 
-fn part_of(s: &str) -> Option<Part> {
-    Part::ALL.into_iter().find(|p| p.kind() == s)
-}
-
 fn kind_of(v: &Value) -> Kind {
     match v["kind"].as_str().unwrap_or_default() {
-        "convert" => Kind::Convert(part_of(v["part"].as_str().unwrap_or_default()).unwrap_or(Part::T3)),
+        "convert" => Kind::Convert(Part::from_kind(v["part"].as_str().unwrap_or_default()).unwrap_or(Part::T3)),
         "remove" => Kind::Remove,
         _ => Kind::Install,
     }
@@ -104,7 +64,7 @@ impl Default for WebHost {
 impl WebHost {
     pub fn new() -> Self {
         call("active", &[JsValue::TRUE]);
-        Self { last: Value::Null }
+        Self { last: Value::Null, inventory: Inventory::default() }
     }
 
     /// The page's state, as the screen shows it.
@@ -118,10 +78,19 @@ impl WebHost {
         if v.is_null() {
             return Status { loading: true, can: CAN, ..Default::default() };
         }
+        self.inventory.installed = v["installed"].as_bool().unwrap_or(false);
+        self.inventory.ttt_installed = v["ttt_installed"].as_bool().unwrap_or(false);
         let parts = Part::ALL.map(|p| {
             let x = &v["parts"][p.kind()];
+            let state = if x["incomplete"] == true {
+                PackState::Incomplete
+            } else if x["converted"] == true {
+                PackState::Available
+            } else {
+                PackState::Missing
+            };
+            self.inventory.set(p, state);
             PartView {
-                converted: x["converted"].as_bool().unwrap_or(false),
                 size: x["size"].as_u64().unwrap_or(0),
                 note: super::missing_note(&x["manifest"]),
                 outdated: x["outdated"].as_bool().unwrap_or(false),
@@ -152,7 +121,7 @@ impl WebHost {
         let pending = v["pending"].as_object().map(|_| {
             let p = &v["pending"];
             Pending {
-                part: part_of(p["part"].as_str().unwrap_or_default()).unwrap_or(Part::T3),
+                part: Part::from_kind(p["part"].as_str().unwrap_or_default()).unwrap_or(Part::T3),
                 image: p["image"].as_str().unwrap_or_default().to_string(),
                 needed: p["needed"].as_u64().unwrap_or(0),
                 free: p["free"].as_u64().unwrap_or(0),
@@ -160,13 +129,13 @@ impl WebHost {
         });
         Status {
             parts,
-            playable: v["playable"].as_bool().unwrap_or(false),
-            main: v["main"].as_str().and_then(part_of).unwrap_or(Part::T3),
+            inventory: self.inventory,
+            main: Game::saved(v["main"].as_str()).part(),
             loading: v["loading"].as_bool().unwrap_or(false),
             job,
             outcome,
             pending,
-            picking: v["picking"].as_str().and_then(part_of),
+            picking: v["picking"].as_str().and_then(Part::from_kind),
             copy: None,
             dropped: v["dropped"].as_bool().unwrap_or(false),
             hovering: v["hovering"].as_bool().unwrap_or(false),
@@ -176,11 +145,11 @@ impl WebHost {
     }
 
     pub fn busy(&self) -> bool {
-        self.last["job"].is_object()
+        self.last["job"].is_object() || self.last["loading"] == true
     }
 
     pub fn playable(&self) -> bool {
-        self.last["playable"].as_bool().unwrap_or(false)
+        !self.last.is_null() && self.inventory.resolve(Game::saved(self.last["main"].as_str())).playable()
     }
 
     /// Play starts the page again (the game data changed here, or there was none as it started).
@@ -211,8 +180,7 @@ impl WebHost {
             Command::MainGame(p) if !self.busy() => {
                 crate::save::set_main_game(p.kind());
                 // Stay on the requested disc's setup page. Play reloads with the new mounts after conversion.
-                let missing = |part: Part| !self.last["parts"][part.kind()]["converted"].as_bool().unwrap_or(false);
-                if !missing(p) && (p != Part::Br1 || !missing(Part::Br2)) {
+                if Game::from_part(p).is_some_and(|game| self.inventory.resolve(game).playable()) {
                     Self::reload();
                 }
             }

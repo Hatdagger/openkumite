@@ -1,0 +1,79 @@
+[
+  {
+    "name": "Tag assets alone cannot start Tekken 4",
+    "game": "t4", "install": "t4",
+    "packs": {"ttt": {"manifest.json": {"pack": "ttt", "format": 8}, "assets/manifest.json": {"format": 8, "fingerprint": "tag"}}}
+  },
+  {
+    "name": "An arenas-only pack needs fighters for Tekken 4",
+    "game": "t4", "repair": "t4",
+    "packs": {
+      "ttt": {"manifest.json": {"pack": "ttt", "format": 8}, "assets/manifest.json": {"format": 8, "fingerprint": "tag"}},
+      "t4": {"manifest.json": {"pack": "t4", "format": 6, "fighters": []}}
+    }
+  },
+  {
+    "name": "Tag assets and Tekken 4 fighters pass the dependency check",
+    "game": "t4", "play": true,
+    "packs": {
+      "ttt": {"manifest.json": {"pack": "ttt", "format": 8}, "assets/manifest.json": {"format": 8, "fingerprint": "tag"}},
+      "t4": {"manifest.json": {"pack": "t4", "format": 6, "fighters": ["sample"]}}
+    }
+  },
+  {
+    "name": "Tag needs its assets manifest",
+    "game": "ttt", "repair": "ttt",
+    "packs": {"ttt": {"manifest.json": {"pack": "ttt", "format": 8}}}
+  },
+  {
+    "name": "Bloody Roar 2 alone cannot start the first game",
+    "game": "br1", "install": "br1",
+    "packs": {"br2": {"manifest.json": {"game": "Bloody Roar II (USA) SCUS-94424", "format": 3}, "engine/tables.okt": "sample"}}
+  },
+  {
+    "name": "European Bloody Roar 3 needs its boot program and title sequence",
+    "game": "br3", "repair": "br3",
+    "packs": {"br3": {"manifest.json": {"game": "Bloody Roar 3 (Europe) SLES-50203", "format": 2}}}
+  },
+  {
+    "name": "Tekken 4 needs Tag even with fighters",
+    "game": "t4", "install": "ttt",
+    "packs": {"t4": {"manifest.json": {"pack": "t4", "format": 6, "fighters": ["sample"]}}}
+  },
+  {
+    "name": "Tag must have its assets when used as a base",
+    "game": "t4", "repair": "ttt",
+    "packs": {
+      "ttt": {"manifest.json": {"pack": "ttt", "format": 8}},
+      "t4": {"manifest.json": {"pack": "t4", "format": 6, "fighters": ["sample"]}}
+    }
+  },
+  {
+    "name": "A US program cannot boot European Bloody Roar 3",
+    "game": "br3", "repair": "br3",
+    "packs": {"br3": {"manifest.json": {"game": "Bloody Roar 3 (Europe) SLES-50203", "format": 2}, "game/SLUS_202.12": "sample", "game/image00/ISSHIKI/TITLE/TITLE.SEQ": "sample"}}
+  },
+  {
+    "name": "A Tag assets manifest without a format cannot launch",
+    "game": "ttt", "repair": "ttt",
+    "packs": {"ttt": {"manifest.json": {"pack": "ttt", "format": 89}, "assets/manifest.json": {"fingerprint": "tag"}}}
+  },
+  {
+    "name": "A newer outer pack cannot upgrade an obsolete Tag assets layout",
+    "game": "t4", "repair": "ttt",
+    "packs": {
+      "ttt": {"manifest.json": {"pack": "ttt", "format": 89}, "assets/manifest.json": {"format": 7}},
+      "t4": {"manifest.json": {"pack": "t4", "format": 6, "fighters": ["sample"]}}
+    }
+  },
+  {
+    "name": "Obsolete Tekken 3 data needs reconversion",
+    "game": "t3", "repair": "t3",
+    "packs": {"t3": {"manifest.json": {"format": 7}}}
+  },
+  {
+    "name": "Virtua Fighter 4 needs its own assets",
+    "game": "vf4", "repair": "vf4",
+    "packs": {"vf4": {"manifest.json": {"pack": "vf4", "format": 6}}}
+  }
+]

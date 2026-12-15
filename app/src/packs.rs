@@ -28,7 +28,9 @@
 //! then the arcade pack's and the Tekken 4 pack's `assets/` ([`ttt_layers`]).
 
 use anyhow::{bail, Context, Result};
-pub use kumite_packs::{Game, Part};
+use kumite_catalog::{Decision, Inventory};
+pub use kumite_catalog::{Game, Part};
+use kumite_packs::Pack;
 use ok_converter_common::disc::Disc;
 use ok_converter_common::io::{Ctx, DiscFile, StdFs, Vfs};
 use serde_json::Value;
@@ -60,16 +62,7 @@ pub fn game_root(root: &Path, game: Game) -> PathBuf {
 
 /// The main game, as the player chose it (the save's `openkumite_game`; none: Tekken 3).
 pub fn game() -> Game {
-    match crate::save::main_game().as_deref() {
-        Some(k) if k == Part::Ttt.kind() => Game::Ttt,
-        Some(k) if k == Part::T4.kind() => Game::T4,
-        Some(k) if k == Part::Vf4.kind() => Game::Vf4,
-        Some(k) if k == Part::Doa2.kind() => Game::Doa2,
-        Some("br1") => Game::Br1,
-        Some("br2") => Game::Br2,
-        Some("br3") => Game::Br3,
-        _ => Game::T3,
-    }
+    Game::saved(crate::save::main_game().as_deref())
 }
 
 /// What the game data's parts are now.
@@ -77,16 +70,8 @@ pub fn game() -> Game {
 pub struct State {
     /// Each part's manifest (None: not converted; an older format's plays, `Part::outdated`).
     pub manifests: kumite_packs::Manifests,
-    /// The packs there are installed, as they are (the extras are theirs).
-    pub installed: bool,
-    /// The main game.
+    pub inventory: Inventory,
     pub game: Game,
-    /// Tekken Tag Tournament's pack has its game root (assets/; a pack of the converter's research layout has none).
-    pub ttt_assets: bool,
-    /// VF4 is independent of the Tekken packs, but needs its own runtime assets.
-    pub vf4_assets: bool,
-    /// Tekken Tag Tournament's extras are installed on the games' data as they are now.
-    pub ttt_installed: bool,
 }
 
 /// Use the same validation for an installed pack and a replacement before committing it.
@@ -102,7 +87,13 @@ fn checked_manifest(p: Part, path: &Path) -> Option<Value> {
 
 impl State {
     pub fn of(root: &Path, game: Game) -> Self {
-        let m = |p| checked_manifest(p, &dir(p, root));
+        let mut inventory = Inventory::default();
+        let mut m = |p| {
+            let path = dir(p, root);
+            let manifest = checked_manifest(p, &path);
+            inventory.set(p, kumite_packs::pack_state(p, &StdFs(path), manifest.as_ref()));
+            manifest
+        };
         let manifests = kumite_packs::Manifests {
             t3: m(Part::T3),
             t2: m(Part::T2),
@@ -116,9 +107,9 @@ impl State {
             br2: m(Part::Br2),
             br3: m(Part::Br3),
         };
-        let installed = manifests.installed(&StdFs(root.join(EXTRAS)));
-        let ttt_installed = kumite_packs::ttt_installed(&StdFs(game_root(root, Game::Ttt)), &StdFs(root.to_path_buf()), &StdFs(dir(Part::Ttt, root).join(EXTRAS)));
-        Self { manifests, installed, game, ttt_assets: game_root(root, Game::Ttt).is_dir(), vf4_assets: game_root(root, Game::Vf4).is_dir(), ttt_installed }
+        inventory.installed = manifests.installed(&StdFs(root.join(EXTRAS)));
+        inventory.ttt_installed = kumite_packs::ttt_installed(&StdFs(game_root(root, Game::Ttt)), &StdFs(root.to_path_buf()), &StdFs(dir(Part::Ttt, root).join(EXTRAS)));
+        Self { manifests, game, inventory }
     }
 
     pub fn get(&self, part: Part) -> Option<&Value> {
@@ -129,27 +120,12 @@ impl State {
         self.manifests.has_packs()
     }
 
-    /// The game can start: the main game converted (Tekken 3: the packs installed; Tekken Tag Tournament: with its
-    /// game root).
     pub fn playable(&self) -> bool {
-        match self.game {
-            Game::T3 => self.manifests.t3.is_some() && self.installed,
-            Game::Ttt => self.manifests.ttt.is_some() && self.ttt_assets,
-            // (its fighters: a pack of format 6 on)
-            Game::T4 => self.manifests.ttt.is_some() && self.ttt_assets && self.manifests.t4.as_ref().is_some_and(|m| m["fighters"].as_array().is_some_and(|f| !f.is_empty())),
-            Game::Br1 => self.manifests.br1.is_some() && self.manifests.br2.is_some(),
-            Game::Br2 => self.manifests.br2.is_some(),
-            Game::Br3 => self.manifests.br3.is_some(),
-            Game::Vf4 => self.manifests.vf4.is_some() && self.vf4_assets,
-            // (the desktop only: no browser or Android front yet)
-            Game::Doa2 => cfg!(not(any(target_arch = "wasm32", target_os = "android"))) && self.manifests.doa2.is_some(),
-        }
+        self.inventory.resolve(self.game).playable()
     }
 
-    /// The game starts straight away (else the Game data screen first, installing what is not: Tekken Tag
-    /// Tournament's extras too, when it is the main game).
     pub fn ready(&self) -> bool {
-        self.playable() && (self.game != Game::Ttt || self.ttt_installed)
+        self.inventory.resolve(self.game) == Decision::Ready
     }
 }
 
@@ -173,14 +149,14 @@ fn layers(root: &Path, state: &State) -> Vec<PathBuf> {
 fn ttt_layers(root: &Path, state: &State) -> Vec<PathBuf> {
     let extras = dir(Part::Ttt, root).join(EXTRAS);
     let own = |p: Part| (dir(p, root).join(kumite_packs::ASSETS), state.get(p).is_some() && dir(p, root).join(kumite_packs::ASSETS).is_dir());
-    [(extras, state.ttt_installed), own(Part::Arcade), own(Part::T4)].into_iter().filter_map(|(p, there)| there.then_some(p)).collect()
+    [(extras, state.inventory.ttt_installed), own(Part::Arcade), own(Part::T4)].into_iter().filter_map(|(p, there)| there.then_some(p)).collect()
 }
 
 /// The game reads the main game's layers from now on (Tekken 3: none while the packs are not installed).
 pub fn activate(root: &Path) -> State {
     let state = State::of(root, game());
     let layers = match state.game {
-        Game::T3 if state.installed => layers(root, &state),
+        Game::T3 if state.inventory.installed => layers(root, &state),
         Game::T3 => Vec::new(),
         Game::Ttt | Game::T4 => ttt_layers(root, &state),
         Game::Vf4 | Game::Doa2 | Game::Br1 | Game::Br2 | Game::Br3 => Vec::new(),
@@ -414,8 +390,12 @@ mod tests {
     #[test]
     fn bloody_roar_game_dependencies() {
         for mask in 0..8 {
-            let pack = |bit| (mask & bit != 0).then(|| serde_json::json!({}));
-            let mut state = State { manifests: kumite_packs::Manifests { br1: pack(1), br2: pack(2), br3: pack(4), ..Default::default() }, ..Default::default() };
+            let mut state = State::default();
+            for (part, bit) in [(Part::Br1, 1), (Part::Br2, 2), (Part::Br3, 4)] {
+                if mask & bit != 0 {
+                    state.inventory.set(part, kumite_catalog::PackState::Available);
+                }
+            }
             for (game, required) in [(Game::Br1, 3), (Game::Br2, 2), (Game::Br3, 4)] {
                 state.game = game;
                 assert_eq!(state.ready(), mask & required == required, "{game:?} mask {mask}");
@@ -495,6 +475,10 @@ mod tests {
         std::fs::write(dir(Part::Vf4, &root).join("manifest.json"), r#"{"pack":"vf4","format":6,"fingerprint":"vf4-only"}"#).unwrap();
         assert!(!State::of(&root, Game::Vf4).ready(), "a manifest without runtime assets cannot launch");
         std::fs::create_dir_all(game_root(&root, Game::Vf4)).unwrap();
+        assert!(!State::of(&root, Game::Vf4).ready(), "an empty assets directory is incomplete");
+        let gameplay = game_root(&root, Game::Vf4).join("gameplay");
+        std::fs::create_dir(&gameplay).unwrap();
+        std::fs::write(gameplay.join("reactions.json"), "{}").unwrap();
         let state = State::of(&root, Game::Vf4);
         assert!(state.ready());
         assert!(state.manifests.t3.is_none() && state.manifests.ttt.is_none());
@@ -509,7 +493,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ok_packs_none_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let s = State::of(&dir, Game::T3);
-        assert!(s.get(Part::T3).is_none() && !s.has_packs() && s.installed && !s.playable());
+        assert!(s.get(Part::T3).is_none() && !s.has_packs() && s.inventory.installed && !s.playable());
         assert!(layers(&dir, &s).is_empty());
         install(&dir, &|_| {}, &AtomicBool::new(false)).unwrap();
         assert!(!dir.join(EXTRAS).exists());
@@ -525,14 +509,14 @@ mod tests {
         std::fs::create_dir_all(dir(Part::Ttt, &root)).unwrap();
         std::fs::write(root.join("manifest.json"), format!("{{\"format\": {}, \"fingerprint\": \"x\"}}", ok_tekken3_converter::convert_all::FORMAT)).unwrap();
         let t3 = State::of(&root, Game::T3);
-        assert!(t3.playable() && t3.installed && !t3.has_packs() && layers(&root, &t3).is_empty() && t3.get(Part::Ttt).is_none());
+        assert!(t3.playable() && t3.inventory.installed && !t3.has_packs() && layers(&root, &t3).is_empty() && t3.get(Part::Ttt).is_none());
         let manifest = serde_json::json!({"pack": "ttt", "format": ok_tekken_tag_converter::pack::FORMAT});
         std::fs::write(dir(Part::Ttt, &root).join("manifest.json"), manifest.to_string()).unwrap();
         let both = State::of(&root, Game::T3);
-        assert!(both.playable() && both.installed && layers(&root, &both).is_empty() && both.get(Part::Ttt).is_some());
+        assert!(both.playable() && both.inventory.installed && layers(&root, &both).is_empty() && both.get(Part::Ttt).is_some());
         assert!(!State::of(&root, Game::Ttt).playable());
         std::fs::create_dir_all(game_root(&root, Game::Ttt)).unwrap();
-        assert!(State::of(&root, Game::Ttt).playable());
+        assert_eq!(State::of(&root, Game::Ttt).inventory.resolve(Game::Ttt), Decision::Repair(Part::Ttt));
         assert_eq!(game_root(&root, Game::T3), root);
         assert_eq!(game_root(&root, Game::Ttt), root.join("packs/ttt/assets"));
         // Tekken Tag's extras with no Tekken 3 slice: the manifest alone, its fingerprint Tekken Tag's; a layer until
@@ -540,6 +524,7 @@ mod tests {
         let extras = dir(Part::Ttt, &root).join(EXTRAS);
         assert!(ttt_layers(&root, &State::of(&root, Game::Ttt)).is_empty());
         std::fs::write(game_root(&root, Game::Ttt).join("manifest.json"), r#"{"game": "ttt", "format": 8, "fingerprint": "t"}"#).unwrap();
+        assert!(State::of(&root, Game::Ttt).playable());
         run(&root, &Job::Install, &|_| {}, &AtomicBool::new(false)).unwrap();
         let names: Vec<_> = std::fs::read_dir(&extras).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert_eq!(names, ["manifest.json"]);
@@ -660,7 +645,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         run(&root, &Job::Convert(Part::Ttt, disc.into(), Vec::new()), &|_| {}, &AtomicBool::new(false)).unwrap();
         let state = State::of(&root, Game::Ttt);
-        assert!(state.get(Part::Ttt).is_some() && state.get(Part::T3).is_none() && state.playable() == state.ttt_assets && !root.join(EXTRAS).exists());
+        assert!(state.get(Part::Ttt).is_some() && state.get(Part::T3).is_none() && state.playable() == game_root(&root, Game::Ttt).join("manifest.json").is_file() && !root.join(EXTRAS).exists());
         assert!(dir(Part::Ttt, &root).join("manifest.json").is_file());
         // what the game plays alone, not the converter's research outputs; its extras (no Tekken 3 pack: the manifest)
         let mut names: Vec<_> = std::fs::read_dir(dir(Part::Ttt, &root)).unwrap().map(|e| e.unwrap().file_name()).collect();
@@ -678,7 +663,7 @@ mod tests {
             assert!(size_of(&dir(Part::Ttt, &root)) < before, "{what}");
         }
         let state = State::of(&root, Game::Ttt);
-        assert!(state.playable() && state.ttt_installed && manifest(game_root(&root, Game::Ttt)) == fingerprint);
+        assert!(state.playable() && state.inventory.ttt_installed && manifest(game_root(&root, Game::Ttt)) == fingerprint);
         assert_eq!(state.get(Part::Ttt).unwrap()["skipped"], serde_json::json!(Part::Ttt.optional().iter().map(|o| o.0).collect::<Vec<_>>()));
         run(&root, &Job::Remove(Part::Ttt), &|_| {}, &AtomicBool::new(false)).unwrap();
         assert!(State::of(&root, Game::Ttt).get(Part::Ttt).is_none());
@@ -696,7 +681,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         run(&root, &Job::Convert(Part::Arcade, roms.into(), Vec::new()), &|_| {}, &AtomicBool::new(false)).unwrap();
         let state = State::of(&root, Game::T3);
-        assert!(state.get(Part::Arcade).is_some() && !state.has_packs() && state.installed && !root.join(EXTRAS).exists());
+        assert!(state.get(Part::Arcade).is_some() && !state.has_packs() && state.inventory.installed && !root.join(EXTRAS).exists());
         assert_eq!(layers(&root, &state), vec![dir(Part::Arcade, &root).join(kumite_packs::ASSETS)]);
         // (Tekken Tag Tournament the main game: its stages too)
         assert_eq!(ttt_layers(&root, &State::of(&root, Game::Ttt)), vec![dir(Part::Arcade, &root).join(kumite_packs::ASSETS)]);
@@ -801,18 +786,18 @@ mod tests {
         let convert = |part: Part, from: String, skip: Vec<String>| run(&root, &Job::Convert(part, from.into(), skip), &log, &AtomicBool::new(false)).unwrap();
         convert(Part::T3, var("OK_T3_BIN"), all(Part::T3));
         convert(Part::T2, var("OK_T2_BIN"), Vec::new());
-        assert!(activate(&root).installed);
+        assert!(activate(&root).inventory.installed);
         let full = kumite_assets::Assets::new(&root).unwrap().fingerprint();
         convert(Part::T2, var("OK_T2_BIN"), all(Part::T2));
         let state = activate(&root);
-        assert!(state.playable() && state.installed && !state.get(Part::T3).is_some_and(|m| Part::T3.outdated(m)));
+        assert!(state.playable() && state.inventory.installed && !state.get(Part::T3).is_some_and(|m| Part::T3.outdated(m)));
         assert_eq!(kumite_assets::Assets::new(&root).unwrap().fingerprint(), full);
         assert!(["video", "audio/music", "packs/t2/assets"].iter().all(|d| !root.join(d).exists()));
         assert_eq!(state.get(Part::T2).unwrap()["skipped"], serde_json::json!(all(Part::T2)));
         if let Ok(disc) = std::env::var("TTT_DISC") {
             convert(Part::Ttt, disc, all(Part::Ttt));
             let state = State::of(&root, Game::Ttt);
-            assert!(state.playable() && state.ttt_installed && !game_root(&root, Game::Ttt).join("video").exists());
+            assert!(state.playable() && state.inventory.ttt_installed && !game_root(&root, Game::Ttt).join("video").exists());
         }
     }
 }

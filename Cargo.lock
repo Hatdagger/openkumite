@@ -3090,6 +3090,7 @@ dependencies = [
  "anyhow",
  "glam",
  "gltf",
+ "kumite_catalog",
  "kumite_fs",
  "serde",
  "serde_json",
@@ -3144,11 +3145,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "kumite_catalog"
+version = "0.9.2"
+
+[[package]]
 name = "kumite_convert_web"
 version = "0.9.2"
 dependencies = [
  "anyhow",
  "kumite_br_packs",
+ "kumite_catalog",
  "kumite_packs",
  "ok_converter_common",
  "ok_hl_cs_converter",
@@ -3218,6 +3224,7 @@ name = "kumite_packs"
 version = "0.9.2"
 dependencies = [
  "anyhow",
+ "kumite_catalog",
  "kumite_doa2",
  "ok_converter_common",
  "ok_hl_cs_converter",
@@ -4568,6 +4575,7 @@ dependencies = [
  "kumite_assets",
  "kumite_beast",
  "kumite_br_packs",
+ "kumite_catalog",
  "kumite_doa2",
  "kumite_fs",
  "kumite_game",
