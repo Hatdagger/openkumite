@@ -598,18 +598,18 @@ Normal Beast form lasts until a knockdown or throw breaks a depleted gauge. Taki
 costs energy. After reverting, build the blue charge by fighting and guarding. Hyper Beast
 hides the gauge and runs on a timer. Once spent, it locks transformation for the rest of the match.
 
-In crossover, **H** starts the 49-frame Beast change. The BR3 pack supplies the animation, ring,
-floor burst, electricity and sound effects. The round clock pauses during the change.
-With `--ai 2`, the BR3 fighter runs the decision script from your converted disc.
-Crossover maps those inputs to the available moves. CPU Yoshimitsu uses 14 opening
-commands and Tekken Tag’s CPU tables for follow-ups. He can close in for throws, punish a missed attack
-and use different attacks against a crouch or standing guard.
+In crossover, **H** requests Beast change. Both players can move while the change
+plays, and the burst can hit a nearby opponent. In Beast form, **H** sends the Beast
+attack button. The BR3 fighter uses the command, animation, hit volume and energy
+scripts from your converted disc. With `--ai 2`, the fighter's CPU runs those same
+moves. CPU Yoshimitsu uses 14 opening commands and Tekken Tag’s CPU tables for
+follow-ups, throws and punishes.
 
-All 14 BR3 fighters have three costumes and six basic strikes in crossover.
-Hit detection follows the blended pose from elbow to hand and knee to foot.
-The game estimates each strike’s timing from the full human or Beast animation.
-For example, `--opponent br3:BAK:2` selects Bakuryu's second costume. For the full BR3 move lists,
-throws and Beast Drives, launch **Bloody Roar 3** from **Main game**.
+Choose any of the 14 BR3 fighters and three costumes. For example,
+`--opponent br3:BAK:2` selects Bakuryu's second costume. A crossover runs at 60 Hz
+and keeps the disc's BR3 timing, including 50 Hz on the European version.
+Tekken and DOA2 can throw BR3 opponents. For BR3-initiated throws and the full
+Beast Drive sequences, launch **Bloody Roar 3** from **Main game**.
 
 See the [crossover guide](docs/crossover.md) for pack paths, other matchups and mode limitations.
 

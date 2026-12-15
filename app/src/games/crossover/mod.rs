@@ -107,7 +107,6 @@ struct Runtime {
     game: Match,
     vf: Option<vf4front::SoloBody>,
     br3: Option<br3::Body>,
-    br3_cpu: Option<br3::cpu::Cpu>,
     doa2: Option<Doa2Body>,
     doa_stage: Option<cage::Arena>,
     vf_stage: Option<vf4front::Arena>,
@@ -120,6 +119,7 @@ struct Runtime {
     sparring: kumite_game::crossover::sparring::Sparring,
     scripts: (Vec<Pad>, Vec<Buttons>),
     input_frame: usize,
+    replay_start: Option<u64>,
     audio: Option<audio::Audio>,
     paused: bool,
     sound_state: tekken::sound::SoundState,
@@ -408,7 +408,6 @@ impl Runtime {
         if ai[0] && br3.is_some() && !t4_player && doa_player.is_none() {
             sparring.enable_tag_followups(app.ai.clone(), game.tekken.copy_seed);
         }
-        let br3_cpu = br3.as_ref().filter(|_| ai[1]).map(|body| br3::cpu::Cpu::load(&root.join("packs/br3"), &body.code)).transpose()?;
         if let Some(t4) = game.t4.as_mut().filter(|_| ai[0]) {
             // Tekken 4's own CPU plays its seat, at VS BATTLE's level with the default GAME DIFFICULTY (t4front's cpu_level)
             t4.set_cpu([true, false], kumite_sim::t4::cpu::Level { mode: 2, difficulty: 1, stage: 7 });
@@ -445,7 +444,6 @@ impl Runtime {
             game,
             vf,
             br3,
-            br3_cpu,
             doa2,
             doa_stage,
             vf_stage,
@@ -458,6 +456,7 @@ impl Runtime {
             sparring,
             scripts: (p1, p2),
             input_frame: 0,
+            replay_start: None,
             audio,
             paused: false,
             sound_state: Default::default(),
@@ -491,7 +490,7 @@ impl Runtime {
             return;
         }
         let frame = self.input_frame;
-        if self.game.phase == CrossPhase::Fight && !self.game.changing_form() {
+        if self.game.phase == CrossPhase::Fight {
             self.input_frame += 1;
         }
         if let Some(t4) = &mut self.game.t4 {
@@ -503,12 +502,12 @@ impl Runtime {
             // Temporarily give a scripted fighter the pad. The native CPU resumes at the end.
             d.f.sides[0].b0 = u8::from(!self.ai[i] || scripted[i] || self.game.phase != CrossPhase::Fight);
         }
-        let automated = self.sparring.step_enabled(&self.game, [self.ai[0] && doa != Some(0) && !scripted[0], self.ai[1] && doa != Some(1) && self.br3_cpu.is_none() && !scripted[1]]);
+        let automated = self.sparring.step_enabled(&self.game, [self.ai[0] && doa != Some(0) && !scripted[0], self.ai[1] && doa != Some(1) && self.game.br3.is_none() && !scripted[1]]);
         if self.ai[0] {
             pads.0 = automated.0;
         }
-        if let (Some(cpu), Some(fighter)) = (&mut self.br3_cpu, &self.game.br3) {
-            pads.1 = cpu.step(&self.game, fighter, self.scripts.1.get(frame).is_some());
+        if let Some(fighter) = &mut self.game.br3 {
+            fighter.set_cpu(self.ai[1] && !scripted[1]);
         } else if self.ai[1] {
             pads.1 = automated.1;
         }
@@ -522,13 +521,13 @@ impl Runtime {
         let phase = self.game.phase;
         self.preparation_frames += u64::from(phase == CrossPhase::Ready);
         let vf_was = (self.game.views[1].air, self.game.views[1].down);
-        let changing = self.game.changing_form();
-        let gauge = self.game.br3.as_ref().map(|b| b.energy());
+        let gauge = self.game.br3.as_ref().map(|b| (b.energy(), b.change_frame()));
         self.game.step(pads);
+        if phase != CrossPhase::Replay && self.game.phase == CrossPhase::Replay {
+            self.replay_start = Some(self.game.frame);
+        }
         if let (Some(body), Some(x)) = (&mut self.doa2, &self.game.doa2) {
-            if !changing {
-                body.step(x);
-            }
+            body.step(x);
         } else if let Some(vf) = &mut self.vf {
             vf.step(&self.game.setup, &self.game.virtua, self.game.pose_override[1].as_deref());
         }
@@ -536,9 +535,7 @@ impl Runtime {
         let vf_landed = self.game.br3.is_none() && self.game.doa2.is_none() && ((vf_was.0 && !self.game.views[1].air) || (!vf_was.1 && self.game.views[1].down));
         self.hud.crossover_step(&self.game);
         self.effects(vf_landed);
-        if !changing {
-            self.sounds(phase, before, gauge);
-        }
+        self.sounds(phase, before, gauge);
         if let Some(stage) = &mut self.vf_stage {
             stage.step(&self.game.setup, &self.game.virtua);
         } else if let Some(stage) = &mut self.doa_stage {
@@ -548,7 +545,7 @@ impl Runtime {
         }
     }
 
-    fn sounds(&mut self, phase: CrossPhase, before: (String, f32), gauge: Option<i32>) {
+    fn sounds(&mut self, phase: CrossPhase, before: (String, f32), gauge: Option<(i32, Option<u32>)>) {
         let Some(audio) = &mut self.audio else {
             return;
         };
@@ -574,11 +571,11 @@ impl Runtime {
         }
         if phase == CrossPhase::Fight
             && g.phase == CrossPhase::Fight
-            && let (Some(previous), Some(b), Some(sounds)) = (gauge, &g.br3, self.br3.as_ref().and_then(|body| body.sounds.as_ref()))
+            && let (Some((previous, change)), Some(b), Some(sounds)) = (gauge, &g.br3, self.br3.as_ref().and_then(|body| body.sounds.as_ref()))
         {
             use kumite_game::crossover::br3::{FULL, READY};
-            if b.change_frame() == Some(0) {
-                audio.pcm(if b.beast() { &sounds.change } else { &sounds.revert });
+            if b.change_frame() == Some(0) && change != Some(0) {
+                audio.pcm(if b.changing() { &sounds.change } else { &sounds.revert });
                 self.sound_count += 1;
             }
             if [READY, FULL].iter().any(|&mark| previous < mark && b.energy() >= mark) {
@@ -717,11 +714,7 @@ impl Runtime {
         let events = Self::hit_events(g);
         let (pose, place) = g.tekken.pose(0);
         let character = &g.tekken.bodies[0].character;
-        let actors = if g.doa2_seat() != Some(0) && g.t4.is_none() && !g.changing_form() && (g.phase == CrossPhase::Fight || g.phase == CrossPhase::Ko) {
-            vec![(&g.tekken.fight.fighters[0], 0, 1)]
-        } else {
-            vec![]
-        };
+        let actors = if g.doa2_seat() != Some(0) && g.t4.is_none() && (g.phase == CrossPhase::Fight || g.phase == CrossPhase::Ko) { vec![(&g.tekken.fight.fighters[0], 0, 1)] } else { vec![] };
         self.vfx.step_actors(
             &events,
             &[g.tekken.bodies[0].model_record, usize::MAX],
@@ -959,8 +952,8 @@ impl Runtime {
     fn report(&self, args: &[String]) -> Result<()> {
         let g = &self.game;
         let mut decisions = self.sparring.decisions();
-        if let Some(cpu) = &self.br3_cpu {
-            decisions[1] = cpu.decisions;
+        if let Some(b) = &g.br3 {
+            decisions[1] = b.decisions();
         }
         let mut report = serde_json::json!({"rules":"crossover-v1","t4_body_scale":g.t4.as_ref().map(|t|t.crossover_scale()),"cpu_decisions":decisions,"fighters":self.names,"stage":self.stage_name,"frame":g.frame,"phase":format!("{:?}",g.phase),"health":g.views.each_ref().map(|v|v.health),"wins":g.wins,"hits":g.hit_count,"attacks_observed":g.attacks_seen,"air_frames":g.air_frames,"down_frames":g.down_frames,"blocks":g.blocked_count,"walls":g.wall_contacts,"sounds":self.sound_count,"voice_events":self.voice_count,"ring_outs":g.ring_outs,"throws":g.throws,"effect_frames":self.effect_frames,"grapple_camera_frames":self.grapple_camera_frames,"preparation_frames":self.preparation_frames,"hud":"tekken3","camera_eye":self.eye.to_array(),"positions":g.views.each_ref().map(|v|v.position.to_array()),"motions":[g.t4.as_ref().map_or_else(||g.tekken.fight.fighters[0].animation(&g.tekken.fight.data).0.to_string(),|t|format!("t4_{:04x}",t.lists[0].motion_of(t.fight.p[0].mv))),if let Some(b)=&g.br3 {format!("br3_{}{:03}",if b.beast(){"beast_"}else{""},b.motion())} else {g.doa2.as_ref().map_or_else(||g.virtua.f[0].mot.name.clone(),|d|format!("doa2_{:03x}",d.f.sides[0].action))}]});
         if let (Some(i), Some(d)) = (g.doa2_seat(), &g.doa2) {
@@ -970,9 +963,12 @@ impl Runtime {
         if let Some(stage) = &self.doa_stage {
             report["doa2_stage"] = stage.report();
         }
+        if let Some(frame) = self.replay_start {
+            report["replay_start"] = serde_json::json!(frame);
+        }
         if let Some(b) = &g.br3 {
             report["br3"] = serde_json::json!({
-                "native_cpu": self.br3_cpu.is_some(), "motion_frame": b.motion_frame(), "energy": b.energy(), "ready": b.can_transform(),
+                "native_cpu": self.ai[1], "tick_rate": b.tick_rate(), "action":b.action(), "motion_frame": b.motion_frame(), "energy": b.energy(), "ready": b.can_transform(),
                 "beast": b.beast(), "hyper": b.hyper(), "spent": b.spent()
             });
         }

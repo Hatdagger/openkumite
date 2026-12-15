@@ -73,9 +73,8 @@ impl Change {
         // Both billboard models are authored on the local XZ plane.
         let plane = Mat4::from_cols(right.extend(0.), normal.extend(0.), up.extend(0.), (center + normal * 0.38).extend(1.));
         let t = frame as f32;
-        if !fighter.beast() {
-            // The crossover drains the meter on a timer. Leave control
-            // with the player and release the ring as the form ends.
+        // The ring starts before the native script swaps models.
+        if !fighter.beast() && !fighter.changing() {
             self.ring.draw(plane * Mat4::from_scale(Vec3::splat(1.0 + t * 0.21)), 0.8 * (1.0 - t / 16.), true, sheets);
             return;
         }

@@ -286,7 +286,7 @@ impl Match {
         }
         let (connected, recovered) = match pair.source {
             Source::Doa2 => {
-                self.step_doa2(pads);
+                self.participants().pair_step(pair.attacker, pads);
                 self.doa2.as_ref().map_or((false, true), |d| (d.f.sides[1].b32 == 1, d.pair_recovered()))
             }
             Source::Virtua => {
@@ -372,7 +372,8 @@ impl Match {
                     rise: None,
                     counter_stun: 0,
                     guard_stun: 0,
-                    counter_percent: 100,
+                    kick: None,
+                    counter_damage: amount,
                     unblockable: true,
                     volumes: Vec::new(),
                 },

@@ -40,7 +40,8 @@ fn blow(level: Level, knockdown: bool) -> Contact {
         rise: None,
         counter_stun: 0,
         guard_stun: 0,
-        counter_percent: 100,
+        kick: None,
+        counter_damage: 1500,
         unblockable: false,
         volumes: vec![],
     };

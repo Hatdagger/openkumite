@@ -65,14 +65,14 @@ cargo run --release -p openkumite -- \
 | Punch or kick | K or L |
 | Advancing punch or kick | Toward + K or L |
 | Crouching punch or low kick | Down + K or L |
-| Transform when the Beast prompt appears | H or K + L together |
+| Transform when ready or perform a Beast attack in Beast form | H or K + L together |
 | Hyper Beast at full charge | H + J or K + L + J |
 
-The 49-frame change plays BR3 motion 26. The ring contracts, a burst spreads over the floor,
-and the human and Beast models alternate every two frames before the Beast takes over.
-The electricity follows the fighter as control returns. The round clock, the opponent and
-scripted inputs wait during the cut-in. Replay uses the recorded effect frames without
-repeating the sound. The opening, KO replay and next round fade in over 30, 10 and 15 frames.
+The change runs for 49 BR3 ticks. Both players continue to act and the round clock keeps
+running. Stand close and the burst can hit. The fighter’s script controls when the human and
+Beast models alternate. The ring contracts, the burst spreads over the floor and the electricity
+follows the joints. Replay uses the recorded poses and effects without repeating the sound.
+The opening, KO replay and next round fade in over 30, 10 and 15 frames.
 
 The lower-right Beast gauge uses the BR3 pack’s `game/image00/ISSHIKI/GAGE.TI` artwork.
 The match starts at 7,680 energy, enough to transform. **BEAST CHANGE!!** and then
@@ -87,7 +87,7 @@ throw can then break it. The first charge refills in blue. Normal Beast form and
 remaining charge carry into the next round.
 
 At maximum energy, add Guard to the change input for Hyper Beast. The gauge disappears
-at the burst. Energy drops by 21 units per active tick after the cut-in. When it expires or the round ends, the
+at the burst. Energy drops by 21 units per BR3 tick after the change. When it expires or the round ends, the
 fighter returns to human form and the gauge stays unavailable until a rematch.
 
 Space pauses, Enter starts
@@ -96,17 +96,19 @@ a rematch and Escape exits. Omit `--ai 1` to play locally against a second perso
 
 Choose any of the 14 BR3 fighters by name or three-letter pack code. For example,
 `--opponent br3:BAK:2` uses Bakuryu's second costume. Costumes are numbered 1 to 3.
-A P2 script uses `p` for punch, `k` for kick, `g` for guard, `p+k` for transformation and
-`p+k+g` for Hyper Beast at full charge.
+A P2 script uses `p` for punch, `k` for kick, `g` for guard and `p+k` for the Beast button.
+Use `p+k+g` at full charge to request Hyper Beast. Release between taps. For example,
+`--p2 "p,n*12,p,n*70"` gives Jenny two punch inputs. The command script decides whether
+the second punch can follow the first. Standing still can auto-guard a high strike. Walking
+forward leaves the fighter exposed.
 
-Under `--ai 2`, BR3 runs the chosen fighter’s `CHR/<code>/0010.SEQ` at skill 200
-out of 255. It reads the opponent’s distance, attack height and timing, health,
-posture and form through the BR3 runtime. The adapter translates the script’s
-relative directions and buttons to the available moves. A long-range attack can
-become an approach when the matching lunge is unavailable. The CPU waits during
-the cut-in. Scripted inputs take priority. The JSON report includes `br3.energy`,
-`br3.ready`, `br3.beast`, `br3.hyper`, `br3.spent`, `br3.native_cpu` and the current
-animation tick in `br3.motion_frame`.
+With `--ai 2`, the chosen fighter runs `CHR/<code>/0010.SEQ` at skill 200 out of 255.
+It reads the opponent’s distance, attack timing, posture and health through a BR3 stand-in.
+A scripted seat takes priority and returns to the CPU after its last input.
+The JSON report includes `br3.energy`, `br3.ready`, `br3.beast`, `br3.hyper`, `br3.spent`,
+`br3.native_cpu`, `br3.tick_rate`, the native action number in `br3.action` and the zero-based
+motion tick in `br3.motion_frame`. During entrance and result clips the action can be null.
+`replay_start` records the match frame at the transition to the last KO replay.
 
 Against a BR3 guest, Tekken Tag keeps its crossover opening tactics and uses
 `gamedata/ai.json` to choose follow-up inputs during attacks. Its CPU sees the
@@ -114,18 +116,47 @@ guest’s position, facing and chest height through a stand-in. `cpu_decisions[0
 counts frames of native input. Older Tag packs without CPU tables keep the existing
 crossover commands.
 
-The BR3 adapter samples the converted human and beast animations at 60 Hz. Its six basic attacks
-cover the attacking forearm or shin through to the hand or foot. The adapter estimates each
-strike’s active frames from forward reach and motion across the full clip for that form. This
-includes late spinning kicks and punches that lead with the elbow. Body and attack volumes
-follow the same blended joints you see as the fighter crouches, stands or starts a strike.
-The slow-motion replay plays contact effects at half speed and hides the final health bars and clock.
-Crossover sets damage and stun. Beast strikes retain their 25% damage bonus.
-Tekken and DOA2 can throw a BR3 opponent. The victim uses their own skeleton.
-DOA2 holds can also catch a BR3 strike. The adapter uses the striking hand or foot to pick the matching hold.
-BR3 throws, full command strings, in-fight voice scripts
-and Beast Drives remain outside this mode. Launch Bloody Roar 3 from the main menu for its
-original game rules.
+### How cross-game contact works
+
+Each fighter reads the opponent’s last completed frame, advances its own controller and
+publishes a pose, stance, attack and body volumes. The shared match resolves walls, both
+sides of a trade, health and round results. It confirms both attacks before applying either
+reaction. DOA2 can use the striking limb to choose a hold. Tekken and DOA2 can throw a
+BR3 opponent, who follows the paired animation on their own skeleton.
+
+BR3 supplies live joint matrices, strike and hurt spheres, hit windows, damage, stun,
+cancels, guard reactions and Beast state. The crossover runs at 60 Hz. The US BR3 program
+advances 60 times per second and the European program advances 50 times. On a repeated
+frame the adapter saves short button presses for the next update. Replay stores the
+displayed pose and hit events so it can play them at half speed without running the CPU again.
+
+The foreign opponent has its own reaction rules and skeleton. A move that needs BR3 to
+control both characters still needs a way to drive the other skeleton. BR3-initiated throws,
+paired Beast Drive sequences and full in-fight voice scripting remain outside crossover.
+Use the main Bloody Roar 3 game for those sequences.
+
+### Checking the disc timing
+
+These observations come from Jenny in her first costume in the European PS2 game's Practice
+mode (SLES-50203). Ages count from one at the start of the move. The first active tick
+indicates when contact is possible. The other fighter's position, stance and guard decide
+whether the attack lands.
+
+| Input | Native action | First active tick | Base damage out of 200 |
+| --- | ---: | ---: | ---: |
+| Punch | 144 | 9 | 9 |
+| Kick | 160 | 11 | 20 |
+| Second punch in the string | 295 | 10 | 10 |
+| Beast change | 190 | 23 | 5 |
+
+The change hit window closes after tick 28. Run the timing tests with a local export,
+then use the GPU suite for the roster, throws, guards, energy and replay checks.
+The GPU tests also require the TTT, VF4, DOA2 and HUD data described above.
+
+```sh
+BR3_EXPORT=ROOT/packs/br3 cargo test --locked --release -p kumite_game --lib crossover::br3 -- --include-ignored
+OPENKUMITE_ASSETS=ROOT cargo test --locked --release -p openkumite --test br3_crossover -- --ignored --test-threads=1
+```
 
 ## Paul against Yugo
 
@@ -270,8 +301,8 @@ to play Jenny or omit `--ai` to share a keyboard. Kasumi can guard with U, throw
 and hold with Back + U. A scripted DOA2 player uses `g`, `p` and `k` in `--p1` or `--p2`.
 The CPU resumes when the script ends if its seat is in `--ai`.
 
-DOA2 measures the time to recover from each strike in copies of its own fight. Jenny uses
-those timings for ordinary hits and blocks, with BR3's own poses, knockdowns and Beast gauge.
+DOA2 measures the time to recover from each strike in copies of its own fight. The BR3
+runtime receives the incoming strike and selects Jenny’s guard or hit reaction.
 The match report gives the DOA2 seat in `doa2.seat` and the CPU settings in `doa2.native_cpu`
 and `br3.native_cpu`.
 

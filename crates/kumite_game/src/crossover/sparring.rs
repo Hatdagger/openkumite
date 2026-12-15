@@ -528,9 +528,6 @@ impl Sparring {
     /// A human or scripted seat should not accumulate CPU actions
     /// or leave a half-entered command for a later hand-off.
     pub fn step_enabled(&mut self, game: &Match, enabled: [bool; 2]) -> (Pad, Buttons) {
-        if game.changing_form() {
-            return Default::default();
-        }
         if (game.phase != Phase::Fight || !enabled[0])
             && let Some(tag) = &mut self.tag
         {

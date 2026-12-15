@@ -111,7 +111,7 @@ fn track(samples: &[Sample<'_>], intro: bool) -> Vec<Frame> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::games::crossover::br3::{body_slots, load_audio, load_models, samples, skeleton};
+    use crate::games::crossover::br3::{load_audio, load_pack, Pack};
     use anyhow::{Context, Result};
 
     #[test]
@@ -120,10 +120,7 @@ mod tests {
         let root = std::path::PathBuf::from(std::env::var("OPENKUMITE_ASSETS")?).join("packs/br3");
         for code in ["ALI", "BAK", "BUS", "GAD", "JEN", "LON", "MAR", "RON", "SHU", "STU", "ULI", "YUG", "MBA", "URA"] {
             for costume in 1..=3 {
-                let (_, _, models) = load_models(&root, &format!("{code}:{costume}"))?;
-                let bones = models.each_ref().map(skeleton);
-                let slots = [body_slots(&bones[0])?, body_slots(&bones[1])?];
-                let fighter = Fighter::load(code, bones, |beast, id| samples(&models[usize::from(beast)], &slots[usize::from(beast)], beast, id))?;
+                let Pack { models, fighter, .. } = load_pack(&root, &format!("{code}:{costume}"), false)?;
                 if costume == 1 {
                     let audio = load_audio(&root, code, &fighter).context("missing scene audio")?;
                     for entry in fighter.voice_entries() {

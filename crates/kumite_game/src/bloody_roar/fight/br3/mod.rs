@@ -10,6 +10,7 @@ pub mod cpu;
 pub mod demo;
 pub mod display;
 pub mod draw;
+pub(crate) mod guest;
 pub mod heap;
 pub mod memcard;
 pub mod menu;
@@ -51,6 +52,24 @@ pub trait GameFiles {
     /// The memory card in slot 1 the install keeps (`memcard`): None for a card in memory only.
     fn card(&self) -> Option<Box<dyn memcard::CardStore>> {
         None
+    }
+}
+
+/// Read-only image for a converted pack. Guests never open a memory card.
+pub struct GameImage(pub std::path::PathBuf);
+
+impl GameImage {
+    pub fn read_at(root: &std::path::Path, name: &str) -> Option<Vec<u8>> {
+        if !crate::bloody_roar::assets::br3::safe_path(name) {
+            return None;
+        }
+        kumite_fs::read(&root.join("game/image00").join(name.to_ascii_uppercase())).ok()
+    }
+}
+
+impl GameFiles for GameImage {
+    fn read(&self, name: &str) -> Option<Vec<u8>> {
+        Self::read_at(&self.0, name)
     }
 }
 
@@ -132,6 +151,8 @@ pub struct Machine {
     /// a 4-fighter fight's rules while one runs (`multi`; None in the game's own fights): its mode, the fighters'
     /// teams, FREE FOR ALL's round wins
     pub multi: Option<multi::MultiState>,
+    // External singles use the same fighter tasks, with an external arena and referee.
+    external_match: bool,
     /// the 4-fighter modes' choices between their screens (`multi_menu`)
     pub multi_menu: multi_menu::MultiMenu,
 }
@@ -233,6 +254,7 @@ impl Machine {
             textures_generation: 0,
             card: memcard::Card::new(Box::new(memcard::MemoryCard::default())),
             multi: None,
+            external_match: false,
             multi_menu: Default::default(),
         }
     }

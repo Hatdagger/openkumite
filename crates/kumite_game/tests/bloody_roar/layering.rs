@@ -156,6 +156,7 @@ const FILES: &[(&str, Dir)] = &[
     ("fight/br3/demo.rs", Fight),
     ("fight/br3/display.rs", Fight),
     ("fight/br3/draw.rs", Fight),
+    ("fight/br3/guest.rs", Fight),
     ("fight/br3/heap.rs", Fight),
     ("fight/br3/memcard.rs", Fight),
     ("fight/br3/menu.rs", Fight),

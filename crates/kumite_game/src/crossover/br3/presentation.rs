@@ -86,6 +86,9 @@ impl Fighter {
     }
 
     pub fn voice(&self) -> Option<u32> {
+        if !self.presenting() {
+            return None;
+        }
         let scene = self.presentation.scenes().find(|s| s.motion == self.motion())?;
         scene.voice.iter().find(|&&(frame, _)| frame == self.state.frame).map(|&(_, entry)| entry)
     }

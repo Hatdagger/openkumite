@@ -1,12 +1,13 @@
-//! BR3 exhibition rules. Use the converted 60 Hz poses for both rendering and collision.
+//! BR3 fighter adapter. Runtime frames own their pose and contact data.
 //! The crossover owns the clock, contact resolution, arena and health scale.
+mod native;
 mod presentation;
 use super::{Buttons, Contact, Phase, Result, Vec3, View};
 use anyhow::ensure;
 use glam::Mat4;
 use kumite_sim::crossover::{Attack, Level, Sweep};
 use presentation::Presentation;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 /// Slots in the BR3 skeleton are stable across costumes. The glTF joint indices are not.
 pub struct Pose {
@@ -16,54 +17,6 @@ pub struct Pose {
 
 struct Clip {
     poses: Vec<Pose>,
-    strike: Option<Strike>,
-}
-
-#[derive(Clone, Copy)]
-struct Strike {
-    limb: usize,
-    peak: u32,
-    level: Level,
-    damage: i32,
-    heavy: bool,
-}
-
-impl Strike {
-    fn measure(id: u16, poses: &[Pose]) -> Option<Self> {
-        let (limbs, level, damage, heavy) = match id {
-            144 => ([10, 14], Level::High, 560, false),
-            147 => ([10, 14], Level::Mid, 690, false),
-            146 => ([10, 14], Level::Mid, 980, true),
-            160 => ([17, 20], Level::High, 850, false),
-            162 => ([17, 20], Level::Mid, 1190, true),
-            163 => ([17, 20], Level::Low, 710, false),
-            _ => return None,
-        };
-        // Examine the entire clip. Some spinning attacks extend after
-        // frame 36, and a folded knee or elbow can lead its foot or hand.
-        // Score forward extension relative to the pelvis, favouring a
-        // limb driving forward over a similar pose held during recovery.
-        let mut best = f32::NEG_INFINITY;
-        let mut strike = Self { limb: limbs[0], peak: 0, level, damage, heavy };
-        for (frame, pose) in poses.iter().enumerate().skip(3) {
-            for limb in limbs {
-                for joint in [limb, limb - 1] {
-                    let p = pose.slots[joint];
-                    let delta = p - pose.slots[1];
-                    let drive = (p.z - poses[frame - 3].slots[joint].z).max(0.);
-                    // A planted front foot cannot be the peak of a high kick.
-                    let low = if id == 160 { (0.8 - p.y).max(0.) } else { 0. };
-                    let score = delta.z - delta.x.abs() / 8. + drive / 4. - low;
-                    if score > best {
-                        best = score;
-                        strike.limb = limb;
-                        strike.peak = frame as u32;
-                    }
-                }
-            }
-        }
-        Some(strike)
-    }
 }
 
 /// The same previous sample and blend drive the skin, contacts and replay.
@@ -74,8 +27,9 @@ struct Transition {
     ticks: u8,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 pub(super) struct State {
+    live: Option<Arc<native::Sample>>,
     transition: Option<Transition>,
     pub position: Vec3,
     forward: Vec3,
@@ -84,16 +38,13 @@ pub(super) struct State {
     frame: u32,
     lock: u32,
     connected: bool,
-    transform_held: bool,
+    last_hurt: Vec<Sweep>,
     // Age of BR3's form effect, including the sparks after control returns.
     change: Option<u32>,
     beast: bool,
     hyper: bool,
     gauge: i32,
     gauge_frame: u32,
-    recoverable: i32,
-    recovery: u32,
-    push: Vec3,
     previous: [Vec3; 21],
 }
 
@@ -104,7 +55,6 @@ pub const FULL: i32 = 0x3bff;
 const EXHAUSTED: i32 = -1;
 const SPENT: i32 = -2;
 const HP_SCALE: i32 = 10000 / 200;
-const CHANGE_TICKS: u32 = 49;
 
 /// Palette entry for paired moves authored on the opponent's rig.
 #[derive(Clone, Copy, Default)]
@@ -115,6 +65,7 @@ pub struct Bone {
 }
 
 pub struct Fighter {
+    runtime: Option<native::Runtime>,
     presentation: Presentation,
     bones: [Vec<Bone>; 2],
     forms: [BTreeMap<u16, Clip>; 2],
@@ -122,24 +73,35 @@ pub struct Fighter {
 }
 
 impl Fighter {
-    /// The app supplies poses so the simulation has no graphics or Beast runtime dependency.
-    pub fn load(code: &str, bones: [Vec<Bone>; 2], mut sample: impl FnMut(bool, u16) -> Result<Vec<Pose>>) -> Result<Self> {
+    pub fn load(vm: Box<crate::bloody_roar::fight::br3::Machine>, code: &str, costume: u8, bones: [Vec<Bone>; 2], sample: impl FnMut(bool, u16) -> Result<Vec<Pose>>) -> Result<Self> {
+        let mut fighter = Self::scenes(code, bones, sample)?;
+        fighter.runtime = Some(native::Runtime::load(vm, code, costume)?);
+        Ok(fighter)
+    }
+    fn scenes(code: &str, bones: [Vec<Bone>; 2], mut sample: impl FnMut(bool, u16) -> Result<Vec<Pose>>) -> Result<Self> {
         let presentation = Presentation::new(code)?;
         let mut forms = [BTreeMap::new(), BTreeMap::new()];
         for (i, form) in forms.iter_mut().enumerate() {
-            for id in [0, 1, 2, 16, 26, 28, 32, 36, 40, 64, 65, 108, 110, 144, 146, 147, 160, 162, 163].into_iter().chain(presentation.clips(i == 1)) {
+            for id in [0, 40, 108, 110].into_iter().chain(presentation.clips(i == 1)) {
                 let poses = sample(i == 1, id)?;
                 ensure!(!poses.is_empty(), "BR3 motion {id} has no frames");
-                form.insert(id, Clip { strike: Strike::measure(id, &poses), poses });
+                form.insert(id, Clip { poses });
             }
         }
-        let mut fighter = Self { presentation, bones, forms, state: State::default() };
+        let mut fighter = Self { runtime: None, presentation, bones, forms, state: State::default() };
         fighter.reset(Vec3::ZERO, Vec3::NEG_X);
         Ok(fighter)
     }
 
     pub(super) fn reset(&mut self, position: Vec3, other: Vec3) {
-        self.state = State { position, forward: (other - position).with_y(0.).normalize_or(Vec3::NEG_X), health: 10000, gauge: READY, ..Default::default() };
+        self.start_round(position, other, false, READY);
+    }
+
+    fn start_round(&mut self, position: Vec3, other: Vec3, beast: bool, gauge: i32) {
+        self.state = State { position, forward: (other - position).with_y(0.).normalize_or(Vec3::NEG_X), health: 10000, beast, gauge, ..Default::default() };
+        if let Some(rt) = &mut self.runtime {
+            rt.reset(beast, false, gauge);
+        }
         self.state.previous = self.joints();
     }
 
@@ -148,10 +110,7 @@ impl Fighter {
         // expires even if the round ended before its timer did.
         let beast = self.beast() && !self.hyper();
         let energy = if self.hyper() || self.spent() { SPENT } else { self.energy().max(0) };
-        self.reset(position, other);
-        self.state.beast = beast;
-        self.state.gauge = energy;
-        self.state.previous = self.joints();
+        self.start_round(position, other, beast, energy);
     }
 
     fn clip(&self) -> &Clip {
@@ -159,11 +118,17 @@ impl Fighter {
     }
 
     fn pose(&self) -> &Pose {
+        if let Some(l) = self.state.live.as_deref() {
+            return &l.pose;
+        }
         let frames = &self.clip().poses;
         &frames[(self.state.frame as usize).min(frames.len() - 1)]
     }
 
     fn placement(&self) -> Mat4 {
+        if self.state.live.is_some() {
+            return Mat4::from_translation(self.state.position);
+        }
         self.place(self.pose())
     }
 
@@ -210,20 +175,29 @@ impl Fighter {
     pub(super) fn partner(&mut self, victim: &View) {
         self.state.position = victim.position;
         // The paired view updates repeatedly and again on release.
-        self.take_damage(self.state.health - victim.health);
+        if let Some(rt) = &mut self.runtime {
+            self.state.gauge = rt.partner_damage(self.state.health - victim.health);
+        }
         self.state.health = victim.health;
         self.state.forward = victim.forward;
-        self.state.push = Vec3::ZERO;
+
         self.state.transition = None;
         self.state.previous = self.joints();
     }
 
     pub(super) fn release(&mut self, victim: &View) {
         self.partner(victim);
+        if victim.down && self.beast() && self.energy() == EXHAUSTED {
+            self.state.beast = false;
+            self.state.gauge = 0;
+        }
+        if let Some(rt) = &mut self.runtime {
+            rt.reset(self.state.beast, self.state.hyper, self.state.gauge);
+            rt.restore_health(self.state.health);
+        }
         if victim.health <= 0 {
             self.start(108, u32::MAX);
         } else if victim.down {
-            self.break_beast();
             self.start(110, 30);
         } else {
             self.stance();
@@ -258,14 +232,8 @@ impl Fighter {
     pub fn beast(&self) -> bool {
         self.state.beast
     }
-    /// BR3 move 0xbe plays motion 26 on both rigs. The human model
-    /// alternates with the Beast every two frames after the burst.
     pub fn shown_beast(&self) -> bool {
-        if self.state.motion == 26 {
-            let t = self.state.frame;
-            return t >= 24 && (t - 24) % 4 < 2;
-        }
-        self.beast()
+        self.state.live.as_ref().map_or(self.beast(), |l| l.form)
     }
 
     pub fn change_frame(&self) -> Option<u32> {
@@ -273,7 +241,7 @@ impl Fighter {
     }
 
     pub fn changing(&self) -> bool {
-        self.state.motion == 26 && self.state.lock > 0
+        self.state.live.as_ref().is_some_and(|l| l.action == 0xbe)
     }
 
     pub fn effect_joints(&self) -> [Vec3; 21] {
@@ -302,73 +270,23 @@ impl Fighter {
 
     // The form word changes at the burst, before the rigs finish alternating.
     pub fn gauge_beast(&self) -> bool {
-        self.beast() && self.change_frame().is_none_or(|t| t >= 24)
+        self.beast()
     }
 
-    // 0x13d6c0 / 0x13d820. Low life triples gains only. A hit that
-    // takes the gauge exactly to zero still leaves the Beast active.
-    fn adjust(&mut self, delta: i32) {
-        if self.energy() < 0 || self.hyper() {
-            return;
-        }
-        let gain = if delta > 0 && self.state.health <= 1900 { delta * 3 } else { delta };
-        let before = self.energy();
-        self.state.gauge = (before + gain).clamp(EXHAUSTED, FULL);
-        if (before < READY && self.energy() >= READY) || (before < FULL && self.energy() == FULL) {
-            self.state.gauge_frame = 0;
+    pub fn set_cpu(&mut self, active: bool) {
+        if let Some(r) = &mut self.runtime {
+            r.cpu = active;
         }
     }
-
-    // 0x13aab4. Convert crossover damage to a 200 HP BR3 round.
-    fn take_damage(&mut self, damage: i32) {
-        if damage > 0 {
-            let d = (damage / HP_SCALE).max(1);
-            self.state.recoverable += damage - (d * 60 / 100) * HP_SCALE;
-            self.adjust(if self.beast() { -120 * d } else { (d / 3) * 60 });
-        }
+    pub fn decisions(&self) -> super::sparring::Decisions {
+        self.runtime.as_ref().map(|r| r.decisions).unwrap_or_default()
+    }
+    pub fn tick_rate(&self) -> u32 {
+        self.runtime.as_ref().map_or(60, native::Runtime::tick_rate)
     }
 
-    // BR3 keeps an exhausted normal Beast through light hit reactions.
-    // A fall or throw can break it. Hyper only ends on its own timer.
-    fn break_beast(&mut self) {
-        if !self.beast() || self.energy() >= 0 {
-            return;
-        }
-        if !self.spent() {
-            self.state.gauge = 0;
-        }
-        self.state.beast = false;
-        self.state.hyper = false;
-        self.state.change = Some(0);
-        self.state.recoverable = 0;
-        self.state.recovery = 0;
-        self.stance();
-        self.state.transition = None;
-        // Switching rigs is not a sweep through the intervening space.
-        self.state.previous = self.joints();
-    }
-
-    fn tick_gauge(&mut self) {
-        self.state.gauge_frame = self.state.gauge_frame.wrapping_add(1);
-        if !self.gauge_beast() {
-            self.adjust(1);
-            return;
-        }
-        // BR3 0x13d86c accumulates 10/256 of a native HP per active
-        // frame, up to the recoverable portion of damage, outside hit stun.
-        if !self.stunned() && self.state.recoverable > 0 {
-            self.state.recovery += 10;
-            if self.state.recovery >= 256 {
-                let hp = HP_SCALE.min(self.state.recoverable);
-                self.state.recoverable -= hp;
-                self.state.health = (self.state.health + hp).min(10000);
-                self.state.recovery -= 256;
-            }
-        }
-        if self.hyper() && !self.changing() {
-            let remaining = self.energy() - 21;
-            self.state.gauge = if remaining < 0 { SPENT } else { remaining };
-        }
+    pub fn action(&self) -> Option<u32> {
+        self.state.live.as_ref().map(|l| l.action)
     }
 
     pub fn motion(&self) -> u16 {
@@ -378,10 +296,10 @@ impl Fighter {
         self.state.frame
     }
     pub fn free(&self) -> bool {
-        self.state.lock == 0 && self.state.health > 0
+        self.state.lock == 0 && self.state.health > 0 && self.state.live.as_ref().is_none_or(|l| l.free)
     }
     pub fn stunned(&self) -> bool {
-        matches!(self.state.motion, 32 | 36 | 40 | 64 | 65 | 108 | 110)
+        self.state.live.as_ref().map_or(matches!(self.state.motion, 40 | 108 | 110), |l| l.stunned)
     }
 
     pub(super) fn body(&self) -> Vec<Sweep> {
@@ -392,6 +310,30 @@ impl Fighter {
     pub(super) fn view(&self) -> View {
         let s = &self.state;
         let joints = self.joints();
+        if let Some(l) = s.live.as_deref() {
+            let mut v = l.view.clone();
+            v.position = s.position;
+            v.forward = s.forward;
+            v.health = s.health;
+            v.head = Some(joints[6]);
+            for h in &mut v.hurt {
+                h.to += s.position;
+                h.from = h.to;
+            }
+            v.sweep_from(&s.last_hurt);
+            if s.connected || s.health <= 0 {
+                v.attack = None;
+                v.windup = None;
+                v.attacking = false;
+            }
+            if let Some(a) = &mut v.attack {
+                for h in &mut a.volumes {
+                    h.to += s.position;
+                    h.from += s.position;
+                }
+            }
+            return v;
+        }
         let sphere = |i: usize, radius| Sweep { from: s.previous[i], to: joints[i], radius };
         // The BR3 rig has widely spaced knees, wrists and ankles. Join the
         // pivots with overlapping samples so a point strike cannot pass
@@ -414,52 +356,16 @@ impl Fighter {
         ] {
             hurt.extend(sphere(a, ra).along(sphere(b, rb)));
         }
-        let mut v = View {
+        View {
             position: s.position,
             forward: s.forward,
             health: s.health,
             head: Some(joints[6]),
-            guard: matches!(s.motion, 28 | 32 | 36) || (s.motion == 16 && s.lock == 0),
-            crouch: matches!(s.motion, 16 | 36 | 147 | 163),
             down: matches!(s.motion, 40 | 108),
-            invulnerable: self.changing() || (s.motion == 110 && s.frame < 10),
-            attacking: self.clip().strike.is_some_and(|a| !s.connected && s.frame <= a.peak + 2),
+            invulnerable: s.motion == 110 && s.frame < 10,
             hurt,
             ..Default::default()
-        };
-        if let Some(a) = self.clip().strike.filter(|a| !s.connected && s.frame <= a.peak + 2) {
-            let damage = if s.beast { a.damage * 5 / 4 } else { a.damage };
-            let mut attack = Attack {
-                name: format!("br3_{}{:03}", if s.beast { "beast_" } else { "" }, s.motion),
-                level: a.level,
-                damage,
-                native_damage: damage / 50,
-                impulses: None,
-                turn: None,
-                limb: a.limb as u32,
-                stun: if a.heavy { 24 } else { 15 },
-                counter_stun: 26,
-                guard_stun: 9,
-                counter_percent: 125,
-                knockdown: a.heavy,
-                counter_knockdown: a.heavy || a.level == Level::Low,
-                rise: None,
-                unblockable: false,
-                volumes: vec![],
-            };
-            let until = a.peak.saturating_sub(2 + s.frame);
-            if until == 0 {
-                // A folding kick or punch can connect along the shin or
-                // forearm before the ankle or wrist reaches the target.
-                let base = sphere(a.limb - 1, 0.095);
-                let tip = sphere(a.limb, if a.limb >= 17 { 0.16 } else { 0.13 });
-                attack.volumes.extend(tip.along(base));
-                v.attack = Some(attack);
-            } else {
-                v.windup = Some((attack, until));
-            }
         }
-        v
     }
 
     fn is_scene(id: u16) -> bool {
@@ -467,12 +373,13 @@ impl Fighter {
     }
 
     pub fn presenting(&self) -> bool {
-        Self::is_scene(self.state.motion)
+        self.state.live.is_none() && Self::is_scene(self.state.motion)
     }
 
     fn start(&mut self, id: u16, lock: u32) {
         let s = &mut self.state;
-        s.transition = (s.motion != id && !Self::is_scene(id) && !Self::is_scene(s.motion)).then_some(Transition {
+        let sampled = s.live.take().is_none();
+        s.transition = (sampled && s.motion != id && !Self::is_scene(id) && !Self::is_scene(s.motion)).then_some(Transition {
             motion: s.motion,
             frame: s.frame,
             ticks: if matches!(id, 32 | 36 | 40 | 64 | 65 | 108) { 3 } else { 5 },
@@ -495,6 +402,9 @@ impl Fighter {
 
     pub(super) fn pose_step(&mut self) {
         self.state.previous = self.joints();
+        if self.state.live.is_some() {
+            return;
+        }
         if self.presenting() {
             self.scene_step();
         } else {
@@ -506,124 +416,38 @@ impl Fighter {
         self.start(0, 0);
     }
 
-    pub(super) fn connected(&mut self, strength: i32, blocked: bool) {
-        // 0x13dd9c and 0x13aab4 round the contact and clean hit awards separately.
-        if !self.state.connected && !self.beast() {
-            self.adjust((strength / 8 + if blocked { 0 } else { strength / 2 }) * 60);
+    pub(super) fn connected(&mut self, h: &mut Contact) {
+        if let Some(rt) = &mut self.runtime {
+            rt.connected(h);
         }
         self.state.connected = true;
     }
 
-    pub(super) fn hit(&mut self, h: &Contact, other: &View) {
-        let dir = (self.state.position - other.position).with_y(0.).normalize_or(-self.state.forward);
-        let crouch = self.view().crouch;
-        self.state.push = dir
-            * if h.blocked {
-                0.018
-            } else if h.attack.knockdown {
-                0.095
-            } else {
-                0.042
-            };
-        if h.blocked {
-            let guard = if crouch { 36 } else { 32 };
-            let contact = (h.attack.damage / HP_SCALE / 8) * 60;
-            let bonus = if self.motion() == guard { 0 } else { 360 };
-            self.adjust(if self.beast() { -contact } else { contact + bonus });
-            self.start(guard, h.attack.guard_stun.max(1));
-        } else {
-            self.take_damage(h.attack.damage);
+    pub(super) fn hit(&mut self, h: &Contact, _other: &View) {
+        if let Some(rt) = &mut self.runtime {
+            rt.hit(h);
+        }
+        if !h.blocked {
             self.state.health = (self.state.health - h.attack.damage).max(0);
-            if self.state.health == 0 {
-                self.start(108, u32::MAX);
-            } else if h.attack.knockdown {
-                self.break_beast();
-                self.start(40, 42);
-            } else {
-                self.start(if h.attack.damage > 700 { 65 } else { 64 }, h.attack.stun.max(1));
-            }
+        }
+        self.state.connected = true;
+        if self.state.health == 0 {
+            self.state.change = None;
+            self.start(108, u32::MAX);
         }
     }
 
     pub(super) fn step(&mut self, pad: Buttons, other: &View, right: Vec3, phase: Phase) {
         self.state.previous = self.joints();
-        // The KO tail still animates the bodies. The result and the
-        // next round's starting charge were settled on the last live hit.
-        if phase == Phase::Fight && self.state.health > 0 {
-            self.tick_gauge();
-        }
-        self.state.change = self.state.change.map(|t| t + 1).filter(|&t| t < if self.beast() { 76 } else { 16 });
-        if self.changing() {
-            self.advance_pose(false);
-            self.state.lock -= 1;
-            return;
-        }
-        self.state.position += self.state.push;
-        self.state.push *= 0.84;
-        let transform = pad.p && pad.k;
-        let pressed = transform && !self.state.transform_held;
-        self.state.transform_held = transform;
-        if !self.free() {
-            let prev = self.pose().slots[1].z;
+        if self.state.live.is_none() && self.state.lock > 0 {
             self.advance_pose(false);
             self.state.lock = self.state.lock.saturating_sub(1);
-            if self.clip().strike.is_some() {
-                let dz = (self.pose().slots[1].z - prev).clamp(-0.055, 0.075);
-                self.state.position += self.state.forward * dz;
-            }
-            if self.state.motion == 40 && self.state.lock == 0 {
-                self.start(110, 30);
-            }
             return;
         }
-        self.state.forward = (other.position - self.state.position).with_y(0.).normalize_or(self.state.forward);
-        let forward = if self.state.forward.dot(right) > 0. { pad.right } else { pad.left };
-        let back = if self.state.forward.dot(right) > 0. { pad.left } else { pad.right };
-        if self.hyper() && self.spent() {
-            self.break_beast();
-        }
-        if pressed && self.can_transform() {
-            self.state.hyper = pad.g && self.energy() == FULL;
-            self.state.beast = true;
-            self.start(26, CHANGE_TICKS - 1);
-            self.state.change = Some(0);
-            self.state.previous = self.joints();
-            return;
-        }
-        if !transform && (pad.p || pad.k) && !pad.g {
-            let id = match (pad.p, pad.down, forward) {
-                (true, true, _) => 147,
-                (true, _, true) => 146,
-                (true, _, _) => 144,
-                (false, true, _) => 163,
-                (false, _, true) => 162,
-                (false, _, _) => 160,
-            };
-            self.start(id, 0);
-            self.state.lock = self.clip().poses.len() as u32;
-            return;
-        }
-        let id = if pad.down {
-            16
-        } else if pad.g {
-            28
-        } else if forward {
-            1
-        } else if back {
-            2
-        } else {
-            0
-        };
-        if self.state.motion == id {
-            self.pose_step();
-        } else {
-            self.start(id, 0);
-        }
-        match id {
-            1 => self.state.position += self.state.forward * 0.041,
-            2 => self.state.position -= self.state.forward * 0.032,
-            0 if pad.up => self.state.position += self.state.forward.cross(Vec3::Y) * 0.035,
-            _ => {}
+        let last = self.state.live.as_ref().map_or_else(Vec::new, |sample| sample.view.hurt.iter().map(|h| Sweep { to: h.to + self.state.position, ..*h }).collect());
+        if let Some(rt) = &mut self.runtime {
+            self.state.last_hurt = last;
+            rt.step(&mut self.state, &self.bones, pad, other, right, phase);
         }
     }
 }
@@ -632,30 +456,9 @@ impl Fighter {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use kumite_sim::crossover::contacts;
-
-    // Two mirrored synthetic skeletons, with extension on frame 7. No converted data in the test.
-    fn fighter() -> Fighter {
-        Fighter::load("YUG", [vec![], vec![]], |beast, _| {
-            Ok((0..18)
-                .map(|i| {
-                    let mut slots = [Vec3::Y; 21];
-                    slots[if beast { 10 } else { 14 }].z = if i == 7 { 0.8 } else { 0.1 };
-                    Pose { slots, skin: vec![Mat4::IDENTITY] }
-                })
-                .collect())
-        })
-        .unwrap()
-    }
-
-    fn target() -> View {
-        let position = Vec3::NEG_X;
-        let p = position + Vec3::Y;
-        View { position, forward: Vec3::X, health: 10000, hurt: vec![Sweep { from: p, to: p, radius: 0.2 }], ..Default::default() }
-    }
 
     fn performer(code: &str) -> Fighter {
-        Fighter::load(code, [vec![], vec![]], |_, _| Ok((0..160).map(|i| Pose { slots: [Vec3::new(0., 1., i as f32 / 100.); 21], skin: vec![] }).collect())).unwrap()
+        Fighter::scenes(code, [vec![], vec![]], |_, _| Ok((0..160).map(|i| Pose { slots: [Vec3::new(0., 1., i as f32 / 100.); 21], skin: vec![] }).collect())).unwrap()
     }
 
     #[test]
@@ -720,283 +523,5 @@ mod tests {
                 assert_eq!(b.beast(), beast && matches!(code, "BAK" | "BUS" | "LON" | "MAR" | "STU" | "MBA" | "URA"));
             }
         }
-    }
-
-    #[test]
-    fn crouch_blends_visually_and_restores_the_same_replay_sample() {
-        let mut b = Fighter::load("YUG", [vec![Bone::default()], vec![Bone::default()]], |_, id| {
-            let h = if id == 16 { 0.5 } else { 1.0 };
-            Ok((0..16).map(|_| Pose { slots: [Vec3::Y * h; 21], skin: vec![Mat4::from_translation(Vec3::Y * h)] }).collect())
-        })
-        .unwrap();
-        let crouch = Buttons { down: true, ..Default::default() };
-        let other = target();
-        let mut heights = vec![1.0];
-        for _ in 0..5 {
-            b.step(crouch, &other, Vec3::X, Phase::Fight);
-            heights.push(b.skin(None)[0].w_axis.y);
-            assert!(b.view().crouch);
-            let view = b.view();
-            assert_eq!(view.head.unwrap().y, *heights.last().unwrap());
-            assert_eq!(view.hurt[0].to.y, *heights.last().unwrap());
-            assert_eq!(view.hurt[0].from.y, heights[heights.len() - 2]);
-        }
-        assert!(heights.windows(2).all(|w| w[0] > w[1]));
-        assert_eq!(heights[5], 0.5);
-        b.step(Buttons::default(), &other, Vec3::X, Phase::Fight);
-        let snapshot = b.state;
-        let shown = b.skin(None);
-        assert!(shown[0].w_axis.y > 0.5 && shown[0].w_axis.y < 1.);
-        for _ in 0..20 {
-            b.step(Buttons::default(), &other, Vec3::X, Phase::Fight);
-        }
-        assert_eq!(b.skin(None)[0].w_axis.y, 1.);
-        b.state = snapshot;
-        assert_eq!(b.skin(None), shown);
-    }
-
-    #[test]
-    fn punch_tracks_the_moving_wrist_and_connects_once() {
-        let mut b = fighter();
-        let other = target();
-        b.step(Buttons { p: true, ..Default::default() }, &other, Vec3::X, Phase::Fight);
-        assert!(b.view().windup.is_some());
-        let mut hits = 0;
-        for _ in 0..19 {
-            b.step(Buttons::default(), &other, Vec3::X, Phase::Fight);
-            let hit = contacts([&other, &b.view()]);
-            if let Some(h) = hit.first() {
-                assert_eq!(h.attack.limb, 14);
-                assert_eq!(b.frame(), 7);
-                hits += 1;
-                b.connected(8, false);
-            }
-        }
-        assert_eq!(hits, 1);
-        assert!(b.free());
-    }
-
-    #[test]
-    fn late_punch_and_leading_knee_win_over_a_planted_foot() {
-        let mut poses: Vec<_> = (0..48).map(|_| Pose { slots: [Vec3::Y; 21], skin: vec![] }).collect();
-        poses[3].slots[20] = Vec3::new(0., 0.05, 0.8);
-        poses[40].slots[14].z = 0.72;
-        poses[41].slots[16] = Vec3::new(0., 1.05, 0.57);
-        let punch = Strike::measure(146, &poses).unwrap();
-        let kick = Strike::measure(160, &poses).unwrap();
-        assert_eq!((punch.limb, punch.peak), (14, 40));
-        assert_eq!((kick.limb, kick.peak), (17, 41));
-    }
-
-    #[test]
-    fn coverage_follows_the_whole_arm_without_extending_past_the_hand() {
-        let b = Fighter::load("YUG", [vec![], vec![]], |_, _| {
-            let mut slots = [Vec3::Y; 21];
-            slots[13].z = 0.3;
-            slots[14].z = 0.6;
-            Ok(vec![Pose { slots, skin: vec![] }])
-        })
-        .unwrap();
-        let body = b.view();
-        let touches = |reach: f32| {
-            let point = Vec3::Y + body.forward * reach;
-            body.hurt.iter().any(|h| h.to.distance(point) <= h.radius)
-        };
-        for i in 0..=60 {
-            assert!(touches(i as f32 / 100.));
-        }
-        assert!(!touches(0.75));
-    }
-
-    #[test]
-    fn recovery_has_no_live_strike_or_counter_bonus() {
-        let mut b = fighter();
-        b.start(144, 18);
-        b.state.frame = 7;
-        assert!(b.view().attacking && b.view().attack.is_some());
-        b.state.frame = 10;
-        assert!(!b.view().attacking && b.view().attack.is_none());
-        b.state.frame = 7;
-        b.connected(8, false);
-        assert!(!b.view().attacking && b.view().attack.is_none());
-    }
-
-    #[test]
-    fn normal_beast_stays_until_damage_breaks_the_gauge() {
-        let mut b = fighter();
-        let pad = Buttons { p: true, k: true, ..Default::default() };
-        b.step(pad, &target(), Vec3::X, Phase::Fight);
-        assert!(b.beast());
-        assert_eq!(b.energy(), READY + 1);
-        for t in 0..CHANGE_TICKS {
-            assert_eq!(b.change_frame(), Some(t));
-            assert_eq!(b.motion(), 26);
-            assert_eq!(b.shown_beast(), matches!(t, 24 | 25 | 28 | 29 | 32 | 33 | 36 | 37 | 40 | 41 | 44 | 45 | 48));
-            assert_eq!(b.gauge_beast(), t >= 24);
-            assert_eq!(b.energy(), READY + (t as i32 + 1).min(25));
-            if t + 1 < CHANGE_TICKS {
-                b.step(pad, &target(), Vec3::X, Phase::Fight);
-            }
-        }
-        assert!(!b.changing());
-        for _ in 0..2 * FULL {
-            b.step(pad, &target(), Vec3::X, Phase::Fight);
-        }
-        assert!(b.beast());
-        assert_eq!(b.energy(), READY + 25);
-        b.take_damage(64 * HP_SCALE);
-        assert_eq!(b.energy(), 25);
-        b.take_damage(HP_SCALE);
-        b.step(pad, &target(), Vec3::X, Phase::Fight);
-        assert!(b.beast());
-        assert_eq!(b.energy(), EXHAUSTED);
-        let victim = View { down: true, ..b.view() };
-        b.release(&victim);
-        assert!(!b.beast());
-        assert_eq!(b.energy(), 0);
-        for _ in 0..READY {
-            b.step(pad, &target(), Vec3::X, Phase::Fight);
-        }
-        assert!(b.can_transform());
-        b.step(Buttons::default(), &target(), Vec3::X, Phase::Fight);
-        b.step(pad, &target(), Vec3::X, Phase::Fight);
-        assert!(b.beast());
-        b.reset(Vec3::ZERO, Vec3::X);
-        assert!(!b.beast());
-        assert_eq!(b.view().forward, Vec3::X);
-    }
-
-    #[test]
-    fn beast_recovers_only_the_recoverable_damage_and_carries_to_next_round() {
-        let mut b = fighter();
-        b.state.beast = true;
-        let mut victim = b.view();
-        victim.health -= 10 * HP_SCALE;
-        b.partner(&victim);
-        b.partner(&victim);
-        assert_eq!(b.energy(), READY - 1200);
-        for _ in 0..25 {
-            b.tick_gauge();
-        }
-        assert_eq!(b.state.health, victim.health);
-        b.tick_gauge();
-        assert_eq!(b.state.health, victim.health + HP_SCALE);
-        for _ in 0..180 {
-            b.tick_gauge();
-        }
-        assert_eq!(b.state.health, 10000 - 6 * HP_SCALE);
-        b.next_round(Vec3::ZERO, Vec3::X);
-        assert!(b.beast());
-        assert_eq!(b.energy(), READY - 1200);
-        assert_eq!(b.state.health, 10000);
-    }
-
-    #[test]
-    fn ko_animation_cannot_heal_the_winner_or_change_the_next_charge() {
-        for (beast, hyper) in [(false, false), (true, false), (true, true)] {
-            let mut b = fighter();
-            b.state.health = 4500;
-            b.state.recoverable = 500;
-            b.state.beast = beast;
-            b.state.hyper = hyper;
-            b.start(144, 15);
-            let before = b.energy();
-            for _ in 0..90 {
-                b.step(Buttons::default(), &target(), Vec3::X, Phase::Ko);
-            }
-            assert!(b.free());
-            assert_eq!(b.view().health, 4500);
-            assert_eq!(b.energy(), before);
-            b.next_round(Vec3::ZERO, Vec3::X);
-            assert_eq!(b.energy(), if hyper { SPENT } else { before });
-        }
-    }
-
-    #[test]
-    fn native_gauge_awards_and_low_health_multiplier() {
-        let mut b = fighter();
-        assert_eq!(b.energy(), READY);
-        // Bakuryu's standing punch (strength 8), clean and guarded.
-        b.connected(8, false);
-        assert_eq!(b.energy(), READY + 300);
-        b.connected(8, false);
-        assert_eq!(b.energy(), READY + 300);
-        b.start(144, 0);
-        b.connected(8, true);
-        assert_eq!(b.energy(), READY + 360);
-        b.take_damage(8 * HP_SCALE);
-        assert_eq!(b.energy(), READY + 480);
-        b.state.health = 1901;
-        b.tick_gauge();
-        b.state.health = 1900;
-        b.tick_gauge();
-        b.take_damage(8 * HP_SCALE);
-        assert_eq!(b.energy(), READY + 844);
-        b.next_round(Vec3::ZERO, Vec3::X);
-        assert_eq!(b.energy(), READY + 844);
-        assert_eq!(b.state.health, 10000);
-        b.adjust(FULL);
-        assert_eq!(b.energy(), FULL);
-        b.state.beast = true;
-        b.state.gauge = 120;
-        b.take_damage(HP_SCALE);
-        assert_eq!(b.energy(), 0);
-        b.tick_gauge();
-        assert!(b.beast());
-    }
-
-    #[test]
-    fn hyper_drain_waits_for_change_and_locks_out_until_rematch() {
-        let mut b = fighter();
-        b.adjust(FULL);
-        let pad = Buttons { p: true, k: true, g: true, ..Default::default() };
-        for _ in 0..CHANGE_TICKS {
-            b.step(pad, &target(), Vec3::X, Phase::Fight);
-        }
-        assert!(b.hyper());
-        b.take_damage(600);
-        assert_eq!(b.energy(), FULL);
-        for n in 1..=FULL / 21 {
-            b.step(pad, &target(), Vec3::X, Phase::Fight);
-            assert_eq!(b.energy(), FULL - 21 * n);
-        }
-        b.step(pad, &target(), Vec3::X, Phase::Fight);
-        assert!(!b.beast() && b.spent());
-        b.next_round(Vec3::ZERO, Vec3::X);
-        b.adjust(FULL);
-        b.tick_gauge();
-        assert!(b.spent());
-        b.reset(Vec3::ZERO, Vec3::X);
-        assert_eq!(b.energy(), READY);
-    }
-
-    #[test]
-    fn guard_respects_height_and_knockdown_recovers() {
-        let mut b = fighter();
-        let mut other = target();
-        b.step(Buttons { g: true, ..Default::default() }, &other, Vec3::X, Phase::Fight);
-        let mut attacker = fighter();
-        attacker.start(146, 12);
-        attacker.state.frame = 7;
-        let mut a = attacker.view().attack.unwrap();
-        a.volumes = b.view().hurt;
-        other.attack = Some(a);
-        let hit = contacts([&other, &b.view()]).remove(0);
-        assert!(hit.blocked);
-        let before = b.energy();
-        b.hit(&hit, &other);
-        assert_eq!(b.energy(), before + 360 + 120);
-        assert_eq!(b.view().health, 10000);
-        for _ in 0..12 {
-            b.step(Buttons { down: true, g: true, ..Default::default() }, &other, Vec3::X, Phase::Fight);
-        }
-        let hit = contacts([&other, &b.view()]).remove(0);
-        assert!(!hit.blocked);
-        b.hit(&hit, &other);
-        assert!(b.view().down);
-        for _ in 0..80 {
-            b.step(Buttons::default(), &other, Vec3::X, Phase::Fight);
-        }
-        assert!(b.free() && !b.view().down && b.view().health < 10000);
     }
 }

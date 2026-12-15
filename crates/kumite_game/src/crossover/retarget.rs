@@ -170,13 +170,13 @@ impl super::Match {
         let targets = [Hips, Head, FootR, FootL, HandR, HandL];
         let mut points = [self.views[seat].position; 6];
         for (i, m) in pose.iter().enumerate() {
-            let kind = if seat == 0 {
+            let kind = if let Some(ch) = self.doa2_character.as_ref().filter(|_| self.doa2_seat() == Some(seat)) {
+                ch.nodes.get(i).and_then(|n| doa2(&n.name))
+            } else if seat == 0 {
                 let ch = self.t4.as_ref().map_or(&self.tekken.bodies[0].character, |t| &*t.characters[0]);
                 ch.nodes.get(i).and_then(|n| tekken(&n.name, self.t4.is_some()))
             } else if let Some(b) = &self.br3 {
                 b.bones().get(i).and_then(br3_joint)
-            } else if let Some(ch) = &self.doa2_character {
-                ch.nodes.get(i).and_then(|n| doa2(&n.name))
             } else {
                 self.setup.fighters[0].joints.get(i).and_then(|n| virtua(&n.name))
             };

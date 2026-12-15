@@ -11,7 +11,7 @@ use crate::games::bloody_roar::audio::Audio;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::games::bloody_roar::fight::br3::memcard::CardEntry;
 use crate::games::bloody_roar::fight::br3::memcard::CardStore;
-use crate::games::bloody_roar::fight::br3::{GameFiles, Machine};
+use crate::games::bloody_roar::fight::br3::{GameFiles, GameImage, Machine};
 use crate::games::bloody_roar::present::br3_front::FrontView;
 use crate::games::bloody_roar::present::br3_scene::{self, Br3Scene, Camera, FighterPose, Shown};
 use crate::games::bloody_roar::render::ConsolePass;
@@ -59,10 +59,7 @@ struct Install(PathBuf);
 
 impl GameFiles for Install {
     fn read(&self, name: &str) -> Option<Vec<u8>> {
-        if !crate::games::bloody_roar::assets::br3::safe_path(name) {
-            return None;
-        }
-        kumite_fs::read(&self.0.join("game/image00").join(name.to_ascii_uppercase())).ok()
+        GameImage::read_at(&self.0, name)
     }
     fn movie(&self, name: &str) -> Option<Vec<u8>> {
         if !crate::games::bloody_roar::assets::br3::safe_path(name) {

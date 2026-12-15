@@ -46,6 +46,8 @@ fn paused_shots(env: &str, name: &str, at: u32, args: &[&str]) {
 
 /// START in the round's call (before FIGHT!): no pause, the same picture as without it.
 fn no_pause_in_the_call(env: &str, name: &str, args: &[&str]) {
+    // START skips an entrance. Put both runs in the round call at tick 30.
+    let args = &[args, &["--no-intro"]].concat();
     let save = save_dir(name);
     let Some(pressed) = shot(env, &save, args, "30:start", 60) else { return };
     assert!(Some(pressed) == shot(env, &save, args, "", 60), "{name}: START in the call paused (see {})", save.display());

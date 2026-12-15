@@ -272,12 +272,7 @@ impl Cross {
             Level::Mid | Level::Ground => 2,
             Level::Low | Level::SpecialLow => 3,
         };
-        let kick = if attack.name.starts_with("br3_") {
-            // BR3's hand slots are 10 and 14, its feet 17 and 20.
-            Some(matches!(attack.limb, 17 | 20))
-        } else {
-            attack.name.starts_with("t4_").then_some(attack.limb > 12)
-        };
+        let kick = attack.kick;
         let best = |knock: Option<bool>| {
             self.proxies
                 .iter()
@@ -558,7 +553,8 @@ impl Cross {
                 counter_stun: stun,
                 guard_stun,
                 // the counter blows' 1.25 (0x2CDBD0)
-                counter_percent: 125,
+                kick: (0..6).contains(&at.hold).then_some(at.hold & 1 != 0),
+                counter_damage: damage * 125 / 100,
                 unblockable: false,
                 volumes: limbs.map(|i| self.sweep(p, i, Vec3::from_slice(&s.sk.hits[i][..3]), s.sk.hit_radius[i])).collect(),
             }

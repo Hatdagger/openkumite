@@ -1,7 +1,10 @@
 //! Read the BR3 pack once. The match reuses the resulting poses and GPU meshes across rounds.
-use kumite_game::bloody_roar;
+use kumite_game::bloody_roar::{
+    self,
+    fight::br3::{GameImage, Machine},
+};
 mod change;
-pub mod cpu;
+
 use super::{norm, Context, Path, Renderer, Result, SkinVertex, SkinnedModel};
 use anyhow::ensure;
 use glam::{Mat4, Vec3};
@@ -13,7 +16,7 @@ mod director;
 
 pub(super) struct Body {
     pub name: String,
-    pub code: String,
+
     pub(super) change: change::Change,
     pub(super) sounds: Option<Sounds>,
     forms: [Vec<SkinnedModel>; 2],
@@ -21,7 +24,15 @@ pub(super) struct Body {
     pub(super) height: f32,
 }
 
-fn load_models(root: &Path, choice: &str) -> Result<(String, String, [Br3Model; 2])> {
+struct Pack {
+    name: String,
+    code: String,
+    models: [Br3Model; 2],
+    fighter: Fighter,
+    height: f32,
+}
+
+fn load_pack(root: &Path, choice: &str, cage: bool) -> Result<Pack> {
     let (who, costume) = choice.split_once(':').unwrap_or((choice, "1"));
     let n = costume.parse::<u8>().context("br3:NAME[:COSTUME] expects a costume number from 1 to 3")?;
     ensure!((1..=3).contains(&n), "BR3 costume must be 1, 2 or 3");
@@ -38,7 +49,20 @@ fn load_models(root: &Path, choice: &str) -> Result<(String, String, [Br3Model; 
         Ok(model)
     };
     let models = [load(false)?, load(true)?];
-    Ok((name, f.code.clone(), models))
+    let program = kumite_fs::read(&root.join(data.program)).context("load BR3 fighter program")?;
+    let vm = Machine::new(&program, Box::new(GameImage(root.to_owned()))).map_err(anyhow::Error::msg)?;
+    let bones = models.each_ref().map(skeleton);
+    let slots = [body_slots(&bones[0])?, body_slots(&bones[1])?];
+    let mut top = 0.0f32;
+    let fighter = Fighter::load(Box::new(vm), &f.code, n - 1, bones, |beast, id| {
+        let i = usize::from(beast);
+        let poses = samples(&models[i], &slots[i], beast, id)?;
+        if cage && id == 0 {
+            top = top.max(height(&models[i], &poses));
+        }
+        Ok(poses)
+    })?;
+    Ok(Pack { name, code: f.code.clone(), models, fighter, height: top })
 }
 
 fn skeleton(model: &Br3Model) -> Vec<Bone> {
@@ -177,22 +201,11 @@ fn load_audio(root: &Path, code: &str, fighter: &Fighter) -> Option<Sounds> {
 
 impl Body {
     pub fn load(r: &Renderer, root: &Path, choice: &str, cage: bool, sound: bool) -> Result<(Self, Fighter)> {
-        let (name, code, models) = load_models(root, choice)?;
-        let bones = models.each_ref().map(skeleton);
-        let slots = [body_slots(&bones[0])?, body_slots(&bones[1])?];
-        let mut top = 0.0f32;
-        let fighter = Fighter::load(&code, bones, |beast, id| {
-            let i = usize::from(beast);
-            let poses = samples(&models[i], &slots[i], beast, id)?;
-            if cage && matches!(id, 0 | 144 | 146 | 147 | 160 | 162 | 163) {
-                top = top.max(height(&models[i], &poses));
-            }
-            Ok(poses)
-        })?;
+        let Pack { name, code, models, fighter, height: top } = load_pack(root, choice, cage)?;
         let shots = director::Shots::new(&fighter, &models);
         let forms = [upload(r, &models[0])?, upload(r, &models[1])?];
         let sounds = if sound { load_audio(root, &code, &fighter) } else { None };
-        Ok((Self { name, code, forms, shots, height: top, change: change::Change::load(r, root).context("load BR3 transformation effects")?, sounds }, fighter))
+        Ok((Self { name, forms, shots, height: top, change: change::Change::load(r, root).context("load BR3 transformation effects")?, sounds }, fighter))
     }
 
     pub fn draw(&self, r: &Renderer, f: &Fighter, paired: Option<&[Mat4]>) -> Vec<&SkinnedModel> {

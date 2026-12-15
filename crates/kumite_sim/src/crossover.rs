@@ -70,6 +70,8 @@ pub struct Attack {
     /// `None` when that game does not say (the victim's own reaction then decides).
     pub turn: Option<[f32; 3]>,
     pub limb: u32,
+    /// Whether a hold should match a kick or a hand strike, when the source knows.
+    pub kick: Option<bool>,
     pub stun: u32,
     pub knockdown: bool,
     pub counter_knockdown: bool,
@@ -78,7 +80,8 @@ pub struct Attack {
     pub rise: Option<f32>,
     pub counter_stun: u32,
     pub guard_stun: u32,
-    pub counter_percent: i32,
+    /// Counter damage in basis points, after rounding in the source game.
+    pub counter_damage: i32,
     pub unblockable: bool,
     pub volumes: Vec<Sweep>,
 }
@@ -217,7 +220,7 @@ pub fn contacts(pair: [&View; 2]) -> Vec<Contact> {
         let counter = !blocked && victim.attacking;
         let mut attack = attack.clone();
         if counter {
-            attack.damage = attack.damage * attack.counter_percent / 100;
+            attack.damage = attack.counter_damage;
             attack.knockdown = attack.counter_knockdown;
             attack.stun = attack.counter_stun;
         }
@@ -391,7 +394,8 @@ impl Fight {
                 rise: None,
                 counter_stun: lock(2 + crouched),
                 guard_stun: lock(10 + crouched),
-                counter_percent: 120,
+                kick: None,
+                counter_damage: m.damage * 10000 / (f.max_health / ONE).max(1) * 120 / 100,
                 unblockable: m.attack_mask.mask & posture::GUARDS == 0,
                 volumes: segments.into_iter().map(|(from, to)| Sweep { from: from / 1000.0, to: to / 1000.0, radius: 0.0 }).collect(),
             }),
@@ -578,7 +582,8 @@ mod tests {
             rise: None,
             counter_stun: 12,
             guard_stun: 12,
-            counter_percent: 120,
+            kick: None,
+            counter_damage: 600,
             unblockable: false,
             volumes: vec![Sweep { from: Vec3::new(-1.0, 1.0, 0.0), to: Vec3::new(1.0, 1.0, 0.0), radius: 0.05 }],
         };

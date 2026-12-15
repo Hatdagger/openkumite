@@ -1315,7 +1315,7 @@ fn goh_finishing_punch_collapses_hwoarang_without_lifting_his_hips() {
         fight.p[0].health = 1;
         let mut attack = attack.clone();
         if counter {
-            attack.damage = attack.damage * attack.counter_percent / 100;
+            attack.damage = attack.counter_damage;
             attack.knockdown = attack.counter_knockdown;
         }
         let hit = kumite_sim::crossover::Contact { attacker: 1, point: Vec3::ZERO, blocked: false, counter, attack };
@@ -1367,7 +1367,7 @@ fn vf4_impulses_limit_tekken_push_without_changing_damage_or_launch_height() {
             let mut attack = attack.clone();
             if counter {
                 attack.knockdown = attack.counter_knockdown;
-                attack.damage = attack.damage * attack.counter_percent / 100;
+                attack.damage = attack.counter_damage;
             }
             let hit = kumite_sim::crossover::Contact { attacker: 1, point: Vec3::ZERO, blocked, counter, attack };
             let mut old = hit.clone();

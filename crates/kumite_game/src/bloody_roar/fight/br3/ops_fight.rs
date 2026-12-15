@@ -1060,6 +1060,7 @@ impl Machine {
                 self.f_12fc28(x, y);
                 return Some(next);
             }
+            1 if self.external_match => u32::MAX,
             1 => res(self, 0x12fd00),
             2 => res(self, 0x130e30),
             3 => res(self, 0x130bd0),
@@ -1101,6 +1102,7 @@ impl Machine {
             2 => self.f_136ee8(f),
             3 => self.f_136f74(f),
             // a 4-fighter fight: every pair's contact (`multi`)
+            5 if self.external_match => self.guest_contact(f),
             5 if self.multi_on() => self.multi_contact(f),
             5 => self.f_137020(f),
             6 => self.f_1370f4(),

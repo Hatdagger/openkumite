@@ -46,6 +46,9 @@ fn capture_pair(name: &str, player: &str, opponent: &str, args: &[&str], check: 
 #[test]
 #[ignore = "needs DOA2 Hardcore, TTT, VF4, T3 HUD and BR3 exports plus a GPU"]
 fn beast_gauge_matches_native_tiers_and_flash_at_360p() -> Result<()> {
+    let info = capture("timing", "br3:BAK", &["--no-intros", "--frames", "101"])?;
+    let rate = info["br3"]["tick_rate"].as_u64().unwrap();
+    assert!(matches!(rate, 50 | 60));
     // Count the visible yellow, white and blue pixels across the lower bevel.
     // Allow for filtering and the clipped ends of the strip.
     let measure = |frame: &str, input: &str| -> Result<[i32; 3]> {
@@ -75,7 +78,9 @@ fn beast_gauge_matches_native_tiers_and_flash_at_360p() -> Result<()> {
     for (frame, input, expected) in
         [("142", "n", [0, 0, 0]), ("2020", "n", [32, 0, 0]), ("122", "p+k,n", [0, 0, 0]), ("149", "p+k,n", [64, 0, 0]), ("151", "p+k,n", [0, 64, 0]), ("1349", "p+k,n", [64, 0, 0])]
     {
-        let actual = measure(frame, input)?;
+        let ticks = frame.parse::<u64>()? - 100;
+        let frame = 101 + ((ticks - 1) * 60).div_ceil(rate);
+        let actual = measure(&frame.to_string(), input)?;
         assert!(actual.iter().zip(expected).all(|(a, e)| a.abs_diff(e) <= 5), "frame {frame}: expected {expected:?}, got {actual:?}");
     }
     Ok(())
@@ -84,18 +89,19 @@ fn beast_gauge_matches_native_tiers_and_flash_at_360p() -> Result<()> {
 #[test]
 #[ignore = "needs DOA2 Hardcore, TTT, VF4, T3 HUD and BR3 exports plus a GPU"]
 fn hyper_beast_reaches_full_charge_in_play_and_expires_once() -> Result<()> {
-    // Repeated advancing kicks meet Yoshimitsu's standing guard. Release the
-    // buttons before requesting Hyper so the input lands outside recovery.
-    let sample = |frames: &str| {
-        capture("hyper", "br3:BAK", &["--stage", "doa2:stage36", "--no-intros", "--size", "640x360", "--positions", "-0.5,0,0.5,0", "--frames", frames, "--p2", "l+k*2400,n*200,p+k+g,n"])
-    };
-    let full = sample("2700")?;
+    // A held button starts only one native kick. Walk in and tap low
+    // kick for each hit, then wait for recovery before the Hyper chord.
+    let input = format!("{}n*980,p+k+g,n", "l*28,d+k,n*51,".repeat(19));
+    let sample = |frames: &str| capture("hyper", "br3:BAK", &["--stage", "doa2:stage36", "--no-intros", "--size", "640x360", "--positions", "-0.5,0,0.5,0", "--frames", frames, "--p2", &input]);
+    let full = sample("2600")?;
     assert_eq!(full["br3"]["energy"], 15359);
     assert_eq!(full["br3"]["ready"], true);
-    let active = sample("2750")?;
+    let active = sample("2670")?;
     assert_eq!(active["br3"]["hyper"], true);
-    assert_eq!(active["br3"]["energy"], 15359 - 21);
-    let spent = sample("3481")?;
+    let rate = active["br3"]["tick_rate"].as_i64().unwrap();
+    let ticks = (60 - rate + 2570 * rate) / 60 - (60 - rate + 2500 * rate) / 60;
+    assert_eq!(active["br3"]["energy"], 15359 - (ticks - 50) * 21);
+    let spent = sample("3590")?;
     assert_eq!(spent["br3"]["spent"], true);
     assert_eq!(spent["br3"]["beast"], false);
     assert_eq!(spent["br3"]["ready"], false);
@@ -113,7 +119,9 @@ fn yoshimitsu_vs_bakuryu() -> Result<()> {
         assert!(duel["hits"][i].as_u64().is_some_and(|n| n > 0));
     }
     let changing = run("br3:BAK:2", &["--no-intros", "--frames", "122", "--p2", "p+k,n*50"])?;
-    assert_eq!(changing["motions"][1], "br3_beast_026");
+    assert_eq!(changing["motions"][1], "br3_026");
+    assert_eq!(changing["br3"]["action"], 190);
+    assert_eq!(changing["br3"]["beast"], false);
     assert_eq!(changing["effect_frames"], 22);
     let transformed = run("br3:BAK:2", &["--no-intros", "--frames", "170", "--p2", "p+k,n*50"])?;
     assert_eq!(transformed["motions"][1], "br3_beast_000");
@@ -127,7 +135,7 @@ fn yoshimitsu_vs_bakuryu() -> Result<()> {
 #[test]
 #[ignore = "needs DOA2 Hardcore, TTT, VF4, T3 HUD and BR3 exports plus a GPU"]
 fn storm_rigs_follow_the_deck_and_splash_on_contact() -> Result<()> {
-    let wade = capture("water", "br3:yugo", &["--no-intros", "--size", "640x360", "--frames", "159", "--p1", "f*90", "--p2", "p+k,n*9,l*10,k,n*30"])?;
+    let wade = capture("water", "br3:yugo", &["--no-intros", "--size", "640x360", "--frames", "124", "--p1", "f*90", "--p2", "p+k,n*64,l*10,k,n*30"])?;
     assert_eq!(wade["stage"], "DOA2 Stage 44");
     assert_eq!(wade["br3"]["beast"], true);
     for key in ["spin", "rings", "splashes"] {
@@ -148,16 +156,21 @@ fn storm_rigs_follow_the_deck_and_splash_on_contact() -> Result<()> {
 #[test]
 #[ignore = "needs DOA2 Hardcore, TTT, VF4, T3 HUD and BR3 exports plus a GPU"]
 fn knockout_replays_the_recorded_rig_at_half_speed() -> Result<()> {
-    let at = |frame| capture("replay_rig", "br3:bakuryu", &["--stage", "doa2:stage44", "--size", "640x360", "--rounds", "1", "--ai", "1,2", "--frames", frame]);
-    let live = at("1589")?;
+    let at = |frame: &str| capture("replay_rig", "br3:bakuryu", &["--stage", "doa2:stage44", "--size", "640x360", "--rounds", "1", "--ai", "1,2", "--frames", frame]);
+    // Native CPU decisions can change the KO frame. Locate the replay
+    // and compare its first complete pair of frames to the actual live tick.
+    let duel = at("5500")?;
+    let start = duel["replay_start"].as_u64().unwrap();
+    let first = at(&(start + 2).to_string())?;
+    let second = at(&(start + 3).to_string())?;
+    let tick = first["doa2_stage"]["tick"].as_u64().unwrap();
+    assert!(tick > 0 && tick < start);
+    let live = at(&tick.to_string())?;
     assert_eq!(live["phase"], "Fight");
-    let rig = &live["doa2_stage"];
-    assert_eq!(rig["tick"], 1589);
-    assert!(rig["splashes"].as_u64().is_some_and(|n| n > 0));
-    for frame in ["1791", "1792"] {
-        let replay = at(frame)?;
+    for replay in [first, second] {
         assert_eq!(replay["phase"], "Replay");
-        assert_eq!(&replay["doa2_stage"], rig);
+        assert_eq!(replay["doa2_stage"], live["doa2_stage"]);
+        assert_eq!(replay["br3"], live["br3"]);
     }
     Ok(())
 }
@@ -172,19 +185,31 @@ fn bakuryu_in_the_doa2_cage() -> Result<()> {
     assert_eq!(entrance["br3"]["motion_frame"], 30);
     assert_eq!(entrance["preparation_frames"], 0);
     assert_eq!(entrance["br3"]["energy"], 7680);
-    let hit = run(&["--no-intros", "--frames", "186", "--p1", "f*90", "--p2", "p+k,n*9,l*10,k,n*30"])?;
+    let hit = run(&["--no-intros", "--frames", "190", "--p1", "f*90", "--p2", "p+k,n*64,l*10,k,n*30"])?;
     assert_eq!(hit["stage"], "DOA2 Stage 36");
     assert_eq!(hit["motions"][1], "br3_beast_160");
-    assert_eq!(hit["hits"][1], 1);
+    assert!(hit["attacks_observed"][1].as_array().unwrap().iter().any(|m| m == "br3_beast_160"));
+    // The transformation itself can score, unlike a cosmetic cut-in.
+    assert!(hit["attacks_observed"][1].as_array().unwrap().iter().any(|m| m == "br3_190"));
+    assert!(hit["hits"][1].as_u64().unwrap() > 0);
     let grab = run(&["--no-intros", "--positions", "5.46,0,6.30,0", "--frames", "143", "--p1", "n*3,1+3*3,n*220"])?;
     assert_eq!(grab["throws"][0], 1);
     assert!(grab["walls"][1].as_u64().is_some_and(|n| n > 0));
     assert!(grab["positions"][1][0].as_f64().is_some_and(|x| x <= 6.374));
-    let duel = run(&["--ai", "1,2", "--rounds", "1", "--frames", "5350"])?;
+    // Force the opening change, then hand the pad back to the native
+    // CPU. Its unscripted opening may end the round entirely in human form.
+    let duel = run(&["--ai", "1,2", "--rounds", "1", "--frames", "5350", "--p2", "p+k,n*70"])?;
     assert_eq!(duel["phase"], "Over");
     assert_eq!(duel["ring_outs"], serde_json::json!([0, 0]));
-    assert_eq!(duel["motions"][1], "br3_242");
-    assert_eq!(duel["br3"]["motion_frame"], 301);
+    // The actual winner depends on the native CPU and regional tick rate.
+    if duel["wins"][1] == 1 {
+        assert!(matches!(duel["motions"][1].as_str(), Some("br3_242" | "br3_beast_244")));
+        assert!(duel["br3"]["motion_frame"].as_u64().unwrap() > 0);
+    } else {
+        assert_eq!(duel["wins"][0], 1);
+        assert_eq!(duel["health"][1], 0);
+        assert!(matches!(duel["motions"][1].as_str(), Some("br3_108" | "br3_beast_108")));
+    }
     assert_eq!(duel["br3"]["native_cpu"], true);
     assert!(duel["cpu_decisions"][0]["tag_inputs"].as_u64().is_some_and(|n| n > 0));
     assert!(duel["cpu_decisions"][1]["guards"].as_u64().is_some_and(|n| n > 0));
@@ -218,18 +243,18 @@ fn yoshimitsu_cpu_responds_to_spacing_and_guard() -> Result<()> {
 #[ignore = "needs DOA2 Hardcore, TTT, VF4, T3 HUD and BR3 exports plus a GPU"]
 fn advancing_punch_waits_for_the_arm_and_respects_distance() -> Result<()> {
     let run = |positions, frames| capture("reach", "br3:ALI", &["--stage", "doa2:stage36", "--no-intros", "--frames", frames, "--positions", positions, "--p2", "n*6,l+p,n*90"]);
-    // Alice's advancing punch extends after frame 36. Yoshimitsu stands
-    // still and automatically guards the mid when it actually reaches him.
+    // Alice's forward punch is action 145. Yoshimitsu's standing guard
+    // should take the contact only after the script opens its live window.
     let close = "-0.42,0,0.42,0";
-    let early = run(close, "136")?;
-    assert_eq!(early["motions"][1], "br3_146");
+    let early = run(close, "114")?;
+    assert_eq!(early["motions"][1], "br3_145");
     assert_eq!(early["blocks"][1], 0);
     assert_eq!(early["hits"][1], 0);
     let contact = run(close, "152")?;
     assert_eq!(contact["blocks"][1], 1);
     assert_eq!(contact["hits"][1], 0);
     let far = run("-2.25,0,2.25,0", "190")?;
-    assert_eq!(far["attacks_observed"][1], serde_json::json!(["br3_146"]));
+    assert_eq!(far["attacks_observed"][1], serde_json::json!(["br3_145"]));
     assert_eq!(far["blocks"][1], 0);
     assert_eq!(far["hits"][1], 0);
     Ok(())
@@ -244,7 +269,7 @@ fn br3_disc_cpus_obey_scripted_seats_and_fight_from_either_side() -> Result<()> 
     // A scripted seat hands off after 60 fight frames. The VM must not
     // buffer inputs during the script or the preceding preparation.
     let quiet = run("BAK", "1.6,0,-1.6,0", "160")?;
-    assert_eq!(quiet["br3"]["energy"], 7680 + 60);
+    assert_eq!(quiet["br3"]["energy"], 7680 + quiet["br3"]["tick_rate"].as_u64().unwrap());
     assert_eq!(quiet["cpu_decisions"][1]["attacks"], 0);
     for (i, code) in ["ALI", "BAK", "BUS", "GAD", "JEN", "LON", "MAR", "RON", "SHU", "STU", "ULI", "YUG", "MBA", "URA"].iter().enumerate() {
         let positions = if i % 2 == 0 { "-1.6,0,1.6,0" } else { "1.6,0,-1.6,0" };
@@ -292,13 +317,17 @@ fn kasumi_can_strike_and_throw_from_the_first_seat() -> Result<()> {
     let play = |name, frames, p1, p2| kasumi_jenny(name, &["--no-intros", "--positions", "-0.4,0,0.4,0", "--frames", frames, "--p1", p1, "--p2", p2]);
     // First jab lands at frame 114. Three frames later Jenny must still be
     // in the hit or guard reaction, even if she keeps holding her guard.
-    let hit = play("kasumi_hit", "117", "n*3,p,n*50", "n")?;
+    // BR3 automatically guards a standing jab in neutral. Walk toward
+    // Kasumi to commit to movement and expose the unguarded reaction.
+    let hit = play("kasumi_hit", "117", "n*3,p,n*50", "l")?;
     assert_eq!(hit["hits"], serde_json::json!([1, 0]));
     assert_eq!(hit["motions"][1], "br3_064");
     let block = play("kasumi_block", "117", "n*3,p,n*50", "g")?;
     assert_eq!(block["blocks"], serde_json::json!([1, 0]));
     assert_eq!(block["health"], serde_json::json!([10000, 10000]));
-    assert_eq!(block["motions"][1], "br3_032");
+    assert_eq!(block["motions"][1], "br3_048");
+    let neutral = play("kasumi_standing", "117", "n*3,p,n*50", "n")?;
+    assert_eq!(neutral["blocks"], block["blocks"]);
     let grab = play("kasumi_throw", "270", "n*3,g+p,n*170", "n")?;
     assert_eq!(grab["throws"], serde_json::json!([1, 0]));
     assert_eq!(grab["hits"], serde_json::json!([1, 0]));

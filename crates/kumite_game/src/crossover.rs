@@ -20,6 +20,7 @@ mod camera;
 pub use camera::ActionCamera;
 mod grapple;
 mod intro;
+mod participants;
 mod result;
 mod result_contact;
 pub(crate) mod retarget;
@@ -228,18 +229,6 @@ impl Match {
         self.doa2.as_ref().map(|_| usize::from(self.br3.is_none()))
     }
 
-    fn step_doa2(&mut self, pads: (Pad, Buttons)) {
-        let Some(i) = self.doa2_seat() else { return };
-        let Some(d) = &mut self.doa2 else { return };
-        let b = if i == 0 {
-            let p = pads.0;
-            Buttons { left: p.left, right: p.right, up: p.up, down: p.down, g: p.buttons & 1 != 0, p: p.buttons & 2 != 0, k: p.buttons & 4 != 0 }
-        } else {
-            pads.1
-        };
-        d.step([b.g, b.p, b.k], [b.left, b.right, b.up, b.down], &self.views[1 - i], self.screen_right);
-    }
-
     pub fn reset_round(&mut self) {
         self.result_pair = None;
         self.result_contact = None;
@@ -306,41 +295,6 @@ impl Match {
         self.reset_round();
     }
 
-    fn refresh(&mut self) {
-        let player = if let Some(d) = self.doa2.as_ref().filter(|_| self.br3.is_some()) {
-            d.view()
-        } else if let Some(t4) = &self.t4 {
-            t4.crossover_view(0)
-        } else {
-            self.tekken.fight.crossover_view(&self.tekken.spheres()[0])
-        };
-        let other = if let Some(b) = &self.br3 {
-            b.view()
-        } else if let Some(d) = &self.doa2 {
-            d.view()
-        } else {
-            self.virtua.crossover_view(&self.setup)
-        };
-        self.views = [player, other];
-        self.pair_view();
-    }
-
-    fn shift(&mut self, k: usize, delta: Vec3) {
-        if let (true, Some(d)) = (self.doa2_seat() == Some(k), &mut self.doa2) {
-            d.shift(delta);
-        } else if k == 0 {
-            if let Some(t4) = &mut self.t4 {
-                t4.crossover_shift(0, delta);
-            } else {
-                self.tekken.fight.fighters[0].position += delta * 1000.0;
-            }
-        } else if let Some(b) = &mut self.br3 {
-            b.state.position += delta;
-        } else {
-            self.virtua.crossover_shift(delta);
-        }
-    }
-
     /// The second seat's root.
     fn other_position(&self) -> Vec3 {
         if let Some(b) = &self.br3 {
@@ -368,20 +322,7 @@ impl Match {
         let d = (now[1] - now[0]).with_y(0.0);
         let dist = d.length();
         let axis = d.normalize_or(self.screen_right);
-        let player_body = if let Some(d) = self.doa2.as_ref().filter(|_| self.br3.is_some()) {
-            d.body()
-        } else if let Some(t4) = &self.t4 {
-            t4.crossover_body()
-        } else {
-            self.tekken.spheres()[0].push.iter().map(|s| kumite_sim::crossover::Sweep { from: s.centre / 1000.0, to: s.centre / 1000.0, radius: s.radius / 1000.0 }).collect()
-        };
-        let other_body = if let Some(b) = &self.br3 {
-            b.body()
-        } else if let Some(d) = &self.doa2 {
-            d.body()
-        } else {
-            self.virtua.crossover_body()
-        };
+        let [player_body, other_body] = self.participants().bodies();
         let overlap = kumite_sim::crossover::body_overlap(&player_body, &other_body, axis);
         // Native T4 push-out resolves half the penetration each frame. Keep a
         // root minimum too, while gradual limb separation avoids a visual snap.
@@ -551,7 +492,8 @@ impl Match {
                     rise: None,
                     counter_stun: 0,
                     guard_stun: 0,
-                    counter_percent: 100,
+                    kick: None,
+                    counter_damage: 0,
                     unblockable: true,
                     volumes: vec![],
                 },
@@ -630,7 +572,7 @@ impl Match {
             axis: self.screen_right,
             fences: self.virtua.crossover_fences(),
             t4: self.t4.as_ref().map(|t| t.crossover_snapshot()),
-            br3: self.br3.as_ref().map(|b| b.state),
+            br3: self.br3.as_ref().map(|b| b.state.clone()),
             doa2: self.doa2.as_ref().map(|d| doa2_shown(&d.f)),
             pose_override: self.pose_override.clone(),
             camera: self.action_camera,
@@ -675,11 +617,6 @@ impl Match {
         }
     }
 
-    /// Only the BR3 change animation advances during its cut-in.
-    pub fn changing_form(&self) -> bool {
-        self.phase == Phase::Fight && self.br3.as_ref().is_some_and(br3::Fighter::changing)
-    }
-
     pub fn step(&mut self, pads: (Pad, Buttons)) {
         self.frame += 1;
         self.phase_frame += 1;
@@ -721,7 +658,7 @@ impl Match {
             for i in 0..2 {
                 self.views[i].position = if half { (a.positions[i] + b.positions[i]) * 0.5 } else { a.positions[i] };
             }
-            if let (Some(f), Some(state)) = (&mut self.br3, a.br3) {
+            if let (Some(f), Some(state)) = (&mut self.br3, a.br3.clone()) {
                 f.state = state;
                 f.state.position = self.views[1].position;
             }
@@ -730,12 +667,6 @@ impl Match {
         }
         if self.phase == Phase::Result {
             self.step_result();
-            return;
-        }
-        if let Some(b) = self.br3.as_mut().filter(|b| self.phase == Phase::Fight && b.changing()) {
-            b.step(Buttons::default(), &self.views[0], self.screen_right, self.phase);
-            self.views[1] = b.view();
-            self.record();
             return;
         }
         let active = self.phase == Phase::Fight;
@@ -747,20 +678,7 @@ impl Match {
         if was_paired {
             self.step_grapple(pads);
         } else {
-            if doa == Some(0) {
-                self.step_doa2(pads);
-            } else if let Some(t4) = &mut self.t4 {
-                t4.crossover_step(pads.0, &self.views[1], self.screen_right);
-            } else {
-                self.tekken.crossover_step(pads.0, &self.views[1]);
-            }
-            if let Some(b) = &mut self.br3 {
-                b.step(pads.1, &self.views[0], self.screen_right, self.phase);
-            } else if doa == Some(1) {
-                self.step_doa2(pads);
-            } else {
-                self.virtua.crossover_step(&self.setup, pads.1, &self.views[0], self.screen_right);
-            }
+            self.participants().advance(pads);
         }
         // A VF4 stage may resample the poses several times while resolving
         // walls. Keep the last completed frame for the relative sweep.
@@ -788,53 +706,15 @@ impl Match {
             if !was_paired {
                 self.views[0].sweep_from(&previous);
                 self.hits = contacts([&self.views[0], &self.views[1]]);
-                // A trade marks both attacks connected before either reaction replaces a move.
-                for h in &self.hits {
-                    if let (true, Some(d)) = (doa == Some(h.attacker), &mut self.doa2) {
-                        d.connected();
-                    } else if h.attacker == 0 {
-                        if let Some(t4) = &mut self.t4 {
-                            t4.fight.p[0].crossover_connected(h.blocked, h.counter);
-                        } else {
-                            self.tekken.fight.crossover_connected(h.blocked, h.counter);
-                        }
-                    } else if let Some(b) = &mut self.br3 {
-                        b.connected(h.attack.native_damage, h.blocked);
-                    } else {
-                        self.virtua.crossover_connected(&self.setup, h.blocked, h.counter);
-                    }
+                if self.br3.is_some() && self.doa2.is_none() && self.t4.is_none() && self.pose_fade.is_none() && self.hits.iter().any(|h| h.attacker == 1) {
+                    // Blend out of the contact pose before switching to a low reaction.
+                    self.pose_fade = Some(grapple::Fade { seat: 0, frame: 0, pose: self.own_world_pose(0) });
                 }
+                self.participants().resolve();
                 for h in &self.hits {
-                    let at = self.views[h.attacker].position;
-                    if h.attacker == 0 {
-                        if let Some(t4) = &mut self.t4 {
-                            t4.crossover_hit(1, h);
-                        }
-                        if let Some(b) = &mut self.br3 {
-                            b.hit(h, &self.views[0]);
-                        } else if let Some(d) = &mut self.doa2 {
-                            d.hit(h, &self.views[0]);
-                        } else {
-                            self.virtua.crossover_hit(&self.setup, h, at);
-                        }
-                    } else {
-                        if !h.blocked {
-                            let breaks = self.setup.info(0, &h.attack.name).and_then(|m| m.attack).is_some_and(|a| a.flags & 0x2000_0000 != 0);
-                            self.fence_break_window = if h.attack.knockdown && breaks { 20 } else { 0 };
-                        }
-                        if let Some(d) = self.doa2.as_mut().filter(|_| doa == Some(0)) {
-                            d.hit(h, &self.views[1]);
-                        } else if let Some(t4) = &mut self.t4 {
-                            t4.crossover_hit(0, h);
-                        } else {
-                            // A BR3 counter can replace a high attack with a low reaction
-                            // immediately. Show the actual contact pose as the spark starts,
-                            // then use the same short blend as a released throw.
-                            if self.br3.is_some() && self.pose_fade.is_none() {
-                                self.pose_fade = Some(grapple::Fade { seat: 0, frame: 0, pose: self.own_world_pose(0) });
-                            }
-                            self.tekken.fight.crossover_hit(h, at);
-                        }
+                    if h.attacker == 1 && !h.blocked {
+                        let breaks = self.setup.info(0, &h.attack.name).and_then(|m| m.attack).is_some_and(|a| a.flags & 0x2000_0000 != 0);
+                        self.fence_break_window = if h.attack.knockdown && breaks { 20 } else { 0 };
                     }
                     if h.blocked {
                         self.blocked_count[h.attacker] += 1;
@@ -890,7 +770,7 @@ impl Match {
                 self.start_result();
             } else {
                 self.after_replay = Some(self.virtua.f[0].clone());
-                self.br3_after_replay = self.br3.as_ref().map(|b| b.state);
+                self.br3_after_replay = self.br3.as_ref().map(|b| b.state.clone());
                 self.doa2_after_replay = self.doa2.as_ref().map(|d| doa2_shown(&d.f));
                 self.after_fences = Some(self.virtua.crossover_fences());
                 self.t4_after_replay = self.t4.as_ref().map(|t| t.crossover_snapshot());
