@@ -3960,7 +3960,7 @@ mod tests {
 
     fn gte() -> Gte {
         let view = glam::Mat4::from_translation(glam::Vec3::new(0.0, 0.0, -10.0));
-        Gte::new(view, glam::Mat4::perspective_rh(1.0, 4.0 / 3.0, 0.1, 100.0), [1.0, 1.0], 0)
+        Gte::new(view, glam::camera::rh::proj::directx::perspective(1.0, 4.0 / 3.0, 0.1, 100.0), [1.0, 1.0], 0)
     }
 
     /// Command 5's web (+0x3EC from 40, over when it reaches 0) and task 0x16 (d80 up to d82 = 40): the

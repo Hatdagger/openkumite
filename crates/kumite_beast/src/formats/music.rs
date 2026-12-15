@@ -28,31 +28,39 @@ pub fn decode(bytes: impl AsRef<[u8]> + Send + Sync + 'static) -> Option<Music> 
 
 /// MP3 → interleaved stereo (the XA music of older exports).
 pub fn decode_mp3(bytes: impl AsRef<[u8]> + Send + Sync + 'static) -> Option<Music> {
-    use symphonia::core::{audio::SampleBuffer, codecs::DecoderOptions, formats::FormatOptions, io::MediaSourceStream, meta::MetadataOptions, probe::Hint};
+    use symphonia::core::{
+        codecs::audio::AudioDecoderOptions,
+        formats::{FormatOptions, TrackType, probe::Hint},
+        io::MediaSourceStream,
+        meta::MetadataOptions,
+    };
     let mss = MediaSourceStream::new(Box::new(std::io::Cursor::new(bytes)), Default::default());
     let mut hint = Hint::new();
     hint.with_extension("mp3");
-    let probed = symphonia::default::get_probe().format(&hint, mss, &FormatOptions::default(), &MetadataOptions::default()).ok()?;
-    let mut format = probed.format;
-    let track = format.default_track()?;
+    let mut format = symphonia::default::get_probe().probe(&hint, mss, FormatOptions::default(), MetadataOptions::default()).ok()?;
+    let track = format.default_track(TrackType::Audio)?;
     let id = track.id;
-    let mut dec = symphonia::default::get_codecs().make(&track.codec_params, &DecoderOptions::default()).ok()?;
-    let mut rate = track.codec_params.sample_rate.unwrap_or(44100);
+    let params = track.codec_params.as_ref()?.audio()?;
+    // Keep the encoder delay and padding used for movie sync and loop timing in older exports.
+    let options = AudioDecoderOptions::default().gapless(false);
+    let mut dec = symphonia::default::get_codecs().make_audio_decoder(params, &options).ok()?;
+    let mut rate = params.sample_rate.unwrap_or(44100);
     // the whole track at once when the stream says how long it is (no doubling growth: a 3-minute track would sit in
     // a block twice its size); capped so a bad header can't ask for more than 20 minutes
-    let frames = track.codec_params.n_frames.unwrap_or(0).min(20 * 60 * 48_000) as usize;
+    let padding = u64::from(track.delay.unwrap_or(0)) + u64::from(track.padding.unwrap_or(0));
+    let frames = track.num_frames.unwrap_or(0).saturating_add(padding).min(20 * 60 * 48_000) as usize;
     let mut pcm = Vec::with_capacity(frames * 2);
-    while let Ok(packet) = format.next_packet() {
-        if packet.track_id() != id {
+    let mut samples = Vec::<f32>::new();
+    while let Ok(Some(packet)) = format.next_packet() {
+        if packet.track_id != id {
             continue;
         }
         let Ok(buf) = dec.decode(&packet) else { continue };
-        let spec = *buf.spec();
-        rate = spec.rate;
-        let ch = spec.channels.count();
-        let mut sb = SampleBuffer::<f32>::new(buf.capacity() as u64, spec);
-        sb.copy_interleaved_ref(buf);
-        for frame in sb.samples().chunks(ch) {
+        rate = buf.spec().rate();
+        let ch = buf.spec().channels().count();
+        samples.resize(buf.samples_interleaved(), 0.0);
+        buf.copy_to_slice_interleaved(&mut samples);
+        for frame in samples.chunks_exact(ch) {
             let l = frame[0];
             let r = if ch > 1 { frame[1] } else { l };
             pcm.push(to_i16(l));
@@ -75,6 +83,27 @@ mod tests {
     #[test]
     fn samples_to_16_bit() {
         assert_eq!([0.0, 1.0, -1.0, 0.5, 2.0, -2.0, f32::NAN].map(to_i16), [0, 32767, -32767, 16384, 32767, -32768, 0]);
+    }
+
+    #[test]
+    fn legacy_mp3_decodes_to_stereo() {
+        // Silent MPEG-1 Layer III frames at 128 kbps, with zeroed side information and no padding.
+        for (header, rate, tag) in [([0xff, 0xfb, 0x90, 0xc0], 44_100, 21), ([0xff, 0xfb, 0x94, 0x00], 48_000, 36)] {
+            let mut frame = header.to_vec();
+            frame.resize(144 * 128_000 / rate, 0);
+            // The first frame carries an Info tag with four audio frames and LAME delay/padding.
+            let mut stream = frame.clone();
+            stream[tag..tag + 4].copy_from_slice(b"Info");
+            stream[tag + 7] = 1; // frame count present
+            stream[tag + 11] = 4;
+            stream[tag + 12..tag + 16].copy_from_slice(b"LAME");
+            stream[tag + 33..tag + 36].copy_from_slice(&[0x24, 0x03, 0x20]); // 576 delay, 800 padding
+            stream.extend(frame.repeat(4));
+            let music = decode(stream).expect("MP3");
+            assert_eq!(music.rate as usize, rate);
+            assert_eq!(music.pcm.len(), 4 * 1152 * 2);
+            assert!(music.pcm.iter().all(|&s| s == 0));
+        }
     }
 
     #[test]

@@ -9,6 +9,10 @@
 //! files (`list_tree`, `open_document`), the free space, `restart`, `quit`, `show_fatal`.
 #![allow(unsafe_code)] // the JNI boundary: the exported callbacks and the raw VM/activity handles from android-activity
 
+use jni::objects::{JClass, JObject, JString};
+use jni::signature::MethodSignature;
+use jni::strings::JNIStr;
+use jni::{Env, EnvUnowned, JValue, JValueOwned, jni_sig, jni_str};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use winit::platform::android::activity::AndroidApp;
@@ -107,11 +111,18 @@ fn push_bounded(q: &mut Vec<Input>, ev: Input) {
 /// The launch intent's debug hooks (`OkbActivity.nativeEnv`: its `okb_env` extra (an earlier build's `br2_env` too), `KEY=value` pairs split by `;`).
 static ENV: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 
+fn read_string(mut env: EnvUnowned, text: JString) -> Option<String> {
+    if text.is_null() {
+        return None;
+    }
+    env.with_env(|env| text.try_to_string(env).map(Some)).resolve::<jni::errors::LogErrorAndDefault>()
+}
+
 /// `OkbActivity.nativeEnv`: called in `onCreate` before the native side starts.
 #[unsafe(no_mangle)]
 #[allow(non_snake_case)]
-pub extern "system" fn Java_com_openkumitebeast_game_OkbActivity_nativeEnv(mut env: jni::JNIEnv, _class: jni::objects::JClass, text: jni::objects::JString) {
-    let Ok(text) = env.get_string(&text).map(String::from) else { return };
+pub extern "system" fn Java_com_openkumitebeast_game_OkbActivity_nativeEnv(env: EnvUnowned, _class: JClass, text: JString) {
+    let Some(text) = read_string(env, text) else { return };
     let vars = text.split(';').filter_map(|kv| kv.split_once('=')).map(|(k, v)| (k.trim().to_string(), v.to_string())).collect();
     *ENV.lock().unwrap_or_else(|e| e.into_inner()) = vars;
 }
@@ -127,8 +138,8 @@ static PICKED: Mutex<Option<Option<String>>> = Mutex::new(None);
 /// `OkbActivity.nativePicked`: the folder picker closed with a tree's URI, or null (cancelled).
 #[unsafe(no_mangle)]
 #[allow(non_snake_case)]
-pub extern "system" fn Java_com_openkumitebeast_game_OkbActivity_nativePicked(mut env: jni::JNIEnv, _class: jni::objects::JClass, uri: jni::objects::JString) {
-    let picked = if uri.is_null() { None } else { env.get_string(&uri).ok().map(String::from) };
+pub extern "system" fn Java_com_openkumitebeast_game_OkbActivity_nativePicked(env: EnvUnowned, _class: JClass, uri: JString) {
+    let picked = read_string(env, uri);
     *PICKED.lock().unwrap_or_else(|e| e.into_inner()) = Some(picked);
 }
 
@@ -140,43 +151,43 @@ pub fn take_picked() -> Option<Option<String>> {
 /// `f` with the activity and a JNI env of this thread (any native thread: the game's, the setup's copy;
 /// `OkbActivity` runs its UI work on its own thread). A Java exception it leaves (no such method …) is cleared: it
 /// must not stay pending on this thread.
-fn with_activity<R>(f: impl FnOnce(&mut jni::JNIEnv, &jni::objects::JObject) -> jni::errors::Result<R>) -> Result<R, String> {
+fn with_activity<R>(f: impl FnOnce(&mut Env, &JObject) -> jni::errors::Result<R>) -> Result<R, String> {
     let app = app().ok_or("no activity")?;
     // SAFETY: android-activity keeps the process's JavaVM and a global reference to the activity (not the
     // application context, which is what ndk-context holds) for as long as `android_main` runs
-    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) }.map_err(|e| e.to_string())?;
-    let mut env = vm.attach_current_thread().map_err(|e| e.to_string())?;
-    // SAFETY: as above; the global reference is not deleted here (JObject has no Drop)
-    let activity = unsafe { jni::objects::JObject::from_raw(app.activity_as_ptr().cast()) };
-    let r = f(&mut env, &activity);
-    if env.exception_check().unwrap_or(false) {
-        let _ = env.exception_clear();
-    }
-    r.map_err(|e| e.to_string())
+    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
+    vm.attach_current_thread(|env| {
+        // SAFETY: as above. The borrowed global reference is owned by android-activity.
+        let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
+        let result = f(env, &activity);
+        if env.exception_check() {
+            env.exception_clear();
+        }
+        result
+    })
+    .map_err(|e| e.to_string())
 }
 
-/// A method of the activity taking strings (`(Ljava/lang/String;…)` + `ret`), its result given to `then` in the
-/// call's JNI frame.
+/// Invoke an activity method taking string arguments and consume the result inside its JNI frame.
 fn call<R>(
-    method: &str,
+    method: &JNIStr,
     args: &[&str],
-    ret: &str,
-    then: impl FnOnce(&mut jni::JNIEnv, jni::objects::JValueOwned) -> jni::errors::Result<R>,
+    sig: impl AsRef<MethodSignature<'static, 'static>>,
+    then: impl FnOnce(&mut Env, JValueOwned) -> jni::errors::Result<R>,
 ) -> Result<R, String> {
-    let sig = format!("({}){ret}", "Ljava/lang/String;".repeat(args.len()));
     with_activity(|env, activity| {
         let mut strings = Vec::new();
         for a in args {
             strings.push(env.new_string(a)?);
         }
-        let values: Vec<jni::objects::JValue> = strings.iter().map(|s| jni::objects::JValue::Object(s)).collect();
-        let v = env.call_method(activity, method, &sig, &values)?;
+        let values: Vec<JValue> = strings.iter().map(|s| JValue::Object(s)).collect();
+        let v = env.call_method(activity, method, sig, &values)?;
         then(env, v)
     })
 }
 
-fn call_void(method: &str, args: &[&str]) {
-    if let Err(e) = call(method, args, "V", |_, _| Ok(())) {
+fn call_void(method: &JNIStr, args: &[&str], sig: impl AsRef<MethodSignature<'static, 'static>>) {
+    if let Err(e) = call(method, args, sig, |_, _| Ok(())) {
         log::warn!("{method}: {e}");
     }
 }
@@ -185,12 +196,12 @@ fn call_void(method: &str, args: &[&str]) {
 /// a disc image), starting in Download; its answer comes through `take_picked`.
 pub fn pick(file: bool) {
     *PICKED.lock().unwrap_or_else(|e| e.into_inner()) = None;
-    call_void(if file { "pickFile" } else { "pickFolder" }, &[]);
+    call_void(if file { jni_str!("pickFile") } else { jni_str!("pickFolder") }, &[], jni_sig!("()V"));
 }
 
 /// A picked document (its URI) opened for reading as a file descriptor the process owns.
 pub fn open_uri(uri: &str) -> Result<std::fs::File, String> {
-    let fd = call("openUri", &[uri], "I", |_, v| v.i())?;
+    let fd = call(jni_str!("openUri"), &[uri], jni_sig!("(Ljava/lang/String;)I"), |_, v| v.i())?;
     if fd < 0 {
         return Err("the file cannot be opened".into());
     }
@@ -203,12 +214,12 @@ pub fn open_uri(uri: &str) -> Result<std::fs::File, String> {
 /// limits (depth, entries) and refuses names that could leave the copy's folder. A size the provider does not report
 /// is the opened document's (0 when that is not known either: the copy then stops at the first byte past it).
 pub fn list_tree(uri: &str) -> Result<Vec<(String, String, u64)>, String> {
-    let text = call("listTree", &[uri], "Ljava/lang/String;", |env, v| {
-        let js = jni::objects::JString::from(v.l()?);
+    let text = call(jni_str!("listTree"), &[uri], jni_sig!("(Ljava/lang/String;)Ljava/lang/String;"), |env, v| {
+        let js = v.l()?;
         if js.is_null() {
             return Ok(None);
         }
-        Ok(Some(String::from(env.get_string(&js)?)))
+        Ok(Some(env.cast_local::<JString>(js)?.try_to_string(env)?))
     })?
     .ok_or("the folder cannot be read")?;
     if let Some(e) = text.strip_prefix('!') {
@@ -229,7 +240,7 @@ pub fn list_tree(uri: &str) -> Result<Vec<(String, String, u64)>, String> {
 
 /// A document of a picked tree opened for reading: the activity's `openFileDescriptor(…, "r").detachFd()`.
 pub fn open_document(uri: &str, doc: &str) -> Result<std::fs::File, String> {
-    let fd = call("openDocument", &[uri, doc], "I", |_, v| v.i())?;
+    let fd = call(jni_str!("openDocument"), &[uri, doc], jni_sig!("(Ljava/lang/String;Ljava/lang/String;)I"), |_, v| v.i())?;
     if fd < 0 {
         return Err(format!("{doc} cannot be opened"));
     }
@@ -241,22 +252,22 @@ pub fn open_document(uri: &str, doc: &str) -> Result<std::fs::File, String> {
 
 /// The free space of the app's storage (`getUsableSpace`), if known.
 pub fn free_space() -> Option<u64> {
-    call("freeSpace", &[], "J", |_, v| v.j()).ok().and_then(|n| u64::try_from(n).ok())
+    call(jni_str!("freeSpace"), &[], jni_sig!("()J"), |_, v| v.j()).ok().and_then(|n| u64::try_from(n).ok())
 }
 
 /// The app started again (a new game data installed while a session ran on the old).
 pub fn restart() {
-    call_void("restartApp", &[]);
+    call_void(jni_str!("restartApp"), &[], jni_sig!("()V"));
 }
 
 /// The app ends through the activity (`finish`; QUIT on the setup screen).
 pub fn quit() {
-    call_void("quit", &[]);
+    call_void(jni_str!("quit"), &[], jni_sig!("()V"));
 }
 
 /// The game cannot start (no GPU: nothing can be drawn): the activity's dialog with `msg`, which ends the app
 /// through the activity. The native side stays idle meanwhile (ending the event loop from here would race the
 /// activity's UI thread).
 pub fn show_fatal(msg: &str) {
-    call_void("showFatal", &[msg]);
+    call_void(jni_str!("showFatal"), &[msg], jni_sig!("(Ljava/lang/String;)V"));
 }

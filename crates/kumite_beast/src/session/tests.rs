@@ -780,22 +780,30 @@ fn br1_cursor_only_on_br1_select() {
     }
 }
 
-/// A fight on the extra stage Q3DM6 (skipped without its files in the export, `assets::extras`): the ring is the
-/// courtyard's walled box (x ±2240, z ±1680, invisible indestructible walls on all four sides, as ST4's). YUG backs
-/// towards the west wall and stays there; the CPU (ALI) attacks him into it: the wall stops his body (its contact
-/// bits, the wall's push power; his hips at most 45 short of it), nobody is rung out and nobody's hips leave the
-/// courtyard.
+/// On Q3DM6, Yugo backs into the west wall while Alice attacks. Both fighters must stay in the courtyard
+/// (x ±2240, z ±1680) and the indestructible wall must register contact and push back.
 #[test]
 fn extra_stage_q3dm6_walls() {
     let Some(assets) = export().filter(|a| crate::assets::extras::present(a) & 2 != 0) else {
         eprintln!("skipped: no okb_export with Q3DM6's files");
         return;
     };
+    // Keep both trajectories pinned across math upgrades. The contact rules changed in v28.
+    assert_eq!(q3dm6_extents(&assets, 27), ([2195, 1615], -2195));
+    assert_eq!(q3dm6_extents(&assets, SIM_VERSION), ([2170, 1595], -2170));
+}
+
+fn q3dm6_extents(assets: &crate::assets::Assets, version: u32) -> ([i32; 2], i32) {
     let e = crate::fight::stage::extra::Q3DM6;
-    let half = e.ring_half(crate::fight::version::Gates::of(SIM_VERSION));
-    let data = pollster::block_on(crate::fight::fight_data::load_match(&assets, ["YUG", "ALI"], [0, 1], e.code, false, SIM_VERSION)).expect("load");
+    let half = e.ring_half(crate::fight::version::Gates::of(version));
+    let data = pollster::block_on(crate::fight::fight_data::load_match(assets, ["YUG", "ALI"], [0, 1], e.code, false, version)).expect("load");
     assert_eq!((data.stage_no, data.stage_id, data.arena.is_some(), data.stage_name.as_str()), (e.stand_in, e.stage as usize, true, e.name));
-    let start = SessionStart { seed: 1, entry: Entry::DirectFight { p1: "YUG".into(), p2: "ALI".into(), stage: e.code.into() }, ..Default::default() };
+    let start = SessionStart {
+        seed: 1,
+        sim_version: version,
+        entry: Entry::DirectFight { p1: "YUG".into(), p2: "ALI".into(), stage: e.code.into() },
+        ..Default::default()
+    };
     let store = AssetStore { fight: Some(Arc::new(data)), ..Default::default() };
     let a = store.assets(Default::default());
     let mut s = new_state(&start, &a, &mut Out::default());
@@ -818,8 +826,8 @@ fn extra_stage_q3dm6_walls() {
         pushed += (st.walls.pow[1] > 0) as u32;
         hits += (m.fighters[0].o_ac > 0) as u32;
     }
-    assert_eq!((far, west), ([2195, 1615], -2195));
     assert!(touch > 0 && pushed > 0 && hits > 0 && outs == 0, "touch {touch} pushed {pushed} hits {hits} outs {outs}");
+    (far, west)
 }
 
 /// A fight on the extra stage Q3DM17 (skipped without its files in the export, `assets::extras`): the ring is the

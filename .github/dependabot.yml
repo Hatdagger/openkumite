@@ -1,4 +1,4 @@
-# Dependabot version updates: one grouped pull request a week per ecosystem; CI checks each one.
+# Weekly dependency updates. CI checks each group separately.
 version: 2
 updates:
   - package-ecosystem: cargo
@@ -7,6 +7,9 @@ updates:
       interval: weekly
     open-pull-requests-limit: 5
     groups:
+      # egui-wgpu shares the renderer's wgpu device and textures. Check them together before the catch-all group.
+      graphics:
+        patterns: ["wgpu", "egui", "egui-*"]
       cargo:
         patterns: ["*"]
     ignore:

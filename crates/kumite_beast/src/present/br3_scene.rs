@@ -63,7 +63,8 @@ impl Camera {
     pub fn view_proj(&self, aspect: f32) -> Mat4 {
         let dir = Vec3::new(self.yaw.sin() * self.pitch.cos(), self.pitch.sin(), self.yaw.cos() * self.pitch.cos());
         let eye = self.target + dir * self.dist;
-        Mat4::perspective_rh(36f32.to_radians(), aspect.max(0.1), 0.05, 600.0) * Mat4::look_at_rh(eye, self.target, Vec3::Y)
+        glam::camera::rh::proj::directx::perspective(36f32.to_radians(), aspect.max(0.1), 0.05, 600.0)
+            * glam::camera::rh::view::look_at_mat4(eye, self.target, Vec3::Y)
     }
 }
 
