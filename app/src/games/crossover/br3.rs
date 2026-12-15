@@ -140,13 +140,11 @@ pub(super) struct Sounds {
 }
 
 fn load_audio(root: &Path, code: &str, fighter: &Fighter) -> Option<Sounds> {
-    use kumite_game::bloody_roar::{
-        audio::{br3::Br3Sound, Audio},
-        output::br3_sound::{SeParam, SoundCmd},
-    };
+    use kumite_assets::console::output::br3_sound::{SeParam, SoundCmd};
+    use kumite_audio::console::{br3::Br3Sound, Audio};
     let bank = |slot, name: &str| {
         let base = root.join("audio/se").join(name);
-        Some(SoundCmd::LoadBank { slot, cfg: std::fs::read(base.with_extension("CFG")).ok()?, wfp: std::fs::read(base.with_extension("WFP")).ok()? })
+        Some(SoundCmd::LoadBank { slot, cfg: kumite_fs::read(&base.with_extension("CFG")).ok()?, wfp: kumite_fs::read(&base.with_extension("WFP")).ok()? })
     };
     let mut mixer = Audio::offline(48000.);
     let mut driver = Br3Sound::new(root.join("audio/music"));

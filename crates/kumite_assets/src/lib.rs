@@ -8,6 +8,8 @@
 //! Space: glTF metres, y up (the converters already applied the original hardware → glTF axis change).
 
 pub mod avi;
+pub mod console;
+pub mod sound;
 pub mod vf4;
 
 use anyhow::{bail, Context, Result};
@@ -694,13 +696,13 @@ impl Character {
             let j = other.nodes.iter().position(|o| o.name == n.name);
             let r = j.and_then(|j| c.rotations[j].as_ref()).map_or(n.rotation, |v| v[f.min(v.len() - 1)]);
             let mut t = n.translation;
-            if n.parent.is_none() {
-                if let Some(v) = j.and_then(|j| c.translations[j].as_ref()) {
-                    t = v[f.min(v.len() - 1)];
-                    if lock_root_xz {
-                        t.x = 0.0;
-                        t.z = 0.0;
-                    }
+            if n.parent.is_none()
+                && let Some(v) = j.and_then(|j| c.translations[j].as_ref())
+            {
+                t = v[f.min(v.len() - 1)];
+                if lock_root_xz {
+                    t.x = 0.0;
+                    t.z = 0.0;
                 }
             }
             let local = Mat4::from_rotation_translation(r, t);
@@ -1549,10 +1551,10 @@ impl Stage {
                 if let (false, true, Some(c)) = (mipmaps, s.wrap_s() == clamp && s.wrap_t() == clamp, st.clamped.get_mut(t.source().index())) {
                     *c = true;
                 }
-            } else if s.wrap_t() == gltf::texture::WrappingMode::Repeat {
-                if let Some(f) = st.tiled.get_mut(t.source().index()) {
-                    *f = true;
-                }
+            } else if s.wrap_t() == gltf::texture::WrappingMode::Repeat
+                && let Some(f) = st.tiled.get_mut(t.source().index())
+            {
+                *f = true;
             }
         }
         // (Tekken 4's pictures are shared by textures of both wraps: one that any tiles tiles, its reflections' v past 0)

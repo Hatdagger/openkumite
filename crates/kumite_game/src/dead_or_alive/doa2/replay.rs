@@ -421,13 +421,13 @@ pub fn play(f: &mut Fight, p: usize) {
         doa2::face::start(f, p, (a.x8e ^ 0x1000) as i16);
     }
     // 0x23E2C8: the record's effect again (9: starting again, 0xA: off with that kind)
-    if a.x8e & 0x2000 == 0 {
-        if let Some(e) = f.effects.get_mut(usize::from(f.sides[p].b61)) {
-            match a.x8c {
-                9 => (e.on, e.start, e.kind) = (1, 2, 9),
-                0xA => (e.on, e.kind, e.start) = (0, 0xA, 0),
-                _ => {}
-            }
+    if a.x8e & 0x2000 == 0
+        && let Some(e) = f.effects.get_mut(usize::from(f.sides[p].b61))
+    {
+        match a.x8c {
+            9 => (e.on, e.start, e.kind) = (1, 2, 9),
+            0xA => (e.on, e.kind, e.start) = (0, 0xA, 0),
+            _ => {}
         }
     }
     if a.s24 != 0xFF && whole != 0 {

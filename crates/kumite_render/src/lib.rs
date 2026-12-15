@@ -11,6 +11,7 @@
 //!
 //! An [`Overlay`] (the debug UI) can draw into the frame after the scene, before it is presented.
 
+pub mod console;
 mod reflection;
 
 use anyhow::{Context, Result};
@@ -743,6 +744,8 @@ pub struct Renderer {
     config: wgpu::SurfaceConfiguration,
     /// What the scene is drawn as: the surface's format, or its sRGB view when it has no sRGB format.
     frame_format: wgpu::TextureFormat,
+    /// Native gamma-space format, when the surface supports it. Used for console blending.
+    console_format: wgpu::TextureFormat,
     /// Gamma-space 3D target. Android Vulkan allows alternate texture views
     /// even when its surface does not; that path uses an intermediate image.
     gamma_format: wgpu::TextureFormat,
@@ -920,19 +923,20 @@ impl Renderer {
             wgpu::Limits::downlevel_defaults()
         };
         // (2x anti-aliasing, where the adapter has it, needs its own formats' features)
-        let required_features = adapter.features() & (wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES | wgpu::Features::DEPTH32FLOAT_STENCIL8);
+        let required_features = adapter.features() & (wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES | wgpu::Features::DEPTH32FLOAT_STENCIL8 | wgpu::Features::TIMESTAMP_QUERY);
         let (device, queue) =
             adapter.request_device(&wgpu::DeviceDescriptor { label: Some("openkumite"), required_features, required_limits: base.using_resolution(adapter.limits()), ..Default::default() }).await?;
         let max = device.limits().max_texture_dimension_2d;
         let (width, height) = (width.clamp(1, max), height.clamp(1, max));
+        let mut console_format = wgpu::TextureFormat::Bgra8Unorm;
         let config = match &surface {
             Some(surface) => {
                 let mut c = surface.get_default_config(&adapter, width, height).context("surface not supported by the adapter")?;
                 c.present_mode = wgpu::PresentMode::AutoVsync;
-                // allow copying window frames back (screenshots), when the surface supports it
-                if surface.get_capabilities(&adapter).usages.contains(wgpu::TextureUsages::COPY_SRC) {
-                    c.usage |= wgpu::TextureUsages::COPY_SRC;
-                }
+                let caps = surface.get_capabilities(&adapter);
+                console_format = caps.formats.iter().copied().find(|f| !f.is_srgb()).unwrap_or(c.format);
+                // Screenshots and effects which retain the previous frame.
+                c.usage |= caps.usages & (wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST);
                 // overlays (egui) blend in gamma space: they draw through a non-sRGB view of the frame, where the
                 // device allows other view formats (WebGL 2 does not: there they draw into the frame as it is)
                 let views = adapter.get_downlevel_capabilities().flags.contains(wgpu::DownlevelFlags::SURFACE_VIEW_FORMATS);
@@ -1420,6 +1424,7 @@ impl Renderer {
             queue,
             config,
             frame_format,
+            console_format,
             gamma_format: gamma,
             depth,
             globals,
@@ -1489,12 +1494,7 @@ impl Renderer {
             let side = if s.soft_shadows { SHADOW_MAP_SOFT } else { SHADOW_MAP };
             (self.shadow_map, self.shadow_map_group) = shadow_picture(&self.device, &self.texture_layout, &self.sampler_smooth, side);
         }
-        if s.vsync != self.settings.vsync {
-            self.config.present_mode = if s.vsync { wgpu::PresentMode::AutoVsync } else { wgpu::PresentMode::AutoNoVsync };
-            if let Some(surface) = &self.surface {
-                surface.configure(&self.device, &self.config);
-            }
-        }
+        self.set_vsync(s.vsync);
         self.settings = s;
     }
 
@@ -1593,6 +1593,43 @@ impl Renderer {
         let groups = [0, 1].map(|k| self.bind(&views[k], &self.blit_linear));
         let depth = make(depth_format(&self.device), wgpu::TextureUsages::RENDER_ATTACHMENT);
         self.glow = Some(Glow { size, views, groups, depth });
+    }
+
+    fn set_vsync(&mut self, on: bool) {
+        let mode = if on { wgpu::PresentMode::AutoVsync } else { wgpu::PresentMode::AutoNoVsync };
+        if self.config.present_mode != mode {
+            self.config.present_mode = mode;
+            self.configure_surface();
+        }
+    }
+
+    fn configure_surface(&self) {
+        if let Some(surface) = &self.surface {
+            surface.configure(&self.device, &self.config);
+        }
+    }
+
+    /// All passes use the same swap chain. Flush writes on skipped frames so staging allocations retire.
+    fn acquire_surface(&self) -> std::result::Result<wgpu::SurfaceTexture, &'static str> {
+        use wgpu::CurrentSurfaceTexture::*;
+        let surface = self.surface.as_ref().ok_or("suspended")?;
+        let failure = match surface.get_current_texture() {
+            Success(frame) | Suboptimal(frame) => return Ok(frame),
+            Outdated => "outdated",
+            Lost => "lost",
+            Timeout => "timeout",
+            Validation => "validation error",
+            Occluded => "occluded",
+        };
+        self.queue.submit([]);
+        if matches!(failure, "lost" | "outdated" | "validation error") {
+            self.configure_surface();
+        }
+        Err(failure)
+    }
+
+    fn present(&self, frame: wgpu::SurfaceTexture) {
+        self.queue.present(frame);
     }
 
     /// The GPU's largest texture side: frames and the 3D scene's target are at most this.
@@ -2129,22 +2166,13 @@ impl Renderer {
         mut overlay: Option<&mut dyn Overlay>,
     ) -> Result<RenderStats> {
         let mut stats = RenderStats::default();
-        let frame = match &self.surface {
-            Some(surface) => match surface.get_current_texture() {
-                wgpu::CurrentSurfaceTexture::Success(f) | wgpu::CurrentSurfaceTexture::Suboptimal(f) => Some(f),
-                status => {
-                    // Callers can upload poses/meshes before rendering. Even
-                    // without a drawable, submit those writes so their staging
-                    // allocations can retire instead of accumulating offscreen.
-                    self.queue.submit([]);
-                    if !matches!(status, wgpu::CurrentSurfaceTexture::Occluded) {
-                        log::warn!("surface: {status:?}; reconfiguring");
-                        surface.configure(&self.device, &self.config);
-                    }
-                    return Ok(RenderStats { skipped: 1, ..stats });
-                }
-            },
-            None => None,
+        let frame = if self.surface.is_some() {
+            match self.acquire_surface() {
+                Ok(frame) => Some(frame),
+                Err(_) => return Ok(RenderStats { skipped: 1, ..stats }),
+            }
+        } else {
+            None
         };
         let cam = &self.smooth_camera(cam);
         let proj = cam.projection(self.aspect());
@@ -2269,24 +2297,24 @@ impl Renderer {
             let (cw, ch) = if w * 3 > h * 4 { (h * 4 / 3, h) } else { (w, w * 3 / 4) };
             (wgpu::Origin3d { x: (w - cw) / 2, y: (h - ch) / 2, z: 0 }, wgpu::Extent3d { width: cw.max(1), height: ch.max(1), depth_or_array_layers: 1 })
         });
-        if let (Some(s), Some((_, size))) = (&source, rect) {
-            if self.previous.as_ref().is_none_or(|p| p.0.size() != size || p.0.format() != s.format()) {
-                let (format, srgb) = (s.format(), s.format().add_srgb_suffix());
-                let views = [srgb];
-                let texture = self.device.create_texture(&wgpu::TextureDescriptor {
-                    label: Some("previous frame"),
-                    size,
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format,
-                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                    view_formats: if srgb != format { &views } else { &[] },
-                });
-                // (sampled through its sRGB view: its bytes are the frame's)
-                let group = self.bind(&texture.create_view(&wgpu::TextureViewDescriptor { format: Some(srgb), ..Default::default() }), &self.sampler);
-                self.previous = Some((texture, group));
-            }
+        if let (Some(s), Some((_, size))) = (&source, rect)
+            && self.previous.as_ref().is_none_or(|p| p.0.size() != size || p.0.format() != s.format())
+        {
+            let (format, srgb) = (s.format(), s.format().add_srgb_suffix());
+            let views = [srgb];
+            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("previous frame"),
+                size,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: if srgb != format { &views } else { &[] },
+            });
+            // (sampled through its sRGB view: its bytes are the frame's)
+            let group = self.bind(&texture.create_view(&wgpu::TextureViewDescriptor { format: Some(srgb), ..Default::default() }), &self.sampler);
+            self.previous = Some((texture, group));
         }
         // anti-aliased: the passes draw into the samples, resolved into the scene's target
         let msaa = self.scene.as_ref().and_then(|t| t.msaa.as_ref().map(|m| (m.2.clone(), m.3.clone(), t.reload[usize::from(gamma)].clone())));
@@ -2948,7 +2976,7 @@ impl Renderer {
         self.queue.submit([enc.finish()]);
         // (shown before the readback: a failed capture does not drop the frame)
         if let Some(f) = frame {
-            self.queue.present(f);
+            self.present(f);
         }
         if let Some((buf, padded)) = readback {
             self.captured = Some(self.read_back(&buf, padded));

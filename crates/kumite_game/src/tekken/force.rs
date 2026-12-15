@@ -571,7 +571,7 @@ impl ForceStage {
         // the countdown voice: 5, 4, 3, 2, 1
         if fighting {
             let cd = &self.data.constants.countdown;
-            if let Some((_, &c)) = cd.frames.iter().zip(&cd.codes).find(|(&t, _)| t == game.fight.clock) {
+            if let Some((_, &c)) = cd.frames.iter().zip(&cd.codes).find(|&(&t, _)| t == game.fight.clock) {
                 self.events.push(ForceEvent::Sound(c));
             }
         }
@@ -1097,10 +1097,10 @@ impl ForceStage {
         self.slots[0] = Slot { state: 5, class: 4, kind: 0, ..Default::default() };
         for k in 1..self.slots.len() {
             self.slots[k].state = 1;
-            if k >= 2 {
-                if let Some(f) = self.fighter(game, k) {
-                    (f.inactive, f.health) = (true, 0);
-                }
+            if k >= 2
+                && let Some(f) = self.fighter(game, k)
+            {
+                (f.inactive, f.health) = (true, 0);
             }
         }
         game.fight.ko_rule = kumite_sim::KoRule::Both;

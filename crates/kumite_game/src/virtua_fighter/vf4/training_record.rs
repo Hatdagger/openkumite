@@ -160,10 +160,10 @@ impl Recorder {
                 self.weights[i] = 0;
             }
         }
-        if self.weights.iter().all(|&w| w == 0) {
-            if let Some(i) = (0..SLOTS).find(|&i| self.available(i, character)) {
-                self.weights[i] = 100;
-            }
+        if self.weights.iter().all(|&w| w == 0)
+            && let Some(i) = (0..SLOTS).find(|&i| self.available(i, character))
+        {
+            self.weights[i] = 100;
         }
     }
 

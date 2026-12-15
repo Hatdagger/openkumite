@@ -708,10 +708,10 @@ impl Scene {
                 anyhow::ensure!(commands.layout.is_some(), "Command Training needs a newly converted VF4 pack (command_training.json is missing)");
                 anyhow::ensure!(setup.common.throws.is_some(), "Command Training needs a newly converted VF4 pack (throws.json is missing)");
                 let mut training = vf4::command::Training::new(commands, setup.fighters[0].char_id);
-                if let Some(bank) = vf4::command::bank(training.character) {
-                    if let Some(record) = crate::save::Records::load(&[], &[]).vf4_command.remove(bank) {
-                        training.restore_record(record);
-                    }
+                if let Some(bank) = vf4::command::bank(training.character)
+                    && let Some(record) = crate::save::Records::load(&[], &[]).vf4_command.remove(bank)
+                {
+                    training.restore_record(record);
                 }
                 if let Some(id) = command_demo {
                     training.exercise = training.commands.entries.iter().position(|e| e.id == id).context("no such Command Training move for this fighter")?;
@@ -810,12 +810,12 @@ impl Scene {
         self.sounds.clear();
         self.sound_requests(phase, pt, &before);
         if self.command.as_mut().is_some_and(|c| c.after(&self.fight.f[0].move_memory)) {
-            if let Some(command) = &mut self.command {
-                if let (Some(bank), Some(record)) = (vf4::command::bank(command.character), command.take_record_change()) {
-                    let mut save = crate::save::Records::load(&[], &[]);
-                    save.vf4_command.insert(bank.to_owned(), record);
-                    save.save();
-                }
+            if let Some(command) = &mut self.command
+                && let (Some(bank), Some(record)) = (vf4::command::bank(command.character), command.take_record_change())
+            {
+                let mut save = crate::save::Records::load(&[], &[]);
+                save.vf4_command.insert(bank.to_owned(), record);
+                save.save();
             }
             // cmtrWazaCheckDisp requests 0x904. Port 9 holds Training's
             // unique bank here, not the character selector's bank.
@@ -1003,34 +1003,34 @@ impl Scene {
             });
             let mut worlds = self.setup.pose(i, f);
             let data = &self.setup.fighters[i];
-            if i == 1 {
-                if let Some(count) = self.command.as_ref().and_then(|c| c.opponent_countdown()) {
-                    // lttsDispCountOnHead (0x31ffe0) projects the neck plus
-                    // half a metre into the 640 x 480 training viewport.
-                    if let Some(head) = data.joints.iter().position(|j| j.name == "j_kubi").and_then(|j| worlds.get(j)) {
-                        let point = head.w_axis.truncate() + Vec3::Y * 0.5;
-                        let clip = self.camera.projection(4.0 / 3.0) * self.camera.view() * point.extend(1.0);
-                        if clip.w > 0.0 {
-                            let x = 320.0 * (1.0 + clip.x / clip.w) - 64.0;
-                            // The gameplay matrix already includes the 16-line
-                            // vertical crop, so map Y into its 448 display lines.
-                            let y = 224.0 * (1.0 - clip.y / clip.w);
-                            count_plate = Some((count, [x.trunc(), y.trunc()]));
-                        }
+            if i == 1
+                && let Some(count) = self.command.as_ref().and_then(|c| c.opponent_countdown())
+            {
+                // lttsDispCountOnHead (0x31ffe0) projects the neck plus
+                // half a metre into the 640 x 480 training viewport.
+                if let Some(head) = data.joints.iter().position(|j| j.name == "j_kubi").and_then(|j| worlds.get(j)) {
+                    let point = head.w_axis.truncate() + Vec3::Y * 0.5;
+                    let clip = self.camera.projection(4.0 / 3.0) * self.camera.view() * point.extend(1.0);
+                    if clip.w > 0.0 {
+                        let x = 320.0 * (1.0 + clip.x / clip.w) - 64.0;
+                        // The gameplay matrix already includes the 16-line
+                        // vertical crop, so map Y into its 448 display lines.
+                        let y = 224.0 * (1.0 - clip.y / clip.w);
+                        count_plate = Some((count, [x.trunc(), y.trunc()]));
                     }
                 }
             }
-            if let Some(motion) = self.face_motion(i) {
-                if let Some(head) = data.joints.iter().position(|j| j.name == "j_kubi") {
-                    let skin = worlds[head] * Mat4::from_cols_array(&data.joints[head].inv_bind);
-                    let rotation = vf4::face::Rig::eye_rotation(&motion.ch, f.mot.f, f.mot.mirror, data.char_id, data.costume);
-                    for side in ["l", "r"] {
-                        let eye = data.joints.iter().position(|j| j.name == format!("j_eye_{side}"));
-                        let pivot = data.joints.iter().position(|j| j.name == format!("c_eye_{side}"));
-                        if let (Some(eye), Some(pivot)) = (eye, pivot) {
-                            let ib = Mat4::from_cols_array(&data.joints[pivot].inv_bind);
-                            worlds[eye] = skin * ib.inverse() * rotation * ib * Mat4::from_cols_array(&data.joints[eye].inv_bind).inverse();
-                        }
+            if let Some(motion) = self.face_motion(i)
+                && let Some(head) = data.joints.iter().position(|j| j.name == "j_kubi")
+            {
+                let skin = worlds[head] * Mat4::from_cols_array(&data.joints[head].inv_bind);
+                let rotation = vf4::face::Rig::eye_rotation(&motion.ch, f.mot.f, f.mot.mirror, data.char_id, data.costume);
+                for side in ["l", "r"] {
+                    let eye = data.joints.iter().position(|j| j.name == format!("j_eye_{side}"));
+                    let pivot = data.joints.iter().position(|j| j.name == format!("c_eye_{side}"));
+                    if let (Some(eye), Some(pivot)) = (eye, pivot) {
+                        let ib = Mat4::from_cols_array(&data.joints[pivot].inv_bind);
+                        worlds[eye] = skin * ib.inverse() * rotation * ib * Mat4::from_cols_array(&data.joints[eye].inv_bind).inverse();
                     }
                 }
             }
@@ -1294,12 +1294,13 @@ pub fn shot(root: &Path, args: &[String], out: &Path) -> Result<()> {
     let fixed_eye = arg(args, "--inspect-stage-eye").map(|v| v.split(',').map(str::parse::<f32>).collect::<std::result::Result<Vec<_>, _>>()).transpose()?;
     let fixed_target = arg(args, "--look").map(|v| v.split(',').map(str::parse::<f32>).collect::<std::result::Result<Vec<_>, _>>()).transpose()?;
     let fix_camera = |camera: &mut Camera| {
-        if let (Some(eye), Some(target)) = (&fixed_eye, &fixed_target) {
-            if eye.len() == 3 && target.len() == 3 {
-                camera.eye = Vec3::from_slice(eye);
-                camera.target = Vec3::from_slice(target);
-                camera.roll = 0.0;
-            }
+        if let (Some(eye), Some(target)) = (&fixed_eye, &fixed_target)
+            && eye.len() == 3
+            && target.len() == 3
+        {
+            camera.eye = Vec3::from_slice(eye);
+            camera.target = Vec3::from_slice(target);
+            camera.roll = 0.0;
         }
     };
     // Headless diagnostic posing, separate from live gameplay and input.
@@ -1329,13 +1330,13 @@ pub fn shot(root: &Path, args: &[String], out: &Path) -> Result<()> {
             c.step = t as u64;
         }
         let pads = [0, 1].map(|i| scripts[i].get(t).copied().unwrap_or_default());
-        if t == 30 {
-            if let Some(segment) = break_segment {
-                let mut broken = scene.fight.crossover_fences();
-                broken[segment] = true;
-                broken[(segment + 1) % 24] = true;
-                scene.fight.crossover_restore_fences(broken);
-            }
+        if t == 30
+            && let Some(segment) = break_segment
+        {
+            let mut broken = scene.fight.crossover_fences();
+            broken[segment] = true;
+            broken[(segment + 1) % 24] = true;
+            scene.fight.crossover_restore_fences(broken);
         }
         fix_camera(&mut scene.camera);
         scene.step(pads);
@@ -1677,10 +1678,10 @@ mod window {
             self.leave_fight();
             let mut selection = crate::vf4menu::Selection::new(action);
             for (i, key) in ["--player", "--opponent"].into_iter().enumerate() {
-                if let Some(code) = arg(&self.fight_args, key) {
-                    if let Some(slot) = vf4::menu::ROSTER.iter().position(|&s| s == code) {
-                        selection.slots[i] = slot;
-                    }
+                if let Some(code) = arg(&self.fight_args, key)
+                    && let Some(slot) = vf4::menu::ROSTER.iter().position(|&s| s == code)
+                {
+                    selection.slots[i] = slot;
                 }
             }
             if let Some((front, _)) = self.menu.as_mut() {
@@ -2071,10 +2072,10 @@ mod window {
                             }
                         } else {
                             self.title_transition = Some(web_time::Instant::now());
-                            if let (Some(audio), Some((front, _))) = (self.audio.as_mut(), self.menu.as_ref()) {
-                                if let Some(file) = front.menu_sound("mask") {
-                                    audio.sfx(&file, 1.0, 1.0);
-                                }
+                            if let (Some(audio), Some((front, _))) = (self.audio.as_mut(), self.menu.as_ref())
+                                && let Some(file) = front.menu_sound("mask")
+                            {
+                                audio.sfx(&file, 1.0, 1.0);
                             }
                         }
                     }
@@ -2082,13 +2083,14 @@ mod window {
                 return;
             }
             if self.menu_active {
-                if state == ElementState::Pressed && !repeat {
-                    if let Err(e) = self.menu_key(c) {
-                        log::error!("{e:#}");
-                        self.arcade = None;
-                        if let Some((front, _)) = self.menu.as_mut() {
-                            front.notice = Some(format!("Could not load the fight: {e}"));
-                        }
+                if state == ElementState::Pressed
+                    && !repeat
+                    && let Err(e) = self.menu_key(c)
+                {
+                    log::error!("{e:#}");
+                    self.arcade = None;
+                    if let Some((front, _)) = self.menu.as_mut() {
+                        front.notice = Some(format!("Could not load the fight: {e}"));
                     }
                 }
                 return;
@@ -2117,11 +2119,12 @@ mod window {
                 return;
             }
             if self.training_active() || self.command_demo() {
-                if state == ElementState::Pressed && !repeat {
-                    if let Err(e) = self.training_key(c) {
-                        self.error = Some(e);
-                        el.exit();
-                    }
+                if state == ElementState::Pressed
+                    && !repeat
+                    && let Err(e) = self.training_key(c)
+                {
+                    self.error = Some(e);
+                    el.exit();
                 }
                 return;
             }
@@ -2305,10 +2308,10 @@ mod window {
             } else {
                 None
             };
-            if let (Some(layer), Some(window)) = (layer, self.window.as_deref()) {
-                if layer.on_event(window, &event) {
-                    return;
-                }
+            if let (Some(layer), Some(window)) = (layer, self.window.as_deref())
+                && layer.on_event(window, &event)
+            {
+                return;
             }
             match event {
                 WindowEvent::CloseRequested => el.exit(),
@@ -2449,14 +2452,15 @@ mod window {
                             if a.state() != State::Fighting {
                                 let previous = a.state();
                                 a.continue_frame();
-                                if previous != State::GameOver && a.state() == State::GameOver {
-                                    if let (Some(s), Some(audio)) = (self.scene.as_ref(), self.audio.as_mut()) {
-                                        audio.music(stream_music(&self.root, &s.sound_ids, 0x35c, false).as_ref());
-                                        // gameover_init_wait requests sound 0x3b9,
-                                        // SE_SYSTEM set 1 sequence 18 (announcer).
-                                        if let Some(file) = s.se_file("SE_SYSTEM", 1, 18) {
-                                            audio.sfx(&file, 1.0, 1.0);
-                                        }
+                                if previous != State::GameOver
+                                    && a.state() == State::GameOver
+                                    && let (Some(s), Some(audio)) = (self.scene.as_ref(), self.audio.as_mut())
+                                {
+                                    audio.music(stream_music(&self.root, &s.sound_ids, 0x35c, false).as_ref());
+                                    // gameover_init_wait requests sound 0x3b9,
+                                    // SE_SYSTEM set 1 sequence 18 (announcer).
+                                    if let Some(file) = s.se_file("SE_SYSTEM", 1, 18) {
+                                        audio.sfx(&file, 1.0, 1.0);
                                     }
                                 }
                                 if a.return_to_menu() {
@@ -2482,22 +2486,22 @@ mod window {
                             }
                             if s.fight.phase == vf4::fight::Phase::Over {
                                 if self.versus {
-                                    if !self.vs_session.showing_result {
-                                        if let Some((front, _)) = self.menu.as_mut() {
-                                            let player = arg(&self.fight_args, "--player").unwrap_or_else(|| "AKI".into()).to_uppercase();
-                                            let opponent = arg(&self.fight_args, "--opponent").unwrap_or_else(|| "LAU".into()).to_uppercase();
-                                            front.record_vs([&player, &opponent], self.vs_profiles, s.fight.winner);
-                                        }
+                                    if !self.vs_session.showing_result
+                                        && let Some((front, _)) = self.menu.as_mut()
+                                    {
+                                        let player = arg(&self.fight_args, "--player").unwrap_or_else(|| "AKI".into()).to_uppercase();
+                                        let opponent = arg(&self.fight_args, "--opponent").unwrap_or_else(|| "LAU".into()).to_uppercase();
+                                        front.record_vs([&player, &opponent], self.vs_profiles, s.fight.winner);
                                     }
                                     self.vs_session.finish(s.fight.winner);
                                     self.held.clear();
                                 }
                                 if let Some(a) = self.arcade.as_mut() {
                                     a.finish_match(s.fight.winner == Some(0));
-                                    if matches!(a.state(), State::Continue { .. }) {
-                                        if let Some(audio) = self.audio.as_mut() {
-                                            audio.music(stream_music(&self.root, &s.sound_ids, 0x359, false).as_ref());
-                                        }
+                                    if matches!(a.state(), State::Continue { .. })
+                                        && let Some(audio) = self.audio.as_mut()
+                                    {
+                                        audio.music(stream_music(&self.root, &s.sound_ids, 0x359, false).as_ref());
                                     }
                                     if let Some((h, _)) = s.hud.as_mut() {
                                         h.arcade = Some(a.state());
@@ -2548,7 +2552,7 @@ mod window {
                 // Consume the selection button and other taps during the load.
                 // Retain actual button releases so guard cannot get stuck.
                 self.gamepads.poll(&self.controls);
-                self.gamepads.pads4(&self.controls);
+                self.gamepads.frame_pads(&self.controls);
                 if self.occluded || self.suspended {
                     el.set_control_flow(ControlFlow::Wait);
                     return;
@@ -2579,7 +2583,7 @@ mod window {
             }
             {
                 let mut presses: Vec<_> = self.gamepads.poll(&self.controls).into_iter().map(|(p, b, _)| (p, b)).collect();
-                let directions = self.gamepads.pads4(&self.controls);
+                let directions = self.gamepads.frame_pads(&self.controls);
                 let held = self.gamepads.held();
                 let menu = self.pad_menu_active();
                 let demo = self.command_demo();
@@ -2601,21 +2605,22 @@ mod window {
             }
             #[cfg(target_arch = "wasm32")]
             {
-                if let (Some(w), Some(page)) = (&self.window, web_sys::window()) {
-                    if let (Some(cw), Some(ch)) = (page.inner_width().ok().and_then(|v| v.as_f64()), page.inner_height().ok().and_then(|v| v.as_f64())) {
-                        if self.page_size != [cw, ch] && cw > 0.0 && ch > 0.0 {
-                            self.page_size = [cw, ch];
-                            let _ = w.request_inner_size(winit::dpi::LogicalSize::new(cw, ch));
-                        }
-                    }
+                if let (Some(w), Some(page)) = (&self.window, web_sys::window())
+                    && let (Some(cw), Some(ch)) = (page.inner_width().ok().and_then(|v| v.as_f64()), page.inner_height().ok().and_then(|v| v.as_f64()))
+                    && self.page_size != [cw, ch]
+                    && cw > 0.0
+                    && ch > 0.0
+                {
+                    self.page_size = [cw, ch];
+                    let _ = w.request_inner_size(winit::dpi::LogicalSize::new(cw, ch));
                 }
                 let arrived = self.pending.borrow_mut().take();
-                if let Some(result) = arrived {
-                    if let Err(e) = result.and_then(|r| self.attach(self.window.clone().context("VF4 window missing")?, r)) {
-                        crate::page_error(&format!("VF4: {e:#}"));
-                        self.error = Some(e);
-                        el.exit();
-                    }
+                if let Some(result) = arrived
+                    && let Err(e) = result.and_then(|r| self.attach(self.window.clone().context("VF4 window missing")?, r))
+                {
+                    crate::page_error(&format!("VF4: {e:#}"));
+                    self.error = Some(e);
+                    el.exit();
                 }
                 if let Some(audio) = self.audio.as_mut() {
                     audio.resume();
@@ -2841,17 +2846,17 @@ impl SoloBody {
         let f = &fight.f[0];
         let mut worlds = pose.map_or_else(|| setup.pose(i, f), |p| p.to_vec());
         let data = &setup.fighters[i];
-        if let Some(motion) = face_motion {
-            if let Some(head) = data.joints.iter().position(|j| j.name == "j_kubi") {
-                let skin = worlds[head] * Mat4::from_cols_array(&data.joints[head].inv_bind);
-                let rotation = vf4::face::Rig::eye_rotation(&motion.ch, f.mot.f, f.mot.mirror, data.char_id, data.costume);
-                for side in ["l", "r"] {
-                    let eye = data.joints.iter().position(|j| j.name == format!("j_eye_{side}"));
-                    let pivot = data.joints.iter().position(|j| j.name == format!("c_eye_{side}"));
-                    if let (Some(eye), Some(pivot)) = (eye, pivot) {
-                        let ib = Mat4::from_cols_array(&data.joints[pivot].inv_bind);
-                        worlds[eye] = skin * ib.inverse() * rotation * ib * Mat4::from_cols_array(&data.joints[eye].inv_bind).inverse();
-                    }
+        if let Some(motion) = face_motion
+            && let Some(head) = data.joints.iter().position(|j| j.name == "j_kubi")
+        {
+            let skin = worlds[head] * Mat4::from_cols_array(&data.joints[head].inv_bind);
+            let rotation = vf4::face::Rig::eye_rotation(&motion.ch, f.mot.f, f.mot.mirror, data.char_id, data.costume);
+            for side in ["l", "r"] {
+                let eye = data.joints.iter().position(|j| j.name == format!("j_eye_{side}"));
+                let pivot = data.joints.iter().position(|j| j.name == format!("c_eye_{side}"));
+                if let (Some(eye), Some(pivot)) = (eye, pivot) {
+                    let ib = Mat4::from_cols_array(&data.joints[pivot].inv_bind);
+                    worlds[eye] = skin * ib.inverse() * rotation * ib * Mat4::from_cols_array(&data.joints[eye].inv_bind).inverse();
                 }
             }
         }

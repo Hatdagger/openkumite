@@ -559,30 +559,31 @@ impl Runtime {
         if g.phase == CrossPhase::Replay {
             return;
         }
-        if matches!(g.phase, CrossPhase::Intro | CrossPhase::Result) {
-            if let (Some(b), Some(sounds)) = (g.br3.as_ref().filter(|b| b.presenting()), self.br3.as_ref().and_then(|body| body.sounds.as_ref())) {
-                if let Some(line) = b.voice().and_then(|entry| sounds.voices.get(&entry)).filter(|line| !line.is_empty()) {
-                    audio.pcm(line);
-                    self.voice_count[1] += 1;
-                    self.sound_count += 1;
-                }
-                if b.change_frame() == Some(0) {
-                    audio.pcm(&sounds.release);
-                    self.sound_count += 1;
-                }
+        if matches!(g.phase, CrossPhase::Intro | CrossPhase::Result)
+            && let (Some(b), Some(sounds)) = (g.br3.as_ref().filter(|b| b.presenting()), self.br3.as_ref().and_then(|body| body.sounds.as_ref()))
+        {
+            if let Some(line) = b.voice().and_then(|entry| sounds.voices.get(&entry)).filter(|line| !line.is_empty()) {
+                audio.pcm(line);
+                self.voice_count[1] += 1;
+                self.sound_count += 1;
+            }
+            if b.change_frame() == Some(0) {
+                audio.pcm(&sounds.release);
+                self.sound_count += 1;
             }
         }
-        if phase == CrossPhase::Fight && g.phase == CrossPhase::Fight {
-            if let (Some(previous), Some(b), Some(sounds)) = (gauge, &g.br3, self.br3.as_ref().and_then(|body| body.sounds.as_ref())) {
-                use kumite_game::crossover::br3::{FULL, READY};
-                if b.change_frame() == Some(0) {
-                    audio.pcm(if b.beast() { &sounds.change } else { &sounds.revert });
-                    self.sound_count += 1;
-                }
-                if [READY, FULL].iter().any(|&mark| previous < mark && b.energy() >= mark) {
-                    audio.pcm(&sounds.ready);
-                    self.sound_count += 1;
-                }
+        if phase == CrossPhase::Fight
+            && g.phase == CrossPhase::Fight
+            && let (Some(previous), Some(b), Some(sounds)) = (gauge, &g.br3, self.br3.as_ref().and_then(|body| body.sounds.as_ref()))
+        {
+            use kumite_game::crossover::br3::{FULL, READY};
+            if b.change_frame() == Some(0) {
+                audio.pcm(if b.beast() { &sounds.change } else { &sounds.revert });
+                self.sound_count += 1;
+            }
+            if [READY, FULL].iter().any(|&mark| previous < mark && b.energy() >= mark) {
+                audio.pcm(&sounds.ready);
+                self.sound_count += 1;
             }
         }
         let events = Self::hit_events(g);
@@ -610,27 +611,32 @@ impl Runtime {
             }
         }
         let mut wanted = vec![];
-        if phase != CrossPhase::Result && g.phase == CrossPhase::Result && g.winner.is_none() {
-            if let Some(sound) = self.announcer.announce(tekken::bout::Announcement::Draw, [true; 2]) {
-                audio.sound(&sound);
-                self.sound_count += 1;
-            }
+        if phase != CrossPhase::Result
+            && g.phase == CrossPhase::Result
+            && g.winner.is_none()
+            && let Some(sound) = self.announcer.announce(tekken::bout::Announcement::Draw, [true; 2])
+        {
+            audio.sound(&sound);
+            self.sound_count += 1;
         }
 
-        if phase == CrossPhase::Ready && g.phase == CrossPhase::Fight {
-            if let Some(sound) = self.announcer.announce(tekken::bout::Announcement::Fight, [true; 2]) {
-                audio.sound(&sound);
-                self.sound_count += 1;
-            }
+        if phase == CrossPhase::Ready
+            && g.phase == CrossPhase::Fight
+            && let Some(sound) = self.announcer.announce(tekken::bout::Announcement::Fight, [true; 2])
+        {
+            audio.sound(&sound);
+            self.sound_count += 1;
         }
         if phase == CrossPhase::Fight && g.phase == CrossPhase::Ko && g.ring_out.is_some() {
             wanted.push(("SE_SYSTEM", 1, 17));
         }
-        if phase == CrossPhase::Fight && g.phase == CrossPhase::Ko && g.ring_out.is_none() {
-            if let Some(sound) = self.announcer.announce(g.announcement(), [true; 2]) {
-                audio.sound(&sound);
-                self.sound_count += 1;
-            }
+        if phase == CrossPhase::Fight
+            && g.phase == CrossPhase::Ko
+            && g.ring_out.is_none()
+            && let Some(sound) = self.announcer.announce(g.announcement(), [true; 2])
+        {
+            audio.sound(&sound);
+            self.sound_count += 1;
         }
         let focus = g.intro_focus().or_else(|| g.result_focus());
         if let (Some(i), Some(x), Some(s)) = (g.doa2_seat().filter(|&i| focus.is_none_or(|f| f == i)), &g.doa2, self.doa2.as_ref().and_then(|b| b.sounds.as_ref())) {
@@ -655,10 +661,10 @@ impl Runtime {
             for e in info.timeline.iter().filter(|e| e.kind == "sound" && e.id >= 0 && e.frame as f32 > from && e.frame as f32 <= m.f) {
                 let id = e.id as usize;
                 let entry = if id < 3201 { &self.sound_ids["ids"][id] } else { &self.sound_ids["added"][id - 3201] };
-                if let (Some(set), Some(seq)) = (entry[0].as_i64(), entry[1].as_i64()) {
-                    if (0..0x7ffd).contains(&set) {
-                        wanted.push(("SE_FD", set, seq));
-                    }
+                if let (Some(set), Some(seq)) = (entry[0].as_i64(), entry[1].as_i64())
+                    && (0..0x7ffd).contains(&set)
+                {
+                    wanted.push(("SE_FD", set, seq));
                 }
             }
         }
@@ -930,10 +936,11 @@ impl Runtime {
                 }
             }
         }
-        if paired.is_none() && (matches!(game.phase, CrossPhase::Fight | CrossPhase::Ko | CrossPhase::Replay) || game.result_focus() == Some(1)) {
-            if let (Some(body), Some(f)) = (&self.br3, &game.br3) {
-                body.change.draw(f, game.views[1].position, &mut cam, &mut sheets);
-            }
+        if paired.is_none()
+            && (matches!(game.phase, CrossPhase::Fight | CrossPhase::Ko | CrossPhase::Replay) || game.result_focus() == Some(1))
+            && let (Some(body), Some(f)) = (&self.br3, &game.br3)
+        {
+            body.change.draw(f, game.views[1].position, &mut cam, &mut sheets);
         }
         let particles =
             kumite_render::Particles { texture: &self.effect_texture, alpha: &alpha, additive: &add, flat_alpha: &[], flat_add: &[], soft_alpha: &soft, soft_add: &[], sheets: &sheets, under: &[] };

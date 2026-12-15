@@ -161,11 +161,11 @@ impl Ac<'_> {
             for k in 0..8 {
                 let at = self.s(p).sk.bones[POINT_BONES[k]].point(POINT_AT[k]);
                 let mut w = self.wall_at(p, g, at);
-                if w.kind < 8 {
-                    if let Some((i, obstacle)) = column.and_then(|i| column_hit(i, self.s(p).pos, at).map(|wall| (i, wall))) {
-                        self.me(p).fc88 = i as i32;
-                        w = obstacle;
-                    }
+                if w.kind < 8
+                    && let Some((i, obstacle)) = column.and_then(|i| column_hit(i, self.s(p).pos, at).map(|wall| (i, wall)))
+                {
+                    self.me(p).fc88 = i as i32;
+                    w = obstacle;
                 }
                 if w.kind < 8 {
                     continue;

@@ -5,6 +5,23 @@
 //! - one frame's pad ([`NetInput`]);
 //! - a UDP link's reliable channel ([`reliable::Reliable`]).
 
+#[cfg(not(target_arch = "wasm32"))]
+#[cfg(feature = "runtime")]
+pub mod direct;
+#[cfg(feature = "runtime")]
+pub mod driver;
+#[cfg(feature = "runtime")]
+pub mod link;
+#[cfg(feature = "runtime")]
+pub mod lockstep;
+#[cfg(feature = "runtime")]
+pub mod online;
+#[cfg(feature = "runtime")]
+mod transport;
+
+/// The maximum number of Unicode characters in a lobby name.
+pub const MAX_NAME: usize = 16;
+
 pub mod peers;
 pub mod reliable;
 
@@ -25,6 +42,26 @@ pub struct Member {
     pub token: Token,
     pub name: String,
     pub locals: u8,
+}
+
+/// Validate a room before assigning seats or indexing a per-player frame. A computer
+/// contributes one or two local pads. Each computer needs its own odd session token.
+pub fn valid_roster(members: &[Member], capacity: usize) -> bool {
+    !members.is_empty()
+        && members.len() <= capacity
+        && members.iter().all(|m| (1..=2).contains(&m.locals) && m.name.chars().count() <= MAX_NAME && m.token % 2 == 1)
+        && members.iter().map(|m| m.locals as usize).sum::<usize>() <= capacity
+        && members.iter().enumerate().all(|(i, m)| members[..i].iter().all(|o| o.token != m.token))
+}
+
+#[test]
+fn negotiated_roster_capacity() {
+    let mut seats: Vec<_> = (0..4).map(|i| Member { token: 2 * i + 1, name: format!("peer{i}"), locals: 2 }).collect();
+    assert!(valid_roster(&seats, 8));
+    assert!(!valid_roster(&seats, 7));
+    seats[3].token = seats[0].token;
+    assert!(!valid_roster(&seats, 8));
+    assert!(!valid_roster(&[], 8));
 }
 
 /// What the room says.

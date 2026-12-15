@@ -67,10 +67,8 @@ impl Root {
                 d.message = back.message;
                 // Drop the game and its GPU surface before recreating the launcher renderer.
                 self.now = Now::Data(Box::new(d));
-                if resume {
-                    if let Now::Data(d) = &mut self.now {
-                        d.resumed(event_loop);
-                    }
+                if resume && let Now::Data(d) = &mut self.now {
+                    d.resumed(event_loop);
                 }
             }
             Now::Data(d) if d.play => {

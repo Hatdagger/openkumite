@@ -654,10 +654,10 @@ pub fn headless(root: &Path, args: &[String]) -> Result<()> {
                 }
             }
         }
-        if step == frames {
-            if let Some(out) = arg(args, "--shot") {
-                crate::write_png(Path::new(&out), &r.capture()?)?;
-            }
+        if step == frames
+            && let Some(out) = arg(args, "--shot")
+        {
+            crate::write_png(Path::new(&out), &r.capture()?)?;
         }
         // the next match: other fighters, costumes, stage
         n += 1;
@@ -790,7 +790,7 @@ mod window {
         fn clear_taps(&mut self) {
             self.tapped.clear();
             self.shoulders = [0; 2];
-            let _ = self.gamepads.pads4(&self.controls);
+            let _ = self.gamepads.frame_pads(&self.controls);
         }
 
         fn menu(&mut self, key: Key) {
@@ -868,7 +868,7 @@ mod window {
                     self.tapped.clear();
                     let held = self.gamepads.held();
                     let taps = std::mem::take(&mut self.shoulders);
-                    let pads = self.gamepads.pads4(&self.controls);
+                    let pads = self.gamepads.frame_pads(&self.controls);
                     let side = |p: usize| {
                         let bits = held[p].iter().flatten().fold(taps[p], |mask, &b| mask | shoulder(self.controls.pad(p), b));
                         ps2(pads[p].map_or(keys[p], |g| crate::controls::merge(g, keys[p]))) | bits
@@ -944,10 +944,10 @@ mod window {
         }
 
         fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
-            if let (Some(egui), Some(w), None) = (self.egui.as_mut(), self.window.as_deref(), self.bout.as_ref()) {
-                if egui.on_event(w, &event) {
-                    return;
-                }
+            if let (Some(egui), Some(w), None) = (self.egui.as_mut(), self.window.as_deref(), self.bout.as_ref())
+                && egui.on_event(w, &event)
+            {
+                return;
             }
             match event {
                 WindowEvent::CloseRequested => el.exit(),
@@ -979,10 +979,10 @@ mod window {
                         }
                         return;
                     }
-                    if self.bout.is_none() {
-                        if let Some((_, k)) = self.controls.menu_key(c) {
-                            self.menu(k);
-                        }
+                    if self.bout.is_none()
+                        && let Some((_, k)) = self.controls.menu_key(c)
+                    {
+                        self.menu(k);
                     }
                 }
                 WindowEvent::RedrawRequested => self.redraw(),

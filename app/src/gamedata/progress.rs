@@ -172,14 +172,13 @@ impl Progress {
                 }
             }
             Kind::Convert(Part::Br1 | Part::Br2 | Part::Br3) => {
-                if let Some((counts, step)) = l.strip_prefix('[').and_then(|line| line.split_once("] ")) {
-                    if let Some((done, total)) = counts.split_once('/') {
-                        if let (Ok(done), Ok(total)) = (done.parse::<u32>(), total.parse::<u32>()) {
-                            let frac = |n: u32| (n as f32 / total.max(1) as f32).min(0.99);
-                            self.mark(frac(done), frac(done.saturating_add(1)), t);
-                            self.doing = step.to_owned();
-                        }
-                    }
+                if let Some((counts, step)) = l.strip_prefix('[').and_then(|line| line.split_once("] "))
+                    && let Some((done, total)) = counts.split_once('/')
+                    && let (Ok(done), Ok(total)) = (done.parse::<u32>(), total.parse::<u32>())
+                {
+                    let frac = |n: u32| (n as f32 / total.max(1) as f32).min(0.99);
+                    self.mark(frac(done), frac(done.saturating_add(1)), t);
+                    self.doing = step.to_owned();
                 }
             }
             Kind::Convert(Part::Doa2) => {

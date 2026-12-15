@@ -784,10 +784,10 @@ impl Targets {
             0 | 2 => {
                 for (slot, &w) in faces[usize::from(ch / 2)].weights.iter().enumerate().skip(1) {
                     let w = w.clamp(0.0, 1.0);
-                    if let Some(t) = c.slots.get(slot).and_then(|&t| usize::try_from(t).ok()).and_then(|t| c.targets.get(t)) {
-                        if w != 0.0 {
-                            add.push((t, w));
-                        }
+                    if let Some(t) = c.slots.get(slot).and_then(|&t| usize::try_from(t).ok()).and_then(|t| c.targets.get(t))
+                        && w != 0.0
+                    {
+                        add.push((t, w));
                     }
                 }
             }

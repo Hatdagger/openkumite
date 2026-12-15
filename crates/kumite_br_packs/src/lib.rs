@@ -2,9 +2,9 @@
 mod sectors;
 pub use sectors::{br1, br3};
 
-use anyhow::{Result, bail, ensure};
+use anyhow::{bail, ensure, Result};
 use ok_br2_converter::{ReadAt, SectorReader};
-use ok_converter_common::disc::{Folder, is_archive, main_image, unpack};
+use ok_converter_common::disc::{is_archive, main_image, unpack, Folder};
 use ok_converter_common::io::Store;
 use ok_converter_common::io::{Ctx, ReadSeek};
 use std::io::{Read, Seek, SeekFrom};
@@ -70,7 +70,11 @@ fn open_image(folder: &dyn Folder, name: &str, audio: bool) -> Result<Box<dyn Se
             }
             input(open(n).map_err(std::io::Error::other)?)
         };
-        if audio { Box::new(ok_br2_converter::open_cue_all(&cue, &mut track)?) } else { ok_br2_converter::open_cue(&cue, &mut track)? }
+        if audio {
+            Box::new(ok_br2_converter::open_cue_all(&cue, &mut track)?)
+        } else {
+            ok_br2_converter::open_cue(&cue, &mut track)?
+        }
     } else {
         ok_br2_converter::open_read_at(input(file)?)?
     };

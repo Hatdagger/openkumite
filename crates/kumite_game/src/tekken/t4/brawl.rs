@@ -184,7 +184,7 @@ impl T4Fight {
     }
 
     /// The floor under the fight camera's eye over [`Self::brawl_ground`] (as [`eye_floor`]'s).
-    fn brawl_under(&self, m: &Melee) -> impl Fn([f32; 3], f32) -> f32 {
+    fn brawl_under(&self, m: &Melee) -> impl Fn([f32; 3], f32) -> f32 + use<> {
         let (fl, g) = (self.floor.clone(), self.brawl_ground(m));
         move |p: [f32; 3], was: f32| fl.as_deref().map_or(was, |fl| fl.under(Vec3::new(p[0], 0.0, p[2]), was + g) - g)
     }
@@ -473,16 +473,17 @@ impl T4Fight {
             }
             // Hold each winner independently. A short victory motion may end
             // while the partner's pose and the announcer are still playing.
-            if let Phase::Result(Some(w), n) = self.phase {
-                if n > 0 && b.wins[w] >= self.rounds_to_win {
-                    for a in b.members(w) {
-                        let (prev, k) = self.replay_actor(&b, a);
-                        let old = &prev.fight.p[k];
-                        let current = &mut melee.actors[a];
-                        let stance = own[a].stance();
-                        if old.health > 0 && old.mv != stance && (current.mv == stance || current.mv == old.mv && current.frame < old.frame) {
-                            current.clone_from(old);
-                        }
+            if let Phase::Result(Some(w), n) = self.phase
+                && n > 0
+                && b.wins[w] >= self.rounds_to_win
+            {
+                for a in b.members(w) {
+                    let (prev, k) = self.replay_actor(&b, a);
+                    let old = &prev.fight.p[k];
+                    let current = &mut melee.actors[a];
+                    let stance = own[a].stance();
+                    if old.health > 0 && old.mv != stance && (current.mv == stance || current.mv == old.mv && current.frame < old.frame) {
+                        current.clone_from(old);
                     }
                 }
             }

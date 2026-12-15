@@ -635,10 +635,10 @@ impl Ch<'_> {
     fn set(&mut self, n: u16) {
         // shortcut: tag battles first pick the partner's side (0x203B68); port with tag
         let mut n = n;
-        if self.s().f9a2 != 0 {
-            if let Some(&(_, to)) = self.c.set_remap.iter().find(|p| p.0 == n) {
-                n = to;
-            }
+        if self.s().f9a2 != 0
+            && let Some(&(_, to)) = self.c.set_remap.iter().find(|p| p.0 == n)
+        {
+            n = to;
         }
         (self.f.dbe8, self.f.dbec, self.f.dbf0) = (i32::from(n), 0, 0);
         let d = self.d[self.side];

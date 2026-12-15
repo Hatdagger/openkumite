@@ -274,10 +274,10 @@ impl BowlScene {
         }
         // (SELECT switched the hand: its other motions)
         let k = self.bowl.current;
-        if let (Some(p), Some(c), Some(Some(o))) = (self.bowl.players.get(k), self.clips.get_mut(k), self.other_clips.get_mut(k)) {
-            if o.left == p.left {
-                std::mem::swap(c, o);
-            }
+        if let (Some(p), Some(c), Some(Some(o))) = (self.bowl.players.get(k), self.clips.get_mut(k), self.other_clips.get_mut(k))
+            && o.left == p.left
+        {
+            std::mem::swap(c, o);
         }
         let Some(c) = self.clips.get(self.bowl.current) else { return };
         let (clip, frame) = match self.bowl.phase {

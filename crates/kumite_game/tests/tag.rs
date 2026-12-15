@@ -123,11 +123,12 @@ fn each_for_themselves_the_last_one_standing_wins() {
         for h in &g.melee.hits {
             hit_by[h.victim][h.attacker] = true;
         }
-        if let TagPhase::RoundOver { winner: Some(w) } = g.phase {
-            if g.phase_frame == 1 && !matches!(g.melee.state, kumite_sim::melee::MeleeState::TimeUp { .. }) {
-                let standing: Vec<usize> = (0..4).filter(|&i| g.melee.standing(i)).collect();
-                assert_eq!(standing, vec![w], "only the winner stands");
-            }
+        if let TagPhase::RoundOver { winner: Some(w) } = g.phase
+            && g.phase_frame == 1
+            && !matches!(g.melee.state, kumite_sim::melee::MeleeState::TimeUp { .. })
+        {
+            let standing: Vec<usize> = (0..4).filter(|&i| g.melee.standing(i)).collect();
+            assert_eq!(standing, vec![w], "only the winner stands");
         }
         frames += 1;
     }

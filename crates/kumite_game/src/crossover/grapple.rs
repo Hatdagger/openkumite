@@ -141,12 +141,14 @@ impl Match {
             }
             self.refresh();
         }
-        if self.vf4_walls && !self.enclosed && self.phase == Phase::Fight {
-            if let Some(loser) = (0..2).find(|&i| self.setup.stage.crossover_ringout(&self.views[i].hurt)) {
-                self.grapple_pose();
-                self.release_grapple();
-                self.award_ringout(loser);
-            }
+        if self.vf4_walls
+            && !self.enclosed
+            && self.phase == Phase::Fight
+            && let Some(loser) = (0..2).find(|&i| self.setup.stage.crossover_ringout(&self.views[i].hurt))
+        {
+            self.grapple_pose();
+            self.release_grapple();
+            self.award_ringout(loser);
         }
     }
 

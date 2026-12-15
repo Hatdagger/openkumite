@@ -154,14 +154,14 @@ impl Rumble {
                     }
                 };
                 // the highest active slot gives the motor
-                if let Some(c) = slots.iter().rev().flatten().next() {
-                    if let Some(&[_, level]) = script(c).and_then(|s| s.get(c.step)) {
-                        let level = level.min(15) as usize;
-                        if motor == 0 {
-                            out[pad].0 = data.small_masks.get(level).map_or(0.0, |m| m.count_ones() as f32 / 8.0);
-                        } else {
-                            out[pad].1 = (level * 16 + 15) as u8;
-                        }
+                if let Some(c) = slots.iter().rev().flatten().next()
+                    && let Some(&[_, level]) = script(c).and_then(|s| s.get(c.step))
+                {
+                    let level = level.min(15) as usize;
+                    if motor == 0 {
+                        out[pad].0 = data.small_masks.get(level).map_or(0.0, |m| m.count_ones() as f32 / 8.0);
+                    } else {
+                        out[pad].1 = (level * 16 + 15) as u8;
                     }
                 }
                 for slot in slots.iter_mut() {

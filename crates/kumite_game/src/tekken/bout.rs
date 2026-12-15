@@ -745,10 +745,11 @@ impl Bout {
             Phase::RoundOver { winner } => {
                 // a human winner keeps control for these 90 frames; the loser and a CPU winner stand by
                 let mut p = [Pad::default(); 2];
-                if let Some(w) = winner {
-                    if self.cpu[w].is_none() && self.ko_at.is_some() {
-                        p[w] = pads[w];
-                    }
+                if let Some(w) = winner
+                    && self.cpu[w].is_none()
+                    && self.ko_at.is_some()
+                {
+                    p[w] = pads[w];
                 }
                 self.fight_step(p, false);
                 // Tekken Tag: the replay from frame 16 of a K.O., a time up done on frame 160
@@ -1093,15 +1094,15 @@ impl Bout {
     /// The result is over: the next round, or the match result.
     fn end_result(&mut self, _winner: Option<usize>) {
         // the human (the only one) has a round and the CPU is short of the match: the cut-scene
-        if self.interlude_check {
-            if let Some(h) = (0..2).find(|&i| self.cpu[i].is_none() && self.cpu[1 - i].is_some()) {
-                if self.wins[h] > 0 && self.wins[1 - h] < self.rounds_to_win {
-                    self.interlude_check = false;
-                    self.phase = Phase::Interlude;
-                    self.phase_frame = 0;
-                    return;
-                }
-            }
+        if self.interlude_check
+            && let Some(h) = (0..2).find(|&i| self.cpu[i].is_none() && self.cpu[1 - i].is_some())
+            && self.wins[h] > 0
+            && self.wins[1 - h] < self.rounds_to_win
+        {
+            self.interlude_check = false;
+            self.phase = Phase::Interlude;
+            self.phase_frame = 0;
+            return;
         }
         if self.decided() {
             self.phase = Phase::MatchOver { winner: self.match_winner() };

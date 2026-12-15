@@ -1,7 +1,7 @@
 //! One active game session, shared by desktop, browser and Android.
 //! Platform launchers retain their own disc pickers and Game data screens.
 
-mod bloody_roar;
+pub mod bloody_roar;
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub(crate) mod crossover;
 #[cfg(not(target_arch = "wasm32"))]
@@ -70,10 +70,10 @@ impl Session {
             }
             Family::BloodyRoar => {
                 let mut play = Box::new(bloody_roar::Play::new(game, root, args.to_vec()));
-                if let Some(l) = launcher {
-                    // One surface at a time. Bloody Roar uses its own GPU device on this window.
-                    drop(l.renderer.take());
-                    play.window = l.window.take();
+                if let Some(mut l) = launcher {
+                    let (w, r) = l.surface()?;
+                    play.window = Some(w);
+                    play.renderer = Some(r);
                     play.resumed(l.event_loop);
                 }
                 Self::BloodyRoar(play)
@@ -84,7 +84,7 @@ impl Session {
                     let (w, r) = l.surface()?;
                     // Keep device order and consume the held Play press before the title screen.
                     let mut pads = l.gamepads.take().unwrap_or_else(Gamepads::new);
-                    pads.pads4(&Default::default());
+                    pads.frame_pads(&Default::default());
                     let mut app = Box::new(Play::with_gamepads(&root, args, pads));
                     if let Err(e) = app.attach(w, r) {
                         *l.gamepads = Some(app.gamepads);
@@ -123,7 +123,7 @@ impl Session {
             }),
             Self::BloodyRoar(app) if app.game_data => Some(ReturnToData {
                 window: app.window.take(),
-                renderer: None,
+                renderer: app.take_renderer(),
                 message: app.message.take(),
                 #[cfg(target_os = "android")]
                 suspended: app.suspended,

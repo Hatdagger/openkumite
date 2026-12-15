@@ -20,13 +20,13 @@ use std::rc::Rc;
 use web_time::Instant;
 
 /// Most players in a room.
-pub const MAX_PLAYERS: usize = 4;
+pub use kumite_catalog::MAX_PLAYERS;
 /// How long the players may take on a setup screen (seconds); then the host finishes it for them.
 pub const SETUP_SECONDS: u32 = 30;
 /// The room's event of the time being up (in place of a player).
 const TIME_UP: u8 = 255;
 /// A nickname's longest (in characters).
-pub const MAX_NAME: usize = 16;
+pub use kumite_net::MAX_NAME;
 /// How many matches ahead of the host's a guest's Ready is noted (a guest goes on alone after a run ends here, a
 /// few matches at most); a new match's number jumps past them all.
 const READY_AHEAD: u32 = 16;
@@ -38,11 +38,7 @@ const EARLY_WINDOW: u32 = 4096;
 
 /// The host's list of the room: at most four computers, one or two players each, four players in all, no token twice.
 fn members_ok(members: &[Member]) -> bool {
-    let players: usize = members.iter().map(|m| m.locals as usize).sum();
-    members.len() <= MAX_PLAYERS
-        && players <= MAX_PLAYERS
-        && members.iter().all(|m| (1..=2).contains(&m.locals) && m.name.chars().count() <= MAX_NAME && m.token % 2 == 1)
-        && members.iter().enumerate().all(|(i, m)| members[..i].iter().all(|o| o.token != m.token))
+    kumite_net::valid_roster(members, MAX_PLAYERS)
 }
 
 /// What the room plays.
@@ -556,10 +552,10 @@ impl Room {
                 c.1 = c.1.saturating_sub(1);
             }
             let owner = self.members.iter().position(|m| m.token == from);
-            if let (Some(s), Some(k)) = (owner, key_of(key)) {
-                if self.players_of(s).contains(&(player as usize)) {
-                    self.number(player as usize, k, &mut out);
-                }
+            if let (Some(s), Some(k)) = (owner, key_of(key))
+                && self.players_of(s).contains(&(player as usize))
+            {
+                self.number(player as usize, k, &mut out);
             }
         }
         self.waiting_keys = later;

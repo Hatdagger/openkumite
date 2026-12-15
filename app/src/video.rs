@@ -5,7 +5,6 @@
 
 use crate::audio::Event;
 use anyhow::{Context, Result};
-use rodio::Source;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::BufWriter;
@@ -293,26 +292,6 @@ fn yuv420_band(rgba: &[u8], w: usize, y: &mut [u8], u: &mut [u8], v: &mut [u8]) 
     }
 }
 
-/// A sound file at 48 kHz stereo, interleaved.
-fn decode(path: &Path) -> Result<Vec<f32>> {
-    let d = rodio::Decoder::try_from(File::open(kumite_fs::resolve(path))?)?;
-    let (rate, ch) = (d.sample_rate().get() as usize, d.channels().get() as usize);
-    let samples: Vec<f32> = d.collect();
-    let frames = samples.len() / ch.max(1);
-    let at = |i: usize, c: usize| samples.get(i * ch + c.min(ch - 1)).copied().unwrap_or(0.0);
-    let out_frames = frames * RATE / rate.max(1);
-    let mut out = Vec::with_capacity(out_frames * 2);
-    for k in 0..out_frames {
-        // (linear between the two nearest)
-        let pos = k as f64 * rate as f64 / RATE as f64;
-        let (i, t) = (pos as usize, (pos.fract()) as f32);
-        for c in 0..2 {
-            out.push(at(i, c) * (1.0 - t) + at(i + 1, c) * t);
-        }
-    }
-    Ok(out)
-}
-
 /// The first sample (interleaved stereo, 48 kHz) of game step `step`.
 pub fn sample_of(step: u64) -> usize {
     (step as usize * RATE / FPS as usize) * 2
@@ -328,7 +307,7 @@ pub fn mix(events: &[(u64, Event)], steps: u64, music_volume: f32) -> Vec<f32> {
     let mut cache: HashMap<PathBuf, Vec<f32>> = HashMap::new();
     let mut clip = |p: &Path| -> Option<Vec<f32>> {
         if !cache.contains_key(p) {
-            match decode(p) {
+            match kumite_audio::decode_stereo(p, RATE) {
                 Ok(s) => {
                     cache.insert(p.to_path_buf(), s);
                 }

@@ -588,10 +588,10 @@ impl T4Fight {
                     return m.w_axis.truncate() * tekken::UNITS;
                 }
             }
-            if let Some((pose, place)) = &rigs[k] {
-                if let Some(m) = pose.get(guest_head) {
-                    return place.transform_point3(m.w_axis.truncate()) * tekken::UNITS;
-                }
+            if let Some((pose, place)) = &rigs[k]
+                && let Some(m) = pose.get(guest_head)
+            {
+                return place.transform_point3(m.w_axis.truncate()) * tekken::UNITS;
             }
             Vec3::from(self.fight.p[k].bone(4)) + Vec3::Y * floors[k]
         });

@@ -999,10 +999,10 @@ impl GridSelect {
         // 7. each player's face under the panel (Team: the strip of members), the name with its costume bar
         for k in 0..2 {
             let p = &d.players[k];
-            if let Some(team) = &self.team {
-                if self.team_side(painter, v, art, roster, k, team) {
-                    continue;
-                }
+            if let Some(team) = &self.team
+                && self.team_side(painter, v, art, roster, k, team)
+            {
+                continue;
             }
             if self.ball.is_some() && self.players[k].state == State::NotJoined {
                 if self.frame & 0x30 != 0 {

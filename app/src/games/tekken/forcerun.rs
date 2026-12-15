@@ -179,10 +179,10 @@ impl ForceRun {
         self.keys = st.keys;
         self.kills = st.kills_total;
         self.met.extend(&st.met);
-        if let (Some(b), None) = (st.boss, self.extra) {
-            if let Some(slot) = self.bosses.get_mut(self.index) {
-                *slot = Some(b);
-            }
+        if let (Some(b), None) = (st.boss, self.extra)
+            && let Some(slot) = self.bosses.get_mut(self.index)
+        {
+            *slot = Some(b);
         }
         if st.key_earned {
             self.flags |= [1, 3, 7][(self.keys as usize).saturating_sub(1).min(2)];

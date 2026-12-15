@@ -1,8 +1,8 @@
 /// The imported game's disc: an image opened with the main converter's readers, checked and converted.
 pub mod br1 {
-    pub use ok_br1_converter::Error;
     pub use ok_br1_converter::disc::Disc;
     pub use ok_br1_converter::runtime::{Converter, Sink};
+    pub use ok_br1_converter::Error;
     use ok_br2_converter::disc::RAW_SECTOR;
     use ok_br2_converter::{DiscError, SectorReader};
 

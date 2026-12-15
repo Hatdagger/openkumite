@@ -43,6 +43,32 @@ pub fn resolve(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
+/// A nonblocking browser read. Resolve installed packs with the same URL mapping used by
+/// streaming and prefetch. An external base URL is already resolved.
+#[cfg(target_arch = "wasm32")]
+pub async fn fetch(url: String) -> Result<Vec<u8>, String> {
+    use wasm_bindgen::JsCast;
+    use wasm_bindgen_futures::JsFuture;
+
+    let url = if url.starts_with("assets/") {
+        let path = std::path::Path::new(&url);
+        if !exists(path) {
+            return Err(format!("Missing {url}"));
+        }
+        src(path)
+    } else {
+        url
+    };
+    let window = web_sys::window().ok_or("no window")?;
+    let resp = JsFuture::from(window.fetch_with_str(&url)).await.map_err(|e| format!("{url}: {e:?}"))?;
+    let resp: web_sys::Response = resp.dyn_into().map_err(|_| "not a Response")?;
+    if !resp.ok() {
+        return Err(format!("{url}: HTTP {}", resp.status()));
+    }
+    let buf = JsFuture::from(resp.array_buffer().map_err(|e| format!("{e:?}"))?).await.map_err(|e| format!("{e:?}"))?;
+    Ok(js_sys::Uint8Array::new(&buf).to_vec())
+}
+
 /// The whole file.
 pub fn read(path: &Path) -> io::Result<Vec<u8>> {
     if let Ok(mut r) = RECORDED.lock() {

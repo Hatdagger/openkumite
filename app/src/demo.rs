@@ -120,11 +120,13 @@ impl DemoFile {
 
     pub fn push_pads(&mut self, step: u64, pads: [Pad; 2]) {
         let (a, b) = (pad_bits(pads[0]), pad_bits(pads[1]));
-        if let Some(last) = self.pads.last_mut() {
-            if last[0] + last[1] == step && last[2] == a && last[3] == b {
-                last[1] += 1;
-                return;
-            }
+        if let Some(last) = self.pads.last_mut()
+            && last[0] + last[1] == step
+            && last[2] == a
+            && last[3] == b
+        {
+            last[1] += 1;
+            return;
         }
         self.pads.push([step, 1, a, b]);
     }

@@ -1927,11 +1927,11 @@ impl T4Fight {
             cam.step(self.shown(), [&*self.lists[0], &*self.lists[1]], self.fight_camera_floor());
             self.replay_cam = cam;
         }
-        if matches!(self.phase, Phase::Start(_) | Phase::Result(..) | Phase::Won(_)) {
-            if let Some(mut cam) = self.result_cam.take() {
-                cam.step(&self.fight, [&*self.lists[0], &*self.lists[1]], self.stage, self.fight_camera_floor());
-                self.result_cam = (!cam.over).then_some(cam);
-            }
+        if matches!(self.phase, Phase::Start(_) | Phase::Result(..) | Phase::Won(_))
+            && let Some(mut cam) = self.result_cam.take()
+        {
+            cam.step(&self.fight, [&*self.lists[0], &*self.lists[1]], self.stage, self.fight_camera_floor());
+            self.result_cam = (!cam.over).then_some(cam);
         }
         if let Some(fl) = self.floor.as_ref().filter(|f| !f.rise.is_empty()) {
             let over = (0..2).all(|k| fl.over_rise(Vec3::new(self.fight.p[k].root[0], 0.0, self.fight.p[k].root[1])));

@@ -107,10 +107,10 @@ fn play(a: &Assets, p: usize, partner: Option<usize>, styles: [Style; 2], late: 
             }
         }
         // the AI 2P down gets up again (the app's START for it)
-        if let (Some(q), Phase::Fight) = (partner, bout.phase) {
-            if bout.game.fight.partner.as_ref().is_some_and(|p| p.health <= 0) {
-                join(&mut bout, q);
-            }
+        if let (Some(q), Phase::Fight) = (partner, bout.phase)
+            && bout.game.fight.partner.as_ref().is_some_and(|p| p.health <= 0)
+        {
+            join(&mut bout, q);
         }
         r.hash = r.hash.rotate_left(5) ^ bout.game.state_hash();
         r.steps += 1;

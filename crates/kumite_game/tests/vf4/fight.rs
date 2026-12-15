@@ -206,10 +206,11 @@ fn vanessa_guard_chords_and_kick_catches_keep_original_animation_timing() {
                 let locked = *heading.get_or_insert(fight.f[0].yaw);
                 assert!((fight.f[0].yaw - locked).abs() < 0.0001, "Vanessa {id} turned during its authored facing lock at {frame}");
                 let hips = s.hips(1, &fight.f[1]);
-                if let Some((previous_motion, previous_hips)) = previous_dummy {
-                    if previous_motion == 416 && s.info(1, &fight.f[1].mot.name).unwrap().id == 6412 {
-                        assert!(hips.distance(previous_hips) < 0.15, "dash-to-walk reapplied the accumulated root displacement");
-                    }
+                if let Some((previous_motion, previous_hips)) = previous_dummy
+                    && previous_motion == 416
+                    && s.info(1, &fight.f[1].mot.name).unwrap().id == 6412
+                {
+                    assert!(hips.distance(previous_hips) < 0.15, "dash-to-walk reapplied the accumulated root displacement");
                 }
                 previous_dummy = Some((s.info(1, &fight.f[1].mot.name).unwrap().id, hips));
             }
@@ -1007,10 +1008,10 @@ fn command_jump_attacks_follow_original_release_and_landing_timing() {
                 if (f.pos.y - row[5].as_f64().unwrap() as f32).abs() >= 0.002 {
                     errors.push(format!("{id} height at {frame}: {} / {}", f.pos.y, row[5]));
                 }
-                if let (Some(x), Some(z)) = (row[6].as_f64(), row[7].as_f64()) {
-                    if (f.pos.x - x as f32).hypot(f.pos.z - z as f32) > 0.025 {
-                        errors.push(format!("{id} travel at {frame}: {}, {} / {x}, {z}", f.pos.x, f.pos.z));
-                    }
+                if let (Some(x), Some(z)) = (row[6].as_f64(), row[7].as_f64())
+                    && (f.pos.x - x as f32).hypot(f.pos.z - z as f32) > 0.025
+                {
+                    errors.push(format!("{id} travel at {frame}: {}, {} / {x}, {z}", f.pos.x, f.pos.z));
                 }
             }
             rows.next();
@@ -2666,13 +2667,14 @@ fn roster_throw_escapes_follow_pcsx2() {
                 if let Some(yaw) = idle_facing[side] {
                     assert!((f.f[j].yaw - yaw).cos() > 0.9999, "{dir} seat {j}: idle facing drifted");
                 }
-                if ids_before[side] == row["motions"][side].as_u64().unwrap() as u32 && s.info(j, &f.f[j].mot.name).unwrap().id != ids_before[side] {
-                    if let Some(delta) = row["exit_yaw_change"][side].as_i64() {
-                        // Native model yaw uses the opposite sign to PS2 yaw.
-                        idle_facing[side] = Some(f.f[j].yaw);
-                        let expected = -delta as f32 / 65536.0 * core::f32::consts::TAU;
-                        assert!((f.f[j].yaw - yaw_before[side] - expected).cos() > 0.9999, "{dir} seat {j}: exit facing, actual {}, expected {expected}", f.f[j].yaw - yaw_before[side]);
-                    }
+                if ids_before[side] == row["motions"][side].as_u64().unwrap() as u32
+                    && s.info(j, &f.f[j].mot.name).unwrap().id != ids_before[side]
+                    && let Some(delta) = row["exit_yaw_change"][side].as_i64()
+                {
+                    // Native model yaw uses the opposite sign to PS2 yaw.
+                    idle_facing[side] = Some(f.f[j].yaw);
+                    let expected = -delta as f32 / 65536.0 * core::f32::consts::TAU;
+                    assert!((f.f[j].yaw - yaw_before[side] - expected).cos() > 0.9999, "{dir} seat {j}: exit facing, actual {}, expected {expected}", f.f[j].yaw - yaw_before[side]);
                 }
             }
             let id = s.info(1, &f.f[1].mot.name).unwrap().id;

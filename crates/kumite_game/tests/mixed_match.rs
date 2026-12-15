@@ -324,10 +324,10 @@ fn native_launch_lands_and_allows_getup() {
                 for h in &m.hits {
                     eprintln!("{} CONTACT blocked={} counter={} kd={}", t.command, h.blocked, h.counter, h.attack.knockdown);
                 }
-                if let Some(a) = &m.views[seat].attack {
-                    if seen.insert(a.name.clone()) {
-                        eprintln!("{} motion={} kd={} reaction={:?}", t.command, a.name, a.knockdown, m.tekken.fight.fighters[0].current_move(&m.tekken.fight.data).reaction);
-                    }
+                if let Some(a) = &m.views[seat].attack
+                    && seen.insert(a.name.clone())
+                {
+                    eprintln!("{} motion={} kd={} reaction={:?}", t.command, a.name, a.knockdown, m.tekken.fight.fighters[0].current_move(&m.tekken.fight.data).reaction);
                 }
             }
             eprintln!("{} air={air:?} down={down:?}", t.command);
@@ -710,10 +710,12 @@ fn native_grapples_connect_and_recover_across_games() {
                         assert!((scale - Vec3::splat(unit)).length() < unit * 0.001, "foreign mesh scale changed: {scale:?}");
                     }
                 }
-                if attacker == 1 && m.grappling().is_some() && m.hits.is_empty() {
-                    if let Some(t4) = &m.t4 {
-                        assert!(t4.sounds.is_empty(), "paused Tekken controller must not replay stale audio");
-                    }
+                if attacker == 1
+                    && m.grappling().is_some()
+                    && m.hits.is_empty()
+                    && let Some(t4) = &m.t4
+                {
+                    assert!(t4.sounds.is_empty(), "paused Tekken controller must not replay stale audio");
                 }
             }
             assert_eq!(m.throws[attacker], 1, "{name}/{vf} seat {attacker}");

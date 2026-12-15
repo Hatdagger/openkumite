@@ -249,10 +249,10 @@ impl Ac<'_> {
     /// guards 0xC6 / 0xC7 while F is held); returns the table's other half.
     fn after_move(&mut self, p: usize) -> u16 {
         let mut i = self.end_index(p);
-        if self.s(p).fca0 == 1 {
-            if let Some(&(_, to)) = self.c.fight.move_end_remap.iter().find(|r| r.0 == i) {
-                i = to;
-            }
+        if self.s(p).fca0 == 1
+            && let Some(&(_, to)) = self.c.fight.move_end_remap.iter().find(|r| r.0 == i)
+        {
+            i = to;
         }
         // shortcut: entries past 251 are game state, not the table; none seen
         let (ret, a) = self.c.fight.move_ends.get(usize::from(i)).copied().unwrap_or_default();

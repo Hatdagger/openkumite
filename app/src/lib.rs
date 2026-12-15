@@ -41,11 +41,7 @@ mod android;
 mod art;
 #[cfg(not(target_arch = "wasm32"))]
 mod assetdir;
-#[cfg(not(target_arch = "wasm32"))]
-mod audio;
-#[cfg(target_arch = "wasm32")]
-#[path = "audio_web.rs"]
-mod audio;
+use kumite_audio as audio;
 mod ballview;
 mod blobshadow;
 mod commands;
@@ -57,18 +53,12 @@ mod dataui;
 mod debug;
 mod demo;
 #[cfg(not(target_arch = "wasm32"))]
-mod direct;
+use kumite_net::direct;
 mod files;
 mod gamedata;
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-mod gamepad;
-#[cfg(target_arch = "wasm32")]
-#[path = "gamepad_web.rs"]
-mod gamepad;
-#[cfg(target_os = "android")]
-#[path = "gamepad_android.rs"]
-mod gamepad;
-mod games;
+mod input;
+use input::gamepad;
+pub mod games;
 mod graphics;
 mod grid;
 mod hud;
@@ -592,11 +582,11 @@ fn skinned_character(r: &Renderer, c: &kumite_assets::Character, record: usize, 
 /// blink's closed or original eyes, the moving pupils' eye strips shifted by their offsets (from the texels as loaded).
 fn apply_face(r: &Renderer, model: &SkinnedModel, atlas: &kumite_assets::Image, data: &tekken::face::FaceData, id: usize, face: &tekken::face::Face, shown: &mut tekken::face::Face) {
     let copy = |src: [u32; 2], dest: [u32; 4]| copy_texels(r, model, atlas, src, dest);
-    if let Some(b) = data.blink.get(&id) {
-        if face.closed != shown.closed {
-            copy(if face.closed { b.closed } else { [b.dest[0], b.dest[1]] }, b.dest);
-            shown.closed = face.closed;
-        }
+    if let Some(b) = data.blink.get(&id)
+        && face.closed != shown.closed
+    {
+        copy(if face.closed { b.closed } else { [b.dest[0], b.dest[1]] }, b.dest);
+        shown.closed = face.closed;
     }
     if let Some(eyes) = data.pupils.get(&id) {
         for (k, e) in eyes.iter().enumerate() {
@@ -1791,12 +1781,12 @@ impl App {
     /// A replay at its end: it stops there (paused), checked once against the recorded state.
     fn replay_ended(&mut self) {
         let hash = self.match_hash();
-        if let Some(v) = self.replay_view.as_mut() {
-            if !v.ended {
-                v.ended = true;
-                v.watched_ok = Some(hash == v.file.hash);
-                log::info!("replay {}: watched to its end, the state as recorded: {:?}", v.id, v.watched_ok);
-            }
+        if let Some(v) = self.replay_view.as_mut()
+            && !v.ended
+        {
+            v.ended = true;
+            v.watched_ok = Some(hash == v.file.hash);
+            log::info!("replay {}: watched to its end, the state as recorded: {:?}", v.id, v.watched_ok);
         }
         self.debug.paused = true;
     }
@@ -1992,10 +1982,11 @@ impl App {
         let Some(start) = self.replay_snapshot() else { return };
         let (mut snaps, mut rounds, mut round) = (vec![(0, start.clone())], Vec::new(), 0);
         for step in 0..total {
-            if step > 0 && step % replay_view::SNAPSHOT_EVERY == 0 {
-                if let Some(s) = self.replay_snapshot() {
-                    snaps.push((step, s));
-                }
+            if step > 0
+                && step % replay_view::SNAPSHOT_EVERY == 0
+                && let Some(s) = self.replay_snapshot()
+            {
+                snaps.push((step, s));
             }
             self.replay_sim_step();
             let r = self.match_round();
@@ -2389,10 +2380,10 @@ impl App {
                     // (a Tekken 4 arena's people: their motion sets, `stage_SSS_motions_K.glb`, each clip named as one
                     // motion's file names its own)
                     for k in 0..4 {
-                        if let Ok(b) = kumite_fs::read(&self.assets.root.join(format!("stages/stage_{stage:02}_motions_{k}.glb"))) {
-                            if let Err(e) = ch.add_motions(&b) {
-                                log::warn!("stage {stage}'s motion set {k}: {e:#}");
-                            }
+                        if let Ok(b) = kumite_fs::read(&self.assets.root.join(format!("stages/stage_{stage:02}_motions_{k}.glb")))
+                            && let Err(e) = ch.add_motions(&b)
+                        {
+                            log::warn!("stage {stage}'s motion set {k}: {e:#}");
                         }
                     }
                     let used: Vec<u64> = used.into_iter().filter(|m| ch.clip(&format!("stage_{stage:02}_m{m}")).is_none()).collect();
@@ -2553,7 +2544,7 @@ impl App {
         let down = |k| self.keys.contains(&k) || self.tapped.contains(&k);
         let controls = &self.records.controls;
         let kb = if local_t4 { controls.t4_keyboard_pads(split, down) } else { controls.keyboard_pads(split, down) };
-        let gp = self.gamepads.as_mut().map_or([None; 4], |g| g.pads4(controls));
+        let gp = self.gamepads.as_mut().map_or([None; input::LOCAL_PORTS], |g| g.frame_pads(controls));
         std::array::from_fn(|i| {
             let k = kb.get(i).copied().unwrap_or_default();
             let mut pad = gp[i].map_or(k, |p| controls::merge(k, p));
@@ -2790,10 +2781,10 @@ impl App {
         }
         // the menus' sounds queued since the last step
         for code in menu::sfx::take() {
-            if let (Some(sound), Some(audio)) = (self.sound.as_ref(), self.audio.as_mut()) {
-                if let Some(s) = sound.system(code) {
-                    audio.sfx(&s.file, s.volume, s.speed);
-                }
+            if let (Some(sound), Some(audio)) = (self.sound.as_ref(), self.audio.as_mut())
+                && let Some(s) = sound.system(code)
+            {
+                audio.sfx(&s.file, s.volume, s.speed);
             }
         }
         // the records' name entry: left / right held (either pad) for the letter's auto-repeat
@@ -2875,10 +2866,10 @@ impl App {
                 match r.tick() {
                     theater::RollEvent::None => {}
                     theater::RollEvent::Sfx(code) => {
-                        if let (Some(sound), Some(audio)) = (self.sound.as_ref(), self.audio.as_mut()) {
-                            if let Some(f) = sound.file(code, "r301") {
-                                audio.sfx(f, 1.0, 1.0);
-                            }
+                        if let (Some(sound), Some(audio)) = (self.sound.as_ref(), self.audio.as_mut())
+                            && let Some(f) = sound.file(code, "r301")
+                        {
+                            audio.sfx(f, 1.0, 1.0);
                         }
                     }
                     theater::RollEvent::Music(id) => self.roll_music = Some(id),
@@ -2911,10 +2902,10 @@ impl App {
                 }
             }
             // an arcade select: the CPU plays the sides nobody plays on it (a challenger's: neither)
-            if let Screen::Select(s) = &*screen {
-                if s.mode == Mode::Arcade {
-                    self.arcade_cpu = s.sides.map(|x| x.state == menu::SideState::Off);
-                }
+            if let Screen::Select(s) = &*screen
+                && s.mode == Mode::Arcade
+            {
+                self.arcade_cpu = s.sides.map(|x| x.state == menu::SideState::Off);
             }
             let was_playing = matches!(screen, Screen::Movie(m, _) if m.playing);
             // (the main menu waits while the replays are open over it: no idle return to the title)
@@ -2933,20 +2924,20 @@ impl App {
                 _ => {}
             }
             // a movie's soundtrack starts with its pictures (once enough of it has arrived)
-            if let (Screen::Movie(m, _), false, Some(audio)) = (&*screen, was_playing, self.audio.as_mut()) {
-                if m.playing {
-                    audio.music(m.audio.as_deref().map(|p| tekken::sound::Track::plain(p, m.looped)).as_ref());
-                }
+            if let (Screen::Movie(m, _), false, Some(audio)) = (&*screen, was_playing, self.audio.as_mut())
+                && m.playing
+            {
+                audio.music(m.audio.as_deref().map(|p| tekken::sound::Track::plain(p, m.looped)).as_ref());
             }
             // a lost Force run: GAME OVER, then the ranking after its load (PS1: as after the result)
             if matches!(screen, Screen::GameOver { frames, records: true } if *frames >= menu::GAME_OVER_FRAMES) {
                 self.open_records = Some(records::RESULTS_LOAD);
             }
-            if matches!(screen, Screen::GameOver { .. }) {
-                if let Some(id) = self.continue_player.take() {
-                    self.records.played(id);
-                    self.records.save();
-                }
+            if matches!(screen, Screen::GameOver { .. })
+                && let Some(id) = self.continue_player.take()
+            {
+                self.records.played(id);
+                self.records.save();
             }
             // the VS session's tally goes with the fight the grid select starts
             if let Screen::Grid(g) = &*screen {
@@ -3146,10 +3137,10 @@ impl App {
                 }
                 return;
             }
-            if drill.is_some() {
-                if let Some(r) = self.t4.as_mut() {
-                    r.won += 1;
-                }
+            if drill.is_some()
+                && let Some(r) = self.t4.as_mut()
+            {
+                r.won += 1;
             }
             // the match won: after its pose, back to the front end's select (PCSX2: VS, 5 s after the WINS)
             let over = self.t4front.is_some() && self.t4.as_ref().is_some_and(|r| r.won > 300);
@@ -3584,10 +3575,10 @@ impl App {
         }
         self.debug.step_ms = t.elapsed().as_secs_f32() * 1000.0;
         // the run's clock: fighting frames only (0x8003CCEC)
-        if fight.bout.phase == Phase::Fight {
-            if let Some(r) = self.run.as_mut() {
-                r.frames += 1;
-            }
+        if fight.bout.phase == Phase::Fight
+            && let Some(r) = self.run.as_mut()
+        {
+            r.frames += 1;
         }
         if mode == Some(Mode::Force) {
             if self.net.is_some() {
@@ -4040,11 +4031,11 @@ impl App {
             }
         }
         if self.room.is_none() && self.t4.is_none() && self.replays.is_none() && self.replay_view.is_none() && (self.screen.is_some() || self.fight.is_none()) {
-            if self.t4front.is_some() {
-                if let Err(e) = self.init_t4_online() {
-                    self.debug.say(format!("Tekken 4 replay: {e:#}"));
-                    return;
-                }
+            if self.t4front.is_some()
+                && let Err(e) = self.init_t4_online()
+            {
+                self.debug.say(format!("Tekken 4 replay: {e:#}"));
+                return;
             }
             self.replays = Some(replay_view::Browser::new(self.match_data(), None));
         }
@@ -5248,10 +5239,10 @@ impl App {
                 }
                 if let Some(st) = self.force.as_mut().and_then(|r| r.stage.as_mut()) {
                     st.keys = spec.force_keys;
-                    if spec.force_boss {
-                        if let Some(f) = self.fight.as_mut() {
-                            st.skip_to_boss(&mut f.bout.game);
-                        }
+                    if spec.force_boss
+                        && let Some(f) = self.fight.as_mut()
+                    {
+                        st.skip_to_boss(&mut f.bout.game);
                     }
                 }
             }
@@ -5747,10 +5738,10 @@ impl App {
         }
         // (`--boss-health N`: the boss's health +0x6BC set to N, as a PCSX2 state patched for a side-by-side run)
         let health = std::env::args().skip_while(|a| a != "--boss-health").nth(1).and_then(|v| v.parse::<i32>().ok());
-        if let Some((f, h)) = run.fight.force.as_mut().zip(health) {
-            if let Some(b) = f.melee.actors.get_mut(1) {
-                b.health = h;
-            }
+        if let Some((f, h)) = run.fight.force.as_mut().zip(health)
+            && let Some(b) = f.melee.actors.get_mut(1)
+        {
+            b.health = h;
         }
         // (`--force-time N`: the timer held at N frames, as a PCSX2 cheat writing gp-0x6B0C each frame)
         if let Some(f) = run.fight.force.as_mut() {
@@ -5832,10 +5823,10 @@ impl App {
         run.force_start = pads.map(|p| p.start);
         run.fight.step_force(&run.force_seats.map(|i| pads[i]));
         run.frame += 1;
-        if let Some(f) = run.fight.force.as_ref() {
-            if f.over.is_some() {
-                run.won += 1;
-            }
+        if let Some(f) = run.fight.force.as_ref()
+            && f.over.is_some()
+        {
+            run.won += 1;
         }
         if let Some(a) = self.audio.as_mut() {
             run.fight.sounds.iter().for_each(|s| a.sound(s));
@@ -6151,14 +6142,12 @@ impl App {
             }
             _ => true,
         };
-        if over {
-            if let Some(run) = self.ttt_ending.take() {
-                self.scene = None;
-                if let Some(a) = self.audio.as_mut() {
-                    a.music(None);
-                }
-                self.screen = Some(Screen::Ttt(Box::new(ttt::Front { page: run.back, frame: 0 })));
+        if over && let Some(run) = self.ttt_ending.take() {
+            self.scene = None;
+            if let Some(a) = self.audio.as_mut() {
+                a.music(None);
             }
+            self.screen = Some(Screen::Ttt(Box::new(ttt::Front { page: run.back, frame: 0 })));
         }
     }
 
@@ -6292,10 +6281,11 @@ impl App {
         }
         run.place();
         // the game over with a player placed among TOP 5 BOWLERS: BGM 5, the name entry's (0x3F1754)
-        if !over && run.top.as_ref().is_some_and(|(_, placed)| placed.iter().any(Option::is_some)) {
-            if let (Some(a), Some(s)) = (self.audio.as_mut(), self.sound.as_ref()) {
-                a.music(s.music(5));
-            }
+        if !over
+            && run.top.as_ref().is_some_and(|(_, placed)| placed.iter().any(Option::is_some))
+            && let (Some(a), Some(s)) = (self.audio.as_mut(), self.sound.as_ref())
+        {
+            a.music(s.music(5));
         }
         // (a spectator the ball hit leaves the hall)
         if let Some(s) = self.scene.as_mut() {
@@ -6588,12 +6578,13 @@ impl App {
         // or a replay plays
         self.replay_rec = None;
         // (`--ko-boss`: the stage's logic changed, not recorded)
-        if self.replay_next.is_none() && !self.force_ko_boss {
-            if let Some(f) = self.fight.as_mut() {
-                f.bout.tape = Some(Default::default());
-                let game = replay::Match::Force { setup: f.setup.clone().context("the stage's setup")?, start, joins: Vec::new() };
-                self.replay_rec = Some(ReplayRec { game, online: self.net.is_some() || self.room.is_some() });
-            }
+        if self.replay_next.is_none()
+            && !self.force_ko_boss
+            && let Some(f) = self.fight.as_mut()
+        {
+            f.bout.tape = Some(Default::default());
+            let game = replay::Match::Force { setup: f.setup.clone().context("the stage's setup")?, start, joins: Vec::new() };
+            self.replay_rec = Some(ReplayRec { game, online: self.net.is_some() || self.room.is_some() });
         }
         self.begin_replay();
         Ok(())
@@ -7724,12 +7715,12 @@ impl App {
             }
         }
         // Force: a GPU model for every actor's body, made when it comes in
-        if let (Some(fight), Some(scene)) = (self.fight.as_ref(), self.scene.as_mut()) {
-            if let Some(cache) = scene.force_models.as_mut() {
-                let g = &fight.bout.game;
-                for (k, b) in (0..g.fight.actor_count()).filter_map(|k| g.body_of(k).map(|b| (k, b))) {
-                    cache.entry((k, b.model_record)).or_insert_with(|| skinned_body(r, b));
-                }
+        if let (Some(fight), Some(scene)) = (self.fight.as_ref(), self.scene.as_mut())
+            && let Some(cache) = scene.force_models.as_mut()
+        {
+            let g = &fight.bout.game;
+            for (k, b) in (0..g.fight.actor_count()).filter_map(|k| g.body_of(k).map(|b| (k, b))) {
+                cache.entry((k, b.model_record)).or_insert_with(|| skinned_body(r, b));
             }
         }
         // Force's blob shadows, shown when the camera allows
@@ -8002,19 +7993,19 @@ impl App {
                 let Some(s) = run.scene.as_ref() else { return };
                 run.marks.resize(s.characters.len(), false);
                 for k in 0..2 {
-                    if let Some((m, pose, place)) = s.pose(k) {
-                        if let (Some(model), Some(ch)) = (run.models.get(m), s.characters.get(m)) {
-                            r.update_bones(model, &ch.skin_matrices(&pose, place));
-                            // (light 2 turned to the face near the eye, 0x353448)
-                            let more = scene.light.and_then(|l| Some((l.toward, l.more?[1])));
-                            r.set_fill(model, more.and_then(|(t, (c2, t2))| s.fill(k, t, (t2, c2), &self.scene_lights.1)));
-                            // (op 12: the slot's texture channel frame, Jin's mark: below)
-                            if let (Some([x, y, w, h, sx, sy]), Some(shown)) = (ch.mark, run.marks.get_mut(m)) {
-                                if *shown != s.marks[k] {
-                                    copy_texels(r, model, &ch.texture, if s.marks[k] { [sx, sy] } else { [x, y] }, [x, y, w, h]);
-                                    *shown = s.marks[k];
-                                }
-                            }
+                    if let Some((m, pose, place)) = s.pose(k)
+                        && let (Some(model), Some(ch)) = (run.models.get(m), s.characters.get(m))
+                    {
+                        r.update_bones(model, &ch.skin_matrices(&pose, place));
+                        // (light 2 turned to the face near the eye, 0x353448)
+                        let more = scene.light.and_then(|l| Some((l.toward, l.more?[1])));
+                        r.set_fill(model, more.and_then(|(t, (c2, t2))| s.fill(k, t, (t2, c2), &self.scene_lights.1)));
+                        // (op 12: the slot's texture channel frame, Jin's mark: below)
+                        if let (Some([x, y, w, h, sx, sy]), Some(shown)) = (ch.mark, run.marks.get_mut(m))
+                            && *shown != s.marks[k]
+                        {
+                            copy_texels(r, model, &ch.texture, if s.marks[k] { [sx, sy] } else { [x, y] }, [x, y, w, h]);
+                            *shown = s.marks[k];
                         }
                     }
                 }
@@ -8685,7 +8676,8 @@ impl App {
                     let now = t.at(d.at);
                     // (PCSX2: TRAINING alone through the intros)
                     let intro = matches!(r.fight.phase, tekken::t4::Phase::Intro(..));
-                    let todo = l.rows.get(usize::from(now)).filter(|_| d.time.is_none() && now != 0 && !intro).map(|w| {
+
+                    l.rows.get(usize::from(now)).filter(|_| d.time.is_none() && now != 0 && !intro).map(|w| {
                         let chain = t.rows.get(usize::from(now)).map(|c| c[0]).filter(|&c| c >= 0 && w.kind != 9);
                         let first: Vec<String> = chain.into_iter().flat_map(|c| (c as usize..).map(|k| t.at(k)).take_while(|&i| i != 0)).filter_map(row).collect();
                         let cmd = first.into_iter().chain(row(now)).collect::<Vec<_>>().join(" ");
@@ -8693,8 +8685,7 @@ impl App {
                         let f = d.frames.saturating_sub(tekken::t4::DRILL_LEAD);
                         let clock = if f / 3600 >= 100 { "99:59:99".to_string() } else { format!("{:02}:{:02}:{:02}", f / 3600, f / 60 % 60, f % 60 * 100 / 60) };
                         (d.at - d.start + 1, n, clock, w.name.clone(), cmd)
-                    });
-                    todo
+                    })
                 });
                 if let Some(f) = self.t4front.as_mut() {
                     f.wide = wide_hud;
@@ -9697,10 +9688,10 @@ fn pulse_colour(a: [u8; 3], b: [u8; 3], step: u32, frame: u64) -> [u8; 3] {
 
 fn scene_lighting(cam: &mut Camera, scene: &Scene) {
     cam.light = scene.light;
-    if let Some(l) = cam.light.as_mut() {
-        if let Some((a, b, step)) = l.pulse {
-            l.fill = glam::Vec3::from(pulse_colour(a, b, step, scene.frame).map(|c| f32::from(c) / 256.0));
-        }
+    if let Some(l) = cam.light.as_mut()
+        && let Some((a, b, step)) = l.pulse
+    {
+        l.fill = glam::Vec3::from(pulse_colour(a, b, step, scene.frame).map(|c| f32::from(c) / 256.0));
     }
     // (a bolt of arena 4's lightning near the screen's centre: lights 0 and 1 with x and z negated, 0x353758)
     if let (Some(l), true) = (cam.light.as_mut(), scene.weather.as_ref().is_some_and(|w| w.lit())) {
@@ -10286,19 +10277,21 @@ impl App {
         let size = window.inner_size();
         renderer.resize(size.width, size.height);
         self.egui = Some(EguiLayer::new(renderer.device(), renderer.overlay_format(), Some(&window)));
-        if self.sandbox {
-            if let Err(e) = self.load(&renderer, None, Vec::new()) {
-                log::error!("loading the fight: {e:#}");
-                event_loop.exit();
-            }
+        if self.sandbox
+            && let Err(e) = self.load(&renderer, None, Vec::new())
+        {
+            log::error!("loading the fight: {e:#}");
+            event_loop.exit();
         }
         self.renderer = Some(renderer);
         // Tekken 4 the main game: its front end
-        if self.title == kumite_catalog::Game::T4 && self.t4_online.is_none() && self.pending_replay.is_none() {
-            if let Err(e) = self.start_t4_front() {
-                log::error!("Tekken 4: {e:#}");
-                self.debug.say(format!("Tekken 4: {e:#}"));
-            }
+        if self.title == kumite_catalog::Game::T4
+            && self.t4_online.is_none()
+            && self.pending_replay.is_none()
+            && let Err(e) = self.start_t4_front()
+        {
+            log::error!("Tekken 4: {e:#}");
+            self.debug.say(format!("Tekken 4: {e:#}"));
         }
         self.window = Some(window);
         self.last = Instant::now();
@@ -10353,10 +10346,11 @@ impl App {
     /// In a browser: full screen asked for before, now on the player's input (the browser allows it then).
     #[cfg(target_arch = "wasm32")]
     fn enter_pending_fullscreen(&mut self) {
-        if let (true, Some(w)) = (self.fullscreen_pending, self.window.as_ref()) {
-            if w.fullscreen().is_none() && self.graphics.display != graphics::DisplayMode::Window {
-                w.set_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
-            }
+        if let (true, Some(w)) = (self.fullscreen_pending, self.window.as_ref())
+            && w.fullscreen().is_none()
+            && self.graphics.display != graphics::DisplayMode::Window
+        {
+            w.set_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
         }
     }
 
@@ -10638,16 +10632,17 @@ impl App {
                     return;
                 }
                 // ONLINE's code / address being typed: the letters and digits go there, not to the controls
-                if let Some(Screen::Online(o)) = self.screen.as_mut() {
-                    if o.typing() && state == ElementState::Pressed {
-                        if code == KeyCode::Backspace {
-                            o.type_char('\u{8}');
-                            return;
-                        }
-                        if let Some(c) = text.as_ref().and_then(|t| t.chars().next()).filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | ':')) {
-                            o.type_char(c);
-                            return;
-                        }
+                if let Some(Screen::Online(o)) = self.screen.as_mut()
+                    && o.typing()
+                    && state == ElementState::Pressed
+                {
+                    if code == KeyCode::Backspace {
+                        o.type_char('\u{8}');
+                        return;
+                    }
+                    if let Some(c) = text.as_ref().and_then(|t| t.chars().next()).filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | ':')) {
+                        o.type_char(c);
+                        return;
                     }
                 }
                 #[cfg(target_arch = "wasm32")]
@@ -10670,13 +10665,14 @@ impl App {
                     }
                 }
                 // KEY CONFIG waiting for a key: the key itself, before any layout
-                if state == ElementState::Pressed && !repeat {
-                    if let Some(Screen::Keyboard(k)) = self.screen.as_mut().filter(|s| matches!(s, Screen::Keyboard(k) if k.waiting)) {
-                        if let Some(o) = k.capture(code) {
-                            self.outcome(o);
-                        }
-                        return;
+                if state == ElementState::Pressed
+                    && !repeat
+                    && let Some(Screen::Keyboard(k)) = self.screen.as_mut().filter(|s| matches!(s, Screen::Keyboard(k) if k.waiting))
+                {
+                    if let Some(o) = k.capture(code) {
+                        self.outcome(o);
                     }
+                    return;
                 }
                 if state == ElementState::Pressed && !ui_keyboard && self.replay_hotkey(code, repeat) {
                     return;
@@ -10827,11 +10823,11 @@ impl App {
                 // a match over here: its session a while more, its last inputs sent again
                 if let Some(l) = self.net_linger.as_mut() {
                     l.net.poll();
-                    if let (Some(room), Some(session)) = (self.room.as_ref(), l.session) {
-                        if l.sent.is_none_or(|t| t.elapsed() >= Duration::from_millis(100)) {
-                            room.link.borrow_mut().resend_inputs(session);
-                            l.sent = Some(Instant::now());
-                        }
+                    if let (Some(room), Some(session)) = (self.room.as_ref(), l.session)
+                        && l.sent.is_none_or(|t| t.elapsed() >= Duration::from_millis(100))
+                    {
+                        room.link.borrow_mut().resend_inputs(session);
+                        l.sent = Some(Instant::now());
                     }
                     if l.since.elapsed() >= LINGER {
                         self.net_linger = None;
@@ -10911,19 +10907,19 @@ impl App {
         }
         // (a load in progress had the renderer out)
         #[cfg(not(target_arch = "wasm32"))]
-        if self.renderer.is_none() {
-            if let Some(w) = self.window.clone() {
-                let size = w.inner_size();
-                match Renderer::new(w.clone(), size.width, size.height) {
-                    Ok(mut r) => {
-                        r.set_settings(self.graphics.render());
-                        // (the overlay's textures belonged to the old device: made again, the pictures reloaded)
-                        self.egui = Some(EguiLayer::new(r.device(), r.overlay_format(), Some(&w)));
-                        self.art = None;
-                        self.renderer = Some(r);
-                    }
-                    Err(e) => log::error!("the renderer could not be made again: {e:#}"),
+        if self.renderer.is_none()
+            && let Some(w) = self.window.clone()
+        {
+            let size = w.inner_size();
+            match Renderer::new(w.clone(), size.width, size.height) {
+                Ok(mut r) => {
+                    r.set_settings(self.graphics.render());
+                    // (the overlay's textures belonged to the old device: made again, the pictures reloaded)
+                    self.egui = Some(EguiLayer::new(r.device(), r.overlay_format(), Some(&w)));
+                    self.art = None;
+                    self.renderer = Some(r);
                 }
+                Err(e) => log::error!("the renderer could not be made again: {e:#}"),
             }
         }
         self.screen = Some(Screen::menu(menu::difficulty()));
@@ -11099,26 +11095,25 @@ fn screenshot(app: &mut App, path: &str, frames: u64, ui: bool, screen: Option<&
                 app.join_force_partner();
             }
             // --chicken: a chicken 1500 ahead of the player and one nearer the camera behind; and the three keys
-            if std::env::args().any(|a| a == "--chicken") {
-                if let Some(st) = app.force.as_mut().and_then(|r| r.stage.as_mut()) {
-                    st.keys = 3;
-                    st.drop_chicken(1500, 0);
-                    st.drop_chicken(-1200, -1500);
-                }
+            if std::env::args().any(|a| a == "--chicken")
+                && let Some(st) = app.force.as_mut().and_then(|r| r.stage.as_mut())
+            {
+                st.keys = 3;
+                st.drop_chicken(1500, 0);
+                st.drop_chicken(-1200, -1500);
             }
-            if std::env::args().any(|a| a == "--boss") {
-                if let (Some(run), Some(fight)) = (app.force.as_mut(), app.fight.as_mut()) {
-                    if let Some(st) = run.stage.as_mut() {
-                        st.skip_to_boss(&mut fight.bout.game);
-                    }
-                }
+            if std::env::args().any(|a| a == "--boss")
+                && let (Some(run), Some(fight)) = (app.force.as_mut(), app.fight.as_mut())
+                && let Some(st) = run.stage.as_mut()
+            {
+                st.skip_to_boss(&mut fight.bout.game);
             }
             // --tally: the stage cleared, its tally (with bonus time)
-            if std::env::args().any(|a| a == "--tally") {
-                if let Some(st) = app.force.as_mut().and_then(|r| r.stage.as_mut()) {
-                    st.bonus_time = 1234;
-                    st.start_tally();
-                }
+            if std::env::args().any(|a| a == "--tally")
+                && let Some(st) = app.force.as_mut().and_then(|r| r.stage.as_mut())
+            {
+                st.bonus_time = 1234;
+                st.start_tally();
             }
         }
         // Force's results: --variant the run's flags (keys 1 / 2 / 4, the final character saved 8, unlocked before 16)
@@ -11170,14 +11165,14 @@ fn screenshot(app: &mut App, path: &str, frames: u64, ui: bool, screen: Option<&
                 _ => (0, 0),
             };
             app.outcome(Outcome::OpenTheater);
-            if let Some(Screen::Theater(t)) = app.screen.as_mut() {
-                if m == "theater-music" {
-                    t.key(Key::Down);
-                    t.key(Key::Down);
-                    t.key(Key::Down);
-                    t.key(Key::Down);
-                    t.key(Key::Start);
-                }
+            if let Some(Screen::Theater(t)) = app.screen.as_mut()
+                && m == "theater-music"
+            {
+                t.key(Key::Down);
+                t.key(Key::Down);
+                t.key(Key::Down);
+                t.key(Key::Down);
+                t.key(Key::Start);
             }
         }
         Some("staff-roll") => {
@@ -11771,10 +11766,10 @@ pub fn main() -> Result<()> {
             return doa2play::headless(&game_root, &args);
         }
     }
-    if state.game == packs::Game::Vf4 {
-        if let Some(out) = args.iter().position(|a| a == "--shot").and_then(|i| args.get(i + 1)) {
-            return vf4front::shot(&game_root, &args, Path::new(out));
-        }
+    if state.game == packs::Game::Vf4
+        && let Some(out) = args.iter().position(|a| a == "--shot").and_then(|i| args.get(i + 1))
+    {
+        return vf4front::shot(&game_root, &args, Path::new(out));
     }
     run(state.game, root, game_root, args)
 }

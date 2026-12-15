@@ -9,7 +9,8 @@ publish.workspace = true
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "0.2"
 js-sys = "0.3"
-web-sys = { version = "0.3", features = ["XmlHttpRequest", "console"] }
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["XmlHttpRequest", "console", "Window", "Response"] }
 
 [lints]
 workspace = true

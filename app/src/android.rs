@@ -29,16 +29,13 @@ pub const BACK: PhysicalKey = PhysicalKey::Unidentified(NativeKeyCode::Android(4
 
 /// The activity's entry.
 #[allow(unsafe_code)] // (no_mangle: the name android-activity calls)
-#[no_mangle]
+#[unsafe(no_mangle)]
 fn android_main(android: AndroidApp) {
     android_logger::init_once(android_logger::Config::default().with_tag("openkumite").with_max_level(log::LevelFilter::Info));
     // (a panic the game does not catch would otherwise say nothing)
     std::panic::set_hook(Box::new(|p| log::error!("{p}")));
     android.set_window_flags(WindowManagerFlags::KEEP_SCREEN_ON | WindowManagerFlags::FULLSCREEN, WindowManagerFlags::empty());
-    if let Some(dir) = android.internal_data_path() {
-        std::env::set_var("OPENKUMITE_SAVE_DIR", dir);
-    }
-    kumite_game::bloody_roar::platform::android::set_app(android.clone());
+    kumite_assets::console::platform::android::set_app(android.clone());
     let files = android.external_data_path().unwrap_or_default();
     // (a copy cut off when the process ended: nothing copies it now)
     let _ = std::fs::remove_dir_all(files.join("assets.part"));

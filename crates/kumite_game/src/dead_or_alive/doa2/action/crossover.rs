@@ -200,11 +200,11 @@ impl Cross {
     }
 
     pub fn set_floor(&mut self, floor: f32) {
-        if floor != self.floor {
-            if let Ok(g) = flat(floor) {
-                self.floor = floor;
-                self.tiers = vec![g];
-            }
+        if floor != self.floor
+            && let Ok(g) = flat(floor)
+        {
+            self.floor = floor;
+            self.tiers = vec![g];
         }
     }
 

@@ -12,7 +12,7 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 kumite_assets = { path = "../crates/kumite_assets" }
 kumite_game = { path = "../crates/kumite_game" }
-kumite_net = { path = "../crates/kumite_net" }
+kumite_net = { path = "../crates/kumite_net", default-features = false }
 # (what ggrs 0.13 decodes a peer's inputs with: the checks of kumite_net must keep it from panicking)
 bitfield-rle = "=0.2.1"
 serde_json = "1"

@@ -1990,10 +1990,10 @@ impl Front {
             extras: Vec::new(),
         };
         f.mode_select();
-        if progress.is_none() {
-            if let Screen::Mode { diff, .. } = &mut f.screen {
-                *diff = Some(1);
-            }
+        if progress.is_none()
+            && let Screen::Mode { diff, .. } = &mut f.screen
+        {
+            *diff = Some(1);
         }
         Some(f)
     }
@@ -2617,13 +2617,13 @@ impl Front {
             for (j, c) in shown.iter().enumerate().take(3) {
                 s(2050, Look { dx: 24.0 * j as f32, dy, image: pic(2600 + i32::from(*c).min(25)), color: Some(INITIALS_BLUE), ..Look::default() });
             }
-            if let (Some(e), Some(p)) = (entry, place) {
-                if p == k {
-                    // (the letter set now underlined in orange, the count small right of the initials)
-                    let x = 532.0 + 24.0 * (e.letters.len() - 1) as f32;
-                    painter.rect_filled(egui::Rect::from_min_max(at(v, x - 10.0, 142.0 + dy), at(v, x + 10.0, 145.0 + dy)), 0.0, Color32::from_rgb(255, 150, 0));
-                    glyphs(painter, v, art, &a.root, &self.hud, &format!("{}", e.left / 60), 23, (Some(609.0), 134.0 + dy), 0.4, Color32::WHITE);
-                }
+            if let (Some(e), Some(p)) = (entry, place)
+                && p == k
+            {
+                // (the letter set now underlined in orange, the count small right of the initials)
+                let x = 532.0 + 24.0 * (e.letters.len() - 1) as f32;
+                painter.rect_filled(egui::Rect::from_min_max(at(v, x - 10.0, 142.0 + dy), at(v, x + 10.0, 145.0 + dy)), 0.0, Color32::from_rgb(255, 150, 0));
+                glyphs(painter, v, art, &a.root, &self.hud, &format!("{}", e.left / 60), 23, (Some(609.0), 134.0 + dy), 0.4, Color32::WHITE);
             }
         }
         // the drill's time big at the bottom right (PCSX2: mm:ss:cc from x 413 to 597, 400 down), its colons the small ones

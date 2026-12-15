@@ -8,7 +8,7 @@ members = [
     "crates/kumite_convert_web",
     "crates/kumite_fs",
     "crates/kumite_game",
-    "crates/kumite_game/bloody_roar",
+    "crates/kumite_audio",
     "crates/kumite_net",
     "crates/kumite_packs",
     "crates/kumite_render",
@@ -24,6 +24,11 @@ publish = false
 version = "0.9.2"
 
 [workspace.dependencies]
+kumite_audio = { path = "crates/kumite_audio" }
+ciborium = { version = "0.2.2", default-features = false, features = ["std"] }
+postcard = { version = "1.1.3", default-features = false, features = ["alloc"] }
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+libm = "=0.2.16"
 kumite_catalog = { path = "crates/kumite_catalog" }
 kumite_br_packs = { path = "crates/kumite_br_packs" }
 kumite_assets = { path = "crates/kumite_assets" }
@@ -37,14 +42,14 @@ ok_vf4_converter = { git = "https://github.com/openkumite/ok_vf4_converter", rev
 anyhow = "1"
 log = "0.4"
 env_logger = "0.11"
-glam = { version = "0.34", features = ["bytemuck", "libm", "scalar-math"] }
+glam = { version = "=0.34.3", features = ["bytemuck", "libm", "scalar-math", "serde"] }
 bytemuck = { version = "1", features = ["derive"] }
 wgpu = { version = "30", features = ["webgl"] }
 winit = { version = "0.30", features = ["serde"] }
 pollster = "1"
 png = "0.18"
-gltf = { version = "1.4", features = ["import", "names", "extras"] }
-serde = { version = "1", features = ["derive"] }
+gltf = { version = "1.4", features = ["import", "names", "extras", "KHR_materials_unlit", "KHR_materials_variants"] }
+serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 
 # The lints every crate takes (`[lints] workspace = true`): no unsafe code but the macOS haptics' and hardware video
@@ -78,7 +83,7 @@ strip = true
 [profile.web]
 inherits = "dist"
 
-# matchbox_socket with rustls for wss signalling, winit with a gamepad's d-pad on Android (vendor/*/Cargo.toml say why)
+# Keep failed SDP handshakes isolated, rustls signalling and Android gamepad d-pad handling.
 [patch.crates-io]
 matchbox_socket = { path = "vendor/matchbox_socket" }
 winit = { path = "vendor/winit" }

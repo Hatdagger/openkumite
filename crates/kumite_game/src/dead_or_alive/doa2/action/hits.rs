@@ -984,13 +984,13 @@ impl Ac<'_> {
             }
         }
         let mut wall = (false, false);
-        if self.s(v).fb90 == 0 {
-            if let Some(r) = self.blow(q) {
-                let k = self.s(v).hit.b45;
-                if r[0xD] == 0 || r[0xD] == 1 && (matches!(k, 3 | 4 | 8..=11) || dmg >= self.s(v).health) {
-                    self.me(v).fc10 = 0;
-                    self.wall_hit(v, q, r, g);
-                }
+        if self.s(v).fb90 == 0
+            && let Some(r) = self.blow(q)
+        {
+            let k = self.s(v).hit.b45;
+            if r[0xD] == 0 || r[0xD] == 1 && (matches!(k, 3 | 4 | 8..=11) || dmg >= self.s(v).health) {
+                self.me(v).fc10 = 0;
+                self.wall_hit(v, q, r, g);
             }
         }
         let s = self.s(v);

@@ -917,45 +917,47 @@ impl Training {
             }
             return Buttons::default();
         }
-        if state == 0 {
-            if let Some(layout) = self.commands.layout.as_ref() {
-                let trigger = layout.reactive_approaches.iter().any(|a| {
-                    a.character == self.character
-                        && a.exercises.contains(&self.current().id)
-                        && player.mot.f < f32::from(a.before_frame)
-                        && fight.dist() < a.max_distance
-                        && setup.info(0, &player.mot.name).is_some_and(|m| a.motions.contains(&m.id))
-                });
-                if let Some(approach) = layout.ground_approach.as_ref() {
-                    if self.dummy_approach.is_none() && trigger {
-                        self.dummy_approach = Some((0, 0));
-                    }
-                    if let Some((step, left)) = self.dummy_approach.as_mut() {
-                        if fight.dist() > approach.stop_distance {
-                            if let Some(input) = approach.steps.get(*step) {
-                                let pad = input.pad;
-                                *left += 1;
-                                if *left >= input.frames {
-                                    *step += 1;
-                                    *left = 0;
-                                }
-                                return Self::dummy_buttons(setup, fight, pad);
-                            }
+        if state == 0
+            && let Some(layout) = self.commands.layout.as_ref()
+        {
+            let trigger = layout.reactive_approaches.iter().any(|a| {
+                a.character == self.character
+                    && a.exercises.contains(&self.current().id)
+                    && player.mot.f < f32::from(a.before_frame)
+                    && fight.dist() < a.max_distance
+                    && setup.info(0, &player.mot.name).is_some_and(|m| a.motions.contains(&m.id))
+            });
+            if let Some(approach) = layout.ground_approach.as_ref() {
+                if self.dummy_approach.is_none() && trigger {
+                    self.dummy_approach = Some((0, 0));
+                }
+                if let Some((step, left)) = self.dummy_approach.as_mut() {
+                    if fight.dist() > approach.stop_distance
+                        && let Some(input) = approach.steps.get(*step)
+                    {
+                        let pad = input.pad;
+                        *left += 1;
+                        if *left >= input.frames {
+                            *step += 1;
+                            *left = 0;
                         }
-                        self.dummy_approach = None;
+                        return Self::dummy_buttons(setup, fight, pad);
                     }
+                    self.dummy_approach = None;
                 }
             }
         }
         // Both neutral and counter-hit exercises have authored opening
         // guards. Feed those pads through the ordinary posture simulation.
-        if matches!(state, 0 | 3) && fight.dist() <= 1.8 && setup.info(0, &player.mot.name).is_some_and(|m| player.mot.f < m.hit_end.unwrap_or(0) as f32) {
-            if let Some(guard) = self.commands.layout.as_ref().and_then(|l| {
+        if matches!(state, 0 | 3)
+            && fight.dist() <= 1.8
+            && setup.info(0, &player.mot.name).is_some_and(|m| player.mot.f < m.hit_end.unwrap_or(0) as f32)
+            && let Some(guard) = self.commands.layout.as_ref().and_then(|l| {
                 let guards = if state == 0 { &l.neutral_guards } else { &l.counter_guards };
                 guards.iter().find(|g| g.character == self.character && g.exercise == self.current().id && g.move_number == player.move_memory.numbers[0])
-            }) {
-                return Self::dummy_buttons(setup, fight, guard.pad);
-            }
+            })
+        {
+            return Self::dummy_buttons(setup, fight, guard.pad);
         }
         if state == 1 || state == 2 {
             return Buttons { down: state == 1, g: state == 2, ..Default::default() };
@@ -996,16 +998,16 @@ impl Training {
                     return Buttons::default();
                 }
                 if let Some((step, left)) = self.dummy_approach.as_mut() {
-                    if fight.dist() > approach.stop_distance {
-                        if let Some(input) = approach.steps.get(*step) {
-                            let pad = input.pad;
-                            *left += 1;
-                            if *left >= input.frames {
-                                *step += 1;
-                                *left = 0;
-                            }
-                            return Self::dummy_buttons(setup, fight, pad);
+                    if fight.dist() > approach.stop_distance
+                        && let Some(input) = approach.steps.get(*step)
+                    {
+                        let pad = input.pad;
+                        *left += 1;
+                        if *left >= input.frames {
+                            *step += 1;
+                            *left = 0;
                         }
+                        return Self::dummy_buttons(setup, fight, pad);
                     }
                     self.dummy_approach = None;
                     self.dummy_approached = fight.dist() <= approach.start_distance;

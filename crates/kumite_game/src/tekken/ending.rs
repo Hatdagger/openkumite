@@ -492,10 +492,10 @@ impl EndingScene {
                 (3, 19) | (5, 0) | (7, 1 | 2) => 38,
                 _ => continue,
             };
-            if let Some((_, pose, place)) = self.pose(usize::from(a != 0)) {
-                if let Some(m) = pose.get(node) {
-                    out.push((k as usize, place * *m));
-                }
+            if let Some((_, pose, place)) = self.pose(usize::from(a != 0))
+                && let Some(m) = pose.get(node)
+            {
+                out.push((k as usize, place * *m));
             }
         }
         out

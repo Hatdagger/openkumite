@@ -63,11 +63,11 @@ impl Motor {
             let pattern = CHHapticPattern::initWithEvents_parameters_error(CHHapticPattern::alloc(), &NSArray::from_retained_slice(&[event]), &NSArray::new());
             pattern.ok().and_then(|p| engine.createPlayerWithPattern_error(&p).ok())
         };
-        if let Some(p) = player {
-            if unsafe { p.startAtTime_error(0.0) }.is_ok() {
-                self.player = Some(p);
-                self.sent = Some(Instant::now());
-            }
+        if let Some(p) = player
+            && unsafe { p.startAtTime_error(0.0) }.is_ok()
+        {
+            self.player = Some(p);
+            self.sent = Some(Instant::now());
         }
     }
 }

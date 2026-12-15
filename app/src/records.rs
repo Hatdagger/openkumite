@@ -502,14 +502,14 @@ impl RecordsScreen {
             }
         }
         // the cursor under the letter being typed
-        if let (3, Some(e)) = (self.draw, &self.entry) {
-            if e.cursor < 3 {
-                let c = &en["cursor"];
-                let x = num(&c["x"]) + num(&c["dx"]) * e.cursor as i32;
-                let y = num(&c["y"]) + num(&rows["pitch"]) * self.slot;
-                let col = Color32::from_rgb(num(&c["colour"][0]) as u8, num(&c["colour"][1]) as u8, num(&c["colour"][2]) as u8);
-                painter.rect_filled(v.rect(x as f32, y as f32, num(&c["w"]) as f32, num(&c["h"]) as f32), 0.0, col);
-            }
+        if let (3, Some(e)) = (self.draw, &self.entry)
+            && e.cursor < 3
+        {
+            let c = &en["cursor"];
+            let x = num(&c["x"]) + num(&c["dx"]) * e.cursor as i32;
+            let y = num(&c["y"]) + num(&rows["pitch"]) * self.slot;
+            let col = Color32::from_rgb(num(&c["colour"][0]) as u8, num(&c["colour"][1]) as u8, num(&c["colour"][2]) as u8);
+            painter.rect_filled(v.rect(x as f32, y as f32, num(&c["w"]) as f32, num(&c["h"]) as f32), 0.0, col);
         }
         // the fades (subtractive black over everything)
         let fade = match self.ss {

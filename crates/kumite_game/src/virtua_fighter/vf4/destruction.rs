@@ -130,10 +130,11 @@ impl Statues {
     }
     pub fn static_group(&self, index: usize) -> Option<u32> {
         let s = &self.data[index];
-        if let Some((i, age)) = self.active {
-            if i == index && age >= 31 {
-                return None;
-            }
+        if let Some((i, age)) = self.active
+            && i == index
+            && age >= 31
+        {
+            return None;
         }
         Some(if self.broken[index] { s.broken } else { s.intact })
     }

@@ -671,10 +671,10 @@ impl Hud {
             }
             h.texts.retain(|t| t.3 > 0);
             for e in &b.events {
-                if let kumite_sim::ball::BallEvent::Text(s, c) = e {
-                    if h.texts.len() < d.ball.text_max {
-                        h.texts.push((s.clone(), *c, b.position(), d.ball.text_frames));
-                    }
+                if let kumite_sim::ball::BallEvent::Text(s, c) = e
+                    && h.texts.len() < d.ball.text_max
+                {
+                    h.texts.push((s.clone(), *c, b.position(), d.ball.text_frames));
                 }
             }
         }

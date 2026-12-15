@@ -550,11 +550,11 @@ impl Screen {
     }
 
     fn release(&mut self) {
-        if let (Some((k, _)), Some(h)) = (self.pressed.take(), self.hit()) {
-            if k == h {
-                self.focus = k;
-                self.nav.push(Nav::Go);
-            }
+        if let (Some((k, _)), Some(h)) = (self.pressed.take(), self.hit())
+            && k == h
+        {
+            self.focus = k;
+            self.nav.push(Nav::Go);
         }
     }
 
@@ -585,10 +585,11 @@ impl Screen {
             }
         }
         // the pointer over a row chooses it (as it moves)
-        if std::mem::take(&mut self.moved) && self.device == Device::Pointer {
-            if let Some(k) = self.hit().filter(|&k| rows.get(k).is_some_and(|r| r.on)) {
-                self.focus = k;
-            }
+        if std::mem::take(&mut self.moved)
+            && self.device == Device::Pointer
+            && let Some(k) = self.hit().filter(|&k| rows.get(k).is_some_and(|r| r.on))
+        {
+            self.focus = k;
         }
         // (each key on the rows as the one before left them: a page it opened has its own)
         for n in std::mem::take(&mut self.nav) {

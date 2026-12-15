@@ -671,11 +671,12 @@ fn the_cpu_beats_an_idle_player_and_poses() {
         let [p1, p2] = &b.game.fight.fighters;
         posed |= poses.iter().any(|r| r.bank == p2.current.bank && r.index == Some(p2.current.index));
         // the KO'd player is knocked down and stays down until the round result ends
-        if let Phase::RoundOver { winner: Some(1) } = b.phase {
-            if b.phase_frame == 89 && p1.health <= 0 {
-                knockouts += 1;
-                down_after_ko &= p1.posture(&b.game.fight.data) & kumite_sim::posture::LYING != 0;
-            }
+        if let Phase::RoundOver { winner: Some(1) } = b.phase
+            && b.phase_frame == 89
+            && p1.health <= 0
+        {
+            knockouts += 1;
+            down_after_ko &= p1.posture(&b.game.fight.data) & kumite_sim::posture::LYING != 0;
         }
         if b.finished() {
             break;
@@ -2020,10 +2021,11 @@ fn everyone_reacts_to_a_jab() {
     let roster: serde_json::Value = kumite_sim::data::load(&a.root.join("gamedata/roster.json")).unwrap();
     let mut victims: Vec<(String, usize)> = Vec::new();
     for e in roster["selections"]["entries"].as_array().unwrap() {
-        if let (Some(r), Some(n)) = (e["model_record"].as_u64(), e["name"].as_str()) {
-            if e["costume"].as_u64() == Some(0) && !victims.iter().any(|v| v.0 == n) {
-                victims.push((n.to_string(), r as usize));
-            }
+        if let (Some(r), Some(n)) = (e["model_record"].as_u64(), e["name"].as_str())
+            && e["costume"].as_u64() == Some(0)
+            && !victims.iter().any(|v| v.0 == n)
+        {
+            victims.push((n.to_string(), r as usize));
         }
     }
     let mut silent = Vec::new();

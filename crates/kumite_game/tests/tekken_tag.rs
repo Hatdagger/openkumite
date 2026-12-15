@@ -3509,11 +3509,11 @@ fn the_pair_parts_no_farther_than_on_the_ps2() {
     for k in 0..600 {
         b.step([back, away]);
         let f = &b.game.fight.fighters;
-        if k >= 240 {
-            if let Some(&(_, x1, x2)) = ps2.iter().find(|p| p.0 == f[0].frame) {
-                assert_eq!((f[0].root().x as i32, f[1].root().x as i32), (x1, x2), "step {k}, frame {}", f[0].frame);
-                seen += 1;
-            }
+        if k >= 240
+            && let Some(&(_, x1, x2)) = ps2.iter().find(|p| p.0 == f[0].frame)
+        {
+            assert_eq!((f[0].root().x as i32, f[1].root().x as i32), (x1, x2), "step {k}, frame {}", f[0].frame);
+            seen += 1;
         }
     }
     assert!(seen > 200, "{seen}");

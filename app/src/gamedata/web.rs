@@ -69,10 +69,10 @@ impl WebHost {
 
     /// The page's state, as the screen shows it.
     pub fn status(&mut self) -> Status {
-        if let Some(s) = call("snapshot", &[]).and_then(|v| v.as_string()) {
-            if let Ok(v) = serde_json::from_str::<Value>(&s) {
-                self.last = v;
-            }
+        if let Some(s) = call("snapshot", &[]).and_then(|v| v.as_string())
+            && let Ok(v) = serde_json::from_str::<Value>(&s)
+        {
+            self.last = v;
         }
         let v = &self.last;
         if v.is_null() {

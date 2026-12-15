@@ -12,20 +12,12 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// One sound to start: a WAV file, a volume (0..1) and the speed it plays at (1: its own rate).
-#[derive(Clone, Debug, PartialEq)]
-pub struct Sound {
-    pub file: PathBuf,
-    pub volume: f32,
-    pub speed: f32,
-    /// Tekken 3: the SPU voice it plays on (SePlay 0x800753BC: code bits 13-10, voices 6 on player 2's one up), keyed
-    /// off before; with no file it only keys it off (0x800755A4, 0x8004B770).
-    pub voice: Option<u8>,
-    /// A looping sample's loop point (seconds, audio/index.json `loop`): it plays on until its voice is keyed off.
-    pub loop_at: Option<f64>,
+pub use kumite_assets::sound::{Sound, Track};
+trait Voice {
+    fn off(v: u8) -> Self;
+    fn of_player(self, p: usize) -> Self;
 }
-
-impl Sound {
+impl Voice for Sound {
     /// Voice `v` keyed off.
     fn off(v: u8) -> Self {
         Sound { file: PathBuf::new(), volume: 0.0, speed: 1.0, voice: Some(v), loop_at: None }
@@ -50,23 +42,10 @@ struct Sample {
     loop_at: Option<f64>,
 }
 
-/// A music track as its game's sound driver plays it: the file, whether it loops, where it starts and where a loop
-/// goes back to (seconds), its level (1: the file's own).
-#[derive(Clone, Debug, PartialEq)]
-pub struct Track {
-    pub file: PathBuf,
-    pub looped: bool,
-    pub start: f64,
-    pub loop_at: f64,
-    pub gain: f32,
+trait MusicColumn {
+    fn of(dir: &Path, col: &serde_json::Value) -> Self;
 }
-
-impl Track {
-    /// A file from its start, at its own level.
-    pub fn plain(file: &Path, looped: bool) -> Self {
-        Self { file: file.to_path_buf(), looped, start: 0.0, loop_at: 0.0, gain: 1.0 }
-    }
-
+impl MusicColumn for Track {
     /// A music.json column: Tekken Tag's start, loop point and its BGM entry's volume (`raw[2]`, 0x50CD00's u16:
     /// measured in PCSX2, the PS2 plays a track at volume / 16384 x 0.85 of full scale, which `TTT_MUSIC_LEVEL` makes
     /// of OpenKumite's music volume).
@@ -722,10 +701,8 @@ impl SoundData {
             // sound, cmd 1 an entry for this fighter, cmd 2 for the opponent; script 0 is none (0x8004136C: Gun Jack's
             // motion_101 has it, and its frame 1 still draws the attack voice, t3sim53 c148)
             let new_move = started || fighter.frame != 0 && last_move.is_none_or(|c| c != fighter.current);
-            if new_move {
-                if let Some(e) = entries.iter().find(|e| e.kind == 8 && !matches!(e.index, 0 | 255)) {
-                    state.script[i] = Some((e.index as usize, fighter.frame.saturating_sub(1)));
-                }
+            if new_move && let Some(e) = entries.iter().find(|e| e.kind == 8 && !matches!(e.index, 0 | 255)) {
+                state.script[i] = Some((e.index as usize, fighter.frame.saturating_sub(1)));
             }
             // the owner being hit ends it (+0xCE)
             if hits.iter().any(|h| h.victim == i && !h.blocked) {
@@ -734,20 +711,18 @@ impl SoundData {
             // while a script waits for a later frame (or ends) the frame has no hurt or attack voice, no jump or
             // landing, no swing (0x8004191C)
             let script_busy = state.script[i].is_some();
-            if advanced {
-                if let Some((index, counter)) = &mut state.script[i] {
-                    *counter += 1;
-                    let list = self.scripts.get(*index).map(Vec::as_slice).unwrap_or_default();
-                    for &[cmd, _, code] in list.iter().filter(|e| e[1] == *counter) {
-                        // (an opponent past the voiced actors, the widened melee's soldiers: no sound)
-                        let who = if cmd == 2 { opponents.get(i).copied().unwrap_or(n) } else { i };
-                        let (Some(&ch), Some(&bank)) = (characters.get(who), banks.get(who)) else { continue };
-                        let snd = if cmd == 0 { self.table_for(code as usize, banks[i], row) } else { self.entry(code as u16, ch, bank) };
-                        out.extend(snd);
-                    }
-                    if list.last().is_none_or(|e| e[1] <= *counter) {
-                        state.script[i] = None;
-                    }
+            if advanced && let Some((index, counter)) = &mut state.script[i] {
+                *counter += 1;
+                let list = self.scripts.get(*index).map(Vec::as_slice).unwrap_or_default();
+                for &[cmd, _, code] in list.iter().filter(|e| e[1] == *counter) {
+                    // (an opponent past the voiced actors, the widened melee's soldiers: no sound)
+                    let who = if cmd == 2 { opponents.get(i).copied().unwrap_or(n) } else { i };
+                    let (Some(&ch), Some(&bank)) = (characters.get(who), banks.get(who)) else { continue };
+                    let snd = if cmd == 0 { self.table_for(code as usize, banks[i], row) } else { self.entry(code as u16, ch, bank) };
+                    out.extend(snd);
+                }
+                if list.last().is_none_or(|e| e[1] <= *counter) {
+                    state.script[i] = None;
                 }
             }
             let mut no_jump_sounds = false;
@@ -765,12 +740,13 @@ impl SoundData {
                         }
                         out.extend(self.voice(row, banks[i], 0, e.index as usize));
                     }
-                    if let Some((list, lock)) = random.filter(|r| !r.0.is_empty() && state.voice_lock[i] == 0) {
-                        if entries.iter().any(|e| e.kind == 10) && rand(&mut state.seed) & 1 != 0 {
-                            let k = (list.len() as u32 * (rand(&mut state.seed) & 0xFF)) >> 8;
-                            out.extend(self.voice(row, banks[i], 0, list[k as usize]));
-                            state.voice_lock[i] = *lock;
-                        }
+                    if let Some((list, lock)) = random.filter(|r| !r.0.is_empty() && state.voice_lock[i] == 0)
+                        && entries.iter().any(|e| e.kind == 10)
+                        && rand(&mut state.seed) & 1 != 0
+                    {
+                        let k = (list.len() as u32 * (rand(&mut state.seed) & 0xFF)) >> 8;
+                        out.extend(self.voice(row, banks[i], 0, list[k as usize]));
+                        state.voice_lock[i] = *lock;
                     }
                 }
             } else {
@@ -806,27 +782,33 @@ impl SoundData {
                 if !script_busy {
                     // a clean hit (+0xD0) on the living fighter, its cooldown clear, on odd frames: the light or the
                     // heavy list by the attacker's damage (+0x5E, 20), then 40 frames' cooldown (0x80041600)
-                    if !voiced_now && fighter.health > 0 && state.hurt_cooldown[i] == 0 && frame & 1 != 0 {
-                        if let Some(h) = hits.iter().find(|h| h.victim == i && !h.blocked && !h.throw) {
-                            let heavy = fighters.get(h.attacker).is_some_and(|a| attack_damage(a.current_move(data)) >= 20);
-                            if let Some((light, strong)) = self.hurt.get(row).and_then(Option::as_ref) {
-                                if let Some(code) = pick(if heavy { strong } else { light }, rand(&mut state.seed)) {
-                                    out.extend(self.entry(code, row, banks[i]));
-                                    state.hurt_cooldown[i] = 40;
-                                    voiced_now = true;
-                                }
-                            }
+                    if !voiced_now
+                        && fighter.health > 0
+                        && state.hurt_cooldown[i] == 0
+                        && frame & 1 != 0
+                        && let Some(h) = hits.iter().find(|h| h.victim == i && !h.blocked && !h.throw)
+                    {
+                        let heavy = fighters.get(h.attacker).is_some_and(|a| attack_damage(a.current_move(data)) >= 20);
+                        if let Some((light, strong)) = self.hurt.get(row).and_then(Option::as_ref)
+                            && let Some(code) = pick(if heavy { strong } else { light }, rand(&mut state.seed))
+                        {
+                            out.extend(self.entry(code, row, banks[i]));
+                            state.hurt_cooldown[i] = 40;
+                            voiced_now = true;
                         }
                     }
                     // a damaging move starting (+0xDA), the lock clear and nothing voiced: one time in four an
                     // attack voice, then the lock (0x80041734)
-                    if started && !voiced_now && state.voice_lock[i] == 0 && attack_damage(mv) != 0 && rand(&mut state.seed) & 3 == 0 {
-                        if let Some((list, lock)) = self.attack.get(row).and_then(Option::as_ref) {
-                            if let Some(code) = pick(list, rand(&mut state.seed)) {
-                                out.extend(self.entry(code, row, banks[i]));
-                                state.voice_lock[i] = *lock;
-                            }
-                        }
+                    if started
+                        && !voiced_now
+                        && state.voice_lock[i] == 0
+                        && attack_damage(mv) != 0
+                        && rand(&mut state.seed) & 3 == 0
+                        && let Some((list, lock)) = self.attack.get(row).and_then(Option::as_ref)
+                        && let Some(code) = pick(list, rand(&mut state.seed))
+                    {
+                        out.extend(self.entry(code, row, banks[i]));
+                        state.voice_lock[i] = *lock;
                     }
                 }
             }
@@ -1231,13 +1213,11 @@ impl Tag {
             let new_move = started || state.last[i].is_none_or(|(c, _)| c != fighter.current);
             state.last[i] = Some(now);
             // a footstep pair's second step, 4 frames after the first
-            if advanced {
-                if let Some(n) = state.footstep[i].as_mut() {
-                    *n = n.saturating_sub(1);
-                    if *n == 0 {
-                        state.footstep[i] = None;
-                        out.extend(self.sound(STEP, bank, arena, true));
-                    }
+            if advanced && let Some(n) = state.footstep[i].as_mut() {
+                *n = n.saturating_sub(1);
+                if *n == 0 {
+                    state.footstep[i] = None;
+                    out.extend(self.sound(STEP, bank, arena, true));
                 }
             }
             let mv = fighter.current_move(data);
@@ -1275,10 +1255,8 @@ impl Tag {
             // timed scripts (type 8, 0x37623C): one starts with its move and runs on (the move's frame) to its last
             // step; kind 0 an effect, 1 an entry of the fighter's, 2 of the opponent's, 3 one of three on the
             // opponent's side (0x376578)
-            if new_move {
-                if let Some(e) = entries.iter().find(|e| e.kind == 8 && e.index != 255) {
-                    state.script[i] = Some((e.index as usize, fighter.frame.saturating_sub(1)));
-                }
+            if new_move && let Some(e) = entries.iter().find(|e| e.kind == 8 && e.index != 255) {
+                state.script[i] = Some((e.index as usize, fighter.frame.saturating_sub(1)));
             }
             let o = opponents.get(i).copied().unwrap_or(i).min(n - 1);
             // (a script running, +0xDC: no hurt voice, attack voice, steps or swing this frame, 0x375F74)

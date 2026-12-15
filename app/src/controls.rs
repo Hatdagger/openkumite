@@ -152,7 +152,7 @@ pub const DEAD_ZONE: f32 = 0.5;
 
 /// The player of pad `id`: its seat, else the first whose pad is gone (a new pad after P1's leaves plays P1),
 /// else the next.
-#[cfg(not(target_os = "android"))]
+#[cfg(any(target_arch = "wasm32", all(test, not(target_os = "android"))))]
 pub(crate) fn seat<T: Copy + PartialEq + std::fmt::Display>(order: &mut Vec<T>, id: T, connected: impl Fn(T) -> bool) -> usize {
     if let Some(p) = order.iter().position(|&g| g == id) {
         return p;

@@ -2,7 +2,7 @@
 
 **Architecture and code review · 15 December 2026 · [Reviewed source b0ed520](https://github.com/openkumite/openkumite/tree/b0ed5209d294e5b8f35c74d14cb04837836ce5de)**
 
-**Implementation status** · [The catalog](crates/kumite_catalog/src/lib.rs) now supplies game IDs, families and shared launch requirements. [The session host](app/src/games/mod.rs) routes desktop, web and Android launches and returns the window to Game data. See the [current source map](README.md#working-on-a-game-family) for paths and test commands. The audit below describes the linked baseline. Package counts, source sizes and line references are historical.
+**Implementation status** · [The catalog](crates/kumite_catalog/src/lib.rs) now supplies game IDs, families and shared launch requirements. [The session host](app/src/games/mod.rs) routes desktop, web and Android launches and returns the window to Game data. All four families compile inside `kumite_game/src`. [Engine services](docs/engine.md) now supply the renderer, audio output, device input, file reads, transport and session drivers. See the [current source map](README.md#working-on-a-game-family) for paths and test commands. The audit below describes the linked baseline. Package counts, source sizes and line references are historical.
 
 ## Decision
 
@@ -230,7 +230,7 @@ app/src/
       mod.rs                      Behavior shared across Tekken titles
       t3/  ttt/  t4/
     bloody_roar/
-      mod.rs                      Shared integration with Beast's Player
+      mod.rs                      Session handoff and presentation
       br1/  br2/  br3/
     virtua_fighter/vf4/
     dead_or_alive/doa2/
@@ -245,9 +245,10 @@ crates/
     src/dead_or_alive/doa2/
     src/virtua_fighter/vf4/
     src/crossover/                Cross-game match coordination
-    bloody_roar/                  Optional internal player package for BR1–3
+    src/bloody_roar/              BR1–3 rules, menus, session state and replays
   kumite_sim/                     Shared simulation primitives and Tekken rules
-  kumite_render/  kumite_net/     Rendering and network protocols
+  kumite_render/  kumite_net/     Shared renderer, network transports and frame drivers
+  kumite_assets/  kumite_audio/   Asset codecs, sample playback and mixing
 ```
 
 Use the same names inside each game folder where they apply. `mod.rs` exposes the adapter, `menu.rs` handles title-specific navigation, `input.rs` maps actions and `presentation.rs` translates game state into drawing and audio requests. A title that only needs a small adapter can start as one file. Add a module when there is a responsibility to put in it.

@@ -82,8 +82,8 @@ ten fights and returned to the title. The web and Android checks reached a live 
 
 ```sh
 export BR3_EXPORT=/path/to/assets/packs/br3
-cargo test --release -p kumite_bloody_roar --lib br3
-cargo test --release -p kumite_bloody_roar --test br3_arcade -- --nocapture
+cargo test --release -p kumite_game --lib bloody_roar::fight::br3
+cargo test --release -p kumite_game --test br3_arcade -- --nocapture
 ```
 
 The tests that read game data skip when the matching pack is absent. The discs, traces,

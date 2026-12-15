@@ -428,10 +428,11 @@ impl Ground {
         let Some((w, be)) = best else { return Wall::default() };
         let mut near = (w.dist - 0.001, be);
         for e in self.edges.iter().filter(|e| Self::takes(0, e.kind)) {
-            if let Some(d) = self.cross(x, z, w.angle, e) {
-                if 0.0 < d && d < near.0 {
-                    near = (d, e);
-                }
+            if let Some(d) = self.cross(x, z, w.angle, e)
+                && 0.0 < d
+                && d < near.0
+            {
+                near = (d, e);
             }
         }
         if !std::ptr::eq(near.1, be) {

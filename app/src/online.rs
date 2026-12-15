@@ -1,41 +1,8 @@
-//! Meeting in a room: every computer joins the room's code on a signalling server (matchbox), WebRTC connects each
-//! to each, and they say hello (the version, nickname, how many play there, a token) on the reliable channel. The
-//! one that created the room hosts it (`room.rs`): it seats the others as they come (up to four players in all),
-//! chooses the mode and starts the matches.
-//!
-//! `--online ROOM [--signal ws://HOST:PORT] [--name NICK] [--locals 1|2] [--host-room]`
-
-use crate::netlink::Link;
-
-/// The signalling server when none is given (a local one: `matchbox_server`, port 3536).
-pub const DEFAULT_SIGNAL: &str = "ws://127.0.0.1:3536";
-/// Bumped when what the computers exchange (or the fight) changes: players of different versions are told so.
-pub const VERSION: u32 = kumite_net::PROTOCOL;
-
-/// The room `room` on `signal`: the link from now on (the peers are met as they come).
-pub fn room_link(signal: &str, room: &str, name: &str, locals: u8, host: bool) -> Link {
-    let url = format!("{}/{}", signal.trim_end_matches('/'), room);
-    let (socket, message_loop) = matchbox_socket::WebRtcSocket::builder(url.clone()).add_unreliable_channel().add_reliable_channel().build();
-    // the socket's own loop (signalling, ICE, the data channels) runs beside the game
-    #[cfg(not(target_arch = "wasm32"))]
-    std::thread::spawn(move || {
-        // (inside a tokio context: the signalling's websocket and TLS are tokio's)
-        if let Err(e) = futures::executor::block_on(async_compat::Compat::new(message_loop)) {
-            log::error!("online: {e}");
-        }
-    });
-    #[cfg(target_arch = "wasm32")]
-    wasm_bindgen_futures::spawn_local(async move {
-        if let Err(e) = message_loop.await {
-            log::error!("online: {e}");
-        }
-    });
-    log::info!("online: room {room} at {url}{}", if host { " (hosting)" } else { "" });
-    Link::rtc(socket, VERSION, name, locals, host)
-}
+//! Integration tests exercise the application lobby over the engine transport.
+pub use kumite_net::online::{room_link, DEFAULT_SIGNAL};
 
 /// Two rooms meeting over WebRTC through a local signalling server (`matchbox_server` on port 3536; skipped when
-/// none answers): the signalling's tokio websocket under the app's loop, the hello, the host's room list.
+/// none answers): the shared signalling loop, the hello, the host's room list.
 #[cfg(test)]
 #[cfg(not(target_arch = "wasm32"))]
 mod tests {
@@ -74,10 +41,10 @@ mod tests {
         /// The next message from the server that `pick` takes.
         fn wait<T>(&mut self, pick: impl Fn(&serde_json::Value) -> Option<T>) -> T {
             loop {
-                if let tungstenite::Message::Text(t) = self.0.read().unwrap() {
-                    if let Some(v) = serde_json::from_str(t.as_str()).ok().as_ref().and_then(&pick) {
-                        return v;
-                    }
+                if let tungstenite::Message::Text(t) = self.0.read().unwrap()
+                    && let Some(v) = serde_json::from_str(t.as_str()).ok().as_ref().and_then(&pick)
+                {
+                    return v;
                 }
             }
         }

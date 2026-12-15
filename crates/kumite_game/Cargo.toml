@@ -1,21 +1,18 @@
 [package]
 name = "kumite_game"
 description = "OpenKumite game families and crossover matches"
-edition.workspace = true
+edition = "2024"
 license.workspace = true
 version.workspace = true
 publish.workspace = true
 
-[features]
-# The full Bloody Roar player owns a GPU surface and audio output. Keep headless
-# game tests and the standalone fuzz workspace independent of those devices.
-bloody-roar = ["dep:kumite_bloody_roar"]
-
 [dependencies]
 kumite_catalog.workspace = true
-kumite_bloody_roar = { path = "bloody_roar", optional = true }
+ciborium.workspace = true
+postcard.workspace = true
+image.workspace = true
 ok_vf4_converter.workspace = true
-libm = "0.2"
+libm.workspace = true
 kumite_fs.workspace = true
 anyhow.workspace = true
 log.workspace = true
@@ -25,7 +22,10 @@ serde_json.workspace = true
 kumite_assets.workspace = true
 kumite_sim.workspace = true
 
+pollster.workspace = true
+
 [dev-dependencies]
+kumite_assets = {workspace=true, features=["test-data"]}
 png.workspace = true
 # the crossover's test installs Tekken Tag's extras
 kumite_packs.workspace = true

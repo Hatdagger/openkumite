@@ -555,13 +555,13 @@ pub struct Game {
 pub fn model_files(assets: &Assets, record: usize) -> Vec<std::path::PathBuf> {
     let gd = assets.root.join("gamedata");
     let mut files = vec![assets.root.join(format!("characters/model_{record:03}.glb"))];
-    if let Ok(index) = kumite_sim::data::load::<MovesetIndex>(&gd.join("movesets/index.json")) {
-        if let Some(e) = index.models.iter().find(|m| m.model_record == record) {
-            files.push(gd.join("movesets").join(&e.moveset_file));
-            // (the copying character's first fighter; a browser reads the later rounds' as they come)
-            if let Some(d) = index.models.iter().find(|m| m.moveset_id == COPY_DEFAULT).filter(|_| e.moveset_id == COPIER) {
-                files.extend([assets.root.join("characters").join(&d.glb), gd.join("movesets").join(&d.moveset_file)]);
-            }
+    if let Ok(index) = kumite_sim::data::load::<MovesetIndex>(&gd.join("movesets/index.json"))
+        && let Some(e) = index.models.iter().find(|m| m.model_record == record)
+    {
+        files.push(gd.join("movesets").join(&e.moveset_file));
+        // (the copying character's first fighter; a browser reads the later rounds' as they come)
+        if let Some(d) = index.models.iter().find(|m| m.moveset_id == COPY_DEFAULT).filter(|_| e.moveset_id == COPIER) {
+            files.extend([assets.root.join("characters").join(&d.glb), gd.join("movesets").join(&d.moveset_file)]);
         }
     }
     files
@@ -605,10 +605,10 @@ fn load_body(assets: &Assets, record: usize, rules: &serde_json::Value, index: &
         character.add_motions(&bytes).with_context(|| format!("the face of model {record}"))?;
     }
     // Tekken 4's wall reactions, with the Tekken 4 pack (its arenas' walls play them; a bad file: none)
-    if let Some(bytes) = kumite_fs::read(&assets.root.join("t4/walls.glb")).ok().filter(|_| tag) {
-        if let Err(e) = character.add_t4_clips(&bytes) {
-            log::warn!("the Tekken 4 wall motions on model {record}: {e:#}");
-        }
+    if let Some(bytes) = kumite_fs::read(&assets.root.join("t4/walls.glb")).ok().filter(|_| tag)
+        && let Err(e) = character.add_t4_clips(&bytes)
+    {
+        log::warn!("the Tekken 4 wall motions on model {record}: {e:#}");
     }
     let hands = entry.hands.as_ref().and_then(|h| hands::Poses::new(&character, h));
     let face = entry.face.as_ref().and_then(|f| tagface::Poses::new(&character, f));
@@ -653,16 +653,16 @@ fn load_body(assets: &Assets, record: usize, rules: &serde_json::Value, index: &
     // the copying character: its own moveset is never played; outside a bout's rounds it stays the setup's fighter
     // shortcut: Force's bosses and the tag brawl's draw their fighter too (0x800B2770), here they keep this one,
     // and Force's player draws without a seed of the match (the same fighters every run)
-    if id == COPIER as u64 {
-        if let Some(e) = index.models.iter().find(|m| m.moveset_id == COPY_DEFAULT) {
-            if tag {
-                let (donor, moves) = load_body(assets, e.model_record, rules, index, common)?;
-                return Ok((copy_body(&body, &donor.character, COPY_DEFAULT), moves));
-            }
-            let donor = kumite_sim::data::load::<Moveset>(&gd.join("movesets").join(&e.moveset_file))?;
-            donor.check(common).with_context(|| e.moveset_file.clone())?;
-            return Ok((copy_body(&body, &assets.character(e.model_record)?, COPY_DEFAULT), Arc::new(donor)));
+    if id == COPIER as u64
+        && let Some(e) = index.models.iter().find(|m| m.moveset_id == COPY_DEFAULT)
+    {
+        if tag {
+            let (donor, moves) = load_body(assets, e.model_record, rules, index, common)?;
+            return Ok((copy_body(&body, &donor.character, COPY_DEFAULT), moves));
         }
+        let donor = kumite_sim::data::load::<Moveset>(&gd.join("movesets").join(&e.moveset_file))?;
+        donor.check(common).with_context(|| e.moveset_file.clone())?;
+        return Ok((copy_body(&body, &assets.character(e.model_record)?, COPY_DEFAULT), Arc::new(donor)));
     }
     Ok((body, Arc::new(moveset.context("the copying character has no fighter to copy")?)))
 }
@@ -1992,12 +1992,11 @@ impl Game {
         }
         let poses: Vec<Option<(Vec<Mat4>, Mat4)>> = (0..2).map(|i| burning.iter().any(|b| b.0 == i).then(|| self.pose(i))).collect();
         for o in &mut self.fight.objects.list {
-            if let kumite_sim::objects::Kind::TagBurn { victim, node } = o.kind {
-                if let Some((pose, place)) = poses.get(victim).and_then(Option::as_ref) {
-                    if let Some(m) = pose.get(node) {
-                        o.pos = place.transform_point3(m.w_axis.truncate()) * UNITS;
-                    }
-                }
+            if let kumite_sim::objects::Kind::TagBurn { victim, node } = o.kind
+                && let Some((pose, place)) = poses.get(victim).and_then(Option::as_ref)
+                && let Some(m) = pose.get(node)
+            {
+                o.pos = place.transform_point3(m.w_axis.truncate()) * UNITS;
             }
         }
     }

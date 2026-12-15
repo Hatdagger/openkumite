@@ -1,12 +1,18 @@
 [package]
 name = "kumite_net"
-description = "OpenKumite's online wire formats: the room's messages, the rollback packets' framing, the pad on the wire"
-edition.workspace = true
+description = "OpenKumite room protocols, UDP and WebRTC transports, rollback and lockstep drivers"
+edition = "2024"
 license.workspace = true
 version.workspace = true
 publish.workspace = true
 
 [dependencies]
+anyhow.workspace = true
+web-time = { version = "1", optional = true }
+pollster = { workspace = true, optional = true }
+kumite_assets = { workspace = true, optional = true }
+log.workspace = true
+matchbox_socket = { version = "=0.14.0", optional = true }
 kumite_sim.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -16,3 +22,16 @@ ggrs = "=0.13.0"
 
 [lints]
 workspace = true
+
+[features]
+default = ["netplay-webrtc"]
+runtime = ["dep:async-compat", "dep:kumite_assets", "dep:matchbox_socket", "dep:pollster", "dep:web-time", "dep:wasm-bindgen-futures"]
+netplay-webrtc = ["runtime"]
+test-support = ["runtime"]
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+async-compat = { version = "0.2", optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen-futures = { version = "0.4", optional = true }
+ggrs = { version = "=0.13.0", features = ["wasm-bindgen"] }

@@ -319,6 +319,10 @@ pub fn save_dir() -> std::path::PathBuf {
     if cfg!(test) {
         return std::env::temp_dir().join(format!("openkumite_test_save_{}", std::process::id()));
     }
+    #[cfg(target_os = "android")]
+    if let Some(dir) = kumite_assets::console::platform::android::files_dir() {
+        return dir;
+    }
     env_dir("OPENKUMITE_SAVE_DIR").or_else(|| system_dir("OpenKumite", "openkumite")).unwrap_or_else(|| ".".into())
 }
 
@@ -433,12 +437,12 @@ fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     let tmp = with(".tmp");
     flushed(&tmp, bytes)?;
     // the last save, whole, as the backup
-    if let Ok(old) = std::fs::read(path) {
-        if serde_json::from_slice::<Records>(&old).is_ok() {
-            let bak_tmp = with(".bak.tmp");
-            flushed(&bak_tmp, &old)?;
-            std::fs::rename(&bak_tmp, with(".bak"))?;
-        }
+    if let Ok(old) = std::fs::read(path)
+        && serde_json::from_slice::<Records>(&old).is_ok()
+    {
+        let bak_tmp = with(".bak.tmp");
+        flushed(&bak_tmp, &old)?;
+        std::fs::rename(&bak_tmp, with(".bak"))?;
     }
     std::fs::rename(&tmp, path)?;
     // the renames themselves on the disk (the folder's entries)

@@ -32,7 +32,7 @@ The [launcher guide](#changing-launch-requirements) describes what is implemente
 
 | Path | What it is |
 |---|---|
-| `app/` | `openkumite`, the game: window, 60 Hz loop, input, menus and screens, HUD, modes, saves, audio, movies, online rooms, debug tools |
+| `app/` | `openkumite`, the game: window, frame loop, input, menus and screens, HUD, modes, saves, movies, online rooms, debug tools |
 | [`crates/kumite_catalog/`](crates/kumite_catalog/src/lib.rs) | Game IDs, pack IDs and the rules for deciding whether a game can start |
 | [`crates/kumite_packs/`](crates/kumite_packs/src/lib.rs) | Manifest checks, runtime file checks and pack installation |
 | [`crates/kumite_convert_web/`](crates/kumite_convert_web/src/lib.rs) | Browser worker that converts discs and inspects browser storage |
@@ -42,16 +42,17 @@ The [launcher guide](#changing-launch-requirements) describes what is implemente
 | [`kumite_game::tekken`](crates/kumite_game/src/tekken) | Tekken 3, Tag Tournament and Tekken 4, including shared bouts, actors, Force and effects |
 | [`kumite_game::virtua_fighter::vf4`](crates/kumite_game/src/virtua_fighter/vf4) | Virtua Fighter 4 Evolution fight rules, rig evaluation and training |
 | [`kumite_game::dead_or_alive::doa2`](crates/kumite_game/src/dead_or_alive/doa2) | Dead or Alive 2 Hardcore fight rules, stage transitions and camera |
-| [`kumite_game::bloody_roar`](crates/kumite_game/bloody_roar) | Bloody Roar 1–3 runtime from [OpenKumiteBeast v0.2.0](https://github.com/openkumite/open_kumite_beast/tree/v0.2.0), enabled by the app through the `bloody-roar` feature |
+| [`kumite_game::bloody_roar`](crates/kumite_game/src/bloody_roar) | Bloody Roar 1–3 fight logic, menus, deterministic sessions, replays and PS2 machine |
 | `crates/kumite_br_packs/` | Disc readers and pack writers shared by the native and browser conversion jobs |
-| `crates/kumite_assets/` | Loads the converted assets: skinned glTF characters, stages, JSON game data, AVI movies |
-| `crates/kumite_render/` | wgpu renderer: skinned characters, stage geometry and backdrop, debug lines |
+| `crates/kumite_assets/` | Converted packs, console file formats, glTF models, movies, sounds and draw commands |
+| `crates/kumite_render/` | Shared GPU, surface, scene renderer, palette and PS2 passes, frame capture |
+| `crates/kumite_audio/` | Audio output, music and samples, console voices, reverb and offline mixing |
 | `crates/kumite_fs/` | File reads: the disk natively, the page's web server in a browser |
-| `crates/kumite_net/` | Online wire formats: room messages, rollback packet framing, pad input, reliable UDP channel |
+| `crates/kumite_net/` | UDP, WebRTC, room messages, input prediction, rollback and lockstep sessions |
 | `crates/serve/` | Small local web server for the browser build (Range requests, pre-compressed files) |
 | `web/` | Browser build: `index.html` and the build / compress / serve / preload scripts |
 | `fuzz/` | cargo-fuzz targets for everything read from files or the network |
-| `vendor/matchbox_socket/` | Patched matchbox_socket (rustls instead of the default TLS backend) |
+| `vendor/matchbox_socket/` | WebRTC transport with rustls and per-peer handshake error handling |
 | `vendor/winit/` | Patched winit (a gamepad's stick and d-pad on Android) |
 | `flake.nix` | Nix flake for Linux: the game's package and a development shell |
 | `check.sh` | Formatting, clippy, tests, `cargo deny` and fuzzing, also run by the git hooks |
@@ -663,9 +664,15 @@ For example, BR1 and BR2 use the same root but keep distinct selections. DOA2 st
 
 Put fight logic in `crates/kumite_game` and window integration in `app/src/games`. Keep crossover
 coordination in [`crossover`](crates/kumite_game/src/crossover.rs). A fighter's own game supplies
-its rules. Bloody Roar retains its [internal package](crates/kumite_game/bloody_roar/Cargo.toml)
-for its renderer, audio, network protocol and tools. The default game library and the fuzz project
-can build without these dependencies. Existing Bloody Roar saves still use the `beast` directory.
+its rules. [Engine services](docs/engine.md) own GPU and audio devices, controller access, asset
+reads and network transports. Bloody Roar uses the same game library as the other families.
+Its original [license](crates/kumite_game/src/bloody_roar/LICENSE) and existing `beast` save directory
+are preserved. The [console tools](app/examples/bloody_roar) run as examples. With `BR3_EXPORT`
+set to the converted BR3 pack, run the arcade demo from the workspace root.
+
+```sh
+cargo run --release -p openkumite --example br3demo -- "$BR3_EXPORT" crates/kumite_game/tests/bloody_roar/br3/arcade_yugo.demo
+```
 
 Run one suite while editing. The [VF4](docs/vf4_completion.md) and [DOA2 and BR3](docs/doa2-br3-ps2.md)
 guides explain which tests need converted data.
@@ -675,7 +682,9 @@ cargo test --locked --release -p openkumite --lib games::
 cargo test --locked --release -p kumite_game --test tekken_tag
 cargo test --locked --release -p kumite_game --test vf4
 cargo test --locked --release -p kumite_game --test doa2
-cargo test --locked --release -p kumite_bloody_roar --lib
+cargo test --locked --release -p kumite_game --lib bloody_roar::
+cargo test --locked --release -p kumite_game --test bloody_roar --test br3_arcade
+cargo test --locked --release -p kumite_net -p kumite_render -p kumite_audio --lib
 cargo test --locked --release -p kumite_game --test mixed_match
 ```
 

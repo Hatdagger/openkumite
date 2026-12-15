@@ -531,10 +531,10 @@ impl Sparring {
         if game.changing_form() {
             return Default::default();
         }
-        if game.phase != Phase::Fight || !enabled[0] {
-            if let Some(tag) = &mut self.tag {
-                tag.ai.new_round();
-            }
+        if (game.phase != Phase::Fight || !enabled[0])
+            && let Some(tag) = &mut self.tag
+        {
+            tag.ai.new_round();
         }
         if game.phase != Phase::Fight || game.grappling().is_some() {
             for d in &mut self.drivers {

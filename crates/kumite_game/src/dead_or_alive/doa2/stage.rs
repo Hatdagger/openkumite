@@ -1319,10 +1319,10 @@ impl Cage {
                 }
             }
         }
-        if f.e4e1 < 3 {
-            if let Some(r) = f.replay.newest_mut(f.e4e1, f.e2e2) {
-                r.stage = u16::from_le_bytes(hit);
-            }
+        if f.e4e1 < 3
+            && let Some(r) = f.replay.newest_mut(f.e4e1, f.e2e2)
+        {
+            r.stage = u16::from_le_bytes(hit);
         }
         f.cage = Some(c);
     }

@@ -170,10 +170,10 @@ impl View {
                     if button(ui, "+5s", "Forward 5 seconds (→)") {
                         req.push(Request::Seek((at + 300).min(self.total)));
                     }
-                    if let Some(next) = self.rounds.iter().map(|r| r.0).find(|&s| s > at) {
-                        if button(ui, "⏩", "Next round (PgDn)") {
-                            req.push(Request::Seek(next));
-                        }
+                    if let Some(next) = self.rounds.iter().map(|r| r.0).find(|&s| s > at)
+                        && button(ui, "⏩", "Next round (PgDn)")
+                    {
+                        req.push(Request::Seek(next));
                     }
                     if button(ui, "⏭", "One step (.) — pauses") {
                         req.push(Request::Step);

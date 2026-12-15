@@ -1,7 +1,7 @@
 [package]
 name = "openkumite"
 description = "OpenKumite, a 3D fighting game engine with built-in game data conversion"
-edition.workspace = true
+edition = "2024"
 license.workspace = true
 version.workspace = true
 publish.workspace = true
@@ -10,8 +10,15 @@ publish.workspace = true
 [lib]
 doctest = false
 
+[features]
+default = ["br3-converter", "netplay-webrtc"]
+converter = ["dep:ok_br2_converter", "dep:ok_br1_converter", "dep:ok_q3_converter"]
+br3-converter = ["converter", "dep:ok_br3_converter"]
+netplay-webrtc = ["kumite_net/netplay-webrtc"]
+
 [dependencies]
 kumite_catalog.workspace = true
+kumite_br_packs.workspace = true
 ok_vf4_converter.workspace = true
 kumite_fs.workspace = true
 kumite_net.workspace = true
@@ -25,7 +32,12 @@ kumite_assets.workspace = true
 kumite_sim.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
-kumite_game = { workspace = true, features = ["bloody-roar"] }
+kumite_game.workspace = true
+kumite_audio.workspace = true
+image.workspace = true
+bytemuck.workspace = true
+ciborium.workspace = true
+pollster.workspace = true
 # (its own fonts for the debug panel and the Game data screen: no longer on by default)
 egui = { version = "0.38", features = ["default_fonts", "monochrome_emoji_fonts"] }
 egui-wgpu = "0.38"
@@ -33,21 +45,18 @@ web-time = "1"
 zune-jpeg = "0.5"
 zune-core = "0.5"
 
-# online play: rollback (ggrs) over WebRTC (matchbox; and UDP natively)
-matchbox_socket = "0.14"
 # (the room codes; on the web through the browser's crypto: the "js" feature below)
 getrandom = "0.2"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-kumite_br_packs.workspace = true
+gilrs = "0.11"
+ok_br2_converter = { version = "0.1.1", git = "https://github.com/openkumite/ok_br2_converter.git", tag = "v0.1.1", default-features = false, features = ["chd", "threads"], optional = true }
+ok_br1_converter = { version = "0.1.0", git = "https://github.com/openkumite/ok_br1_converter.git", tag = "v0.1.0", default-features = false, features = ["runtime"], optional = true }
+ok_q3_converter = { version = "0.1.0", git = "https://github.com/openkumite/ok_q3_converter.git", tag = "v0.1.0", default-features = false, features = ["runtime"], optional = true }
+ok_br3_converter = { version = "0.1.1", git = "https://github.com/openkumite/ok_br3_converter.git", tag = "v0.1.1", default-features = false, features = ["runtime", "threads"], optional = true }
 ok_doa2_converter = { git = "https://github.com/openkumite/ok_doa2_converter", rev = "c863500a1fee5a7cef0f00ba987c274a05ce38d0" }
-ggrs = "=0.13.0"
-futures = "0.3"
-# (matchbox's signalling runs on tokio: its loop is polled inside async-compat's tokio context)
-async-compat = "0.2"
 env_logger.workspace = true
 egui-winit = "0.38"
-rodio = { version = "0.23", default-features = false, features = ["playback", "flac", "mp3", "wav"] }
 # replays to video (video.rs): AV1 (rav1e), Opus (pure Rust), MP4 (muxide). rav1e's assembly on ARM only: x86's
 # needs nasm to build
 rav1e = { version = "0.8", default-features = false, features = ["threading"] }
@@ -70,7 +79,6 @@ fs4 = "1"
 
 # desktops: gamepads (Android's come as key events: gamepad_android.rs), the file dialogs
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies]
-gilrs = "0.11"
 # the system's file dialogs (replays exported and imported, videos saved); on Linux the desktop's portal, no GTK
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 
@@ -90,11 +98,14 @@ android_logger = "0.15"
 jni = "0.22"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-ggrs = { version = "=0.13.0", features = ["wasm-bindgen"] }
+ok_br2_converter = { version = "0.1.1", git = "https://github.com/openkumite/ok_br2_converter.git", tag = "v0.1.1", default-features = false, features = ["chd"], optional = true }
+ok_br1_converter = { version = "0.1.0", git = "https://github.com/openkumite/ok_br1_converter.git", tag = "v0.1.0", default-features = false, features = ["runtime"], optional = true }
+ok_q3_converter = { version = "0.1.0", git = "https://github.com/openkumite/ok_q3_converter.git", tag = "v0.1.0", default-features = false, features = ["runtime"], optional = true }
+ok_br3_converter = { version = "0.1.1", git = "https://github.com/openkumite/ok_br3_converter.git", tag = "v0.1.1", default-features = false, features = ["runtime"], optional = true }
 getrandom = { version = "0.2", features = ["js"] }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
-web-sys = { version = "0.3", features = ["HtmlAudioElement", "HtmlMediaElement", "Navigator", "UserActivation", "Window", "Document", "Element", "HtmlCanvasElement", "Location", "Storage", "Screen", "MediaQueryList", "Gamepad", "GamepadButton", "Blob", "BlobPropertyBag", "Url", "HtmlAnchorElement", "HtmlInputElement", "FileList", "File"] }
+web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "CssStyleDeclaration", "DedicatedWorkerGlobalScope", "Document", "Element", "File", "FileList", "FileReaderSync", "FileSystemDirectoryHandle", "FileSystemFileHandle", "FileSystemGetDirectoryOptions", "FileSystemGetFileOptions", "FileSystemHandle", "FileSystemRemoveOptions", "FileSystemSyncAccessHandle", "FileSystemWritableFileStream", "Gamepad", "GamepadButton", "GamepadMappingType", "HtmlAnchorElement", "HtmlAudioElement", "HtmlBodyElement", "HtmlCanvasElement", "HtmlElement", "HtmlInputElement", "HtmlMediaElement", "Location", "MediaQueryList", "MessageEvent", "Navigator", "Node", "Performance", "Response", "Screen", "Storage", "StorageEstimate", "StorageManager", "Url", "UserActivation", "Window", "Worker", "WritableStream", "console"] }
 js-sys = "0.3"
 console_error_panic_hook = "0.1"
 console_log = "1"
@@ -115,6 +126,10 @@ objc2-video-toolbox = { version = "0.3", default-features = false, features = ["
 workspace = true
 
 [dev-dependencies]
+kumite_net={ workspace=true,features=["test-support"] }
+ggrs="=0.13.0"
+kumite_assets = {workspace=true, features=["test-data"]}
+zip = { version = "9", default-features = false, features = ["deflate"] }
 # (a peer on a bare websocket, in online.rs's tests: already in the tree under matchbox's)
 tungstenite = "0.30"
 cargo-husky = { version = "1.5.0", default-features = false, features = ["user-hooks"] }
@@ -122,3 +137,47 @@ cargo-husky = { version = "1.5.0", default-features = false, features = ["user-h
 [build-dependencies]
 # the Windows .exe's icon (build.rs, openkumite.rc): only for a Windows target
 embed-resource = "3"
+
+[[example]]
+name = "br1test"
+path = "examples/bloody_roar/br1test.rs"
+
+[[example]]
+name = "br3demo"
+path = "examples/bloody_roar/br3demo.rs"
+
+[[example]]
+name = "br3vm"
+path = "examples/bloody_roar/br3vm.rs"
+
+[[example]]
+name = "cliptest"
+path = "examples/bloody_roar/cliptest.rs"
+
+[[example]]
+name = "fetest"
+path = "examples/bloody_roar/fetest.rs"
+
+[[example]]
+name = "fxvmtest"
+path = "examples/bloody_roar/fxvmtest.rs"
+
+[[example]]
+name = "mdectest"
+path = "examples/bloody_roar/mdectest.rs"
+
+[[example]]
+name = "nettest"
+path = "examples/bloody_roar/nettest.rs"
+
+[[example]]
+name = "replay"
+path = "examples/bloody_roar/replay.rs"
+
+[[example]]
+name = "sim"
+path = "examples/bloody_roar/sim.rs"
+
+[[example]]
+name = "sndtest"
+path = "examples/bloody_roar/sndtest.rs"

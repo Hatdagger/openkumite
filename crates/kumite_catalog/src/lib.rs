@@ -1,6 +1,10 @@
 //! The same stable IDs travel through saves, the launcher, pack directories and the web worker.
 //! Keep file I/O and converter-specific formats in kumite_packs.
 
+/// Roster offered by the current launcher and room UI. Each mode can accept fewer players.
+/// Network drivers and controller assignment use the requested size independently.
+pub const MAX_PLAYERS: usize = 4;
+
 /// Minimum layout accepted by the Tekken asset loader. Tag uses its inner assets manifest
 /// for this check. The outer pack format tracks converter changes independently.
 pub const MIN_TEKKEN_ASSET_FORMAT: u64 = 8;

@@ -1189,10 +1189,10 @@ impl Fight {
     /// A passive command-training dummy stays down until the exercise
     /// resets it; it does not use the ordinary opponent's recovery timer.
     pub fn hold_training_down(&mut self, i: usize) {
-        if self.training {
-            if let Some(f) = self.f.get_mut(i).filter(|f| f.state == State::Down) {
-                f.down_t = 0;
-            }
+        if self.training
+            && let Some(f) = self.f.get_mut(i).filter(|f| f.state == State::Down)
+        {
+            f.down_t = 0;
         }
     }
 
@@ -1453,12 +1453,13 @@ impl Fight {
         let mut command_ready = [false; 2];
         for i in 0..if external { 1 } else { 2 } {
             let (me, opp) = (self.view(s, i), self.view(s, 1 - i));
-            if let Some((origin, word, mask)) = self.f[i].pending_throw.take() {
-                if self.f[i].mot.name == origin && self.standing_throw_eligibility(s, i) & mask != 0 {
-                    self.f[i].vm.nage = word;
-                    self.throw_connect(s, i, 0);
-                    continue;
-                }
+            if let Some((origin, word, mask)) = self.f[i].pending_throw.take()
+                && self.f[i].mot.name == origin
+                && self.standing_throw_eligibility(s, i) & mask != 0
+            {
+                self.f[i].vm.nage = word;
+                self.throw_connect(s, i, 0);
+                continue;
             }
             // (the frame after the catch, `rct_main` 0x1f4ac8: the forced reversal, else the stance's reversal script
             // on the catch's bits; its throw starts at once, `decide_en_command`)
@@ -1658,17 +1659,17 @@ impl Fight {
                 }
             }
             Phase::Ko => {
-                if self.pt == 150 {
-                    if let Some(w) = self.winner {
-                        let mut list: Vec<String> = s.cameras.winners.get(s.fighters[w].char_id).into_iter().flatten().take(3).filter_map(|p| s.name_of(w, p.motion).map(str::to_string)).collect();
-                        if list.is_empty() {
-                            list = s.fighters[w].bank.motions.iter().filter(|m| m.name.contains("_SYORI_") && !m.name.ends_with("_KAO")).map(|m| m.name.clone()).collect();
-                        }
-                        if !list.is_empty() {
-                            let k = ((self.rand() * list.len() as f32) as usize).min(list.len() - 1);
-                            let n = list[k].clone();
-                            self.play(s, w, &n, false, End::None, Some(State::Win));
-                        }
+                if self.pt == 150
+                    && let Some(w) = self.winner
+                {
+                    let mut list: Vec<String> = s.cameras.winners.get(s.fighters[w].char_id).into_iter().flatten().take(3).filter_map(|p| s.name_of(w, p.motion).map(str::to_string)).collect();
+                    if list.is_empty() {
+                        list = s.fighters[w].bank.motions.iter().filter(|m| m.name.contains("_SYORI_") && !m.name.ends_with("_KAO")).map(|m| m.name.clone()).collect();
+                    }
+                    if !list.is_empty() {
+                        let k = ((self.rand() * list.len() as f32) as usize).min(list.len() - 1);
+                        let n = list[k].clone();
+                        self.play(s, w, &n, false, End::None, Some(State::Win));
                     }
                 }
                 let pose_finished = self.winner.is_none_or(|w| self.f[w].state != State::Win || self.f[w].mot.f >= self.f[w].mot.len as f32);
@@ -1850,27 +1851,28 @@ impl Fight {
         }
         let f = &self.f[i];
         let p = f.pad;
-        if let Some((name, late)) = &f.jump_attack {
-            if f.jump_phase == Some(1) && (!late || s.info(i, name).and_then(|m| m.air).is_some_and(|a| self.landing_frames(s, i) <= a.land_frame)) {
-                let name = name.clone();
-                self.f[i].jump_attack = None;
-                self.f[i].request = Some((name, false, None));
-            }
+        if let Some((name, late)) = &f.jump_attack
+            && f.jump_phase == Some(1)
+            && (!late || s.info(i, name).and_then(|m| m.air).is_some_and(|a| self.landing_frames(s, i) <= a.land_frame))
+        {
+            let name = name.clone();
+            self.f[i].jump_attack = None;
+            self.f[i].request = Some((name, false, None));
         }
         // While busy, the recognizer only returns requests accepted by the
         // current follow-up script (including its wait/window checks). Those
         // requests can cancel the current attack instead of waiting for idle.
-        if let Some((name, basic, locomotion)) = (self.f[i].state != State::Escape).then(|| self.f[i].request.take()).flatten() {
-            if self.f[i].state.free() || matches!(self.f[i].state, State::Attack | State::Move | State::Throw | State::Down) {
-                let st = if basic { Some(State::Move) } else { self.move_state(s, i, &name) };
-                if self.play(s, i, &name, false, End::Recover, st) {
-                    self.f[i].locomotion = locomotion;
-                    if basic || !(name.contains("_SY_") || name.contains("SYAGAMI")) || name.contains("_SY_TA") {
-                        self.f[i].crouch = false;
-                    }
-                    self.f[i].throw_hit = false;
-                    return;
+        if let Some((name, basic, locomotion)) = (self.f[i].state != State::Escape).then(|| self.f[i].request.take()).flatten()
+            && (self.f[i].state.free() || matches!(self.f[i].state, State::Attack | State::Move | State::Throw | State::Down))
+        {
+            let st = if basic { Some(State::Move) } else { self.move_state(s, i, &name) };
+            if self.play(s, i, &name, false, End::Recover, st) {
+                self.f[i].locomotion = locomotion;
+                if basic || !(name.contains("_SY_") || name.contains("SYAGAMI")) || name.contains("_SY_TA") {
+                    self.f[i].crouch = false;
                 }
+                self.f[i].throw_hit = false;
+                return;
             }
         }
         let f = &self.f[i];
@@ -1899,12 +1901,11 @@ impl Fight {
                 && s.style(i, f.style).movement == 3
                 && distance > 2.0
                 && s.info(i, &f.mot.name).is_some_and(|m| f.mot.f as i32 + 1 >= m.hit_end.unwrap_or(f.mot.len))
+                && let Some(name) = s.basic(i, f.style, 38).map(str::to_string)
             {
-                if let Some(name) = s.basic(i, f.style, 38).map(str::to_string) {
-                    self.play(s, i, &name, true, End::None, Some(State::Move));
-                    self.f[i].locomotion = Some(0x40);
-                    return;
-                }
+                self.play(s, i, &name, true, End::None, Some(State::Move));
+                self.f[i].locomotion = Some(0x40);
+                return;
             }
             // com_rc_move 0x20b030: a held direction becomes ordinary
             // walking at the dash's recovery boundary. With no direction
@@ -2274,12 +2275,13 @@ impl Fight {
         } else {
             // A released clinch reverses the roles: the receiver's authored
             // next motion names the former thrower's release animation.
-            if let Some((partner, partner_info, other_counter)) = partner {
-                if self.f[other].state == State::Thrown && partner_info.throw == Some((target.id, 0)) {
-                    self.f[i].rotation_counter = counter;
-                    self.f[other].rotation_counter = other_counter;
-                    self.throw_escape(s, other, 0x1000_0000 | (partner & 0xffff));
-                }
+            if let Some((partner, partner_info, other_counter)) = partner
+                && self.f[other].state == State::Thrown
+                && partner_info.throw == Some((target.id, 0))
+            {
+                self.f[i].rotation_counter = counter;
+                self.f[other].rotation_counter = other_counter;
+                self.throw_escape(s, other, 0x1000_0000 | (partner & 0xffff));
             }
         }
     }
@@ -2419,33 +2421,33 @@ impl Fight {
         }
         let jumping = f.jump_phase.is_some() || jump.is_some();
         let landing_control = jumping || f.target_flight;
-        if let (true, Some(a)) = (f.air, air) {
-            if (landing_control && f.mot.f + 1.0 > a.land_win as f32) || (!landing_control && f.mot.f > a.land_win as f32 && f.vel.y < 0.0) {
-                // frames until the root reaches floor + landing height (0x191ad0)
-                let acc = g * f.gmul;
-                let y = f.pos.y - (floor + a.land_h);
-                let b = f.vel.y - acc / 2.0;
-                let mut n = if acc <= 0.0 { 99.0 } else { ((b + sqrtf((b * b + 2.0 * acc * y).max(0.0))) / acc).round().max(0.0) };
-                let rem = if landing_control {
-                    // rob_get_land_coma (0x1fcb30) checks the rounded flight
-                    // prediction, then rob_coma_control compares the candidate
-                    // next animation frame, including during ascent.
-                    let predicted = f.pos.y + n * (f.vel.y - 0.5 * (n + 1.0) * acc);
-                    if (predicted - a.land_h).abs() >= 0.02 {
-                        n += 1.0;
-                    }
-                    a.land_frame as f32 - (f.mot.f + 1.0).floor()
-                } else {
-                    a.land_frame as f32 - f.mot.f
-                };
-                step = if rem < n {
-                    0.0
-                } else if rem > n {
-                    1.5
-                } else {
-                    1.0
-                };
-            }
+        if let (true, Some(a)) = (f.air, air)
+            && ((landing_control && f.mot.f + 1.0 > a.land_win as f32) || (!landing_control && f.mot.f > a.land_win as f32 && f.vel.y < 0.0))
+        {
+            // frames until the root reaches floor + landing height (0x191ad0)
+            let acc = g * f.gmul;
+            let y = f.pos.y - (floor + a.land_h);
+            let b = f.vel.y - acc / 2.0;
+            let mut n = if acc <= 0.0 { 99.0 } else { ((b + sqrtf((b * b + 2.0 * acc * y).max(0.0))) / acc).round().max(0.0) };
+            let rem = if landing_control {
+                // rob_get_land_coma (0x1fcb30) checks the rounded flight
+                // prediction, then rob_coma_control compares the candidate
+                // next animation frame, including during ascent.
+                let predicted = f.pos.y + n * (f.vel.y - 0.5 * (n + 1.0) * acc);
+                if (predicted - a.land_h).abs() >= 0.02 {
+                    n += 1.0;
+                }
+                a.land_frame as f32 - (f.mot.f + 1.0).floor()
+            } else {
+                a.land_frame as f32 - f.mot.f
+            };
+            step = if rem < n {
+                0.0
+            } else if rem > n {
+                1.5
+            } else {
+                1.0
+            };
         }
         if let Some((frames, rate)) = f.resistance_slow.as_mut() {
             step *= *rate;
@@ -2460,11 +2462,11 @@ impl Fight {
             self.target_events(s, i, info, f0, origin);
         }
         let f = &mut self.f[i];
-        if f.mot.f <= s.common.jump_retarget_last_frame as f32 {
-            if let Some(v) = retarget {
-                f.vel.x = v.x;
-                f.vel.z = v.z;
-            }
+        if f.mot.f <= s.common.jump_retarget_last_frame as f32
+            && let Some(v) = retarget
+        {
+            f.vel.x = v.x;
+            f.vel.z = v.z;
         }
         let last = (m.frames.max(1) - 1) as f32;
         let mut t = f.mot.f;
@@ -2549,18 +2551,19 @@ impl Fight {
             }
         }
         // a launch takes off on the reaction's take-off frame (0x195978 state 1)
-        if let (Some(launch), false, Some(a)) = (f.launch, f.air, air) {
-            if a.takeoff >= 0 && f.mot.f >= a.takeoff as f32 {
-                // the root becomes the anchor (the motion's own at the frame before: PCSX2, Brad's VFX_TD_NORMAL takes
-                // off from its frame 0's 1.016); launched bodies start at least the lowest launch height up
-                f.pos.y += m.root((f0 - 1.0).clamp(0.0, last), f.mot.mirror)[1];
-                f.pos.y = f.pos.y.max(floor + f.launch_min);
-                f.air = true;
-                f.vel = launch;
-                f.ex = 0.0;
-                f.launch = None;
-                f.gmul = a.gmul;
-            }
+        if let (Some(launch), false, Some(a)) = (f.launch, f.air, air)
+            && a.takeoff >= 0
+            && f.mot.f >= a.takeoff as f32
+        {
+            // the root becomes the anchor (the motion's own at the frame before: PCSX2, Brad's VFX_TD_NORMAL takes
+            // off from its frame 0's 1.016); launched bodies start at least the lowest launch height up
+            f.pos.y += m.root((f0 - 1.0).clamp(0.0, last), f.mot.mirror)[1];
+            f.pos.y = f.pos.y.max(floor + f.launch_min);
+            f.air = true;
+            f.vel = launch;
+            f.ex = 0.0;
+            f.launch = None;
+            f.gmul = a.gmul;
         }
         // velocity: Euler with gravity in the air, a slide decaying on the ground (0.4 a frame, 0.6 when down)
         // (it lands when the last frame left the root at or under floor + the landing height: PCSX2, Brad at 4.398 of
@@ -2674,17 +2677,18 @@ impl Fight {
         }
         // act_rc_nagerare_main: base damage waits for the victim's type-7
         // impact frame and for landing. Changing the motion cancels this debt.
-        if !f.air && f.throw_damage.is_some_and(|(at, _)| b >= at) {
-            if let Some((_, damage)) = f.throw_damage.take() {
-                // act_rc_nagerare_main 0x208dd0: the knockdown lock is
-                // half the base impact plus prior scripted damage. Hold it
-                // until the paired animation releases into the down state.
-                if info.as_ref().is_some_and(|m| m.flags & 0x400 != 0) {
-                    f.stun = (damage + f.throw_extra_damage) / 2;
-                }
-                f.throw_extra_damage = 0;
-                ex += damage;
+        if !f.air
+            && f.throw_damage.is_some_and(|(at, _)| b >= at)
+            && let Some((_, damage)) = f.throw_damage.take()
+        {
+            // act_rc_nagerare_main 0x208dd0: the knockdown lock is
+            // half the base impact plus prior scripted damage. Hold it
+            // until the paired animation releases into the down state.
+            if info.as_ref().is_some_and(|m| m.flags & 0x400 != 0) {
+                f.stun = (damage + f.throw_extra_damage) / 2;
             }
+            f.throw_extra_damage = 0;
+            ex += damage;
         }
         if ex > 0 {
             f.combo += 1;

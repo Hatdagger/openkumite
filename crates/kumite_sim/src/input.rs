@@ -6,6 +6,24 @@
 
 use crate::data::{Sequence, Step};
 
+/// Digital controller word, in console byte order.
+pub mod console {
+    pub const UP: u16 = 0x1000;
+    pub const RIGHT: u16 = 0x2000;
+    pub const DOWN: u16 = 0x4000;
+    pub const LEFT: u16 = 0x8000;
+    pub const START: u16 = 0x0800;
+    pub const SELECT: u16 = 0x0100;
+    pub const SQUARE: u16 = 0x0080;
+    pub const CROSS: u16 = 0x0040;
+    pub const CIRCLE: u16 = 0x0020;
+    pub const TRIANGLE: u16 = 0x0010;
+    pub const R1: u16 = 0x0008;
+    pub const L1: u16 = 0x0004;
+    pub const R2: u16 = 0x0002;
+    pub const L2: u16 = 0x0001;
+}
+
 /// Raw controller state for one frame (screen-relative directions).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Pad {

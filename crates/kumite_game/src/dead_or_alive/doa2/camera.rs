@@ -1089,10 +1089,10 @@ fn kicks(f: &mut Fight) {
         for j in order {
             let i = f.s19.pieces.stack[j];
             f.s19.pieces.stack[j] = -1;
-            if let Ok(i) = usize::try_from(i) {
-                if i < 60 {
-                    piece_put(f, i);
-                }
+            if let Ok(i) = usize::try_from(i)
+                && i < 60
+            {
+                piece_put(f, i);
             }
         }
         let k = &mut f.s19.pieces;
@@ -1118,21 +1118,21 @@ fn kicks(f: &mut Fight) {
             for j in (n - n.min(10)..n).rev() {
                 let i = f.s19.pieces.stack[j];
                 f.s19.pieces.stack[j] = -1;
-                if let Ok(i) = usize::try_from(i) {
-                    if i < 60 {
-                        f.s19.pieces.p[i].falls = 0;
-                        piece_kick(f, i, v);
-                    }
+                if let Ok(i) = usize::try_from(i)
+                    && i < 60
+                {
+                    f.s19.pieces.p[i].falls = 0;
+                    piece_kick(f, i, v);
                 }
             }
             let k = &mut f.s19.pieces;
             (k.kicks[place], k.top) = (0x28, 0);
         }
         // 0x33B430
-        if let Some(g) = f.s19.pieces.groups.get_mut(f32::from_bits(row[3]) as usize) {
-            if *g == 0 {
-                *g = 0x28;
-            }
+        if let Some(g) = f.s19.pieces.groups.get_mut(f32::from_bits(row[3]) as usize)
+            && *g == 0
+        {
+            *g = 0x28;
         }
     }
     for p in 0..2 {
@@ -1436,17 +1436,16 @@ fn thirty_seven(f: &mut Fight) {
         // 0x35F250
         if f.e4e1 == 3 {
             let rec = f.replay.played().map(|r| r.fire);
-            if let Some(r) = rec.filter(|r| r[0] != 0 && f.replay.f3fe == 0 && f.replay.f400 == 0 && f.replay.f3fd != 0) {
-                if s.blast[0] < 0 && s.blast[2] >= 3 * fps {
-                    s.blast = [start, i32::from(r[1] as i8), 0];
-                }
+            if let Some(r) = rec.filter(|r| r[0] != 0 && f.replay.f3fe == 0 && f.replay.f400 == 0 && f.replay.f3fd != 0)
+                && s.blast[0] < 0
+                && s.blast[2] >= 3 * fps
+            {
+                s.blast = [start, i32::from(r[1] as i8), 0];
             }
         } else {
             let record = !matches!(f.e4df, 0 | 2) && f.e4e1 < 3;
-            if record {
-                if let Some(r) = f.replay.newest_mut(f.e4e1, f.e2e2) {
-                    r.fire = [0, 0];
-                }
+            if record && let Some(r) = f.replay.newest_mut(f.e4e1, f.e2e2) {
+                r.fire = [0, 0];
             }
             if s.frames >= 5 * fps && !matches!(f.e4e1, 0 | 4) && f.e4df == 1 && s.burn[0].0 < 0 && s.burn[1].0 < 0 {
                 if 4.0 < f.cam.e490[1] {
@@ -1464,10 +1463,8 @@ fn thirty_seven(f: &mut Fight) {
                             (s.blast[1], best) = (i as i32, dot);
                         }
                     }
-                    if record {
-                        if let Some(r) = f.replay.newest_mut(f.e4e1, f.e2e2) {
-                            r.fire = [1, s.blast[1] as u8];
-                        }
+                    if record && let Some(r) = f.replay.newest_mut(f.e4e1, f.e2e2) {
+                        r.fire = [1, s.blast[1] as u8];
                     }
                 }
             }
@@ -1759,14 +1756,17 @@ fn twenty_four(f: &mut Fight, g: &Ground) {
     }
     // 0x345A70: one in 32 frames a free one comes (60 frames). shortcut: [64E4DF] 2 (not ported) with [64E4F4] 1
     // spawns none either
-    if f.e452 == 0 && f.ef60 == 0 && f.e4df != 0 && f.rand() & 0x1F == 0 {
-        if let Some(i) = f.s24.iter().position(|d| d.life < 0) {
-            let frame = (f.rand() & 3) as u8;
-            let k = (f.rand() % 5) as u8;
-            let turn = [f.rand() as i16 - 0x4000, f.rand() as i16 - 0x4000];
-            let spin = [(f.rand() % 0x2D8) as i16 - 0x16C, (f.rand() % 0x2D8) as i16 - 0x16C];
-            f.s24[i] = Drift { kind: [k, k + 1], life: 0x3C, frame, turn, spin, drawn: f.s24[i].drawn };
-        }
+    if f.e452 == 0
+        && f.ef60 == 0
+        && f.e4df != 0
+        && f.rand() & 0x1F == 0
+        && let Some(i) = f.s24.iter().position(|d| d.life < 0)
+    {
+        let frame = (f.rand() & 3) as u8;
+        let k = (f.rand() % 5) as u8;
+        let turn = [f.rand() as i16 - 0x4000, f.rand() as i16 - 0x4000];
+        let spin = [(f.rand() % 0x2D8) as i16 - 0x16C, (f.rand() % 0x2D8) as i16 - 0x16C];
+        f.s24[i] = Drift { kind: [k, k + 1], life: 0x3C, frame, turn, spin, drawn: f.s24[i].drawn };
     }
     // 0x3453A8: the drawn angles a third and two thirds between +4 and +6; unless paused, past 15 frames left they
     // turn (bouncing off ±0x4000) and the drawn ones shake by 0x71C
@@ -1996,22 +1996,22 @@ fn splashes(f: &mut Fight, g: &Ground, level: f32) {
                         f.rand();
                     }
                 }
-                if leaving || entering {
-                    if let Some(i) = f.s38.splash.iter().position(|s| s.0 == 0) {
-                        f.s38.splash[i] = (1, 0);
-                        // 0x30E818: its place on the water ([64B99C] / [64B9A0]), its size's and alpha's scales, its ring's
-                        // size [64B9D8]
-                        let y = match f.e2e0 {
-                            5 if entering => level + 0.00001,
-                            5 => now[1],
-                            24 => f32::from_bits(0x3F88_F5C3),
-                            _ => f32::from_bits(0x4037_0A3D),
-                        };
-                        let scale = (f.rng_f() + 1.5) * if f.e2e0 == 5 { 1.125 } else { 2.25 };
-                        let alpha = f.rng_f() * 0.25 + 0.75;
-                        f.water.splash[i] = Splash { at: [now[0], y, now[2]], alpha, scale, ring: if entering { 0.5 } else { 0.3 } };
-                        f.water.order.push(i as u8);
-                    }
+                if (leaving || entering)
+                    && let Some(i) = f.s38.splash.iter().position(|s| s.0 == 0)
+                {
+                    f.s38.splash[i] = (1, 0);
+                    // 0x30E818: its place on the water ([64B99C] / [64B9A0]), its size's and alpha's scales, its ring's
+                    // size [64B9D8]
+                    let y = match f.e2e0 {
+                        5 if entering => level + 0.00001,
+                        5 => now[1],
+                        24 => f32::from_bits(0x3F88_F5C3),
+                        _ => f32::from_bits(0x4037_0A3D),
+                    };
+                    let scale = (f.rng_f() + 1.5) * if f.e2e0 == 5 { 1.125 } else { 2.25 };
+                    let alpha = f.rng_f() * 0.25 + 0.75;
+                    f.water.splash[i] = Splash { at: [now[0], y, now[2]], alpha, scale, ring: if entering { 0.5 } else { 0.3 } };
+                    f.water.order.push(i as u8);
                 }
             }
         }
@@ -2154,10 +2154,10 @@ fn nine(f: &mut Fight) {
     }
     lamps(f);
     // 0x3282C4 (after): the replay's clock from the record played. shortcut: its objects (+0x34..) are not ported
-    if f.e4e1 == 3 {
-        if let Some(r) = f.replay.played() {
-            f.x30e8 = r.stage.into();
-        }
+    if f.e4e1 == 3
+        && let Some(r) = f.replay.played()
+    {
+        f.x30e8 = r.stage.into();
     }
     // 0x32A2B8 / 0x32A3A0 (last: a replay's shakes by the clock just played)
     if f.e452 == 0 {
@@ -2204,10 +2204,10 @@ fn lamps(f: &mut Fight) {
         if let Some(r) = f.replay.played() {
             f.lamp_flash = r.flash;
         }
-        if let Some([k, by]) = f.replay.played().map(|r| r.lamp) {
-            if let (true, true, Some(l)) = (f.replay.f3fe == 0, by != 0, f.lamps.get_mut(usize::from(k))) {
-                l.0 = 1;
-            }
+        if let Some([k, by]) = f.replay.played().map(|r| r.lamp)
+            && let (true, true, Some(l)) = (f.replay.f3fe == 0, by != 0, f.lamps.get_mut(usize::from(k)))
+        {
+            l.0 = 1;
         }
         // (stepped back [64F3FE] or jumped to the oldest [64F3FF]: all out)
         if f.replay.f3fe != 0 || f.replay.f3ff != 0 {
@@ -2244,10 +2244,10 @@ fn lamps(f: &mut Fight) {
         if f.e4e1 == 2 && f.e4df == 1 && f.ef60 == 0 && !matches!(f.e2e2, 9 | 0xB | 0xD | 0xF | 0x12) {
             f.skip_replay = true;
         }
-        if f.e4e1 < 3 {
-            if let Some(r) = f.replay.newest_mut(f.e4e1, f.e2e2) {
-                r.lamp[0] = (5 * row + k) as u8;
-            }
+        if f.e4e1 < 3
+            && let Some(r) = f.replay.newest_mut(f.e4e1, f.e2e2)
+        {
+            r.lamp[0] = (5 * row + k) as u8;
         }
     }
     for i in 0..20 {
@@ -3299,10 +3299,10 @@ fn fall_mode(f: &mut Fight, c: &Common, g: &Ground) {
             k.x786 = 3;
         }
         k.x786 -= 1;
-        if f.e4e1 == 3 {
-            if let Some(record) = f.replay.played() {
-                k.x786 = i16::from(record.head[6] as i8);
-            }
+        if f.e4e1 == 3
+            && let Some(record) = f.replay.played()
+        {
+            k.x786 = i16::from(record.head[6] as i8);
         }
         (k.x788, k.x78a) = (0, -1);
         if f.e4e0 != 0 {

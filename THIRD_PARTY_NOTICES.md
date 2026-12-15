@@ -8,17 +8,17 @@ work. The Rust crates it depends on are under their own licences
 
 The Bloody Roar runtime and tests derive from [OpenKumiteBeast v0.2.0](https://github.com/openkumite/open_kumite_beast/tree/v0.2.0).
 Copyright (c) 2026 the OpenKumiteBeast contributors. Distributed under the MIT licence reproduced in
-[LICENSE-MIT](LICENSE-MIT). The original notice is also in `crates/kumite_game/bloody_roar/LICENSE`.
+[LICENSE-MIT](LICENSE-MIT). The original notice is also in `crates/kumite_game/src/bloody_roar/LICENSE`.
 
-The runtime uses the separate OpenKumite BR1, BR2 and BR3 converter libraries. Its WebRTC transport uses
-matchbox_socket 0.15.0 (MIT OR Apache-2.0). The unmodified Symphonia audio crates use MPL-2.0.
+The runtime uses the separate OpenKumite BR1, BR2 and BR3 converter libraries. All games share the WebRTC library below.
+The unmodified Symphonia audio crates use MPL-2.0.
 Their [source](https://github.com/pdeljanov/Symphonia) is available through crates.io.
 
 ## matchbox_socket 0.14 (`vendor/matchbox_socket/`)
 
 A patched copy of [matchbox_socket](https://github.com/johanhelsing/matchbox) by Johan Helsing and the matchbox
 contributors, licensed MIT OR Apache-2.0; used here under the MIT licence ([its text](vendor/matchbox_socket/LICENSE-MIT)).
-The patch replaces its TLS backend with rustls.
+The patch uses rustls and isolates failed handshakes so other players can still join.
 
 ## winit 0.30 (`vendor/winit/`)
 

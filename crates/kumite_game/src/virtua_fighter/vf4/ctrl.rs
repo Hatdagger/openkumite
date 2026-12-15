@@ -672,12 +672,12 @@ impl Vm {
             // rct_sub_jump (0x1f3a20) has its own dispatcher. Direction
             // releases must not run the standing evade/attack script.
             if phase == 0 {
-                if let Some((request, buttons)) = self.jump_pending {
-                    if e.raw & buttons != buttons {
-                        self.jump_pending = None;
-                        self.follow = self.jump_follow.take();
-                        return Some(request);
-                    }
+                if let Some((request, buttons)) = self.jump_pending
+                    && e.raw & buttons != buttons
+                {
+                    self.jump_pending = None;
+                    self.follow = self.jump_follow.take();
+                    return Some(request);
                 }
                 return None;
             }
@@ -685,14 +685,13 @@ impl Vm {
                 return None;
             }
             let mut buttons = e.newp & 0xf;
-            if buttons == 0 {
-                if let Some((_, held)) = self.jump_pending {
-                    if e.rel & held != 0 {
-                        buttons = held;
-                        self.jump_pending = None;
-                        self.jump_follow = None;
-                    }
-                }
+            if buttons == 0
+                && let Some((_, held)) = self.jump_pending
+                && e.rel & held != 0
+            {
+                buttons = held;
+                self.jump_pending = None;
+                self.jump_follow = None;
             }
             return (buttons != 0).then(|| s.entries.get(me.style).and_then(|e| e[4])).flatten().and_then(|pc| self.run(s, pc, 0x4000_0000 | buttons, me, opp));
         }

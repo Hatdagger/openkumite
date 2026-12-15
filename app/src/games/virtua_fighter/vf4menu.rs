@@ -299,11 +299,11 @@ impl Front {
             alpha *= (1.0 - offset[1].abs() / 200.0).clamp(0.0, 1.0);
             self.frame(ctx, 4, row.frame, offset, (alpha * 255.0) as u8);
         }
-        if (0..=1).contains(&phase) {
-            if let Some(frame) = old_selected {
-                let offset = [-(self.label_width(frame) - width).max(0.0), 0.0];
-                self.frame(ctx, 4, frame, offset, 255);
-            }
+        if (0..=1).contains(&phase)
+            && let Some(frame) = old_selected
+        {
+            let offset = [-(self.label_width(frame) - width).max(0.0), 0.0];
+            self.frame(ctx, 4, frame, offset, 255);
         }
         self.main_pika(ctx);
         let screen = crate::art::Screen::fit(ctx.content_rect()).rect;
@@ -875,14 +875,15 @@ impl Front {
             painter.rect_filled(Rect::from_min_max(at(30.0, 305.0), at(486.0, 387.0)), 0.0, Color32::from_black_alpha(128));
             self.window(ctx, [22.0, 297.0, 494.0, 407.0]);
             let mut text = self.training_text["strings"][training.help()].as_str().unwrap_or("").to_owned();
-            if matches!(training.page, Page::Record | Page::Playback | Page::PlaybackSettings | Page::RecordSave | Page::RecordLoad) && training.selected < 5 {
-                if let Some(clip) = training.recorder.slots[training.selected].as_ref().filter(|c| c.valid()) {
-                    let name = self.training_text["strings"][252 + clip.character].as_str().unwrap_or("");
-                    text = format!("Action {} {}", training.selected + 1, name);
-                    if !training.slot_comments[training.selected].is_empty() {
-                        text.push_str("<BR>");
-                        text.push_str(&training.slot_comments[training.selected]);
-                    }
+            if matches!(training.page, Page::Record | Page::Playback | Page::PlaybackSettings | Page::RecordSave | Page::RecordLoad)
+                && training.selected < 5
+                && let Some(clip) = training.recorder.slots[training.selected].as_ref().filter(|c| c.valid())
+            {
+                let name = self.training_text["strings"][252 + clip.character].as_str().unwrap_or("");
+                text = format!("Action {} {}", training.selected + 1, name);
+                if !training.slot_comments[training.selected].is_empty() {
+                    text.push_str("<BR>");
+                    text.push_str(&training.slot_comments[training.selected]);
                 }
             }
             self.training_text_at(ctx, &text, [38.0, 313.0], 0.0, Color32::WHITE);
@@ -1487,10 +1488,10 @@ impl Selection {
         if let Some(menu) = self.menus.get_mut(side) {
             *menu = None;
         }
-        if self.menus == [None; 2] {
-            if let Some(start) = self.menu_started.take() {
-                self.paused += start.elapsed();
-            }
+        if self.menus == [None; 2]
+            && let Some(start) = self.menu_started.take()
+        {
+            self.paused += start.elapsed();
         }
     }
 

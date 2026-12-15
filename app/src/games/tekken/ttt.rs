@@ -951,10 +951,10 @@ fn ladder(d: &Data, roster: &Roster, stage: u32, pool: &[usize], players: &Team,
         if tag && f == paired {
             let ok = |c: usize| d.in_pool(stage, c) && !mine.contains(&c);
             let fit: Vec<&[usize; 2]> = d.pairs.iter().filter(|p| ok(p[0]) && ok(p[1]) && p[0] != p[1]).collect();
-            if let Some(p) = fit.get(lcg(seed, fit.len())) {
-                if let (Some(x), Some(y)) = (roster.index_of(p[0]), roster.index_of(p[1])) {
-                    team = vec![(x, costume(x, seed)), (y, costume(y, seed))];
-                }
+            if let Some(p) = fit.get(lcg(seed, fit.len()))
+                && let (Some(x), Some(y)) = (roster.index_of(p[0]), roster.index_of(p[1]))
+            {
+                team = vec![(x, costume(x, seed)), (y, costume(y, seed))];
             }
         }
         let arena = if arenas.is_empty() { 0 } else { arenas.remove(lcg(seed, arenas.len())) };
@@ -965,10 +965,12 @@ fn ladder(d: &Data, roster: &Roster, stage: u32, pool: &[usize], players: &Team,
     let candidates = d.rivals.get(front).cloned().unwrap_or_default().into_iter().flatten().chain(d.fallback.iter().copied());
     let mut rival = vec![];
     for c in candidates {
-        if rival.len() < n && !mine.contains(&c) && !rival.iter().any(|r: &(usize, usize)| roster.characters[r.0].id == c) {
-            if let Some(i) = roster.index_of(c) {
-                rival.push((i, costume(i, seed)));
-            }
+        if rival.len() < n
+            && !mine.contains(&c)
+            && !rival.iter().any(|r: &(usize, usize)| roster.characters[r.0].id == c)
+            && let Some(i) = roster.index_of(c)
+        {
+            rival.push((i, costume(i, seed)));
         }
     }
     out.push((rival, int(&a["rival_arena"])));
@@ -1239,12 +1241,12 @@ impl Select {
         }
         let Some(s) = self.side_of(player) else {
             // a side that chose: back takes its last pick again
-            if key == Key::Back {
-                if let Some(s) = (0..2).rev().find(|&s| self.sides[s].player == Some(player) && self.sides[s].done) {
-                    self.sides[s].done = false;
-                    self.sides[s].picks.pop();
-                    self.done = 0;
-                }
+            if key == Key::Back
+                && let Some(s) = (0..2).rev().find(|&s| self.sides[s].player == Some(player) && self.sides[s].done)
+            {
+                self.sides[s].done = false;
+                self.sides[s].picks.pop();
+                self.done = 0;
             }
             return None;
         };
@@ -1336,10 +1338,10 @@ impl Select {
         let frame = self.frame;
         let side = &mut self.sides[s];
         // HOLD keeps the pick's slot (0x3CAB18); after the first pick the cursor goes to the second's kept (0x3CAB8C)
-        if progress.setting(d, CURSOR_ROW) == 1 {
-            if let Some(m) = self.memory[s].get_mut(side.picks.len()) {
-                *m = Some(side.cursor);
-            }
+        if progress.setting(d, CURSOR_ROW) == 1
+            && let Some(m) = self.memory[s].get_mut(side.picks.len())
+        {
+            *m = Some(side.cursor);
         }
         side.picks.push((i, index(costume).unwrap_or(0)));
         side.done = side.picks.len() >= side.need;
@@ -5622,10 +5624,10 @@ pub fn record_letters(d: &Data) -> Vec<char> {
 pub fn bowl_records(painter: &egui::Painter, v: &View, art: &Art, d: &Data, scene: &tekken::bowl::BowlScene, list: &[tekken::bowl::Record], new: Option<usize>, cursor: Option<usize>, frame: u64) {
     let mut list = list.to_vec();
     let letters = record_letters(d);
-    if let (Some(k), Some(c)) = (new, cursor) {
-        if let (Some(r), true) = (list.get_mut(k), frame & 0x10 == 0) {
-            r.name.push(letters.get(c).copied().unwrap_or(' '));
-        }
+    if let (Some(k), Some(c)) = (new, cursor)
+        && let (Some(r), true) = (list.get_mut(k), frame & 0x10 == 0)
+    {
+        r.name.push(letters.get(c).copied().unwrap_or(' '));
     }
     bowl_top(painter, v, art, d, scene, &list, new, 255);
     chrome(painter, v, art, d, &scene.text("king", "THE KING OF IRONBOWL"), 112.0, 40.0, Some(15), 5.0);

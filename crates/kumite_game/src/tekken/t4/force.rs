@@ -859,10 +859,10 @@ impl T4Fight {
                 if left == 0 || !sub.when.iter().all(|c| self.condition(f, c)) {
                     continue;
                 }
-                if left != u16::MAX {
-                    if let Some(l) = f.left[which].get_mut(i).and_then(|r| r.get_mut(j)) {
-                        *l -= 1;
-                    }
+                if left != u16::MAX
+                    && let Some(l) = f.left[which].get_mut(i).and_then(|r| r.get_mut(j))
+                {
+                    *l -= 1;
                 }
                 for e in &sub.events {
                     self.event(f, e);
@@ -915,10 +915,10 @@ impl T4Fight {
             }
             2 => {
                 // (0x25F98C: none free, the last taken that lies dead is freed for it)
-                if f.free.is_empty() {
-                    if let Some(k) = f.active.iter().copied().find(|&k| f.enemies[k].as_ref().is_some_and(|e| e.placed) && f.melee.actors[2 + k].health <= 0) {
-                        Self::free_record(f, k);
-                    }
+                if f.free.is_empty()
+                    && let Some(k) = f.active.iter().copied().find(|&k| f.enemies[k].as_ref().is_some_and(|e| e.placed) && f.melee.actors[2 + k].health <= 0)
+                {
+                    Self::free_record(f, k);
                 }
                 if let Some(k) = point.as_ref().and_then(|_| f.free.pop_front()) {
                     f.active.insert(0, k);
@@ -1017,15 +1017,15 @@ impl T4Fight {
         let Some(l) = f.list(kind, moves) else { return };
         // (the pair's body takes this type: built again when it had another)
         let (pair, side) = (k / 2, k % 2);
-        if let Some(pf) = f.pairs.get(pair) {
-            if !Arc::ptr_eq(&pf.lists[side], &l) || !Arc::ptr_eq(&pf.characters[side], &ch) {
-                let mut c = pf.characters.clone();
-                let mut ls = pf.lists.clone();
-                (c[side], ls[side]) = (ch, l.clone());
-                let hidden = pf.hidden;
-                f.pairs[pair] = self.force_pair(c, ls);
-                f.pairs[pair].hidden = hidden;
-            }
+        if let Some(pf) = f.pairs.get(pair)
+            && (!Arc::ptr_eq(&pf.lists[side], &l) || !Arc::ptr_eq(&pf.characters[side], &ch))
+        {
+            let mut c = pf.characters.clone();
+            let mut ls = pf.lists.clone();
+            (c[side], ls[side]) = (ch, l.clone());
+            let hidden = pf.hidden;
+            f.pairs[pair] = self.force_pair(c, ls);
+            f.pairs[pair].hidden = hidden;
         }
         let mut s = Fighter::new(&l, [at[0], at[2]], facing, false);
         // (the stage's walls hold soldiers in as the players: none, a launch threw them out of the corridors)
@@ -1092,11 +1092,14 @@ impl T4Fight {
         let any = checks && f.pending.is_none() && f.detour.is_none() && !flag && order.iter().any(|&a| open(a));
         if any {
             choice = Some(Self::pick(f));
-        } else if let Some(a) = f.foe {
-            if !held(a) && !busy && !flag && f.pending.is_none() {
-                choice = Some(None);
-                f.ghost = f.look;
-            }
+        } else if let Some(a) = f.foe
+            && !held(a)
+            && !busy
+            && !flag
+            && f.pending.is_none()
+        {
+            choice = Some(None);
+            f.ghost = f.look;
         }
         let away = |to: [f32; 3]| (2000.0 * 2000.0..5000.0 * 5000.0).contains(&d2(me.hips, to)) && me.blocked(to);
         if let Some(c) = choice.filter(|_| !f.boss || m.actors[1].health > 0) {

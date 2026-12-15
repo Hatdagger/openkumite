@@ -675,10 +675,10 @@ impl Ai<'_> {
                 let r = self.below((7u16.wrapping_sub(self.f.e4d5.into()) << 1) & 0xFFFE) as i16;
                 let t = i32::from((foe.gcb8 >> 2).wrapping_add(r).wrapping_add(0x14));
                 // shortcut: at most 64 entries (the game reads on to one below the frames; the lists end with 0)
-                if list != 0 {
-                    if let Some(i) = (0..64).find(|&i| i32::from(self.ai16_of(self.side, list + 4 * i)) < t) {
-                        self.f.action = self.ai16_of(self.side, list + 4 * i + 2);
-                    }
+                if list != 0
+                    && let Some(i) = (0..64).find(|&i| i32::from(self.ai16_of(self.side, list + 4 * i)) < t)
+                {
+                    self.f.action = self.ai16_of(self.side, list + 4 * i + 2);
                 }
                 self.r().0[0x15] = 1;
             }
