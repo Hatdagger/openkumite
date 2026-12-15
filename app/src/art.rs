@@ -498,7 +498,19 @@ impl Art {
     /// `text` at `scale` of the font's size (OpenKumite's own small lines: online's ping).
     #[allow(clippy::too_many_arguments)]
     pub fn text_scaled(&self, painter: &egui::Painter, screen: &Screen, font: usize, colour: u32, x: f32, y: f32, scale: f32, text: &str, tint: Color32) {
-        let Some(f) = self.fonts.get(font) else { return };
+        let Some(f) = self.fonts.get(font) else {
+            // A standalone pack can use the common rooms without the Tekken 3 bitmap fonts.
+            let tint = match colour {
+                1 | 2 => Color32::from_rgb(255, 131, 112),
+                5 | 9 => Color32::from_rgb(255, 191, 89),
+                7 => Color32::from_rgb(140, 174, 203),
+                _ => tint,
+            };
+            let width = screen.rect.width() / SCREEN_W * self.text_w(font, "M") * scale;
+            let font = egui::FontId::monospace(width / 0.602);
+            painter.text(screen.pos(x, y), egui::Align2::LEFT_TOP, text, font, tint);
+            return;
+        };
         let clut = f.clut(colour);
         let screen = &screen.side(x + self.text_w(font, text) * scale / 2.0);
         let mut cx = x;
@@ -514,7 +526,7 @@ impl Art {
     /// `text` in font `font`, colour `colour` (the printf `%c`), top-left at screen (x, y).
     #[allow(clippy::too_many_arguments)]
     pub fn text(&self, painter: &egui::Painter, screen: &Screen, font: usize, colour: u32, x: f32, y: f32, text: &str, tint: Color32) {
-        self.text_clut(painter, screen, font, self.font_clut(font, colour), x, y, 1.0, text, tint);
+        self.text_scaled(painter, screen, font, colour, x, y, 1.0, text, tint);
     }
 
     /// `text` in font `font` through the CLUT at `clut` (a name plate's colours), its width scaled by `sx`.
@@ -540,7 +552,7 @@ impl Art {
 
     /// Width of `text` in font `font` (the advance of every character).
     pub fn text_w(&self, font: usize, text: &str) -> f32 {
-        self.fonts.get(font).map_or(0.0, |f| f.advance * text.chars().count() as f32)
+        self.fonts.get(font).map_or(if font == 0 { 7.2 } else { 9.8 }, |f| f.advance) * text.chars().count() as f32
     }
 
     /// A full-screen fade or flash: the whole window, past the 4:3 picture (a wide window shows the scene beside it).

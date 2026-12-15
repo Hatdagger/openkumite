@@ -188,6 +188,7 @@ impl super::Match {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct Rig {
     bind: Vec<Mat4>,
     parent: Vec<Option<usize>>,

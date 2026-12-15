@@ -58,6 +58,7 @@ impl AiSeat {
 /// What a match is made from, by its kind.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Match {
+    T4(Box<crate::t4net::Series>),
     /// Two fighters' match (Ball 2 ON 2 too): the setup, what the mode gave it, the arcade's ladder; a Tekken Tag
     /// match's run (both teams: who is in back to tag in; the seed is `params.copy_seed`).
     Fight {
@@ -76,10 +77,17 @@ pub enum Match {
     },
     /// A Force stage: its fight's setup, the run as the stage began, and players joining on the way (the step
     /// before which, and who: 1 the co-op partner, 2 and 3 for 3P and 4P).
-    Force { setup: FightSetup, start: crate::forcerun::ForceStart, joins: Vec<(u64, u8)> },
+    Force {
+        setup: FightSetup,
+        start: crate::forcerun::ForceStart,
+        joins: Vec<(u64, u8)>,
+    },
     /// Tekken Bowl: its teams (each the bowler, its partner) and the seed its game draws from; an input a step it
     /// bowled (the pad of the player bowling, its START and SELECT).
-    Bowl { teams: Vec<crate::ttt::Team>, seed: u32 },
+    Bowl {
+        teams: Vec<crate::ttt::Team>,
+        seed: u32,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -131,6 +139,7 @@ impl ReplayFile {
         self.length_ok()
             && self.ai.iter().flatten().all(|a| a.difficulty <= 2 && a.level <= 9)
             && match &self.game {
+                Match::T4(t) => t.valid(),
                 Match::Fight { setup, ttt, .. } => MatchSetup::Fight(setup.clone()).numbers_valid(roster) && ttt.as_ref().is_none_or(|r| r.teams.iter().flatten().all(|&p| pick(p))),
                 Match::Tag { setup, .. } => MatchSetup::Tag(setup.clone()).numbers_valid(roster),
                 Match::Force { setup, start, joins } => {

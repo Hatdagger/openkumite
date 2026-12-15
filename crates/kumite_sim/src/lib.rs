@@ -4280,12 +4280,20 @@ impl Fight {
     fn keep_off_walls(&mut self, before: [Vec3; 2]) -> bool {
         let Some(w) = self.walls.clone() else { return false };
         let mut stopped = false;
-        for (f, b) in self.fighters.iter_mut().zip(before) {
+        // A throw is one animation. Translating only the blocked fighter
+        // pulls the grip apart and snaps the victim back on release.
+        let paired = self.link.is_some() && !w.segments.is_empty();
+        for (k, b) in before.into_iter().enumerate() {
+            let f = &mut self.fighters[k];
             let now = f.root();
             if !w.crosses_wall(b, now) {
                 continue;
             }
-            f.shift_on_stage(Vec3::new(b.x - now.x, 0.0, b.z - now.z));
+            let push = Vec3::new(b.x - now.x, 0.0, b.z - now.z);
+            f.shift_on_stage(push);
+            if paired {
+                self.fighters[1 - k].shift_on_stage(push);
+            }
             stopped = true;
         }
         stopped

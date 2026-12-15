@@ -15,12 +15,14 @@ pub const TTT_SCALE: f32 = 1.0293;
 pub const TTT: usize = 10_000;
 
 /// A side's TTT fighter.
+#[derive(Clone)]
 pub struct Extra {
     pub game: crate::Game,
     /// Its name as the result's "<NAME> WINS" writes it (the T4 roster's short names have none for it).
     pub name: String,
     /// Its frames as the fight's history keeps the T4 ones (the replay's).
-    history: VecDeque<crate::Snapshot>,
+    history: VecDeque<(crate::Snapshot, crate::head::TagLook)>,
+    gaze: crate::head::TagLook,
     /// A round move under way (intro, win, lose): its frames left.
     busy: u32,
     /// This frame's blows it gave or took, as its own game's sound player takes them (it is actor 0, the other 1), and
@@ -35,6 +37,7 @@ pub struct Extra {
 /// A throw between the games (docs/crossover.md's "Standing throws"): the thrower's own controller plays both its roles,
 /// by its own grab window and paired motions; its partner's pose is retargeted onto the thrown fighter's bones, its
 /// partner's place and health are the thrown one's, which takes them back once both have recovered.
+#[derive(Clone)]
 struct Pair {
     thrower: usize,
     frames: u32,
@@ -44,7 +47,7 @@ struct Pair {
 }
 
 /// The throw under way between the games and the thrown side's drawn pose (world, m): this frame's, and the replay's.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct Paired {
     pair: Option<Box<Pair>>,
     shown: Option<(usize, Vec<Mat4>)>,
@@ -60,9 +63,9 @@ impl T4Fight {
             v.normal = v.normal.map(|n| n / TTT_SCALE);
         }
         game.bodies[1] = game.bodies[0].clone();
-        (self.swing[k], self.cloth[k], self.data[k]) = (Swing::default(), None, RoundData::default());
+        (self.swing[k], self.cloth[k], self.data[k]) = (Swing::default(), None, Arc::default());
         self.effects.attacks[k] = None;
-        self.extra[k] = Some(Box::new(Extra { game, name, history: VecDeque::new(), busy: 0, hits: Vec::new(), sound: Default::default(), ai, cpu: None }));
+        self.extra[k] = Some(Box::new(Extra { game, name, gaze: Default::default(), history: VecDeque::new(), busy: 0, hits: Vec::new(), sound: Default::default(), ai, cpu: None }));
         self.seat_extras();
     }
 
@@ -107,6 +110,7 @@ impl T4Fight {
             // (a K.O.'d one, the round's loser, stays down where it is seated: Tekken Tag's K.O.'d loser lies through
             // the result)
             let ko = x.game.fight.fighters[0].health <= 0;
+            x.gaze = Default::default();
             x.busy = 0;
             if let Some(c) = x.cpu.as_mut() {
                 c.0.new_round();
@@ -376,8 +380,8 @@ impl T4Fight {
     /// stand-ins following it; a T4 thrower's fight, its partner the stand-in); the thrown side is put at its partner's
     /// place and health, drawn in its partner's pose, and released as its partner is when both have recovered (20
     /// frames without a hold: a whiff).
-    /// shortcut: a TTT thrower's pair keeps out of no wall until its release; upgrade with the crossover's
-    /// grapple_boundaries
+    /// Keep both roles in the same wall-constrained coordinate space,
+    /// including the final pose passed to the native release code.
     fn step_pair(&mut self, pads: [Pad; 2], axis: Vec3) -> [Option<(u32, bool)>; 2] {
         let Some(mut pair) = self.paired.pair.take() else { return [None; 2] };
         pair.frames += 1;
@@ -390,7 +394,38 @@ impl T4Fight {
         let (connected, recovered, partner, pose) = match self.extra[a].as_mut() {
             Some(x) => {
                 let g = &mut x.game;
+                let previous = [a, v].map(|k| self.fight.p[k].hips);
                 g.crossover_pair_step([pads[a], pads[v]]);
+                let pivot = g.fight.fighters[0].root();
+                let roots = g.fight.fighters.each_ref().map(|f| (pivot + (f.root() - pivot) * TTT_SCALE).to_array());
+                let [dx, dz] = self.fight.p[v].pair_correction(previous, roots);
+                let shift = Vec3::new(dx, 0.0, dz);
+                for f in &mut g.fight.fighters {
+                    f.shift_on_stage(shift);
+                }
+                // Grid cells exclude the roots. Keep the limbs of the two
+                // scaled poses clear too, moving the grip as one unit.
+                if let Some(w) = g.fight.walls.clone().filter(|w| !w.segments.is_empty()) {
+                    let pivot = g.fight.fighters[0].root();
+                    let nodes: Vec<_> = [0, 1]
+                        .into_iter()
+                        .flat_map(|i| {
+                            let (pose, place) = g.drawn_pose(i, true);
+                            pose.into_iter().map(move |m| {
+                                let point = place.transform_point3(m.w_axis.truncate()) * crate::UNITS;
+                                pivot + (point - pivot) * TTT_SCALE
+                            })
+                        })
+                        .collect();
+                    g.fight.fighters[0].t4_keep_out(&w, &nodes, &[]);
+                    let d = g.fight.fighters[0].root() - pivot;
+                    g.fight.fighters[1].shift_on_stage(d);
+                }
+                if let Some(floor) = &g.fight.floor {
+                    for f in &mut g.fight.fighters {
+                        f.floor = floor.under(f.root(), f.floor);
+                    }
+                }
                 let connected = g.fight.fighters.iter().any(|f| f.locked || f.thrown);
                 let recovered = g.fight.crossover_pair_recovered();
                 // (at TTT_SCALE about the thrower's feet, as it is drawn)
@@ -529,14 +564,64 @@ impl T4Fight {
                 if x.history.len() == REPLAY_FRAMES {
                     x.history.pop_front();
                 }
-                x.history.push_back(x.game.snapshot(0));
+                x.history.push_back((x.game.snapshot(0), x.gaze));
             }
-            x.game.display = shown.and_then(|n| x.history.get(n)).map(|s| [*s, *s]);
+            x.game.display = shown.and_then(|n| x.history.get(n)).map(|&(s, gaze)| {
+                x.gaze = gaze;
+                [s, s]
+            });
         }
     }
 
-    /// Side `k`'s TTT fighter's pose and placement (m) at [`TTT_SCALE`] about its feet.
+    /// Sample both targets after movement and before recording. Native bones are mm
+    /// over the local floor. Guests use model space with a scaled placement in metres.
+    pub(super) fn track_pair(&mut self) {
+        let active = matches!(self.phase, Phase::Start(_) | Phase::Fight | Phase::Over(..));
+        let floors = [0, 1].map(|k| self.floor_y(k));
+        let rigs = [0, 1].map(|k| self.extra_rig(k));
+        let heads = [0, 1].map(|k| {
+            let guest_head = crate::head::TAG_LOOK_NODES[1];
+            if let Some((_, pose)) = self.paired.shown.as_ref().filter(|s| s.0 == k) {
+                let node = if rigs[k].is_some() { Some(guest_head) } else { self.bones[k].get(3).copied() };
+                if let Some(m) = node.and_then(|n| pose.get(n)) {
+                    return m.w_axis.truncate() * crate::UNITS;
+                }
+            }
+            if let Some((pose, place)) = &rigs[k] {
+                if let Some(m) = pose.get(guest_head) {
+                    return place.transform_point3(m.w_axis.truncate()) * crate::UNITS;
+                }
+            }
+            Vec3::from(self.fight.p[k].bone(4)) + Vec3::Y * floors[k]
+        });
+        for k in 0..2 {
+            let target = heads[1 - k];
+            if let (Some(x), Some((pose, place))) = (&mut self.extra[k], &rigs[k]) {
+                let nodes = &x.game.bodies[0].character.nodes;
+                if active && x.game.fight.fighters[0].health > 0 && crate::head::TagLook::fits(|n| nodes.get(n)?.parent) {
+                    x.gaze.follow(pose, place.inverse().transform_point3(target / crate::UNITS));
+                } else {
+                    x.gaze = Default::default();
+                }
+            } else {
+                self.fight.p[k].track_head(active.then(|| (target - Vec3::Y * floors[k]).to_array()));
+            }
+        }
+    }
+
     pub(super) fn extra_pose(&self, k: usize) -> Option<(Vec<Mat4>, Mat4)> {
+        let x = self.extra[k].as_ref()?;
+        let (mut pose, place) = self.extra_rig(k)?;
+        if let Some(locals) = x.gaze.locals {
+            for (n, rot) in crate::head::TAG_LOOK_NODES.into_iter().zip(locals) {
+                crate::head::set_local(&x.game.bodies[0].character.nodes, &mut pose, n, rot);
+            }
+        }
+        Some((pose, place))
+    }
+
+    /// Side `k`'s TTT fighter's pose and placement (m) at [`TTT_SCALE`] about its feet.
+    fn extra_rig(&self, k: usize) -> Option<(Vec<Mat4>, Mat4)> {
         let g = &self.extra[k].as_ref()?.game;
         let (pose, place) = g.drawn_pose(0, g.display.is_none());
         let s = g.display.map_or_else(|| g.snapshot(0), |d| d[0]);
@@ -643,6 +728,27 @@ mod tests {
             f.seat_extras();
         }
         Some(f)
+    }
+
+    #[test]
+    fn head_of_guest_fighter_follows_a_grounded_opponent() {
+        let Some(mut f) = duel(0, Some(0), 14, false) else { return };
+        f.fight.p[1].crossover_down(&f.lists[1]);
+        for _ in 0..24 {
+            f.track_pair();
+        }
+        let (pose, place) = f.pose(0);
+        let head = place * pose[crate::head::TAG_LOOK_NODES[1]];
+        let face = head.x_axis.truncate().normalize();
+        let target = (Vec3::from(f.fight.p[1].bone(4)) / crate::UNITS - head.w_axis.truncate()).normalize();
+        assert!(target.y < -0.25 && face.y < -0.15 && face.dot(target) > 0.85, "face {face:?} target {target:?}");
+        f.record_frame();
+        f.keep_extras(true);
+        f.extra[0].as_mut().unwrap().gaze = Default::default();
+        f.phase = Phase::Replay(Some(0), 0);
+        f.keep_extras(false);
+        let (pose, place) = f.pose(0);
+        assert_eq!(place * pose[crate::head::TAG_LOOK_NODES[1]], head);
     }
 
     /// `OK_T4_PACK` and `OK_TTT_ASSETS`: idle TTT Jun takes the T4 CPU's damage as idle T4 Xiaoyu does, summed over six

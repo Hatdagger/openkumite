@@ -1471,9 +1471,8 @@ fn break_with(m: u16) -> Option<bool> {
 
 impl Run<'_> {
     /// Pick 0x18 (0x1C41B0): +0x6D0 1, every 24th frame.
-    /// shortcut: +0x6D0 is not kept by the rules (0 in a fight); upgrade with its writer 0x199E48
     fn b1c41b0(&mut self) -> bool {
-        false
+        self.me.input_phase == 1 && self.frame.is_multiple_of(24)
     }
 
     /// Pick 5 (0x1C4A48): a taken entry waits for its frame (+0x334): the pad holds.
@@ -3830,6 +3829,36 @@ mod tests {
         x.off = f.i16(0x80);
         x.side = f.i16(0x88) as u16;
         x.c8 = f.u32(0xC8);
+        // A requirement is evaluated on the pre-decision fighter, including
+        // countdowns, move time and the hit/guard flags on this frame.
+        x.var = [0x2D6, 0x2D8, 0x2DA, 0x2DC, 0x2DE, 0x16A, 0x2E0].map(|o| f.i16(o) as u16);
+        x.time = (f.i16(0x9E) as u16 as u32, f.i16(0x9C) as u16 as u32);
+        x.ticks = f.i16(0xA2) as u16 as u32;
+        x.cpu = f.u8(0x19D) == 1;
+        x.level = f.i16(0x154) as u16;
+        x.hit = f.u8(0x258) != 0;
+        x.guard = f.i16(0x156) as u16;
+        x.to = f.i16(0x7C) as u16;
+        x.strong = f.u8(0x25A) != 0;
+        x.rise = f.f32(0x644);
+        x.y = f.f32(4);
+        // Rooted launch reactions already include the pelvis height in the root.
+        x.rooted = f.u8(0x181);
+        x.float = f.u8(0x270) != 0;
+        x.vy = f.f32(0x2F0);
+        x.fall = f.f32(0x2EC);
+        x.float_start = f.f32(0x300);
+        x.float_y = f.f32(0x304);
+        x.input_phase = f.u32(0x6D0);
+        // Traces carry the move and its animation clock, not the matrix bank.
+        // Repose the falling fighter so bone-based landing gates read the
+        // current animation instead of the constructor's idle stance.
+        if x.rise < 0.0 {
+            x.clock[0] = f.u32(0xAC) as i32;
+            x.yaw = f.i16(0x7E) as u16;
+            x.pose(l);
+        }
+        x.contact = std::array::from_fn(|k| f.u8(0x280 + k));
         x.struck_now = f.u8(0x254) != 0;
         x.late = f.u8(0x259) != 0;
         x.reacting = f.u8(0x176) != 0;
@@ -3870,7 +3899,12 @@ mod tests {
             let Some(first) = fr.first() else { continue };
             let (me0, op0) = (Ps2::hex(first["me"].as_str().unwrap()), Ps2::hex(first["op"].as_str().unwrap()));
             let chr = |f: &Ps2| f.i16(0x40) as usize;
-            let load = |c: usize| MoveList::load(&pack.join(format!("{c:02}.json"))).unwrap();
+            let load = |c: usize| {
+                let mut l = MoveList::load(&pack.join(format!("{c:02}.json"))).unwrap();
+                // Landing requirements use helper bones from the model (not in the move JSON).
+                l.skeleton = kumite_assets::Character::load(&pack.join(format!("{c:02}.glb"))).unwrap().t4_skeleton();
+                l
+            };
             let (ml, ol) = (load(chr(&me0)), load(chr(&op0)));
             let blocks = |k: usize, l: &MoveList| {
                 let b = |i: usize| t["blocks"][k][i].as_u64().unwrap() as u32;
@@ -3901,7 +3935,14 @@ mod tests {
                 let me = Ps2::hex(f["me"].as_str().unwrap());
                 let op = Ps2::hex(f["op"].as_str().unwrap());
                 let g = |k: usize| f["glob"][k].as_u64().unwrap() as u32;
-                let (mf, of) = (fighter(&ml, &me, b8me), fighter(&ol, &op, b8op));
+                let (mut mf, mut of) = (fighter(&ml, &me, b8me), fighter(&ol, &op, b8op));
+                mf.see(&of, &ol);
+                of.see(&mf, &ml);
+                mf.blocked = op.u8(0x256) != 0;
+                of.blocked = me.u8(0x256) != 0;
+                (mf.opp_strong, of.opp_strong) = (of.strong && !of.counter, mf.strong && !mf.counter);
+                (mf.opp_side, of.opp_side) = (of.side, mf.side);
+                (mf.opp_state, of.opp_state) = (of.state(), mf.state());
                 let mut cpu = Cpu { data: data.clone(), ..Cpu::default() };
                 cpu.side[1] = tags.state(&Ps2::hex(f["ai_in"].as_str().unwrap()).0);
                 let cand = Ps2::hex(f["cand_in"].as_str().unwrap());
@@ -3910,7 +3951,7 @@ mod tests {
                 let after = Ps2::hex(f["ai"].as_str().unwrap());
                 cpu.sensed = Some((0x3CC..0x40C).step_by(4).chain([0x414]).map(|o| after.u32(o) as i32).collect());
                 let mut rand = Rand { replay: f["rand"].as_array().unwrap().iter().map(|r| (r[1].as_u64().unwrap() as u32, r[3].as_u64().unwrap() as u32)).collect(), ..Rand::default() };
-                // (OK_T4_CPU_EVAL: the rules' own requirement test instead of the trace's results, a measure only)
+                // (OK_T4_CPU_EVAL: the rules' own requirement test instead of the trace's results)
                 if std::env::var_os("OK_T4_CPU_EVAL").is_none() {
                     cpu.reqs = f["req"].as_array().unwrap().iter().map(|r| r[1].as_u64() != Some(0)).collect::<VecDeque<_>>();
                 }
@@ -3942,6 +3983,7 @@ mod tests {
         }
         eprintln!("calls {frames}: states {same}, picks {picks}, pads {pads}");
         if std::env::var_os("OK_T4_CPU_EVAL").is_some() {
+            assert!(frames > 0 && same == frames && picks == frames && pads == frames, "CPU states, choices or inputs differed from the PS2 trace");
             return;
         }
         assert!(frames > 0 && same * 100 >= frames * 99 && picks == frames, "states as PCSX2's on {same}, picks on {picks} of {frames} calls");

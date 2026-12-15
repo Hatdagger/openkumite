@@ -8,6 +8,7 @@
 use crate::Body;
 use glam::{Mat3, Mat4, Quat, Vec3};
 use kumite_assets::Character;
+use std::sync::{Arc, OnceLock, Weak};
 
 /// Steps up to this high (m) are the ground under a fighter (over the fight's floor, under its feet over the root's);
 /// higher faces (tables, rails) are not.
@@ -17,9 +18,83 @@ const STEP: f32 = 0.6;
 // Flat stages never need to build these lists.
 pub(crate) type Soles = [std::sync::OnceLock<Vec<Vec3>>; 2];
 
+type Face = [Vec3; 3];
+
+/// The same immutable arena is sampled by both fighters, the replay and rollback snapshots.
+/// Index it once. Preserve the pack's face order in each cell for equal-height overlaps.
+#[derive(Clone, Default)]
+pub(crate) struct GroundIndex(Arc<OnceLock<Option<Grid>>>);
+
+struct Grid {
+    source: Weak<Vec<Vec3>>,
+    cells: std::collections::HashMap<(i32, i32), Vec<Face>>,
+}
+
+fn cell(x: f32) -> i32 {
+    (x * 0.5).floor() as i32
+}
+
+impl Grid {
+    fn build(ground: &Arc<Vec<Vec3>>) -> Option<Self> {
+        let faces = ground.as_chunks::<3>().0;
+        if faces.len() <= 128 {
+            return None;
+        }
+        let mut grid = Self { source: Arc::downgrade(ground), cells: Default::default() };
+        // Bound storage for large scenery triangles or malformed packs. Fall back to
+        // the mesh scan if the index would be much bigger than the source.
+        let mut budget = faces.len().saturating_mul(12).min(500_000);
+        for &[a, b, c] in faces {
+            if !a.is_finite() || !b.is_finite() || !c.is_finite() {
+                return None;
+            }
+            let lo = a.min(b).min(c) - Vec3::splat(0.001);
+            let hi = a.max(b).max(c) + Vec3::splat(0.001);
+            let (x0, x1, z0, z1) = (cell(lo.x), cell(hi.x), cell(lo.z), cell(hi.z));
+            let count = (x0.abs_diff(x1) as usize).checked_add(1)?.checked_mul((z0.abs_diff(z1) as usize).checked_add(1)?)?;
+            if count > 256 {
+                return None;
+            }
+            budget = budget.checked_sub(count)?;
+            for x in x0..=x1 {
+                for z in z0..=z1 {
+                    grid.cells.entry((x, z)).or_default().push([a, b, c]);
+                }
+            }
+        }
+        Some(grid)
+    }
+
+    fn faces(&self, p: Vec3) -> &[Face] {
+        self.cells.get(&(cell(p.x), cell(p.z))).map_or(&[], Vec::as_slice)
+    }
+}
+
+impl GroundIndex {
+    pub(crate) fn surface<'a>(&'a self, ground: &'a Arc<Vec<Vec3>>) -> Surface<'a> {
+        let grid = self.0.get_or_init(|| Grid::build(ground)).as_ref().filter(|g| g.source.as_ptr() == Arc::as_ptr(ground));
+        Surface { faces: ground.as_chunks::<3>().0, grid }
+    }
+}
+
+pub(crate) struct Surface<'a> {
+    faces: &'a [Face],
+    grid: Option<&'a Grid>,
+}
+
+impl<'a> From<&'a [Face]> for Surface<'a> {
+    fn from(faces: &'a [Face]) -> Self {
+        Self { faces, grid: None }
+    }
+}
+
 /// `pose` (node world matrices) with its feet on `ground`, and the placement to draw it with: `place` raised or lowered
 /// to the ground the fighter stands on; `floor`: the height (m) its motion stands on (the fight's floor under it).
 pub fn plant(body: &Body, pose: &mut [Mat4], place: Mat4, ground: &[[Vec3; 3]], floor: f32) -> Mat4 {
+    plant_body(body, pose, place, ground.into(), floor)
+}
+
+pub(crate) fn plant_body(body: &Body, pose: &mut [Mat4], place: Mat4, ground: Surface<'_>, floor: f32) -> Mat4 {
     const JOINTS: [[&str; 3]; 2] = [["thigh_A", "shin_A", "foot_A"], ["thigh_B", "shin_B", "foot_B"]];
     plant_cached(&body.character, &body.twins, JOINTS, "pelvis", pose, place, ground, floor, Some(&body.soles))
 }
@@ -27,7 +102,7 @@ pub fn plant(body: &Body, pose: &mut [Mat4], place: Mat4, ground: &[[Vec3; 3]], 
 /// [`plant`] on any skeleton: its legs' joints (thigh, shin, foot) and its hips by name, `twins` its twist copies.
 #[allow(clippy::too_many_arguments)]
 pub fn plant_joints(ch: &Character, twins: &[(usize, usize)], joints: [[&str; 3]; 2], pelvis: &str, pose: &mut [Mat4], place: Mat4, ground: &[[Vec3; 3]], floor: f32) -> Mat4 {
-    plant_cached(ch, twins, joints, pelvis, pose, place, ground, floor, None)
+    plant_cached(ch, twins, joints, pelvis, pose, place, ground.into(), floor, None)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -38,7 +113,7 @@ pub(crate) fn plant_cached(
     pelvis: &str,
     pose: &mut [Mat4],
     place: Mat4,
-    ground: &[[Vec3; 3]],
+    surface: Surface<'_>,
     floor: f32,
     soles: Option<&Soles>,
 ) -> Mat4 {
@@ -48,15 +123,22 @@ pub(crate) fn plant_cached(
     // An arena can contain over 11,000 floor faces. Cull once per pose
     // before probing the soles. Preserve face order for overlapping
     // surfaces, and use the full mesh for an outstretched limb.
+    let Surface { faces: ground, grid } = surface;
     let range = 1.5;
-    let nearby = (soles.is_some() && ground.len() > 128).then(|| {
+    let nearby = (grid.is_none() && soles.is_some() && ground.len() > 128).then(|| {
         let outside = |a: f32, b: f32, c: f32, mid: f32| (a < mid - range && b < mid - range && c < mid - range) || (a > mid + range && b > mid + range && c > mid + range);
         ground.iter().filter(|[a, b, c]| !outside(a.x, b.x, c.x, centre.x) && !outside(a.z, b.z, c.z, centre.z)).copied().collect::<Vec<_>>()
     });
     let local = nearby.as_deref().unwrap_or(ground);
-    let root = kumite_assets::ground_at(local, centre.x, centre.z, floor + STEP).map_or(0.0, |g| g - floor);
+    let root = kumite_assets::ground_at(grid.map_or(local, |g| g.faces(centre)), centre.x, centre.z, floor + STEP).map_or(0.0, |g| g - floor);
     let under = |p: Vec3| {
-        let faces = if (p.x - centre.x).abs() <= range && (p.z - centre.z).abs() <= range { local } else { ground };
+        let faces = if let Some(grid) = grid {
+            grid.faces(p)
+        } else if (p.x - centre.x).abs() <= range && (p.z - centre.z).abs() <= range {
+            local
+        } else {
+            ground
+        };
         kumite_assets::ground_face(faces, p.x, p.z, floor + root + STEP)
     };
     let temporary = Soles::default();
@@ -159,5 +241,37 @@ fn turn_about(ch: &Character, twins: &[(usize, usize)], pose: &mut [Mat4], n: us
             }
             at = nodes.get(x).and_then(|x| x.parent);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn indexed_floor_keeps_overlaps_edges_and_steps() {
+        let mut ground = vec![];
+        for i in -9..9 {
+            for z in -9..9 {
+                let p = Vec3::new(i as f32, 0., z as f32);
+                ground.extend([p, p + Vec3::X, p + Vec3::Z]);
+                ground.extend([p, p + Vec3::X + Vec3::Y * 0.25, p + Vec3::Z]);
+            }
+        }
+        let ground = Arc::new(ground);
+        let cache = GroundIndex::default();
+        let surface = cache.surface(&ground);
+        let Some(grid) = surface.grid else { panic!("regular mesh should be indexed") };
+        for x in -42..=42 {
+            for z in [-8., -2.5, 0., 0.125, 4., 10.] {
+                let p = Vec3::new(x as f32 * 0.25, 0., z);
+                for height in [0., 0.5] {
+                    let sample = |faces: &[Face]| kumite_assets::ground_face(faces, p.x, p.z, height);
+                    assert_eq!(sample(grid.faces(p)), sample(surface.faces));
+                }
+            }
+        }
+        let replacement = Arc::new(vec![Vec3::ZERO; 3]);
+        assert!(cache.surface(&replacement).grid.is_none());
     }
 }

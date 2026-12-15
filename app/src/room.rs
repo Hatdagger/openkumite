@@ -48,6 +48,11 @@ fn members_ok(members: &[Member]) -> bool {
 /// What the room plays.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum OnlineMode {
+    T4Vs,
+    T4Team,
+    T4Force,
+    T4TagTeams,
+    T4TagFree,
     Versus,
     Ball,
     Ball2,
@@ -58,6 +63,7 @@ pub enum OnlineMode {
 }
 
 impl OnlineMode {
+    pub const T4: [Self; 5] = [Self::T4Vs, Self::T4Team, Self::T4Force, Self::T4TagTeams, Self::T4TagFree];
     pub const ALL: [OnlineMode; 7] = [OnlineMode::Versus, OnlineMode::Ball, OnlineMode::Ball2, OnlineMode::TagFree, OnlineMode::TagTeams, OnlineMode::TagArcade, OnlineMode::Force];
     /// The modes a room plays: Tekken 3's all; Tekken Tag's (`ttt`) its VS BATTLE (tag pairs, on its own select),
     /// TAG BRAWL's, and the Ball and Force of the Tekken 3 slice when it is there (as on its main menu).
@@ -76,6 +82,11 @@ impl OnlineMode {
     pub fn name(self, screens: &serde_json::Value) -> String {
         let ball = screens["menu"]["ball"].as_str().unwrap_or_default();
         match self {
+            Self::T4Vs => "VS BATTLE".into(),
+            Self::T4Team => "TEAM BATTLE".into(),
+            Self::T4Force => "TEKKEN FORCE".into(),
+            Self::T4TagTeams => "TAG BRAWL 2 ON 2".into(),
+            Self::T4TagFree => "TAG BRAWL FREE FOR ALL".into(),
             OnlineMode::Versus => "VS MODE".into(),
             OnlineMode::Ball => format!("{ball} 1 ON 1"),
             OnlineMode::Ball2 => format!("{ball} 2 ON 2"),
@@ -97,6 +108,7 @@ impl OnlineMode {
             return Screen::Ttt(Box::new(crate::ttt::Front { page: crate::ttt::Page::Select(Box::new(crate::ttt::Select::online(d, mode, record.wins, seed))), frame: 0 }));
         }
         match self {
+            Self::T4Vs | Self::T4Team | Self::T4Force | Self::T4TagTeams | Self::T4TagFree => Screen::T4Select(Box::new(crate::t4net::Select::new(self, seed))),
             OnlineMode::Versus => Screen::Grid(Box::new(crate::grid::GridSelect::new(roster.grid.clone(), 1, record))),
             OnlineMode::Ball => Screen::Grid(Box::new(crate::grid::GridSelect::ball(roster, 1, 0))),
             OnlineMode::Ball2 => tag(TagMode::Ball),
@@ -110,7 +122,8 @@ impl OnlineMode {
     /// The players it takes: the fights of two exactly two; the arcade for two at most.
     pub fn fits(self, players: usize) -> bool {
         match self {
-            OnlineMode::Versus | OnlineMode::Ball => players == 2,
+            Self::T4Vs | Self::T4Team | OnlineMode::Versus | OnlineMode::Ball => players == 2,
+            Self::T4Force | Self::T4TagTeams | Self::T4TagFree => (2..=MAX_PLAYERS).contains(&players),
             OnlineMode::TagArcade => (1..=2).contains(&players),
             _ => (1..=MAX_PLAYERS).contains(&players),
         }
@@ -120,6 +133,7 @@ impl OnlineMode {
 /// What starts a match, as the host sends it.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum MatchSetup {
+    T4(Box<crate::t4net::Setup>),
     Fight(crate::menu::FightSetup),
     Tag(crate::tagrun::TagSetup),
     /// Tekken Tag's VS BATTLE: the host's run (its pairs, arena, options).
@@ -133,7 +147,7 @@ impl MatchSetup {
         use crate::menu::Mode;
         match self {
             MatchSetup::Fight(f) => matches!(f.mode, Mode::Versus | Mode::Ball) && roster.is_stage(f.stage) && self.numbers_valid(roster),
-            MatchSetup::Tag(_) => self.numbers_valid(roster),
+            MatchSetup::T4(_) | MatchSetup::Tag(_) => self.numbers_valid(roster),
             MatchSetup::Ttt(r) => {
                 let stage_ok = |d: &crate::ttt::Data| match r.mode {
                     crate::ttt::VS => d.pool(&crate::ttt::Progress::online()).contains(&r.stage),
@@ -161,6 +175,7 @@ impl MatchSetup {
                     && f.ball.is_none_or(|(kind, side)| kind < roster.ball_types() && side < 2)
                     && f.partners.is_none_or(|d| d.partners.iter().all(|&p| pick(p)) && d.seats.iter().all(|&s| player(s)))
             }
+            MatchSetup::T4(t) => t.valid(),
             MatchSetup::Tag(t) => {
                 t.difficulty < crate::menu::DIFFICULTIES.len()
                     && t.slots.iter().all(|s| pick((s.character, s.costume)) && player(s.player))
@@ -601,7 +616,8 @@ impl RoomScreen {
                 let m = *modes.get(self.cursor % n)?;
                 if !m.fits(players) {
                     self.note = Some(match m {
-                        OnlineMode::Versus | OnlineMode::Ball => "FOR TWO PLAYERS".into(),
+                        OnlineMode::T4Force | OnlineMode::T4TagTeams | OnlineMode::T4TagFree => "FOR TWO TO FOUR PLAYERS".into(),
+                        OnlineMode::T4Vs | OnlineMode::T4Team | OnlineMode::Versus | OnlineMode::Ball => "FOR TWO PLAYERS".into(),
                         _ => "FOR TWO PLAYERS AT MOST".into(),
                     });
                 } else {

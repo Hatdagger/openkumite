@@ -5,8 +5,8 @@
 //! The main [`T4Fight`] shows the first members (actors 0 and 2: each team's first), [`Brawl::mates`] the other two
 //! (actors 1 and 3); each keeps its pair's models, attachments, cloth, sounds and effects as a fight of two does.
 //!
-//! shortcut: no intros nor K.O. replay; the result's camera stands before a winner as the fight of two's does; the
-//! winners' poses play where they stand. Upgrade with cameras made for four.
+//! The pairs take turns playing their intro shots. Replays run on both histories together, following the two
+//! actors involved in the finishing blow, even across render groups.
 
 use super::*;
 use kumite_sim::t4::melee::{eye_fits, Melee};
@@ -22,6 +22,7 @@ const MAX_BACK: f32 = 4000.0;
 /// The view widened at most this much (tan of its half) where the arena keeps the eye nearer than the four need.
 const WIDEST: f32 = 1.6;
 
+#[derive(Clone)]
 pub struct Brawl {
     /// Actors 1 and 3 as a fight of their own (its sides 0 and 1).
     pub mates: T4Fight,
@@ -31,6 +32,9 @@ pub struct Brawl {
     cpus: [Option<Level>; 4],
     /// Rounds won by team.
     pub wins: Vec<u32>,
+    pub(super) intro_mates: bool,
+    /// Attacker and victim, in actor order rather than team order.
+    pub(super) finisher: Option<[usize; 2]>,
     /// `lent[i][j]`: the list actor `i` plays as actor `j`'s ([`MoveList::lent`]).
     lent: Vec<Vec<Arc<MoveList>>>,
 }
@@ -87,8 +91,10 @@ impl T4Fight {
         let lent = (0..4).map(|i| (0..4).map(|j| if lists[i].character == lists[j].character { lists[j].clone() } else { Arc::new(lists[j].lent(lists[i].clone())) }).collect()).collect();
         let wins = vec![0; teams.iter().max().map_or(1, |t| t + 1)];
         self.solo = false;
-        self.brawl = Some(Box::new(Brawl { mates, melee: Melee::default(), teams, cpus, wins, lent }));
+        self.brawl = Some(Box::new(Brawl { mates, melee: Melee::default(), teams, cpus, wins, lent, intro_mates: false, finisher: None }));
         self.brawl_round();
+        self.phase = Phase::Intro(0, 0);
+        self.step_brawl([Pad::default(); 4]);
     }
 
     /// A round's start: each team at its spot (the arena area's), its two side by side, everyone in the stance; the
@@ -96,6 +102,9 @@ impl T4Fight {
     /// the other side, each team on the other's side of the HUD).
     fn brawl_round(&mut self) {
         let Some(mut b) = self.brawl.take() else { return };
+        b.finisher = None;
+        self.history.clear();
+        b.mates.history.clear();
         // (the teams on their spots, else swapped where its camera would be cut; the mates on either side of the first
         // members, the second team aside one way, the other or not, as shows the four furthest apart across the picture)
         let mut best = ((false, false, f32::MIN), false, 1.0, 0.0);
@@ -179,26 +188,65 @@ impl T4Fight {
         move |p: [f32; 3], was: f32| fl.as_deref().map_or(was, |fl| fl.under(Vec3::new(p[0], 0.0, p[2]), was + g) - g)
     }
 
+    /// Fit a close shot inside the current walls with half a metre to spare. Try the nearest
+    /// bearing on the camera floor before pulling in toward the subject.
+    pub(super) fn clear_eye(&self, e: Vec3, t: Vec3) -> Vec3 {
+        let fits = |e: Vec3| {
+            let (mm, to) = (e * crate::UNITS, t * crate::UNITS);
+            let past = mm + (mm - to).normalize_or_zero() * 500.0;
+            self.floor.as_deref().is_none_or(|fl| eye_fits(fl, mm.to_array(), to.to_array())) && !crosses_wall(self.shown().p[0].active_walls(), [to.x, to.z], [past.x, past.z])
+        };
+        let turned = |deg: f32| t + Quat::from_rotation_y(deg.to_radians()) * (e - t);
+        let pulled = |k: u32| t + (e - t) * (1.0 - k as f32 / 10.0);
+        let e = (0..=36).flat_map(|k| [k as f32 * 5.0, k as f32 * -5.0]).map(turned).chain((1..8).map(pulled)).find(|&e| fits(e)).unwrap_or(e);
+        Vec3::new(e.x, e.y.max(self.camera_floor(e) + 0.2), e.z)
+    }
+
+    fn replay_actor<'a>(&'a self, b: &'a Brawl, a: usize) -> (&'a T4Fight, usize) {
+        let (h, k) = half(a);
+        (if h == 0 { self } else { &b.mates }, k)
+    }
+
+    fn replay_ground(&self, b: &Brawl, pair: [usize; 2]) -> f32 {
+        let [a, z] = pair.map(|a| {
+            let (f, k) = self.replay_actor(b, a);
+            f.floor_y(k)
+        });
+        a.min(z)
+    }
+
+    fn step_brawl_replay(&mut self, b: &Brawl, pair: [usize; 2], first: bool) {
+        let mut cam = std::mem::take(&mut self.replay_cam);
+        let lists = pair.map(|a| b.own(self, a).as_ref());
+        if first {
+            let last = pair.map(|a| &b.melee.actors[a]);
+            cam = kumite_sim::t4::ReplayCamera::for_pair(last, lists, Some(0), self.stage);
+        }
+        let shown = pair.map(|a| {
+            let (f, k) = self.replay_actor(b, a);
+            &f.shown().p[k]
+        });
+        let g = self.replay_ground(b, pair);
+        cam.step_pair(shown, lists, |p| self.camera_floor((Vec3::from(p) + Vec3::Y * g) / crate::UNITS) * crate::UNITS - g);
+        self.replay_cam = cam;
+    }
+
     /// The melee's group camera's eye and aim (m) on the floor under its pair, in the fight's field of view: the eye drawn
     /// back along its line till the living are in the picture (a body's width and height about each one's hips), or in toward the
     /// look-at where it stands off the arena, and only where [`eye_fits`] (a wider view or an eye past those places
     /// shows what Tekken 4's own camera never does: Jungle's water cut by its fades, its bank's floor layers).
     pub(super) fn brawl_camera(&self, b: &Brawl) -> (Vec3, Vec3, Option<f32>) {
+        if matches!(self.phase, Phase::Intro(..)) {
+            return if b.intro_mates { b.mates.duel_camera() } else { self.duel_camera() };
+        }
+        if let (Phase::Replay(..), Some(pair)) = (self.phase, b.finisher) {
+            let (e, t, v) = self.replay_view(self.replay_ground(b, pair) / crate::UNITS);
+            return (self.clear_eye(e, t), t, v);
+        }
         if let Some((a, n)) = self.brawl_winner(b) {
             let (h, k) = half(a);
             let (e, t) = if h == 0 { self.front(k, n) } else { b.mates.front(k, n) };
-            // (its eye where [`eye_fits`] and inside the walls with half a metre to spare: turned about the winner to the
-            // nearest bearing that is, else drawn in; the people before the winner hidden by [`Self::brawl_grounds`], as the
-            // fight of two's), over the camera floor as VS's
-            let fits = |e: Vec3| {
-                let (mm, to) = (e * crate::UNITS, t * crate::UNITS);
-                let past = mm + (mm - to).normalize_or_zero() * 500.0;
-                self.floor.as_deref().is_none_or(|fl| eye_fits(fl, mm.to_array(), to.to_array())) && !crosses_wall(&self.walls, [to.x, to.z], [past.x, past.z])
-            };
-            let turned = |deg: f32| t + Quat::from_rotation_y(deg.to_radians()) * (e - t);
-            let pulled = |k: u32| t + (e - t) * (1.0 - k as f32 / 10.0);
-            let e = (0..=36).flat_map(|k| [k as f32 * 5.0, k as f32 * -5.0]).map(turned).chain((1..8).map(pulled)).find(|&e| fits(e)).unwrap_or(e);
-            return (Vec3::new(e.x, e.y.max(self.camera_floor(e) + 0.2), e.z), t, None);
+            return (self.clear_eye(e, t), t, None);
         }
         let g = self.brawl_ground(&b.melee);
         let ground = Vec3::Y * (if g.is_finite() { g } else { 0.0 }) / crate::UNITS;
@@ -209,13 +257,18 @@ impl T4Fight {
         // (tan of half the view: the fight's 224 rows at 640.49 up and down, across as wide as the picture shown)
         let tan_v = 224.0 / 640.4927;
         let tan_h = tan_v * self.aspect;
+        // The fight camera is relative to the lower of the two framed floors. Check the
+        // other actors at their rendered heights too, including on stairs and banks.
+        let [a, c] = self.hips();
+        let [d, e] = b.mates.hips();
+        let bodies = [a, d, c, e].map(|v| (v - ground) * crate::UNITS);
         let all_in = |e: Vec3, s: f32| {
             let (tan_h, tan_v) = (tan_h * s, tan_v * s);
             let f = (at - e).normalize_or_zero();
             let r = f.cross(Vec3::Y).normalize_or_zero();
             let u = r.cross(f);
-            b.melee.actors.iter().filter(|a| a.health > 0).all(|a| {
-                let v = Vec3::from(a.hips) - e;
+            b.melee.actors.iter().zip(bodies).filter(|(a, _)| a.health > 0).all(|(_, hips)| {
+                let v = hips - e;
                 let z = v.dot(f);
                 z > BODY && (v.dot(r).abs() + BODY) / z <= tan_h && (v.dot(u).abs() + HEIGHT) / z <= tan_v
             })
@@ -283,6 +336,12 @@ impl T4Fight {
                 b.mates.grounds()[k]
             }
         };
+        if let Phase::Intro(k, _) = self.phase {
+            return Some(vec![ground(2 * k + usize::from(b.intro_mates))]);
+        }
+        if let (Phase::Replay(..), Some(pair)) = (self.phase, b.finisher) {
+            return Some(pair.map(ground).to_vec());
+        }
         Some(match self.brawl_winner(b) {
             Some((a, _)) => vec![ground(a)],
             None => (0..b.melee.actors.len()).filter(|&a| b.melee.standing(a)).map(ground).collect(),
@@ -302,6 +361,7 @@ impl T4Fight {
 
     /// The four as the melee has them into the two fights that draw them (their frame count, the main one the objects).
     fn show_brawl(&mut self, b: &mut Brawl) {
+        self.track_melee(&mut b.melee, |_| true);
         let m = &b.melee;
         let a = &m.actors;
         self.fight = m.fight.clone();
@@ -315,14 +375,75 @@ impl T4Fight {
         self.phase == Phase::Fight && b.melee.standing(a)
     }
 
+    /// Play the intro shots on the two existing render groups while the melee stays at its
+    /// starting positions. A skip from any slot travels through the same input stream as a move.
+    fn brawl_intro(&mut self, b: &mut Brawl, skip: bool) {
+        if skip {
+            // Each shot consumes one outcome roll. Advance the skipped shots too so the next
+            // round's victory poses and random state are independent of the skip frame.
+            if let Phase::Intro(k, _) = self.phase {
+                if !b.intro_mates {
+                    for _ in k + 1..2 {
+                        self.random();
+                    }
+                }
+                let played = if b.intro_mates { k + 1 } else { 0 };
+                for _ in played..2 {
+                    b.mates.random();
+                }
+            }
+        } else {
+            loop {
+                self.hidden = [b.intro_mates; 2];
+                b.mates.hidden = [!b.intro_mates; 2];
+                let f = if b.intro_mates { &mut b.mates } else { &mut *self };
+                f.step([Pad::default(); 2]);
+                if f.phase == Phase::Intro(1, 0) {
+                    // Place the incoming actor before the renderer switches to it.
+                    f.step([Pad::default(); 2]);
+                }
+                if b.intro_mates {
+                    self.phase = b.mates.phase;
+                    self.sounds.clear();
+                    self.sounds.append(&mut b.mates.sounds);
+                }
+                if matches!(self.phase, Phase::Intro(..)) {
+                    return;
+                }
+                if b.intro_mates {
+                    break;
+                }
+                b.intro_mates = true;
+                b.mates.phase = Phase::Intro(0, 0);
+            }
+        }
+        for f in [&mut *self, &mut b.mates] {
+            f.hidden = [false; 2];
+            f.shot = None;
+            f.sounds.clear();
+            f.result_cam = None;
+        }
+        b.intro_mates = false;
+        self.show_brawl(b);
+        self.phase = Phase::Start(0);
+        b.mates.phase = Phase::Fight;
+    }
+
     /// TAG BRAWL's frame: the four's pads (slot order), the melee, each pair's sounds and effects, the round's flow.
     pub fn step_brawl(&mut self, pads: [Pad; 4]) {
         let Some(mut b) = self.brawl.take() else { return };
         self.sounds.clear();
         b.mates.sounds.clear();
+        let skip = pads.iter().any(|p| p.start || p.buttons & 15 != 0);
+        if matches!(self.phase, Phase::Intro(..)) {
+            self.brawl_intro(&mut b, skip);
+            self.brawl = Some(b);
+            return;
+        }
         self.banners.iter_mut().for_each(|x| x.age += 1);
         self.banners.retain(|x| x.age < 2 * FADE + x.hold);
-        let held = matches!(self.phase, Phase::Won(_));
+        let replay = matches!(self.phase, Phase::Replay(..));
+        let held = replay || matches!(self.phase, Phase::Won(_));
         if !held {
             let pads: Vec<Pad> = (0..4).map(|a| if self.brawl_live(&b, a) && b.cpus[a].is_none() { pads[a] } else { Pad::default() }).collect();
             b.melee.cpu_control = self.phase == Phase::Fight;
@@ -339,8 +460,37 @@ impl T4Fight {
             let mut melee = std::mem::take(&mut b.melee);
             melee.fight.eye_floor(self.brawl_under(&melee));
             melee.step(&own, &lent, &pads);
+            // Throw damage runs on the linked pair's move commands, outside the
+            // strike list. Keep the two actor IDs even if a new target is chosen.
+            if self.phase == Phase::Fight {
+                for &(a, v) in &melee.links {
+                    let (prev, k) = self.replay_actor(&b, v);
+                    if prev.fight.p[k].health > 0 && melee.actors[v].health <= 0 {
+                        b.finisher = Some([a, v]);
+                    }
+                }
+            }
+            // Hold each winner independently. A short victory motion may end
+            // while the partner's pose and the announcer are still playing.
+            if let Phase::Result(Some(w), n) = self.phase {
+                if n > 0 && b.wins[w] >= self.rounds_to_win {
+                    for a in b.members(w) {
+                        let (prev, k) = self.replay_actor(&b, a);
+                        let old = &prev.fight.p[k];
+                        let current = &mut melee.actors[a];
+                        let stance = own[a].stance();
+                        if old.health > 0 && old.mv != stance && (current.mv == stance || current.mv == old.mv && current.frame < old.frame) {
+                            current.clone_from(old);
+                        }
+                    }
+                }
+            }
             b.melee = melee;
             self.show_brawl(&mut b);
+            if matches!(self.phase, Phase::Fight | Phase::Over(..)) {
+                self.record_frame();
+                b.mates.record_frame();
+            }
             // (the brawl back in place while my move's sounds look who is drawn: the phase holds a team, not a side)
             self.brawl = Some(b);
             self.move_sounds();
@@ -357,6 +507,9 @@ impl T4Fight {
                     b.mates.hit_sounds(hits);
                 }
                 if !guarded {
+                    if self.phase == Phase::Fight && b.melee.actors[v].health <= 0 {
+                        b.finisher = Some([s, v]);
+                    }
                     if hv == 0 {
                         self.damage_voice(kv, d);
                     } else {
@@ -365,7 +518,19 @@ impl T4Fight {
                 }
             }
         }
-        let next = self.brawl_flow(&mut b);
+        let next = self.brawl_flow(&mut b, pads.iter().any(|p| p.start));
+        if let (Phase::Replay(_, n), Some(pair)) = (self.phase, b.finisher) {
+            b.mates.phase = Phase::Replay(None, n);
+            b.melee.hits.clear();
+            self.step_brawl_replay(&b, pair, n == 0);
+        } else if replay {
+            b.mates.phase = Phase::Fight;
+            self.banners.retain(|x| x.kind != 2);
+        }
+        if matches!(self.phase, Phase::Result(_, 0)) {
+            self.history.clear();
+            b.mates.history.clear();
+        }
         for f in [&mut *self, &mut b.mates] {
             f.step_chains();
             f.step_effects();
@@ -380,7 +545,7 @@ impl T4Fight {
 
     /// The round's flow (as [`T4Fight::step_round`]'s by the fight UI's `timeline`): a team is out once both (each for
     /// themselves: its one) are down; time up, the most health left wins.
-    fn brawl_flow(&mut self, b: &mut Brawl) -> bool {
+    fn brawl_flow(&mut self, b: &mut Brawl, skip: bool) -> bool {
         let mut next = false;
         let timeline = self.ui["timeline"].clone();
         let t = |k: &str| timeline[k].as_u64().unwrap_or(0) as u32;
@@ -445,12 +610,17 @@ impl T4Fight {
                 if n == t("ko_banner") {
                     self.banner("ko", e["text"].as_str().unwrap_or("K.O.").into(), e["palette"].as_u64(), None);
                 }
-                if n + 1 >= t("replay") {
-                    Phase::Result(w, 0)
-                } else {
+                if n + 1 < t("replay") {
                     Phase::Over(w, ko, n + 1)
+                } else if ko != 1 && b.finisher.is_some() && !self.history.is_empty() {
+                    self.replay_banner();
+                    Phase::Replay(w, 0)
+                } else {
+                    Phase::Result(w, 0)
                 }
             }
+            Phase::Replay(w, n) if !skip && (n as usize + 1) < 2 * self.history.len() => Phase::Replay(w, n + 1),
+            Phase::Replay(w, _) => Phase::Result(w, 0),
             Phase::Result(w, n) => {
                 let won = w.filter(|&w| b.wins[w] >= self.rounds_to_win);
                 // the winners standing to their round moves where they stand, the others to theirs from the floor (as VS:
@@ -566,6 +736,7 @@ mod tests {
             let mates = T4Fight::load(&root, [1, 3], [1, 1], None, Arc::default()).unwrap();
             let level = Some(Level { mode: 2, difficulty: 2, stage: 0 });
             f.brawl(mates, vec![0, 0, 1, 1], [level; 4]);
+            f.step_brawl([Pad { start: true, ..Pad::default() }; 4]);
             let (mut trace, mut hits, mut over) = (Vec::new(), Vec::new(), false);
             // (the round's start and its 60 s: by K.O. or TIME UP)
             for _ in 0..60 * 65 {
@@ -654,6 +825,7 @@ mod tests {
             let mates = T4Fight::load(&root, [1, 3], [1, 1], None, Arc::default()).unwrap();
             f.rounds_to_win = 1;
             f.brawl(mates, vec![0, 1, 2, 3], [None; 4]);
+            f.step_brawl([Pad { start: true, ..Pad::default() }; 4]);
             for _ in 0..600 {
                 if f.phase == Phase::Fight {
                     break;
@@ -710,6 +882,7 @@ mod tests {
             let mates = T4Fight::load(&root, [1, 3], [1, 1], None, Arc::default()).unwrap();
             f.rounds_to_win = 1;
             f.brawl(mates, teams.clone(), cpus);
+            f.step_brawl([Pad { start: true, ..Pad::default() }; 4]);
             for _ in 0..600 {
                 if f.phase == Phase::Fight {
                     break;
@@ -775,6 +948,96 @@ mod tests {
         f
     }
 
+    #[test]
+    fn head_follows_the_selected_opponent_across_render_pairs() {
+        let Some(p) = std::env::var_os("OK_T4_PACK") else { return };
+        let mut f = on_arena(&Path::new(&p).join("assets"), 3, [[5, 6], [7, 8]], vec![0, 1, 2, 3]);
+        let mut skip = [Pad::default(); 4];
+        skip[3].start = true;
+        f.step_brawl(skip);
+        let mut b = f.brawl.take().unwrap();
+        b.melee.target[0] = 3;
+        b.melee.actors[3].crossover_down(&b.mates.lists[1]);
+        let mut expected = b.melee.actors[0].clone();
+        for opponent in [3, 2] {
+            if opponent == 2 {
+                b.melee.links.push((0, 2));
+            }
+            let mut target = b.melee.actors[opponent].bone(4);
+            f.show_brawl(&mut b);
+            target[1] += if opponent == 3 { b.mates.floor_y(1) } else { f.floor_y(1) };
+            target[1] -= f.floor_y(0);
+            expected.track_head(Some(target));
+            assert_eq!(f.fight.p[0].facing_mats(f.list(0)), expected.facing_mats(f.list(0)));
+        }
+    }
+
+    #[test]
+    fn introductions_and_replay_follow_all_four_slots() {
+        let Some(p) = std::env::var_os("OK_T4_PACK") else { return };
+        let mut f = on_arena(&Path::new(&p).join("assets"), 3, [[5, 6], [7, 8]], vec![0, 1, 2, 3]);
+        let mut skip = [Pad::default(); 4];
+        skip[3].start = true;
+        let mut short = f.clone();
+        short.step_brawl(skip);
+        assert_eq!(short.phase, Phase::Start(0));
+        let mut seen = [false; 4];
+        for _ in 0..4 * 901 {
+            if !matches!(f.phase, Phase::Intro(..)) {
+                break;
+            }
+            let visible: Vec<_> = (0..4).filter(|&i| f.body(i).is_some_and(|(pair, k)| pair.visible(k))).collect();
+            assert_eq!(visible.len(), 1);
+            seen[visible[0]] = true;
+            let (e, t, _) = f.camera();
+            assert!(e.is_finite() && t.is_finite() && e.distance(t) > 0.1);
+            assert!(!f.hud_shown());
+            assert_eq!(f.clock, f.round_frames);
+            f.step_brawl([Pad::default(); 4]);
+        }
+        assert!(seen.into_iter().all(|x| x));
+        assert_eq!(f.phase, Phase::Start(0));
+        assert_eq!(f.net_hash(), short.net_hash());
+        for _ in 0..600 {
+            if f.phase == Phase::Fight {
+                break;
+            }
+            f.step_brawl([Pad::default(); 4]);
+        }
+        assert_eq!(f.phase, Phase::Fight);
+        // A finisher by slot 4 against slot 1 crosses render groups. Test both
+        // a complete playback and a synchronized skip from the fourth pad.
+        let b = f.brawl.as_mut().unwrap();
+        b.finisher = Some([3, 0]);
+        for a in &mut b.melee.actors[..3] {
+            a.health = 0;
+        }
+        for _ in 0..600 {
+            f.step_brawl([Pad::default(); 4]);
+            if matches!(f.phase, Phase::Replay(..)) {
+                break;
+            }
+        }
+        assert_eq!(f.phase, Phase::Replay(Some(3), 0));
+        let mut short = f.clone();
+        short.step_brawl(skip);
+        assert_eq!(short.phase, Phase::Result(Some(3), 0));
+        for n in 0..2 * f.history.len() {
+            let b = f.brawl.as_ref().unwrap();
+            assert_eq!(b.mates.phase, Phase::Replay(None, n as u32));
+            for pair in [&f, &b.mates] {
+                assert!(std::ptr::eq(pair.shown(), &*pair.history[n / 2]));
+            }
+            let (e, t, v) = f.camera();
+            assert!(e.is_finite() && t.is_finite() && v.is_some());
+            assert_eq!(f.clock, short.clock);
+            f.step_brawl([Pad::default(); 4]);
+        }
+        assert_eq!(f.phase, short.phase);
+        assert_eq!(f.net_hash(), short.net_hash());
+        assert!(f.history.is_empty() && f.brawl.as_ref().unwrap().mates.history.is_empty());
+    }
+
     /// The fight's camera over a CPU match (fight frames only): the most it turns in a frame and in a second (degrees,
     /// past the cuts: over 90 degrees in a frame), the cuts, the most the aim's speed changes in a frame (mm) and the
     /// share of frames some living fighter's body (0.4 m beside its hips, 0.9 m above and below) leaves the picture as shown, 16:9.
@@ -816,8 +1079,9 @@ mod tests {
             let tan_h = tan_v * f.aspect;
             let b = f.brawl.as_ref().unwrap();
             n += 1;
-            out += u32::from(b.melee.actors.iter().filter(|a| a.health > 0).any(|a| {
-                let v = Vec3::from(a.hips) / crate::UNITS - e;
+            out += u32::from(b.melee.actors.iter().enumerate().filter(|(_, a)| a.health > 0).any(|(a, _)| {
+                let (h, k) = half(a);
+                let v = if h == 0 { f.hips()[k] } else { b.mates.hips()[k] } - e;
                 let z = v.dot(fw);
                 z <= 0.4 || (v.dot(r).abs() + 0.4) / z > tan_h || (v.dot(u).abs() + 0.9) / z > tan_v
             }));

@@ -295,6 +295,29 @@ impl Movie {
 mod tests {
     use super::*;
 
+    #[test]
+    fn tekken4_title_and_select_sky_loop() {
+        let Some(p) = std::env::var_os("OK_T4_PACK") else { return };
+        let root = Path::new(&p).join("assets/t4/front");
+        for id in [235, 246] {
+            let mut movie = Movie::load(&root, id).unwrap();
+            movie.looped = true;
+            let frames = movie.end();
+            assert!(frames > 1 && frames < 10000);
+            for k in 0..frames {
+                movie.decode(k).unwrap_or_else(|e| panic!("movie {id} frame {k}: {e}"));
+            }
+            for _ in 0..=2 * frames * 60 {
+                movie.tick();
+                if movie.step == 0 {
+                    break;
+                }
+            }
+            assert_eq!(movie.step, 0);
+            assert!(movie.playing);
+        }
+    }
+
     /// Every converted movie loads as the game loads it, with its frames, rate and soundtrack, each frame decoding.
     #[test]
     fn every_converted_movie_decodes() {

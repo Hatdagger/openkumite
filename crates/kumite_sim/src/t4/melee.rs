@@ -298,6 +298,7 @@ impl Melee {
         }
         for (f, c) in self.actors.iter_mut().zip(&self.cpu) {
             f.cpu = c.is_some();
+            f.input_phase = if self.cpu_control { 2 } else { 0 };
         }
         let struck: Vec<(usize, usize)> = self.hits.iter().map(|h| (h.0, h.1)).collect();
         self.links.retain(|&(a, b)| [a, b].iter().any(|&k| self.actors[k].pair != 0 || self.actors[k].thrown));

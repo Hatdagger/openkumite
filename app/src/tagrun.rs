@@ -362,6 +362,30 @@ impl TagSelect {
         self.slots[s].player = order[at];
     }
 
+    /// Tekken 4 requests an exact costume. Reject a taken outfit before
+    /// the shared selector can substitute one or advance the current slot.
+    pub(super) fn key_exact(&mut self, player: usize, key: Key, roster: &Roster) -> Option<Outcome> {
+        if let Key::Button(b) = key {
+            let target = if player == 0 {
+                Some((self.current, self.cursor))
+            } else {
+                self.seat_of(player).map(|seat| {
+                    let cursor = self.guests[player].unwrap_or_else(|| Cursor::Face(self.faces.iter().position(|&c| c == self.slots[seat].character).unwrap_or(0)));
+                    (seat, cursor)
+                })
+            };
+            if let Some((seat, Cursor::Face(f))) = target {
+                let character = self.faces[f];
+                let fighter = &roster.characters[character];
+                let costume = fighter.costume_for(Key::Button(b)).unwrap_or(0).min(fighter.costumes.len().saturating_sub(1));
+                if self.slots.iter().enumerate().any(|(i, s)| i != seat && s.character == character && s.costume == costume) {
+                    return None;
+                }
+            }
+        }
+        Some(self.key(player, key, roster))
+    }
+
     /// A key of `player` (0 = 1P).
     pub fn key(&mut self, player: usize, key: Key, roster: &Roster) -> Outcome {
         if player > 0 {

@@ -113,6 +113,7 @@ impl Fight {
         }
         for k in 0..2 {
             if native[k] {
+                self.p[k].cpu = self.cpu_sides[k] || (k == 1 && self.dummy);
                 self.crossover_actor(k, l, pads[k], views[1 - k], axis);
                 let f = &mut self.p[k];
                 let o = std::mem::take(&mut f.wall_off);

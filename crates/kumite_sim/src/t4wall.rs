@@ -252,6 +252,12 @@ impl Fighter {
     pub fn t4_keep_out(&mut self, walls: &Walls, bones: &[Vec3], people: &[Vec3]) {
         let root = Vec2::new(self.root().x, self.root().z);
         let held = self.t4wall.hit.filter(|h| matches!(h.motion, 662..=665) && h.frame < 60).map(|h| h.wall);
+        // Broad phase shared by live and replay poses. The box moves
+        // with each correction, including the second face of a corner.
+        let (low, high) = bones.iter().fold((Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY)), |(lo, hi), p| {
+            let at = Vec2::new(p.x, p.z);
+            (lo.min(at), hi.max(at))
+        });
         let mut moved = Vec2::ZERO;
         // (again while a push off one wall moved a node into another: a corner; a splat drawn to its wall once)
         for pass in 0..4 {
@@ -266,20 +272,28 @@ impl Fighter {
                 if (root + moved - a).dot(n) < 0.0 {
                     continue;
                 }
-                // (each node's way into the wall's flesh band, as moved so far)
-                let into =
-                    bones.iter().map(|p| Vec2::new(p.x, p.z) + moved - a).filter(|q| (0.0..=1.0).contains(&(q.dot(ab) / ab.length_squared().max(1.0)))).map(|q| FLESH - q.dot(n)).reduce(f32::max);
-                let Some(into) = into else { continue };
                 let drawn = pass == 0 && held.is_some_and(|(p, m)| (p * 1000.0 - a).length() < 1.0 && m == n);
+                let nearest = Vec2::new(if n.x < 0.0 { high.x } else { low.x }, if n.y < 0.0 { high.y } else { low.y });
+                if !drawn && (nearest + moved - a).dot(n) >= FLESH {
+                    continue;
+                }
+                let len2 = ab.length_squared().max(1.0);
+                let into = bones.iter().map(|p| Vec2::new(p.x, p.z) + moved - a).filter(|q| (0.0..=len2).contains(&q.dot(ab))).map(|q| FLESH - q.dot(n)).reduce(f32::max);
+                let Some(into) = into else { continue };
                 moved += n * if drawn { into.max(-DRAW) } else { into.max(0.0) };
             }
             // (a person: each node within its round pushes the fighter away from it, along the way to that node; one
             // behind a wall, the crowds lining Tekken 4's walls, is kept off by that wall)
             for q in people {
+                let at = Vec2::new(q.x, q.z) - moved;
+                if bones.is_empty() || at.distance_squared(at.clamp(low, high)) >= (PERSON + FLESH) * (PERSON + FLESH) {
+                    continue;
+                }
                 let near = bones
                     .iter()
                     .filter(|p| (p.y - q.y).abs() < 1900.0)
                     .map(|p| Vec2::new(p.x, p.z) + moved - Vec2::new(q.x, q.z))
+                    .filter(|d| d.length_squared() < (PERSON + FLESH) * (PERSON + FLESH))
                     .map(|d| (PERSON + FLESH - d.length(), d.normalize_or(Vec2::new(root.x - q.x, root.y - q.z).normalize_or(Vec2::X))))
                     .filter(|d| d.0 > 0.0)
                     .reduce(|a, b| if b.0 > a.0 { b } else { a });

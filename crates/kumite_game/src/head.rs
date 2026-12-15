@@ -149,6 +149,13 @@ pub struct TagLook {
 pub const TAG_LOOK_NODES: [usize; 4] = [5, 6, 21, 22];
 const TAG_NECK_PARENT: usize = 2;
 
+#[derive(Clone, Copy, PartialEq)]
+enum LookMode {
+    Off,
+    Tag,
+    Tekken4,
+}
+
 impl TagLook {
     /// Whether `parent` (node → its parent) is the PS2 fighter skeleton the look's node numbers are for.
     pub fn fits(parent: impl Fn(usize) -> Option<usize>) -> bool {
@@ -158,8 +165,17 @@ impl TagLook {
 
     /// One frame: `w` the animated world matrices (a skeleton that [`TagLook::fits`]), `target` the opponent's neck.
     pub fn step(&mut self, on: bool, w: &[Mat4], target: Vec3) {
+        self.solve(if on { LookMode::Tag } else { LookMode::Off }, w, target);
+    }
+
+    /// Extra fighters in Tekken 4 keep aiming through attacks and low targets.
+    pub(crate) fn follow(&mut self, w: &[Mat4], target: Vec3) {
+        self.solve(LookMode::Tekken4, w, target);
+    }
+
+    fn solve(&mut self, mode: LookMode, w: &[Mat4], target: Vec3) {
         let [neck, head, eye_a, eye_b] = TAG_LOOK_NODES;
-        let k = if on { 0.125 } else { 1.0 };
+        let on = mode != LookMode::Off;
         let p = w[TAG_NECK_PARENT];
         let (l5, l6) = (p.inverse() * w[neck], w[neck].inverse() * w[head]);
         let rise = w[neck].inverse().transform_point3(w[eye_a].w_axis.truncate()).z;
@@ -171,11 +187,11 @@ impl TagLook {
         };
         // (aimed from the drawn neck, the +0x8910 copy at 0x3521CC: the motion's after the split, [`split_neck`])
         let base = Mat3::from_cols(Vec3::Y, Vec3::Z, Vec3::X);
-        let (yaw, pitch) = self.aim(0, on, k, eye_level(l5), target);
+        let (yaw, pitch) = self.aim(0, mode, eye_level(l5), target);
         let r5 = Mat3::from_rotation_x(yaw) * Mat3::from_rotation_z(pitch) * base;
         let l5 = Mat4::from_mat3_translation(r5, l5.w_axis.truncate());
         // the head, from the turned neck: Rz(yaw) · Ry(pitch) (0x349D70 of 0, pitch, yaw)
-        let (yaw, pitch) = self.aim(1, on, k, eye_level(l5), target);
+        let (yaw, pitch) = self.aim(1, mode, eye_level(l5), target);
         let r6 = Mat3::from_rotation_z(yaw) * Mat3::from_rotation_y(pitch);
         if !on {
             // (off, the angles follow where the face looks but nothing is written back: 0x352D9C)
@@ -194,8 +210,13 @@ impl TagLook {
         self.locals = Some([r5, r6, eye(eye_a), eye(eye_b)]);
     }
 
-    /// The neck's (`s` 0) or the head's (1) yaw and pitch towards `target` seen from `from`, eased by `k`.
-    fn aim(&mut self, s: usize, on: bool, k: f32, from: Mat4, target: Vec3) -> (f32, f32) {
+    /// The neck's (`s` 0) or the head's (1) yaw and pitch towards `target` seen from `from`.
+    fn aim(&mut self, s: usize, mode: LookMode, from: Mat4, target: Vec3) -> (f32, f32) {
+        let (k, down) = match mode {
+            LookMode::Off => (1.0, 15.0),
+            LookMode::Tag => (0.125, 15.0),
+            LookMode::Tekken4 => (0.4, 35.0),
+        };
         let (deg, [was_yaw, was_pitch], was) = (f32::to_radians, self.saved[s], self.behind[s]);
         let d = Mat3::from_mat4(from).transpose() * (target - from.w_axis.truncate());
         let a = d.y.datan2(d.x);
@@ -214,8 +235,8 @@ impl TagLook {
             }
         }
         yaw = was_yaw + (yaw.clamp(-deg(40.0), deg(40.0)) - was_yaw) * k;
-        if !on || ((yaw - was_yaw).abs() <= deg(5.0) && (pitch - was_pitch).abs() >= deg(5.0)) {
-            pitch = was_pitch + (pitch.clamp(-deg(32.5), deg(15.0)) - was_pitch) * k;
+        if mode != LookMode::Tag || ((yaw - was_yaw).abs() <= deg(5.0) && (pitch - was_pitch).abs() >= deg(5.0)) {
+            pitch = was_pitch + (pitch.clamp(-deg(32.5), deg(down)) - was_pitch) * k;
         } else {
             pitch = was_pitch;
         }

@@ -47,9 +47,10 @@ impl ggrs::Config for NetConfig {
     type Address = NetAddr;
 }
 
-/// What a rollback session saves: the fight (VS, Ball) or the tag match.
+/// The complete simulation saved at each rollback frame, including the input tape.
 #[derive(Clone)]
 pub enum NetState {
+    T4(Box<crate::t4net::State>),
     Bout(Box<Bout>),
     Tag(Box<kumite_game::tag::TagGame>),
     /// Force: the fight and the stage.
@@ -476,7 +477,7 @@ pub(crate) mod tests {
 
     /// `game` played over `n` computers (one player each) on the in-process sockets: each computer's checksum of
     /// every frame (as last simulated, after its rollbacks) up to `frames`, and the rollbacks made.
-    fn play<G: NetGame>(game: G, n: usize, frames: usize, step: &dyn Fn(&mut G, &[Pad])) -> (Vec<Vec<u64>>, usize) {
+    pub(crate) fn play<G: NetGame>(game: G, n: usize, frames: usize, step: &dyn Fn(&mut G, &[Pad])) -> (Vec<Vec<u64>>, usize) {
         let (wire, now): (Wire, Rc<Cell<u32>>) = Default::default();
         let mut peers: Vec<(NetPlay, G, Vec<u64>)> = (0..n)
             .map(|me| {
@@ -511,7 +512,7 @@ pub(crate) mod tests {
     }
 
     /// Every computer saw the same match: the checksums of its first `frames` frames alike, after the rollbacks.
-    fn same_everywhere(sums: &[Vec<u64>], rollbacks: usize, frames: usize) {
+    pub(crate) fn same_everywhere(sums: &[Vec<u64>], rollbacks: usize, frames: usize) {
         assert!(sums.iter().all(|s| s.len() >= frames), "frames played: {:?}", sums.iter().map(Vec::len).collect::<Vec<_>>());
         assert!(rollbacks > 100, "rollbacks: {rollbacks}");
         for (k, s) in sums.iter().enumerate().skip(1) {

@@ -458,6 +458,7 @@ pub struct Game {
     pub display: Option<[Snapshot; 2]>,
     /// A Tekken 4 arena's ground (kumite_assets::Stage::ground, m): the fighters drawn standing on it ([`feet`]).
     pub ground: Arc<Vec<Vec3>>,
+    ground_index: feet::GroundIndex,
     /// Which fighters are drawn (the win pose shows only the winner, the loser shot only the loser).
     pub visible: [bool; 2],
     /// Full health per fighter in percent (the VS LIFE handicap, 70..140), applied at every round start.
@@ -1017,6 +1018,7 @@ impl Game {
             recorded_total: 0,
             display: None,
             ground: Arc::default(),
+            ground_index: Default::default(),
             visible: [true; 2],
             handicap: [100; 2],
             max_health: [None; 2],
@@ -1857,6 +1859,7 @@ impl Game {
         // the K.O. replay will show this frame (no head turns)
         if let Some(w) = self.fight.walls.clone().filter(|w| !w.segments.is_empty()) {
             let people: Vec<Vec3> = self.people.iter().filter_map(|p| p.now()).map(|p| p.2 * UNITS).collect();
+            let paired = self.fight.link.is_some();
             for i in 0..2 {
                 let nodes: Vec<Vec3> = [true, false]
                     .into_iter()
@@ -1868,11 +1871,18 @@ impl Game {
                 let fighter = &mut self.fight.fighters[i];
                 let was = fighter.root();
                 fighter.t4_keep_out(&w, &nodes, &people);
-                if fighter.root() != was {
-                    // The floor sampled in the fight pass predates this
-                    // correction. A KO replay stores the result below.
+                let push = fighter.root() - was;
+                if push != Vec3::ZERO {
+                    if paired {
+                        self.fight.fighters[1 - i].shift_on_stage(push);
+                    }
+                    // Both floors must be current before recording a KO.
                     if let Some(floor) = &self.fight.floor {
-                        fighter.floor = floor.under(fighter.root(), fighter.floor);
+                        for (k, f) in self.fight.fighters.iter_mut().enumerate() {
+                            if paired || i == k {
+                                f.floor = floor.under(f.root(), f.floor);
+                            }
+                        }
                     }
                 }
             }
@@ -2394,8 +2404,13 @@ impl Game {
         if self.ground.is_empty() {
             return (pose, place);
         }
-        let place = feet::plant(&self.bodies[i], &mut pose, place, self.ground.as_chunks::<3>().0, self.shown_floor(i));
+        let place = self.plant_feet(i, &mut pose, place);
         (pose, place)
+    }
+
+    /// Ground the animated body against the same stage surface for display, walls and replays.
+    pub fn plant_feet(&self, i: usize, pose: &mut [Mat4], place: Mat4) -> Mat4 {
+        feet::plant_body(&self.bodies[i], pose, place, self.ground_index.surface(&self.ground), self.shown_floor(i))
     }
 
     /// A Tekken 4 arena's floor under fighter `i` as shown (metres): the height its motion stands on.

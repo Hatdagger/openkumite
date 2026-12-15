@@ -254,7 +254,21 @@ pub struct Character {
     pub slots: Vec<[i32; 3]>,
 }
 
+/// A converted Tekken 4 bone's parent, displacement and bind rotation.
+pub type T4Bone = (Option<usize>, [f32; 3], [[f32; 3]; 3]);
+
 impl Character {
+    /// A model's file bones (nodes `bone_NNN`): the file bone each hangs on, its place there (mm) and its bind turn (rows).
+    pub fn t4_skeleton(&self) -> Vec<T4Bone> {
+        let bones: Vec<usize> = (0..).map_while(|f| self.nodes.iter().position(|n| n.name == format!("bone_{f:03}"))).collect();
+        let file = |n: usize| bones.iter().position(|&b| b == n);
+        let rows = |q: Quat| {
+            let m = glam::Mat3::from_quat(q);
+            [0, 1, 2].map(|i| [m.x_axis[i], m.y_axis[i], m.z_axis[i]])
+        };
+        bones.iter().filter_map(|&n| self.nodes.get(n)).map(|n| (n.parent.and_then(file), n.translation.to_array(), rows(n.rotation))).collect()
+    }
+
     pub fn load(path: &Path) -> Result<Self> {
         let bytes = kumite_fs::read(path).with_context(|| format!("loading {}", path.display()))?;
         Self::from_glb(&bytes).with_context(|| format!("loading {}", path.display()))
@@ -1696,8 +1710,25 @@ impl Stage {
             // eye's nearness, 0x18: its shadow would float there)
             let faces = |solid: bool| {
                 (st.sky[..whole].iter())
-                    .filter(move |m| m.motion.is_none() && matches!(m.blend, 0 | 3 | 7 | 12) && (m.blend != 3) == solid && m.fade.is_none_or(|(f, part)| part != 2 && f.flags & 0x118 == 0))
-                    .flat_map(|m| m.indices.as_chunks::<3>().0.iter().filter_map(|t| Some([pos(m, t[0])?, pos(m, t[1])?, pos(m, t[2])?])))
+                    .filter(move |m| {
+                        m.motion.is_none() && matches!(m.blend, 0 | 3 | 7 | 12 | 23) && (!matches!(m.blend, 3 | 23)) == solid && m.fade.is_none_or(|(f, part)| part != 2 && f.flags & 0x118 == 0)
+                    })
+                    .flat_map(|m| {
+                        // Laboratory's sloped ring is a blended underlay (23). Keep only
+                        // underlays on the walkable floor, excluding distant scenery.
+                        let floor = &st.floor;
+                        m.indices.as_chunks::<3>().0.iter().filter_map(move |t| {
+                            let tri = [pos(m, t[0])?, pos(m, t[1])?, pos(m, t[2])?];
+                            if m.blend == 23 {
+                                let mid = (tri[0] + tri[1] + tri[2]) / 3.0;
+                                let y = ground_at(floor, mid.x, mid.z, mid.y + 0.025)?;
+                                if (mid.y - y).abs() > 0.025 {
+                                    return None;
+                                }
+                            }
+                            Some(tri)
+                        })
+                    })
                     .filter(|[a, b, c]| (b - a).cross(c - a).normalize_or_zero().y.abs() > 0.8 && [a, b, c].iter().all(|v| v.y.abs() < 3.0))
             };
             // (the shadow receivers' faces, [`Stage::t4_nodes`], solid)

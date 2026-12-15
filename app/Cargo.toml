@@ -25,7 +25,7 @@ png.workspace = true
 kumite_assets.workspace = true
 kumite_sim.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 kumite_game.workspace = true
 # (its own fonts for the debug panel and the Game data screen: no longer on by default)
 egui = { version = "0.38", features = ["default_fonts", "monochrome_emoji_fonts"] }

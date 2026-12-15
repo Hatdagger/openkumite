@@ -587,6 +587,23 @@ fn bounds(vertices: &[StaticVertex]) -> [Vec3; 2] {
     vertices.iter().fold([Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)], |[lo, hi], v| [lo.min(Vec3::from(v.pos)), hi.max(Vec3::from(v.pos))])
 }
 
+/// Conservative side planes for a Tekken 4 arena. The sky shader can override depth,
+/// so only reject geometry outside a single horizontal or vertical clip plane.
+fn arena_planes(view_proj: Mat4) -> [Vec4; 4] {
+    let [x, y, w] = [0, 1, 3].map(|i| view_proj.row(i));
+    [w + x, w - x, w + y, w - y]
+}
+
+fn outside_arena_view([lo, hi]: [Vec3; 2], planes: &[Vec4; 4]) -> bool {
+    // The box corner furthest inside the plane also has to be outside. Leave a
+    // margin for the different evaluation order in the GPU's clip transform.
+    planes.iter().any(|p| {
+        let n = p.truncate();
+        let corner = Vec3::select(n.cmpge(Vec3::ZERO), hi, lo);
+        n.dot(corner) + p.w < -0.001 * (1.0 + p.w.abs() + n.abs().dot(corner.abs()))
+    })
+}
+
 /// Whether a mesh within `bounds` lies wholly off the shadow picture: the shader's `shadow_picture_at` of its corners
 /// (through the floor's transform) all past one edge, a little past for the soft shadows' taps.
 fn off_shadow_picture([lo, hi]: [Vec3; 2], floor: Mat4, shadow: [f32; 4], shadow_map: [f32; 4]) -> bool {
@@ -2047,9 +2064,14 @@ impl Renderer {
     pub fn move_mesh(&self, m: &mut StaticMesh, vertices: &[StaticVertex]) {
         let Some((positions, _)) = m.sorted.as_mut().filter(|s| s.0.len() == vertices.len()) else { return };
         m.hidden = false;
+        let mut lo = Vec3::splat(f32::MAX);
+        let mut hi = Vec3::splat(f32::MIN);
         for (p, v) in positions.iter_mut().zip(vertices) {
             *p = Vec3::from_array(v.pos);
+            lo = lo.min(*p);
+            hi = hi.max(*p);
         }
+        m.bounds = [lo, hi];
         self.queue.write_buffer(&m.vbuf, 0, bytemuck::cast_slice(vertices));
     }
 
@@ -2128,10 +2150,13 @@ impl Renderer {
         let proj = cam.projection(self.aspect());
         let view = cam.view();
         let sky_view_proj = proj * Mat4::from_scale(Vec3::new(1.0, cam.sky_y_scale, 1.0)) * view * cam.sky;
-        // the drum's panels in the order the game's ordering table draws them: far first
+        // Skip off-screen Tekken 4 meshes before sorting and uploading their triangle lists.
+        // Keep the original order, shadow receivers, frame copies and nonlinear drum rows.
+        let planes = arena_planes(sky_view_proj);
+        let paints_glow = sky.iter().any(|m| !m.hidden && m.blend == 1 && !m.flat);
         let active;
-        let sky = if sky.iter().any(|m| m.hidden) {
-            active = sky.iter().copied().filter(|m| !m.hidden).collect::<Vec<_>>();
+        let sky = if sky.iter().any(|m| m.hidden || m.t4) {
+            active = sky.iter().copied().filter(|m| !m.hidden && (!m.t4 || cam.sky_rows || m.shadowed || m.blend == 5 || !outside_arena_view(m.bounds, &planes))).collect::<Vec<_>>();
             active.as_slice()
         } else {
             sky
@@ -2268,7 +2293,8 @@ impl Renderer {
         // the glow's pipelines and targets, wanted with something added to glow
         let glows = self.settings.glow
             && (particles.is_some_and(|p| !p.additive.is_empty() || !p.soft_add.is_empty() || !p.flat_add.is_empty() || p.sheets.iter().any(|s| !s.2.is_empty()))
-                || statics.iter().chain(sky).any(|m| m.blend == 1 && !m.flat));
+                || paints_glow
+                || statics.iter().any(|m| m.blend == 1 && !m.flat));
         if glows {
             let size = scene.as_ref().map_or([self.config.width, self.config.height], |s| s.3).map(|d| (d / 2).max(1));
             self.glow_target(size);
@@ -3055,6 +3081,22 @@ fn make_depth(device: &wgpu::Device, config: &wgpu::SurfaceConfiguration) -> wgp
 #[cfg(test)]
 mod tests {
     #[test]
+    fn tekken4_arena_culling_keeps_straddling_and_depth_overridden_meshes() {
+        let planes = arena_planes(glam::camera::rh::proj::directx::perspective(std::f32::consts::FRAC_PI_2, 1.0, 0.1, 100.0));
+        let outside = |p, q| super::outside_arena_view([p, q], &planes);
+        for dir in [Vec3::X, -Vec3::X, Vec3::Y, -Vec3::Y] {
+            let p = dir * 4.0 - Vec3::Z * 2.0;
+            assert!(outside(p - Vec3::splat(0.5), p + Vec3::splat(0.5)));
+            let q = dir * 2.0 - Vec3::Z * 2.0;
+            assert!(!outside(q - Vec3::ONE, q + Vec3::ONE));
+        }
+        assert!(outside(Vec3::new(-0.1, -0.1, 1.0), Vec3::ONE));
+        assert!(!outside(-Vec3::ONE, Vec3::ONE));
+        assert!(!outside(-Vec3::Z * 201.0, -Vec3::Z * 200.0));
+        assert!(!outside(Vec3::new(-50.0, -1.0, -4.0), Vec3::new(50.0, 1.0, -2.0)));
+    }
+
+    #[test]
     fn gles_startup_shader_avoids_unsupported_interpolation() {
         assert!(!super::scene_shader(wgpu::Backend::Gl).contains("@interpolate(linear)"));
         assert!(super::scene_shader(wgpu::Backend::Vulkan).contains("@interpolate(linear)"));
@@ -3088,6 +3130,14 @@ mod tests {
         mesh.set_hidden(false);
         assert_eq!(draw(&mut renderer, &[&mesh]), shown);
         mesh.set_hidden(true);
+        renderer.move_mesh(&mut mesh, &vertices);
+        assert_eq!(draw(&mut renderer, &[&mesh]), shown);
+        let mut offscreen = vertices;
+        for v in &mut offscreen {
+            v.pos[0] += 50.0;
+        }
+        renderer.move_mesh(&mut mesh, &offscreen);
+        assert_eq!(draw(&mut renderer, &[&mesh]), empty);
         renderer.move_mesh(&mut mesh, &vertices);
         assert_eq!(draw(&mut renderer, &[&mesh]), shown);
     }

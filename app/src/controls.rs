@@ -76,6 +76,7 @@ impl Command {
             Command::Left => pad.left = true,
             Command::Right => pad.right = true,
             Command::Buttons(b) => pad.buttons |= b,
+            Command::Start => pad.start = true,
             _ => {}
         }
     }
@@ -515,6 +516,18 @@ impl Controls {
         }
     }
 
+    /// Local Tekken 4 reads START from the pad, including before P2 joins. Even when both layouts
+    /// move P1, a second player's START must stay on that player's pad.
+    pub fn t4_keyboard_pads(&self, split: bool, down: impl Fn(KeyCode) -> bool) -> [Pad; 2] {
+        let [mut a, b] = self.keyboard_pads(true, &down);
+        a.start |= down(KeyCode::Enter);
+        if split {
+            [a, b]
+        } else {
+            [merge(a, Pad { start: false, ..b }), Pad { start: b.start, ..Pad::default() }]
+        }
+    }
+
     /// A key in menus: the player whose layout has it (P2's only when it is not also P1's), and the menu key.
     pub fn menu_key(&self, code: KeyCode) -> Option<(usize, Key)> {
         for (player, layout) in self.keyboard.iter().enumerate() {
@@ -534,6 +547,30 @@ pub fn merge(a: Pad, b: Pad) -> Pad {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn t4_start_stays_on_its_player_before_and_after_joining() {
+        use KeyCode::*;
+        let mut c = Controls::default();
+        for split in [false, true] {
+            for key in [Space, Enter, NumpadEnter, ShiftRight] {
+                let p1 = matches!(key, Space | Enter);
+                assert_eq!(c.t4_keyboard_pads(split, |k| k == key).map(|p| p.start), [p1, !p1]);
+            }
+            let p = c.t4_keyboard_pads(split, |k| matches!(k, ArrowUp | ShiftRight));
+            assert_eq!(p.map(|p| p.up), [!split, split]);
+            assert_eq!(p.map(|p| p.start), [false, true]);
+        }
+        c.keyboard[0].bind(Command::Start, 0, KeyZ);
+        assert!(!c.t4_keyboard_pads(false, |k| k == Space)[0].start);
+        assert!(c.t4_keyboard_pads(false, |k| k == KeyZ)[0].start);
+        for i in 0..4 {
+            assert!(c.pad(i).pad([PadButton::Start].into_iter(), (0.0, 0.0)).0.start);
+        }
+        c.pads[1].set(PadButton::L1, Command::Start);
+        assert!(c.pad(3).pad([PadButton::L1].into_iter(), (0.0, 0.0)).0.start);
+        assert!(!c.pad(2).pad([PadButton::L1].into_iter(), (0.0, 0.0)).0.start);
+    }
 
     #[test]
     fn keyboard_layouts() {

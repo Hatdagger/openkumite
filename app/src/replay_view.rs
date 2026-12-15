@@ -42,6 +42,7 @@ pub struct Snapshot {
 /// The match at a step, of whichever kind, with its HUD.
 #[derive(Clone)]
 pub enum Match {
+    T4(Box<crate::t4net::State>),
     /// A fight (a Force stage's: with the run and its stage), its HUD and what its sounds go by.
     Fight {
         bout: Box<Bout>,
@@ -150,7 +151,7 @@ impl View {
                     req.push(Request::Seek(pos as usize));
                 }
                 ui.add_space(10.0);
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     let button = |ui: &mut egui::Ui, text: &str, tip: &str| ui.add(egui::Button::new(RichText::new(text).size(16.0))).on_hover_text(tip).clicked();
                     if button(ui, "⏮", "Start (Home)") {
                         req.push(Request::Seek(0));

@@ -3282,6 +3282,7 @@ version = "0.9.1"
 dependencies = [
  "anyhow",
  "glam 0.34.3",
+ "kumite_assets",
  "kumite_fs",
  "libm",
  "log",

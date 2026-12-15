@@ -117,7 +117,27 @@ on its title.
 Tekken 4 uses its own move data, menus, arenas, walls and uneven floors. Choose STORY BATTLE, ARCADE,
 TIME ATTACK, VS BATTLE, TEAM BATTLE, SURVIVAL, PRACTICE or TEKKEN FORCE. Enable **Game options → Extra fighters**
 to add Tekken Tag Tournament fighters to the select screen outside Story Battle and Tekken Force.
-Online play and the title and character select movies are still missing. Fights can differ from the PS2 game.
+For local **Tag Brawl**, press Right on VS BATTLE. For [online play](#online-play), including
+both Tag Brawl modes, press Right on TEAM BATTLE and choose **ONLINE**.
+In local Tag Brawl, press Right Shift or numpad Enter to join as player two on the keyboard.
+Press Space or Enter as player one to start the match. Right Shift and numpad Enter also
+let player two join a local Tekken Force run. These are the default keyboard bindings.
+
+Each fighter’s costume can be selected once per lineup in all Tekken 4 modes. If two buttons
+select the same outfit, locking one also reserves the other. A duplicate stays unconfirmed.
+Choose a different outfit or fighter, or undo the earlier pick to release its outfit.
+In local VS, Practice and Training, try right kick for the alternate outfit. Team Battle
+keeps each member’s costume between fights.
+
+The title and 3D character select screens loop their background movies from the converted disc.
+Tag Brawl opens with all four fighter intros. Press Start or an attack button to skip them.
+A knockout replay follows the final hit at half speed. Press Start to skip the replay.
+Online, these inputs apply to the whole room.
+
+Tekken 4 uses the stage floor and walls for foot placement, throws and camera framing.
+Fighters keep looking at their opponent during attacks, knockdowns and recovery. The replay
+shows the same head movement. In Tag Brawl and Tekken Force, fighters follow their current target.
+Fights and camera cuts can still differ from the PS2 game. See [Tekken 4 regression checks](docs/t4-force.md#arena-and-fight-checks).
 
 **Tekken Force** has four stages, boss entrances, breakable scenery and a results table. Press Start on
 another controller to join during play. OpenKumite supports up to four players in local co-op.
@@ -384,6 +404,39 @@ openkumite --online ROOM [--signal ws://HOST:PORT] [--name NICK] [--locals 1|2] 
 
 Without `--signal`, a local `matchbox_server` on port 3536 is used.
 
+**Tekken 4** has its own rooms. Choose **ONLINE** beside **TEAM BATTLE** on Mode Select.
+Create or join a room using the same signalling server and room code. Each device can bring one
+or two players. The room checks the engine build and Tekken 4 game data before seating players.
+
+| Mode | Players | Setup |
+| --- | --- | --- |
+| VS Battle | 2 | Pick one fighter each. First to two rounds wins. |
+| Team Battle | 2 | The host chooses two to eight fighters per team. Winners carry health into the next pairing. |
+| Tekken Force | 2–4 | Choose one fighter per player before starting. The same group plays all four stages together. |
+| Tag Brawl 2 on 2 | 2–4 | Four fighters share the arena. 1P picks a partner before fighter selection. |
+| Tag Brawl Free for All | 2–4 | Each fighter plays for their own round wins. The last fighter standing wins the round. |
+
+In **Tag Brawl**, CPU fighters fill any empty slots. In 2 on 2, use Left or Right and Start
+to choose teams. With two players, choose 2P as your partner to play together against the CPU
+or keep the default to face each other. Each player picks their own fighter. After picking a
+fighter, 1P can choose each CPU fighter or press Start to accept the remaining defaults.
+
+Each costume can be used once per online match, including CPU slots. The picker shows
+which attack buttons are free. Two buttons can select the same outfit. Pressing one for a
+taken outfit leaves your pick open. Use another button or press Start for a free outfit.
+**FULL** means all costumes are taken. Choose another fighter with Left or Right.
+Back releases a locked costume.
+
+The host selects the mode. In VS, Team Battle and Tag Brawl, 1P can change the arena with Up or Down
+before locking in. Use Left and Right to choose from the 19 Tekken 4 fighters and an attack
+button to pick a costume. Back undoes a pick or returns to the room. The timer fills empty slots.
+Online matches use shared default rules and leave local unlocks and options unchanged.
+
+For direct UDP on a LAN, choose **Tekken 4** as the main game on each device. On native builds
+run `openkumite --host 7000` on the host and `openkumite --join HOST_IP:7000` on the other devices.
+Add `--locals 2` to share a device. Browser players use WebRTC rooms.
+If a player disconnects, start a fresh match after they rejoin the room.
+
 Tekken Tag Tournament has the same rooms: ONLINE on its main menu, after TAG BRAWL. Its room plays VS BATTLE (tag
 pairs, picked on its own select, on a random arena of its own) and TAG BRAWL's three modes. Online, the select is the
 same on every computer: everyone is unlocked, the options are the defaults, and the arcade pack's arenas are left out
@@ -397,6 +450,11 @@ Records, unlocks and settings are kept as JSON in the system's application data 
 `$XDG_DATA_HOME/openkumite`), or in local storage in a browser. `OPENKUMITE_SAVE_DIR` overrides the folder.
 
 ## Replays
+
+In Tekken 4, press Right on **SURVIVAL** to open **REPLAYS**. Each device saves online VS and
+Tag Brawl matches, each Team Battle pairing and each Force stage separately. You can watch a later
+stage directly. Replays preserve teams, CPU assignments, starting score, team health and inputs
+corrected by rollback.
 
 Every match is recorded and saved as a replay when it ends: Arcade, VS, Team Battle, Time Attack, Survival, Ball and
 its 2 ON 2, the extra levels, the tag brawl (Tag Arcade too), each Force stage (players joining on the way too), online

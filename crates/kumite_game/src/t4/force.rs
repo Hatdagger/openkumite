@@ -230,6 +230,7 @@ pub struct Popup {
     pub row: u16,
 }
 
+#[derive(Clone)]
 pub struct Force {
     pub stage: Arc<Stage>,
     /// The five soldier types' models and lists.
@@ -467,7 +468,7 @@ impl Force {
             let mut list = MoveList::load(&root.join(format!("t4/force/soldier_{k}.json"))).with_context(|| format!("Tekken 4's soldier {k}"))?;
             let mut ch = ch;
             ch.vertices.iter_mut().for_each(|v| v.normal = v.normal.map(|n| n * crate::UNITS));
-            list.skeleton = skeleton(&ch);
+            list.skeleton = ch.t4_skeleton();
             // (the soldiers' character, +0x40, is 20 [V PCSX2 s1_start: slots 12..14], past the CPU's hook table 0x30D8D0
             // (no +0xB0 hook, no 0x1D2CE0 draw) and its per-character flags)
             list.character = 20;
@@ -1329,9 +1330,8 @@ impl T4Fight {
         // (each shown body's shadow, a flat blob 100 mm over the floor under its hips living a frame (effect 0x38):
         // 1P's and record 1's (0x261A14 / 0x261A28 -> 0x261F50), each soldier's in its draw (0x25C93C, its floor at
         // least 0); no model shadows in TEKKEN FORCE [V PCSX2 stills s10: none under any body])
-        let shown = |a: usize| if a < 2 { !self.hidden[a] } else { f.pairs.get((a - 2) / 2).is_some_and(|p| !p.hidden[(a - 2) % 2]) };
         let blobs: Vec<Vec3> = (0..f.melee.actors.len())
-            .filter(|&a| shown(a))
+            .filter(|&a| self.force_body_shown(&f.pairs, a))
             .map(|a| {
                 let h = f.melee.actors[a].hips;
                 let floor = if a < 2 { self.floor_y(a) } else { f.pairs[(a - 2) / 2].floor_y((a - 2) % 2).max(0.0) };
@@ -1668,8 +1668,19 @@ impl T4Fight {
         Some((place(v(0), v(1), v(2)), place(v(3), v(4), v(5)), v(7).to_radians()))
     }
 
+    fn force_body_shown(&self, pairs: &[T4Fight], a: usize) -> bool {
+        if a < 2 {
+            !self.hidden[a]
+        } else {
+            pairs.get((a - 2) / 2).is_some_and(|p| !p.hidden[(a - 2) % 2])
+        }
+    }
+
     /// The actors into the fights that draw them.
     fn show_force(&mut self, f: &mut Force) {
+        // Before the boss arrives, its hidden slot is a placeholder for attack aim.
+        // A fighter without a visible opponent keeps the motion's head direction.
+        self.track_melee(&mut f.melee, |a| self.force_body_shown(&f.pairs, a));
         let a = &f.melee.actors;
         self.fight = f.melee.fight.clone();
         self.fight.p = [a[0].clone(), a[1].clone()];

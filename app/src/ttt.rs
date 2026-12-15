@@ -328,7 +328,7 @@ pub fn t4_file(stage: usize) -> Option<String> {
 
 /// The Tekken 4 pack's manifest.json (a browser's page puts it at `t4/manifest.json`; natively it is beside the pack's
 /// assets/: packs/t4/, the game root being packs/ttt/assets/).
-fn t4_manifest(root: &std::path::Path) -> Value {
+pub(crate) fn t4_manifest(root: &std::path::Path) -> Value {
     let beside = root.parent().and_then(std::path::Path::parent).map(|p| p.join("t4/manifest.json"));
     [Some(root.join("t4/manifest.json")), beside].iter().flatten().find_map(|f| kumite_fs::read(f).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }

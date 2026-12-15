@@ -1105,6 +1105,7 @@ pub enum Screen {
     },
     /// An online room's screen (who is in, the host chooses the mode): its keys go through the room (the app).
     Room(Box<crate::room::RoomScreen>),
+    T4Select(Box<crate::t4net::Select>),
     /// BALL's choice (OpenKumite's own): 1 ON 1 (the original) or 2 ON 2.
     BallModes {
         frame: u32,
@@ -1209,6 +1210,7 @@ pub enum Outcome {
     StartOnline(Box<crate::onlinemenu::OnlineSetup>),
     /// ONLINE's CANCEL while waiting.
     CancelOnline,
+    StartT4(Box<crate::t4net::Setup>),
     /// What the Theater wants (a movie, music, the exit).
     Theater(crate::theater::Event),
     /// OPTION > GRAPHICS chosen: the app opens it (it knows the display's modes).
@@ -1628,7 +1630,7 @@ impl Screen {
                 o => return o,
             },
             // (the room's keys go through the app)
-            Screen::Room(_) => {}
+            Screen::Room(_) | Screen::T4Select(_) => {}
             Screen::BallModes { cursor, difficulty, .. } => {
                 // (as TAG BRAWL's list)
                 let key = if matches!(key, Key::Button(2 | 3)) { Key::Back } else { key };
@@ -1795,6 +1797,7 @@ impl Screen {
             }
             Screen::Options { frame, .. } | Screen::ExtraLevels { frame, .. } | Screen::TagModes { frame, .. } | Screen::BallModes { frame, .. } => *frame += 1,
             Screen::Room(r) => r.frame += 1,
+            Screen::T4Select(_) => {}
             Screen::Online(o) => o.tick(),
             Screen::Graphics(g) => g.frame += 1,
             Screen::Keyboard(k) => k.frame += 1,
@@ -1865,6 +1868,7 @@ impl Screen {
             }
             // (Tekken Tag: Tekken 3's screens from its extras)
             Screen::Online(o) => o.draw(&painter, &v, roster.ttt.as_ref().and(art.t3.as_deref()).unwrap_or(art)),
+            Screen::T4Select(s) => s.draw(&painter, &v),
             Screen::Room(r) => r.draw(&painter, &v, roster.ttt.as_ref().and(art.t3.as_deref()).unwrap_or(art)),
             Screen::TagModes { frame, cursor, .. } => {
                 // (Tekken Tag: Tekken 3's list from its extras)
