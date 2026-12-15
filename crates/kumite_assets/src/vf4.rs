@@ -49,7 +49,7 @@ pub struct Part {
     /// the hand shape group it belongs to (`hand_l_3`...; vf4conv's `gltf::hand_group`), shown one at a time
     pub group: Option<String>,
     /// a stage object's display group (vf4conv's node `extras.group`: the EMB1 object header's +0x50), drawn or not
-    /// by the stage (kumite_vf4::stage_groups)
+    /// by the stage (kumite_game::virtua_fighter::vf4::stage_groups)
     pub display: Option<u32>,
     /// its object's display flags (vf4conv's node `extras.flags`: the EMB1 object header's +0x44; 0x8 mirror-mapped)
     pub display_flags: u32,

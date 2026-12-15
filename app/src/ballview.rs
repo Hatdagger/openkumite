@@ -8,7 +8,7 @@ use glam::{Mat3, Vec3};
 use kumite_render::{Camera, StaticVertex};
 use kumite_sim::ball::{to_sim, Ball, BallData};
 
-const UNITS: f32 = kumite_game::UNITS;
+const UNITS: f32 = kumite_game::tekken::UNITS;
 
 fn vertex(p: Vec3, c: [f32; 4]) -> StaticVertex {
     StaticVertex { pos: (p / UNITS).to_array(), uv: [0.5, 0.5], color: c, cell: [0.0; 4], normal: [0.0; 4] }

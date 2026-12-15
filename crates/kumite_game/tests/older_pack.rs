@@ -6,8 +6,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // tests: a failure stops them
 
 use kumite_assets::Assets;
-use kumite_game::bout::{Bout, Phase};
-use kumite_game::Game;
+use kumite_game::tekken;
+use kumite_game::tekken::bout::{Bout, Phase};
+use kumite_game::tekken::Game;
 use kumite_sim::input::Pad;
 use serde_json::Value;
 
@@ -47,11 +48,11 @@ fn an_older_tekken_tag_pack_plays() {
     }
     kumite_fs::set_layers(&root, vec![layer.clone()]);
     let a = Assets::new(&root).unwrap();
-    kumite_game::sound::SoundData::load(&a).unwrap();
+    tekken::sound::SoundData::load(&a).unwrap();
     let game = Game::load(&a, [345, 372]).unwrap();
     let rounds = game.rounds.clone().unwrap();
     assert!(rounds.win_pairs.is_empty() && rounds.lose_pairs.is_empty() && rounds.win_nudges.is_empty());
-    let mut b = Bout::new(game, kumite_game::ai_data(&a).unwrap(), 2, false);
+    let mut b = Bout::new(game, tekken::ai_data(&a).unwrap(), 2, false);
     for _ in 0..600 {
         if b.phase == Phase::Fight {
             break;

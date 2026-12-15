@@ -53,7 +53,7 @@ impl Pack for Part {
             Part::Ttt => ok_tekken_tag_converter::pack::FORMAT,
             Part::T4 => ok_tekken4_converter::pack::FORMAT,
             Part::Vf4 => ok_vf4_converter::pack::FORMAT,
-            Part::Doa2 => kumite_doa2::FORMAT,
+            Part::Doa2 => kumite_catalog::DOA2_FORMAT,
             Part::Br1 => 4,
             Part::Br2 => 3,
             Part::Br3 => 2,
@@ -325,7 +325,7 @@ mod tests {
             (Part::Ttt, ok_tekken_tag_converter::pack::KIND),
             (Part::T4, ok_tekken4_converter::pack::KIND),
             (Part::Vf4, ok_vf4_converter::pack::KIND),
-            (Part::Doa2, kumite_doa2::KIND),
+            (Part::Doa2, "doa2"),
         ] {
             assert_eq!(part.kind(), kind);
         }

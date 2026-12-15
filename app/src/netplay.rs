@@ -17,7 +17,8 @@
 use anyhow::bail;
 use anyhow::{Context, Result};
 use ggrs::{GgrsError, GgrsEvent, GgrsRequest, P2PSession, PlayerType, SessionBuilder, SessionState, SyncTestSession};
-use kumite_game::bout::Bout;
+use kumite_game::tekken;
+use kumite_game::tekken::bout::Bout;
 use kumite_sim::input::Pad;
 use std::net::SocketAddr;
 #[cfg(not(target_arch = "wasm32"))]
@@ -52,14 +53,14 @@ impl ggrs::Config for NetConfig {
 pub enum NetState {
     T4(Box<crate::t4net::State>),
     Bout(Box<Bout>),
-    Tag(Box<kumite_game::tag::TagGame>),
+    Tag(Box<tekken::tag::TagGame>),
     /// Force: the fight and the stage.
     Force(Box<ForceState>),
 }
 
 /// Force's rollback state: the fight and its stage logic.
 #[derive(Clone)]
-pub struct ForceState(pub Bout, pub kumite_game::force::ForceStage);
+pub struct ForceState(pub Bout, pub tekken::force::ForceStage);
 
 impl NetGame for ForceState {
     fn wrap(self) -> NetState {
@@ -101,7 +102,7 @@ impl NetGame for Bout {
     }
 }
 
-impl NetGame for kumite_game::tag::TagGame {
+impl NetGame for tekken::tag::TagGame {
     fn wrap(self) -> NetState {
         NetState::Tag(Box::new(self))
     }
@@ -540,9 +541,9 @@ pub(crate) mod tests {
     fn a_tekken_tag_battle_online_is_the_same_on_both_computers() {
         let Some(a) = ttt_assets() else { return };
         let [p1, p2, b1, b2] = TTT_MODELS;
-        let mut g = kumite_game::Game::load(&a, [p1, p2]).unwrap();
-        g.start_tag([kumite_game::Actor::load(&a, b1).unwrap(), kumite_game::Actor::load(&a, b2).unwrap()]);
-        let bout = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, true);
+        let mut g = tekken::Game::load(&a, [p1, p2]).unwrap();
+        g.start_tag([tekken::Actor::load(&a, b1).unwrap(), tekken::Actor::load(&a, b2).unwrap()]);
+        let bout = Bout::new(g, tekken::ai_data(&a).unwrap(), 2, true);
         let (sums, rollbacks) = play(bout, 2, 1500, &|b, p| b.step([p[0], p[1]]));
         same_everywhere(&sums, rollbacks, 1500);
     }
@@ -570,12 +571,12 @@ pub(crate) mod tests {
     #[test]
     fn a_tekken_tag_ball_match_online_is_the_same_on_both_computers() {
         let Some(a) = ttt_slice_assets() else { return };
-        let mut g = kumite_game::Game::load(&a, [TTT_MODELS[0], TTT_MODELS[3]]).unwrap();
+        let mut g = tekken::Game::load(&a, [TTT_MODELS[0], TTT_MODELS[3]]).unwrap();
         g.load_camera(&a.root.join("gamedata/ball_camera.json")).unwrap();
-        g.ball = Some(kumite_game::BallSetup { data: std::sync::Arc::new(a.gamedata("ball.json").unwrap()), kind: 0, server: 0, rounds: 0 });
+        g.ball = Some(tekken::BallSetup { data: std::sync::Arc::new(a.gamedata("ball.json").unwrap()), kind: 0, server: 0, rounds: 0 });
         g.round_frames = u32::MAX / 2;
         (g.ko_collapse, g.fight.ko_collapse) = (false, false);
-        let bout = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, false);
+        let bout = Bout::new(g, tekken::ai_data(&a).unwrap(), 2, false);
         let (sums, rollbacks) = play(bout, 2, 1500, &|b, p| b.step([p[0], p[1]]));
         same_everywhere(&sums, rollbacks, 1500);
     }
@@ -587,10 +588,10 @@ pub(crate) mod tests {
             eprintln!("skipped: no Tekken 3 assets");
             return;
         };
-        let mut g = kumite_game::Game::load(&a, [239, 143]).unwrap();
-        g.ball = Some(kumite_game::BallSetup { data: std::sync::Arc::new(a.gamedata("ball.json").unwrap()), kind: 0, server: 1, rounds: 0 });
+        let mut g = tekken::Game::load(&a, [239, 143]).unwrap();
+        g.ball = Some(tekken::BallSetup { data: std::sync::Arc::new(a.gamedata("ball.json").unwrap()), kind: 0, server: 1, rounds: 0 });
         g.round_frames = u32::MAX / 2;
-        let bout = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, false);
+        let bout = Bout::new(g, tekken::ai_data(&a).unwrap(), 2, false);
         let (sums, rollbacks) = play(bout, 2, 1500, &|b, p| b.step([p[0], p[1]]));
         same_everywhere(&sums, rollbacks, 1500);
     }
@@ -599,7 +600,7 @@ pub(crate) mod tests {
     /// and the stage in the rollback, as the app's Force online; the co-op players (`models[1..]`: 2P, 3P, 4P) each
     /// on a computer of their own, every computer's pad the partner's (or 3P's, 4P's).
     fn force_online(a: &kumite_assets::Assets, models: &[usize], stride: usize, computers: usize) {
-        use kumite_game::force::{ForceData, ForceEvent, ForceStage};
+        use kumite_game::tekken::force::{ForceData, ForceEvent, ForceStage};
         let data: std::sync::Arc<ForceData> = std::sync::Arc::new(a.gamedata("force.json").unwrap());
         let roster: serde_json::Value = a.gamedata("roster.json").unwrap();
         let soldier = |k: usize| {
@@ -607,11 +608,11 @@ pub(crate) mod tests {
             let e = roster["selections"]["entries"].as_array().unwrap().iter().find(|e| e["selection"] == sel).unwrap();
             e["model_record"].as_u64().unwrap() as usize
         };
-        let soldiers = [0, 1].map(|k| kumite_game::Actor::load(a, soldier(k)).unwrap());
-        let mut g = kumite_game::Game::load(a, [models[0], soldier(0)]).unwrap();
-        g.round_frames = kumite_game::force::CLOCK;
+        let soldiers = [0, 1].map(|k| tekken::Actor::load(a, soldier(k)).unwrap());
+        let mut g = tekken::Game::load(a, [models[0], soldier(0)]).unwrap();
+        g.round_frames = tekken::force::CLOCK;
         (g.ko_collapse, g.fight.ko_collapse) = (false, false);
-        let mut b = Bout::new(g, kumite_game::ai_data(a).unwrap(), 1, false);
+        let mut b = Bout::new(g, tekken::ai_data(a).unwrap(), 1, false);
         b.force = true;
         b.set_cpu(1, Some((1, data.ai_level(0))));
         b.extra_cpu = Some(kumite_sim::ai::Ai::new(1, data.ai_level(0), 1));
@@ -620,14 +621,14 @@ pub(crate) mod tests {
         st.setup(&mut b.game);
         // (the players join as the app's do: 2P, the soldiers' places widened, then 3P and 4P)
         if let Some(&m) = models.get(1) {
-            b.game.join_partner(&kumite_game::Actor::load(a, m).unwrap());
+            b.game.join_partner(&tekken::Actor::load(a, m).unwrap());
             st.widen(&mut b.game);
             let n = b.game.fight.more.len();
             b.more_cpu = (4..4 + n).map(|k| (!kumite_sim::Fight::is_player(k)).then(|| kumite_sim::ai::Ai::new(1, data.ai_level(0), 1))).collect();
             b.more_human = vec![None; n];
         }
         for (p, &m) in models.iter().enumerate().skip(2) {
-            b.game.join_player(p, &kumite_game::Actor::load(a, m).unwrap());
+            b.game.join_player(p, &tekken::Actor::load(a, m).unwrap());
         }
         assert_eq!(b.game.players().len(), models.len());
         let (sums, rollbacks) = play(ForceState(b, st), computers, 1500, &|s, p| {
@@ -638,8 +639,8 @@ pub(crate) mod tests {
                 }
             }
             s.0.step([p[0], Pad::default()]);
-            let fighting = s.0.phase == kumite_game::bout::Phase::Fight;
-            let won = matches!(s.0.phase, kumite_game::bout::Phase::RoundOver { winner: Some(0) } | kumite_game::bout::Phase::MatchOver { winner: Some(0) });
+            let fighting = s.0.phase == tekken::bout::Phase::Fight;
+            let won = matches!(s.0.phase, tekken::bout::Phase::RoundOver { winner: Some(0) } | tekken::bout::Phase::MatchOver { winner: Some(0) });
             s.1.step(&mut s.0.game, fighting, won);
             // (stage 1's first area: no boss to load)
             if std::mem::take(&mut s.1.events).iter().any(|e| matches!(e, ForceEvent::Swapped)) {
@@ -680,8 +681,8 @@ pub(crate) mod tests {
     #[test]
     fn a_tekken_tag_brawl_online_is_the_same_on_every_computer() {
         let Some(a) = ttt_assets() else { return };
-        let slots = TTT_MODELS.map(|record| kumite_game::tag::Slot { record, cpu: None });
-        let mut g = kumite_game::tag::TagGame::load(&a, slots, vec![0, 0, 1, 1], kumite_game::ai_data(&a).unwrap(), 2).unwrap();
+        let slots = TTT_MODELS.map(|record| tekken::tag::Slot { record, cpu: None });
+        let mut g = tekken::tag::TagGame::load(&a, slots, vec![0, 0, 1, 1], tekken::ai_data(&a).unwrap(), 2).unwrap();
         g.set_arena(1);
         let (sums, rollbacks) = play(g, 4, 1200, &|g, p| g.step(std::array::from_fn(|k| p[k])));
         same_everywhere(&sums, rollbacks, 1200);

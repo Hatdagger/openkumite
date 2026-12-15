@@ -30,6 +30,7 @@
 use anyhow::{bail, Context, Result};
 use kumite_catalog::{Decision, Inventory};
 pub use kumite_catalog::{Game, Part};
+use kumite_game::bloody_roar;
 use kumite_packs::Pack;
 use ok_converter_common::disc::Disc;
 use ok_converter_common::io::{Ctx, DiscFile, StdFs, Vfs};
@@ -78,9 +79,9 @@ pub struct State {
 fn checked_manifest(p: Part, path: &Path) -> Option<Value> {
     let manifest = p.manifest(&StdFs(path.to_owned()))?;
     match p {
-        Part::Br1 if !kumite_beast::assets::manifest::check_dir_br1(path).usable() => None,
-        Part::Br2 if !kumite_beast::assets::manifest::check_dir(path).usable() => None,
-        Part::Br3 if !kumite_beast::assets::br3::check_dir(path).0.usable() => None,
+        Part::Br1 if !bloody_roar::assets::manifest::check_dir_br1(path).usable() => None,
+        Part::Br2 if !bloody_roar::assets::manifest::check_dir(path).usable() => None,
+        Part::Br3 if !bloody_roar::assets::br3::check_dir(path).0.usable() => None,
         _ => Some(manifest),
     }
 }
@@ -386,6 +387,7 @@ pub fn size_of(dir: &Path) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kumite_game::tekken;
 
     #[test]
     fn bloody_roar_game_dependencies() {
@@ -463,7 +465,7 @@ mod tests {
         std::fs::write(dir(Part::Doa2, &root).join("manifest.json"), r#"{"pack":"doa2","format":1,"fighters":[],"stages":[]}"#).unwrap();
         let state = State::of(&root, Game::Doa2);
         assert!(state.get(Part::Doa2).is_some() && state.playable() == cfg!(not(target_os = "android")));
-        assert_eq!(ok_doa2_converter::pack::FORMAT, kumite_doa2::FORMAT);
+        assert_eq!(ok_doa2_converter::pack::FORMAT, kumite_game::dead_or_alive::doa2::FORMAT);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -603,9 +605,9 @@ mod tests {
         // a fight there: P1 walks back for 20 s, the wall stops it on free floor
         let Ok(a) = kumite_assets::Assets::new(crate::test_assets()) else { return };
         for w in walls {
-            let mut g = kumite_game::Game::load(&a, [71, 79]).unwrap();
+            let mut g = tekken::Game::load(&a, [71, 79]).unwrap();
             g.fight.walls = Some(std::sync::Arc::new(w.clone()));
-            let back = kumite_game::parse_script("b*1200").unwrap();
+            let back = tekken::parse_script("b*1200").unwrap();
             for pad in back {
                 g.step([pad, kumite_sim::input::Pad::default()]);
             }
@@ -629,7 +631,7 @@ mod tests {
         let state = State::of(&root, Game::Vf4);
         assert!(state.get(Part::Vf4).is_some() && state.ready() && !root.join(EXTRAS).exists());
         assert!(size_of(&dir(Part::Vf4, &root)) <= crate::dataui::needed(Part::Vf4, Path::new("vf4.iso")));
-        kumite_vf4::setup(&game_root(&root, Game::Vf4), ["AKI", "LAU"], "ARE").unwrap();
+        kumite_game::virtua_fighter::vf4::setup(&game_root(&root, Game::Vf4), ["AKI", "LAU"], "ARE").unwrap();
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -722,7 +724,7 @@ mod tests {
             let ways = (0..4).flat_map(|k| [(format!("ko_flight_{k}"), 1, 3600), (format!("ko_flight_{k}"), 2, 3600)]);
             assert_eq!(flights, if n == 11 { ways.collect() } else { Default::default() }, "stage {n}");
             // the floor lit as the arcade game lights it, by its floor table's mode: 1 a spotlight on each fighter, 2
-            // one on their midpoint, 0 the far floor's fade (kumite_game::floor's tests have its spotlights' values)
+            // one on their midpoint, 0 the far floor's fade (kumite_game::tekken::floor's tests have its spotlights' values)
             let l = stage.floor_shading.as_ref().unwrap_or_else(|| panic!("stage {n}: the floor's light"));
             assert_eq!((l.mode, l.tile), ([0, 0, 0, 2, 0, 0, 1, 0, 2, 2, 0, 0, 1][n], 2500), "stage {n}");
             // stage 4's fade as MAME's tekken3 colours it (0x801A9B80): roots (-283, -831) and (745, 561), the eye 4283
@@ -730,7 +732,7 @@ mod tests {
             if n == 4 {
                 let want = [(-12500, 2500, 14624, 78), (-5000, -7500, 12278, 92), (-5000, -2500, 10089, 106), (0, -7500, 7796, 118), (0, -2500, 5607, 126), (2500, 0, 2271, 128)];
                 let depth = |x, z| want.iter().find(|w| (w.0, w.1) == (x, z)).map_or(0, |w| w.2);
-                let (centre, s) = kumite_game::floor::shades(l, [[-283, -831], [745, 561]], [231, -135 - 4283], depth, false, false, None);
+                let (centre, s) = tekken::floor::shades(l, [[-283, -831], [745, 561]], [231, -135 - 4283], depth, false, false, None);
                 assert_eq!(centre, [0, 0]);
                 for (x, z, _, c) in want {
                     assert_eq!(s[((z / 2500 + 5) * 11 + x / 2500 + 5) as usize], c, "stage 4 at {x}, {z}");

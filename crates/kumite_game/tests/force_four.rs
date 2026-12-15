@@ -5,9 +5,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // tests: a failure stops them
 
 use kumite_assets::Assets;
-use kumite_game::bout::{Bout, Phase};
-use kumite_game::force::{ForceData, ForceEvent, ForceStage};
-use kumite_game::{Actor, Game};
+use kumite_game::tekken;
+use kumite_game::tekken::bout::{Bout, Phase};
+use kumite_game::tekken::force::{ForceData, ForceEvent, ForceStage};
+use kumite_game::tekken::{Actor, Game};
 use kumite_sim::ai::{Ai, Style};
 use kumite_sim::input::Pad;
 use ok_converter_common::io::StdFs;
@@ -67,14 +68,14 @@ fn coop(a: &Assets, models: &[usize], stride: usize, stage: usize, frames: usize
     let soldier = |k: usize| record(data.soldier_selection_base + data.soldier_costumes[0][k].min(3));
     let soldiers = [0, 1].map(|k| Actor::load(a, soldier(k)).unwrap());
     let mut game = Game::load(a, [models[0], soldier(0)]).unwrap();
-    game.round_frames = kumite_game::force::CLOCK;
+    game.round_frames = tekken::force::CLOCK;
     // (co-op's balance, as the app sets it)
-    game.handicap[0] = kumite_game::force::COOP_PLAYER_HEALTH;
+    game.handicap[0] = tekken::force::COOP_PLAYER_HEALTH;
     (game.ko_collapse, game.fight.ko_collapse) = (false, false);
     if let Some((_, seed)) = ai {
         game.copy_seed = seed;
     }
-    let mut b = Bout::new(game, kumite_game::ai_data(a).unwrap(), 1, false);
+    let mut b = Bout::new(game, tekken::ai_data(a).unwrap(), 1, false);
     b.force = true;
     let (d, l) = (1, data.ai_level(stage));
     b.set_cpu(1, Some((d, l)));
@@ -306,7 +307,7 @@ fn stuck(a: &Assets, models: &[usize], stride: usize, stage: usize, styles: [Sty
 /// for over 90 s: a soldier back in a fallen one's place lay as it fell, in Tekken Tag's K.O. loop (here one lay 35 s,
 /// stage 3 14.0% stuck); or one seat ran on away from its foe behind it and held the others' way on; or, the CPUs
 /// never counting their attacks in a row down again, everyone stood off. Their attacks counted, the soldiers at the
-/// game's health beat every team on stages 2 and 3: [`kumite_game::force`]'s co-op balance.)
+/// game's health beat every team on stages 2 and 3: [`kumite_game::tekken::force`]'s co-op balance.)
 fn keep_fighting(players: usize) {
     let Some(a) = ttt() else { return };
     use Style::*;

@@ -1,12 +1,20 @@
 [package]
 name = "kumite_game"
-description = "OpenKumite game layer: ties the converted assets to the fight simulation (no GPU)"
+description = "OpenKumite game families and crossover matches"
 edition.workspace = true
 license.workspace = true
 version.workspace = true
 publish.workspace = true
 
+[features]
+# The full Bloody Roar player owns a GPU surface and audio output. Keep headless
+# game tests and the standalone fuzz workspace independent of those devices.
+bloody-roar = ["dep:kumite_bloody_roar"]
+
 [dependencies]
+kumite_catalog.workspace = true
+kumite_bloody_roar = { path = "bloody_roar", optional = true }
+ok_vf4_converter.workspace = true
 libm = "0.2"
 kumite_fs.workspace = true
 anyhow.workspace = true
@@ -16,8 +24,6 @@ serde.workspace = true
 serde_json.workspace = true
 kumite_assets.workspace = true
 kumite_sim.workspace = true
-kumite_vf4 = { path = "../kumite_vf4" }
-kumite_doa2 = { path = "../kumite_doa2" }
 
 [dev-dependencies]
 png.workspace = true

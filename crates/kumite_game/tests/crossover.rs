@@ -4,12 +4,13 @@
 //! a Tekken 3 game root (OPENKUMITE_ASSETS) and a Tekken Tag one (OK_TTT_ASSETS); skips without either.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // tests: a failure stops them
 
+use kumite_game::tekken;
 mod ball_doubles;
 
 use kumite_assets::Assets;
-use kumite_game::bout::{Bout, Phase};
-use kumite_game::sound::{SoundData, SoundState};
-use kumite_game::{parse_script, Game};
+use kumite_game::tekken::bout::{Bout, Phase};
+use kumite_game::tekken::sound::{SoundData, SoundState};
+use kumite_game::tekken::{parse_script, Game};
 use kumite_sim::input::Pad;
 use ok_converter_common::io::StdFs;
 use std::path::PathBuf;
@@ -60,7 +61,7 @@ struct Run {
 /// kicks, THROWS: 10 throws; then the last pad held).
 fn run(a: &Assets, p1: usize, scripts: [&str; 2], frames: usize) -> Run {
     let scripts = scripts.map(|s| s.replace("JABS", &"1,n*15,".repeat(30)).replace("LOWS", &"d+3,n*30,".repeat(10)).replace("THROWS", &"1+3,n*20,".repeat(10)));
-    let mut b = Bout::new(Game::load(a, [p1, PAUL]).unwrap(), kumite_game::ai_data(a).unwrap(), 2, false);
+    let mut b = Bout::new(Game::load(a, [p1, PAUL]).unwrap(), tekken::ai_data(a).unwrap(), 2, false);
     to_fight(&mut b);
     let pads = scripts.map(|s| parse_script(&s).unwrap());
     let mut r = Run::default();
@@ -101,10 +102,10 @@ fn hit_and_hit_back() {
 fn gons_fire_and_gas() {
     let Some(a) = assets() else { return };
     for (moves, byte) in [("1+2,n*120", kumite_sim::objects::FIRE), ("f*60,b+4,n*120", kumite_sim::objects::GAS)] {
-        let mut b = Bout::new(Game::load(&a, [GON, PAUL]).unwrap(), kumite_game::ai_data(&a).unwrap(), 2, false);
+        let mut b = Bout::new(Game::load(&a, [GON, PAUL]).unwrap(), tekken::ai_data(&a).unwrap(), 2, false);
         to_fight(&mut b);
         b.game.fight.fighters[1].guard_input = false;
-        let mut vfx = kumite_game::vfx::Vfx::new(&a);
+        let mut vfx = tekken::vfx::Vfx::new(&a);
         let sheet = vfx.data.as_ref().map_or(0, |d| d.objects_sheet);
         assert!(sheet > 0, "Tekken 3's pictures");
         let (mut hit, mut objects, mut drawn) = (None, 0, 0);
@@ -142,8 +143,8 @@ const HWOARANG: usize = 420;
 /// fighters' distance (game units); and how many frames a fighter had no motion on.
 fn tag_out(a: &Assets, team: [usize; 2], lying: bool, at: usize) -> (Vec<(usize, usize, usize, u64, f32)>, usize) {
     let mut g = Game::load(a, [team[0], PAUL]).unwrap();
-    g.start_tag([kumite_game::Actor::load(a, team[1]).unwrap(), kumite_game::Actor::load(a, JIN).unwrap()]);
-    let mut b = Bout::new(g, kumite_game::ai_data(a).unwrap(), 2, false);
+    g.start_tag([tekken::Actor::load(a, team[1]).unwrap(), tekken::Actor::load(a, JIN).unwrap()]);
+    let mut b = Bout::new(g, tekken::ai_data(a).unwrap(), 2, false);
     // (P1 lying holds 1 (its intro alias 4, then the fall), else × (alias 6); Paul □ at the call (4))
     let start = parse_script(if lying { "1" } else { "3" }).unwrap()[0];
     b.step([start, parse_script("1").unwrap()[0]]);
@@ -188,7 +189,7 @@ fn tag_out_and_in() {
 /// CPU against CPU: the Tekken 3 fighter against a Tekken Tag one; per side the attacks started and the clean hits
 /// (in the fight: a K.O.'s replay shows its hits again), the frames without a motion, the state hashes.
 fn cpu_fight(a: &Assets, m: [usize; 2]) -> ([u32; 2], [u32; 2], usize, Vec<u64>) {
-    let mut b = Bout::new(Game::load(a, m).unwrap(), kumite_game::ai_data(a).unwrap(), 2, false);
+    let mut b = Bout::new(Game::load(a, m).unwrap(), tekken::ai_data(a).unwrap(), 2, false);
     b.set_cpu(0, Some((1, 5)));
     b.set_cpu(1, Some((1, 5)));
     let (mut starts, mut hits, mut missing, mut hashes, mut last) = ([0; 2], [0; 2], 0, Vec::new(), [0; 2]);
@@ -300,7 +301,7 @@ fn hits_and_voices_sound() {
     let sound: serde_json::Value = a.gamedata("sound.json").unwrap();
     let bank = sound["voice_banks"]["characters"].as_array().unwrap().iter().find(|v| v["model_record"] == GON).unwrap()["bank"].as_u64().unwrap();
     let own = format!("{bank:03}/");
-    let mut b = Bout::new(Game::load(&a, [GON, PAUL]).unwrap(), kumite_game::ai_data(&a).unwrap(), 2, false);
+    let mut b = Bout::new(Game::load(&a, [GON, PAUL]).unwrap(), tekken::ai_data(&a).unwrap(), 2, false);
     to_fight(&mut b);
     let mut st = SoundState::default();
     // each side's hit until one lands: (Gon jabs, Paul walks in), then (Gon walks in, Paul kicks low)
@@ -341,7 +342,7 @@ fn doctor_bs_scripts_sound() {
     let s = SoundData::load(&a).unwrap();
     let sound: serde_json::Value = a.gamedata("sound.json").unwrap();
     let own = sound["voice_banks"]["characters"].as_array().unwrap().iter().find(|v| v["model_record"] == DOCTOR_B).unwrap()["bank"].as_u64().unwrap();
-    let mut b = Bout::new(Game::load(&a, [DOCTOR_B, PAUL]).unwrap(), kumite_game::ai_data(&a).unwrap(), 2, false);
+    let mut b = Bout::new(Game::load(&a, [DOCTOR_B, PAUL]).unwrap(), tekken::ai_data(&a).unwrap(), 2, false);
     to_fight(&mut b);
     let mut st = SoundState::default();
     heard(&a, &s, &b, &mut st);
@@ -364,7 +365,7 @@ fn doctor_bs_type_9_mutes_his_jumps() {
     let Some(a) = assets() else { return };
     let s = SoundData::load(&a).unwrap();
     let play = |strip: bool| {
-        let mut b = Bout::new(Game::load(&a, [DOCTOR_B, PAUL]).unwrap(), kumite_game::ai_data(&a).unwrap(), 2, false);
+        let mut b = Bout::new(Game::load(&a, [DOCTOR_B, PAUL]).unwrap(), tekken::ai_data(&a).unwrap(), 2, false);
         to_fight(&mut b);
         let mut st = SoundState::default();
         heard(&a, &s, &b, &mut st);
@@ -398,10 +399,10 @@ const KING: usize = 390;
 fn ball_match(a: &Assets, models: [usize; 2]) -> (u32, i32, [i32; 2], Vec<String>, Vec<u64>) {
     let mut g = Game::load(a, models).unwrap();
     // as the app sets Ball up (the slice's ball.json in the view): the clock off, no K.O. collapse
-    g.ball = Some(kumite_game::BallSetup { data: std::sync::Arc::new(a.gamedata("ball.json").unwrap()), kind: 0, server: 0, rounds: 0 });
+    g.ball = Some(tekken::BallSetup { data: std::sync::Arc::new(a.gamedata("ball.json").unwrap()), kind: 0, server: 0, rounds: 0 });
     g.round_frames = u32::MAX / 2;
     (g.ko_collapse, g.fight.ko_collapse) = (false, false);
-    let mut b = Bout::new(g, kumite_game::ai_data(a).unwrap(), 2, false);
+    let mut b = Bout::new(g, tekken::ai_data(a).unwrap(), 2, false);
     b.set_cpu(0, Some((1, 5)));
     b.set_cpu(1, Some((1, 5)));
     let s = SoundData::load(a).unwrap();
@@ -471,15 +472,15 @@ struct ForceRun {
 /// Stage 1 of Tekken Force under Tekken Tag (the slice's force.json: Crow's soldiers, the bosses in Tekken Tag's
 /// numbers) as the app plays it, the AI playing `player` (hard); `boss`: straight to the boss. Up to `frames` frames.
 fn force_stage(a: &Assets, player: usize, boss: bool, frames: usize) -> ForceRun {
-    use kumite_game::force::{ForceData, ForceEvent, ForceStage};
-    use kumite_game::Actor;
+    use kumite_game::tekken::force::{ForceData, ForceEvent, ForceStage};
+    use kumite_game::tekken::Actor;
     let data: std::sync::Arc<ForceData> = std::sync::Arc::new(a.gamedata("force.json").unwrap());
     let soldier = |k: usize| record_of(a, data.soldier_selection_base + data.soldier_costumes[0][k].min(3), None);
     let soldiers = [0, 1].map(|k| Actor::load(a, soldier(k)).unwrap());
     let mut game = Game::load(a, [player, soldier(0)]).unwrap();
-    game.round_frames = kumite_game::force::CLOCK;
+    game.round_frames = tekken::force::CLOCK;
     (game.ko_collapse, game.fight.ko_collapse) = (false, false);
-    let mut b = Bout::new(game, kumite_game::ai_data(a).unwrap(), 1, false);
+    let mut b = Bout::new(game, tekken::ai_data(a).unwrap(), 1, false);
     b.force = true;
     let (d, l) = (1, data.ai_level(0));
     b.set_cpu(1, Some((d, l)));
@@ -588,7 +589,7 @@ fn force_under_tekken_tag() {
 #[test]
 fn every_reaction_has_a_motion_on_a_soldier() {
     let Some(a) = assets() else { return };
-    let Ok(data) = a.gamedata::<kumite_game::force::ForceData>("force.json") else {
+    let Ok(data) = a.gamedata::<tekken::force::ForceData>("force.json") else {
         eprintln!("skipped: no Tekken Force in the slice");
         return;
     };
@@ -633,7 +634,7 @@ fn every_reaction_has_a_motion_on_a_soldier() {
 fn gon_and_paul_push_apart() {
     let Some(a) = assets() else { return };
     let gap = |m: [usize; 2]| {
-        let mut b = Bout::new(Game::load(&a, m).unwrap(), kumite_game::ai_data(&a).unwrap(), 2, false);
+        let mut b = Bout::new(Game::load(&a, m).unwrap(), tekken::ai_data(&a).unwrap(), 2, false);
         to_fight(&mut b);
         let mut least = f32::MAX;
         for pad in parse_script("f*150").unwrap() {
@@ -654,7 +655,7 @@ fn gon_and_paul_push_apart() {
 #[test]
 fn eased_poses_stay_upright() {
     let Some(a) = assets() else { return };
-    let mut b = Bout::new(Game::load(&a, [GON, PAUL]).unwrap(), kumite_game::ai_data(&a).unwrap(), 2, false);
+    let mut b = Bout::new(Game::load(&a, [GON, PAUL]).unwrap(), tekken::ai_data(&a).unwrap(), 2, false);
     to_fight(&mut b);
     let (mut eased, mut over) = (0, Vec::new());
     for (k, pad) in parse_script(&"f*20,n*10,b*20,n*10,d*20,n*10,".repeat(3)).unwrap().into_iter().enumerate() {
@@ -680,7 +681,7 @@ fn his_flights_rise_as_in_tekken_3() {
     let t3 = Assets::new(std::path::Path::new(&t3)).unwrap();
     let rise = |a: &Assets, m: [usize; 2]| {
         let i = usize::from(m[1] == GON);
-        let mut b = Bout::new(Game::load(a, m).unwrap(), kumite_game::ai_data(a).unwrap(), 2, false);
+        let mut b = Bout::new(Game::load(a, m).unwrap(), tekken::ai_data(a).unwrap(), 2, false);
         b.set_cpu(0, Some((1, 5)));
         b.set_cpu(1, Some((1, 5)));
         let (mut most, mut from, mut juggle) = (0f32, 0f32, 0);
@@ -723,11 +724,11 @@ fn the_2_on_2_ball_camera_stays_out_of_the_fighters() {
     for (k, (models, team, server)) in [([JULIA, XIAOYU], [PAUL, JIN], 1), ([PAUL, JIN], [LEI, HWOARANG], 1), ([JIN, LEI], [HWOARANG, KING], 0)].into_iter().enumerate() {
         let mut g = Game::load(&a, models).unwrap();
         g.load_camera(&a.root.join("gamedata/ball_camera.json")).unwrap();
-        g.ball = Some(kumite_game::BallSetup { data: std::sync::Arc::new(a.gamedata("ball.json").unwrap()), kind: 0, server, rounds: 0 });
-        g.ball_team = Some(team.map(|m| kumite_game::Actor::load(&a, m).unwrap()));
+        g.ball = Some(tekken::BallSetup { data: std::sync::Arc::new(a.gamedata("ball.json").unwrap()), kind: 0, server, rounds: 0 });
+        g.ball_team = Some(team.map(|m| tekken::Actor::load(&a, m).unwrap()));
         g.round_frames = u32::MAX / 2;
         (g.ko_collapse, g.fight.ko_collapse) = (false, false);
-        let mut b = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, false);
+        let mut b = Bout::new(g, tekken::ai_data(&a).unwrap(), 2, false);
         b.set_cpu(0, Some((2, 9)));
         b.set_cpu(1, Some((2, 9)));
         b.partner_cpu = Some(kumite_sim::ai::Ai::new(2, 9, 0));
@@ -744,7 +745,7 @@ fn the_2_on_2_ball_camera_stays_out_of_the_fighters() {
             let eye = glam::Vec3::new(x, -y, -z);
             for i in 0..4 {
                 let (pose, place) = b.game.pose_actor(i).unwrap();
-                let d = pose.iter().map(|j| eye.distance(place.transform_point3(j.w_axis.truncate()) * kumite_game::UNITS)).fold(f32::MAX, f32::min);
+                let d = pose.iter().map(|j| eye.distance(place.transform_point3(j.w_axis.truncate()) * tekken::UNITS)).fold(f32::MAX, f32::min);
                 if d < nearest.0 {
                     nearest = (d, k, s, i);
                 }

@@ -1,10 +1,10 @@
 //! Audio playback (rodio): looping music and one-shot sound effects from the converted WAV / FLAC files.
-//! What plays is decided by `kumite_game::sound`; this only plays it. Without an audio device the game is silent.
+//! What plays is decided by `kumite_game::tekken::sound`; this only plays it. Without an audio device the game is silent.
 //!
 //! Or, for a replay made a video (`video.rs`), nothing plays: what would is noted with the game step it starts at
 //! ([`Audio::capture`]), and mixed afterwards.
 
-use kumite_game::sound::{Sound, Track};
+use kumite_game::tekken::sound::{Sound, Track};
 use rodio::source::{Buffered, ChannelVolume, Source};
 use rodio::{Decoder, MixerDeviceSink, Player};
 use std::collections::HashMap;

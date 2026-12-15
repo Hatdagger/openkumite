@@ -3,8 +3,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // tests: a failure stops them
 
 use kumite_assets::Assets;
-use kumite_game::vfx::{Blend, Sprite, Vfx};
-use kumite_game::{parse_script, Game};
+use kumite_game::tekken;
+use kumite_game::tekken::vfx::{Blend, Sprite, Vfx};
+use kumite_game::tekken::{parse_script, Game};
 use kumite_sim::input::Pad;
 use kumite_sim::objects::{Kind, BREATH, FIRE, GAS};
 use std::path::PathBuf;
@@ -27,7 +28,7 @@ pub struct Seen {
     reach: f32,
     reactions: Vec<String>,
     stance: String,
-    /// The pictures drawn (kumite_game::vfx): the frames with gas puffs and the most at once (each half-blended at
+    /// The pictures drawn (kumite_game::tekken::vfx): the frames with gas puffs and the most at once (each half-blended at
     /// half alpha, 0.5 m), the frames with fire burning on P2 (within a metre of its root).
     gas_frames: usize,
     gas_most: usize,
@@ -199,9 +200,9 @@ fn gons_fire_hits_the_ball() {
     let Some(a) = assets() else { return };
     let mut g = Game::load(&a, [GON, PAUL]).unwrap();
     let data = std::sync::Arc::new(kumite_sim::data::load(&a.root.join("gamedata/ball.json")).unwrap());
-    g.ball = Some(kumite_game::BallSetup { data, kind: 0, server: 1, rounds: 0 });
-    let mut b = kumite_game::bout::Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, false);
-    while b.phase != kumite_game::bout::Phase::Fight {
+    g.ball = Some(tekken::BallSetup { data, kind: 0, server: 1, rounds: 0 });
+    let mut b = tekken::bout::Bout::new(g, tekken::ai_data(&a).unwrap(), 2, false);
+    while b.phase != tekken::bout::Phase::Fight {
         b.step([Pad::default(); 2]);
     }
     let g = &mut b.game;

@@ -23,7 +23,16 @@ fn main() {
     let here = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default());
     // the app and every crate a match runs: each one's sources and manifest (its dependencies' features: glam's
     // libm and scalar maths); the workspace's manifest (the profiles) and lock file (the dependencies' versions)
-    let crates = [".", "../crates/kumite_sim", "../crates/kumite_game", "../crates/kumite_net", "../crates/kumite_assets", "../crates/kumite_fs"];
+    let crates = [
+        ".",
+        "../crates/kumite_sim",
+        "../crates/kumite_game",
+        "../crates/kumite_game/bloody_roar",
+        "../crates/kumite_catalog",
+        "../crates/kumite_net",
+        "../crates/kumite_assets",
+        "../crates/kumite_fs",
+    ];
     let mut all = Vec::new();
     for c in crates.map(|c| here.join(c)) {
         files(&c.join("src"), &mut all);

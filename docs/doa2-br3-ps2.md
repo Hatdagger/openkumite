@@ -52,9 +52,10 @@ A pack alone does not generate a trace.
 
 ```sh
 export OK_DOA2_ASSETS=/path/to/assets/packs/doa2/assets
-cargo test --release -p kumite_doa2
+cargo test --release -p kumite_game --lib dead_or_alive::doa2
+cargo test --release -p kumite_game --test doa2
 DOA2_TRACE=/path/to/match_0.json:/path/to/match_1.json \
-  cargo test --release -p kumite_doa2 --test frame our_frames_are_the_games -- --nocapture
+  cargo test --release -p kumite_game --test doa2 frame::our_frames_are_the_games -- --nocapture
 ```
 
 Use the platform's path separator for the segment list. For stage 36 include ranges
@@ -81,8 +82,8 @@ ten fights and returned to the title. The web and Android checks reached a live 
 
 ```sh
 export BR3_EXPORT=/path/to/assets/packs/br3
-cargo test --release -p kumite_beast --lib br3
-cargo test --release -p kumite_beast --test br3_arcade -- --nocapture
+cargo test --release -p kumite_bloody_roar --lib br3
+cargo test --release -p kumite_bloody_roar --test br3_arcade -- --nocapture
 ```
 
 The tests that read game data skip when the matching pack is absent. The discs, traces,

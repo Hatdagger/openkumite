@@ -1,6 +1,8 @@
 //! Paired actions use the thrower's native controller for both authored roles.
 //! The other role is a pose/damage adapter, not a second simulated opponent.
 use super::*;
+use crate::tekken;
+use crate::virtua_fighter::vf4;
 use kumite_sim::crossover::{Attack, Level};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,7 +16,7 @@ pub(super) enum Source {
 pub(super) struct Pair {
     pub source: Source,
     pub attacker: usize,
-    pub camera: kumite_vf4::camera::Camera,
+    pub camera: vf4::camera::Camera,
     pub previous_flags: [u32; 2],
     pub camera_request: Option<(usize, u32, i32, usize)>,
     pub frames: u32,
@@ -88,7 +90,7 @@ impl Match {
                 let mut safe = from;
                 for n in 1..=steps {
                     let at = from.lerp(to, n as f32 / steps as f32);
-                    if w.blocked(at * crate::UNITS) {
+                    if w.blocked(at * tekken::UNITS) {
                         break;
                     }
                     safe = at;
@@ -110,7 +112,7 @@ impl Match {
                         }
                     } else {
                         for f in &mut self.tekken.fight.fighters {
-                            f.position += push * crate::UNITS;
+                            f.position += push * tekken::UNITS;
                         }
                     }
                     self.shift(1, push);
@@ -130,7 +132,7 @@ impl Match {
                     t.crossover_set_floor(floor[0]);
                 } else {
                     for (f, y) in self.tekken.fight.fighters.iter_mut().zip(floor) {
-                        f.floor = y * crate::UNITS;
+                        f.floor = y * tekken::UNITS;
                     }
                 }
             } else {
@@ -323,9 +325,9 @@ impl Match {
             } else {
                 let f = &mut self.tekken.fight.fighters[0];
                 f.health = ((i64::from(victim.health) * i64::from(f.max_health) + 9999) / 10000) as i32;
-                f.position = victim.position.with_y(0.0) * crate::UNITS;
+                f.position = victim.position.with_y(0.0) * tekken::UNITS;
                 f.offset = Vec3::ZERO;
-                f.floor = victim.position.y * crate::UNITS;
+                f.floor = victim.position.y * tekken::UNITS;
             }
         } else if let Some(b) = &mut self.br3 {
             b.partner(&victim);
@@ -334,15 +336,15 @@ impl Match {
             let current = d.position();
             d.shift(victim.position - current);
         } else {
-            self.virtua.f[0].hp = (victim.health * kumite_vf4::fight::MAX_HP + 9999) / 10000;
+            self.virtua.f[0].hp = (victim.health * vf4::fight::MAX_HP + 9999) / 10000;
             self.virtua.f[0].pos = victim.position;
         }
         if victim.health < old_health {
             let amount = old_health - victim.health;
             let native = if self.doa2_seat() == Some(attacker) {
-                amount * kumite_doa2::action::crossover::HEALTH / 10000
+                amount * crate::dead_or_alive::doa2::action::crossover::HEALTH / 10000
             } else if attacker == 1 {
-                amount * kumite_vf4::fight::MAX_HP / 10000
+                amount * vf4::fight::MAX_HP / 10000
             } else if self.t4.is_some() {
                 amount * kumite_sim::t4::HEALTH / 10000
             } else {
@@ -444,7 +446,7 @@ impl Match {
 }
 
 /// A DOA2 side's bones as world matrices per costume node (nodes past the 23 bones stay identity).
-pub(super) fn doa2_pose(d: &kumite_doa2::action::crossover::Cross, side: usize, c: Option<&kumite_assets::Character>) -> Vec<glam::Mat4> {
+pub(super) fn doa2_pose(d: &crate::dead_or_alive::doa2::action::crossover::Cross, side: usize, c: Option<&kumite_assets::Character>) -> Vec<glam::Mat4> {
     let bones = &d.f.sides[side].sk.bones;
     (0..c.map_or(bones.len(), |c| c.nodes.len())).map(|b| bones.get(b).map_or(glam::Mat4::IDENTITY, |m| glam::Mat4::from_cols_slice(&m.0.concat()))).collect()
 }

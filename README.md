@@ -37,10 +37,12 @@ The [launcher guide](#changing-launch-requirements) describes what is implemente
 | [`crates/kumite_packs/`](crates/kumite_packs/src/lib.rs) | Manifest checks, runtime file checks and pack installation |
 | [`crates/kumite_convert_web/`](crates/kumite_convert_web/src/lib.rs) | Browser worker that converts discs and inspects browser storage |
 | `crates/kumite_sim/` | Deterministic 60 Hz fight simulation driven only by the converted JSON game data (no renderer) |
-| `crates/kumite_game/` | Game layer tying the assets to the simulation (bouts, tag, Force mode, effects, sound); no GPU, so fights run headless |
-| `crates/kumite_vf4/` | Virtua Fighter 4 Evolution's own deterministic 60 Hz fight rules, from its converted move data |
-| `crates/kumite_doa2/` | Dead or Alive 2 Hardcore's own deterministic 60 Hz fight rules, hand-ported from the game's code |
-| `crates/kumite_beast/` | Bloody Roar players from [OpenKumiteBeast v0.2.0](https://github.com/openkumite/open_kumite_beast/tree/v0.2.0), including their simulation, menus, rendering and tests |
+| [`app/src/games/`](app/src/games/mod.rs) | Active session, window handoff and front ends grouped by family |
+| [`crates/kumite_game/`](crates/kumite_game/src/lib.rs) | Game families and [crossover matches](crates/kumite_game/src/crossover.rs) |
+| [`kumite_game::tekken`](crates/kumite_game/src/tekken) | Tekken 3, Tag Tournament and Tekken 4, including shared bouts, actors, Force and effects |
+| [`kumite_game::virtua_fighter::vf4`](crates/kumite_game/src/virtua_fighter/vf4) | Virtua Fighter 4 Evolution fight rules, rig evaluation and training |
+| [`kumite_game::dead_or_alive::doa2`](crates/kumite_game/src/dead_or_alive/doa2) | Dead or Alive 2 Hardcore fight rules, stage transitions and camera |
+| [`kumite_game::bloody_roar`](crates/kumite_game/bloody_roar) | Bloody Roar 1–3 runtime from [OpenKumiteBeast v0.2.0](https://github.com/openkumite/open_kumite_beast/tree/v0.2.0), enabled by the app through the `bloody-roar` feature |
 | `crates/kumite_br_packs/` | Disc readers and pack writers shared by the native and browser conversion jobs |
 | `crates/kumite_assets/` | Loads the converted assets: skinned glTF characters, stages, JSON game data, AVI movies |
 | `crates/kumite_render/` | wgpu renderer: skinned characters, stage geometry and backdrop, debug lines |
@@ -148,7 +150,7 @@ another controller to join during play. OpenKumite supports up to four players i
 If you installed Tekken 4 with an older converter, open **Game data** and reconvert your Tekken 4 disc
 to get the stage effects, music and ending in pack format 40. See [Tekken Force setup and camera checks](docs/t4-force.md).
 
-Virtua Fighter 4 Evolution runs its own high-level Rust fight rules (`crates/kumite_vf4`) on desktop,
+Virtua Fighter 4 Evolution runs its own high-level Rust fight rules (`crates/kumite_game/src/virtua_fighter/vf4`) on desktop,
 Android and in the browser. Select it as MAIN GAME and convert its own disc; no Tekken disc is needed.
 The frontend includes animated menus, character selection, Arcade courses, Versus with personal records,
 Free Training and Command Training. On the keyboard, use the arrows to move, J to guard, K to punch,
@@ -179,7 +181,7 @@ are unfinished. Stage effects, facial gaze and some camera/lighting behavior sti
 See [the VF4 audit](docs/vf4_completion.md) for the implemented behavior and remaining work.
 
 Dead or Alive 2 Hardcore is a desktop **alpha**. Install its disc from **Game data**.
-The fight rules in `crates/kumite_doa2` are hand-ported from the original and checked frame by frame.
+The fight rules in `crates/kumite_game/src/dead_or_alive/doa2` are hand-ported from the original and checked frame by frame.
 Choose from all 14 fighters, their costumes and the Versus arenas. **Play** puts the CPU on the second
 side. **Versus** and **Watch** are also available. Matches include rounds, K.O., replays, the HUD,
 move sounds, voices and VS music in a 16:9 view. Use `--vs`, `--stage`, `--frames`, `--hash-log` and
@@ -652,6 +654,31 @@ fuzzing needs nightly and `cargo-fuzz`.
 Code rules (workspace lints): no `unsafe` (except the macOS haptics FFI), and no `unwrap` / `expect` / `panic!` on
 anything that comes from outside: the game must never crash on bad files or network packets.
 
+### Working on a game family
+
+Start with [`Game::family`](crates/kumite_catalog/src/lib.rs) to see which titles share a front end.
+[Session::start](app/src/games/mod.rs) handles both startup and Play from Game data on desktop,
+web and Android. Each session receives the selected game ID and its resolved data directory.
+For example, BR1 and BR2 use the same root but keep distinct selections. DOA2 still requires desktop.
+
+Put fight logic in `crates/kumite_game` and window integration in `app/src/games`. Keep crossover
+coordination in [`crossover`](crates/kumite_game/src/crossover.rs). A fighter's own game supplies
+its rules. Bloody Roar retains its [internal package](crates/kumite_game/bloody_roar/Cargo.toml)
+for its renderer, audio, network protocol and tools. The default game library and the fuzz project
+can build without these dependencies. Existing Bloody Roar saves still use the `beast` directory.
+
+Run one suite while editing. The [VF4](docs/vf4_completion.md) and [DOA2 and BR3](docs/doa2-br3-ps2.md)
+guides explain which tests need converted data.
+
+```sh
+cargo test --locked --release -p openkumite --lib games::
+cargo test --locked --release -p kumite_game --test tekken_tag
+cargo test --locked --release -p kumite_game --test vf4
+cargo test --locked --release -p kumite_game --test doa2
+cargo test --locked --release -p kumite_bloody_roar --lib
+cargo test --locked --release -p kumite_game --test mixed_match
+```
+
 ### Changing launch requirements
 
 Start with [`Game::required` and `Inventory::resolve`](crates/kumite_catalog/src/resolve.rs).
@@ -661,7 +688,7 @@ the next action. For example, Tekken 4 with fighters and no Tag Tournament pack 
 An existing Tag pack missing its assets manifest returns `Decision::Repair(Part::Ttt)` instead.
 
 * Change shared pack requirements in the catalog. Keep file and format checks in
-  [`pack_state`](crates/kumite_packs/src/lib.rs). Native Beast installs also go through the runtime's full manifest check.
+  [`pack_state`](crates/kumite_packs/src/lib.rs). Native Bloody Roar installs also go through the runtime's full manifest check.
 * [Desktop and Android](app/src/packs.rs) and the [browser worker](crates/kumite_convert_web/src/lib.rs)
   build the same inventory. The [Game data screen](app/src/gamedata/mod.rs) owns the labels and navigation.
 * Add an example to the [shared cases](crates/kumite_catalog/tests/launch_cases.json).

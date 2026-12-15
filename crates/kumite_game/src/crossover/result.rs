@@ -1,5 +1,6 @@
 //! Round-result poses and the time-up loser-to-winner camera sequence.
 use super::*;
+use crate::tekken;
 use kumite_sim::camera::{EndCam, Subject};
 
 impl Match {
@@ -136,11 +137,11 @@ impl Match {
             // starting the camera, independent of the defeated opponent.
             self.tekken.pose_places(0, false, [alias; 2]);
             if self.doa2_cage.is_some() {
-                self.tekken.fight.fighters[0].position = origin.with_y(0.) * crate::UNITS;
-                self.tekken.fight.fighters[0].floor = origin.y * crate::UNITS;
+                self.tekken.fight.fighters[0].position = origin.with_y(0.) * tekken::UNITS;
+                self.tekken.fight.fighters[0].floor = origin.y * tekken::UNITS;
             }
             let cam = EndCam::winner(self.tekken.camera.data(), &self.tekken.subject(0), self.wins[0] % 2 == 1, 0, &mut |_| 0);
-            self.tekken.camera_mode = crate::CameraMode::End { cam, who: 0 };
+            self.tekken.camera_mode = tekken::CameraMode::End { cam, who: 0 };
             self.tekken.step_camera_only();
             self.tekken.fight.fighters[0].current_move(&self.tekken.fight.data).frames.clamp(180, 600)
         } else {
@@ -167,8 +168,8 @@ impl Match {
         };
         let point = |slot: Option<usize>, height| slot.and_then(|s| pose.get(s)).map_or(self.views[seat].position + Vec3::Y * height, |m| m.w_axis.truncate());
         let floor = Vec3::Y * self.spawn[seat].y;
-        let p = (point(hip, 0.9) - floor) * crate::UNITS;
-        let chest = (point(chest, 1.3) - floor) * crate::UNITS;
+        let p = (point(hip, 0.9) - floor) * tekken::UNITS;
+        let chest = (point(chest, 1.3) - floor) * tekken::UNITS;
         let f = self.views[seat].forward;
         Subject {
             root: [p.x.round() as i64, -(p.y.round() as i64), -(p.z.round() as i64)],
@@ -182,7 +183,7 @@ impl Match {
         let p = self.result_subject(seat);
         if let Some(cam) = &mut self.loser_camera {
             let mut view = cam.step(self.tekken.camera.data(), &p);
-            view.eye[1] -= (self.spawn[seat].y * crate::UNITS).round() as i64;
+            view.eye[1] -= (self.spawn[seat].y * tekken::UNITS).round() as i64;
             self.result_camera = Some(view);
         }
     }

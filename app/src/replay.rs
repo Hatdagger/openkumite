@@ -1,4 +1,4 @@
-//! Replays: every match recorded as the inputs its steps took (`kumite_game::bout::Tape`), with what made the match
+//! Replays: every match recorded as the inputs its steps took (`kumite_game::tekken::bout::Tape`), with what made the match
 //! (its setup and the parameters the mode gave it), so it plays again exactly, as PC action games keep their demos.
 //! Saved when the match ends: natively `replays/` in the save folder ([`crate::save::save_dir`]), in a browser the
 //! page's local storage. The newest [`KEEP`] are kept, and any marked kept; older ones go.
@@ -7,7 +7,7 @@
 //! state at its end is the one recorded ([`ReplayFile::hash`]).
 
 use crate::menu::FightSetup;
-use kumite_game::bout::StepInput;
+use kumite_game::tekken::bout::StepInput;
 use kumite_sim::ai::{Ai, Style};
 use kumite_sim::input::Pad;
 use serde::{Deserialize, Serialize};
@@ -33,7 +33,7 @@ pub struct MatchParams {
     /// Which sides the CPU played.
     pub cpu: [bool; 2],
     pub interlude_check: bool,
-    /// The camera counters as the match began (`kumite_game::bout::counters`).
+    /// The camera counters as the match began (`kumite_game::tekken::bout::counters`).
     pub counters: [usize; 3],
     /// The copying character's draws' seed (`Game::copy_seed`; a replay made before it had one: 0).
     #[serde(default)]

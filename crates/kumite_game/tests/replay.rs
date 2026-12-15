@@ -3,8 +3,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // tests: a failure stops them
 
 use kumite_assets::Assets;
-use kumite_game::bout::{self, Bout, Phase};
-use kumite_game::{parse_script, Game};
+use kumite_game::tekken;
+use kumite_game::tekken::bout::{self, Bout, Phase};
+use kumite_game::tekken::{parse_script, Game};
 use kumite_sim::input::Pad;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -17,7 +18,7 @@ fn assets() -> Option<Assets> {
 /// A match of `models`, P2 the CPU at `cpu` (difficulty, level), the camera counters at `counters`.
 fn bout(a: &Assets, models: [usize; 2], cpu: (usize, usize), counters: [usize; 3]) -> Bout {
     bout::set_counters(counters);
-    let mut b = Bout::new(Game::load(a, models).unwrap(), kumite_game::ai_data(a).unwrap(), 2, true);
+    let mut b = Bout::new(Game::load(a, models).unwrap(), tekken::ai_data(a).unwrap(), 2, true);
     b.set_cpu(1, Some(cpu));
     b
 }
@@ -84,11 +85,11 @@ fn a_rollback_takes_the_tape_back_with_the_match() {
 
 #[test]
 fn a_tag_brawl_replayed_from_its_tape_is_the_same_brawl() {
-    use kumite_game::tag::{Slot, TagGame};
+    use kumite_game::tekken::tag::{Slot, TagGame};
     let Some(a) = assets() else { return };
     // two people (scripted) and two CPUs, two teams
     let slots = [Slot { record: 71, cpu: None }, Slot { record: 79, cpu: None }, Slot { record: 71, cpu: Some((1, 4)) }, Slot { record: 79, cpu: Some((1, 4)) }];
-    let load = || TagGame::load(&a, slots, vec![0, 0, 1, 1], kumite_game::ai_data(&a).unwrap(), 2).unwrap();
+    let load = || TagGame::load(&a, slots, vec![0, 0, 1, 1], tekken::ai_data(&a).unwrap(), 2).unwrap();
     let p1: Vec<Pad> = parse_script(&["f*20,1,n*6,2,n*8,3,n*10,b*8"; 60].join(",")).unwrap();
     let p2: Vec<Pad> = parse_script(&["f*12,4,n*9,d+1,n*14,b*5"; 60].join(",")).unwrap();
     let mut live = load();

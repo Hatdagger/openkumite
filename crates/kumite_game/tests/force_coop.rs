@@ -2,9 +2,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // tests and tools: a failure stops them
 
 use kumite_assets::Assets;
-use kumite_game::bout::{Bout, Phase};
-use kumite_game::force::{ForceData, ForceEvent, ForceStage};
-use kumite_game::{Actor, Game};
+use kumite_game::tekken;
+use kumite_game::tekken::bout::{Bout, Phase};
+use kumite_game::tekken::force::{ForceData, ForceEvent, ForceStage};
+use kumite_game::tekken::{Actor, Game};
 use kumite_sim::input::Pad;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -24,9 +25,9 @@ fn the_partner_fights_the_soldiers_beside_the_player() {
     let costumes = data.soldier_costumes[0];
     let soldiers = [0, 1].map(|k| Actor::load(&a, 259 + 4 * costumes[k].min(3)).unwrap());
     let mut game = Game::load(&a, [MODEL_131, 259 + 4 * costumes[0].min(3)]).unwrap();
-    game.round_frames = kumite_game::force::CLOCK;
+    game.round_frames = tekken::force::CLOCK;
     (game.ko_collapse, game.fight.ko_collapse) = (false, false);
-    let mut bout = Bout::new(game, kumite_game::ai_data(&a).unwrap(), 1, false);
+    let mut bout = Bout::new(game, tekken::ai_data(&a).unwrap(), 1, false);
     bout.force = true;
     bout.set_cpu(1, Some((1, 0)));
     bout.extra_cpu = Some(kumite_sim::ai::Ai::new(1, 0, 1));
@@ -79,7 +80,7 @@ fn the_round_goes_on_while_one_player_stands() {
     let costumes = data.soldier_costumes[0];
     let soldiers = [0, 1].map(|k| Actor::load(&a, 259 + 4 * costumes[k].min(3)).unwrap());
     let game = Game::load(&a, [MODEL_131, 259 + 4 * costumes[0].min(3)]).unwrap();
-    let mut bout = Bout::new(game, kumite_game::ai_data(&a).unwrap(), 1, false);
+    let mut bout = Bout::new(game, tekken::ai_data(&a).unwrap(), 1, false);
     bout.force = true;
     let mut st = ForceStage::new(data, 0, soldiers, 7 * 4, 7, 0, 0, 0, 0);
     st.setup(&mut bout.game);
@@ -112,16 +113,16 @@ fn the_sounds_and_effects_skip_opponents_past_the_four_bodies() {
     let costumes = data.soldier_costumes[0];
     let soldiers = [0, 1].map(|k| Actor::load(&a, 259 + 4 * costumes[k].min(3)).unwrap());
     let game = Game::load(&a, [MODEL_131, 259 + 4 * costumes[0].min(3)]).unwrap();
-    let mut bout = Bout::new(game, kumite_game::ai_data(&a).unwrap(), 1, false);
+    let mut bout = Bout::new(game, tekken::ai_data(&a).unwrap(), 1, false);
     bout.force = true;
     let mut st = ForceStage::new(data, 0, soldiers, 7 * 4, 7, 0, 0, 0, 0);
     st.setup(&mut bout.game);
     st.widen(&mut bout.game);
     bout.game.join_partner(&Actor::load(&a, MODEL_71).unwrap());
     bout.game.join_player(2, &Actor::load(&a, MODEL_71).unwrap());
-    let sound = kumite_game::sound::SoundData::load(&a).unwrap();
-    let mut vfx = kumite_game::vfx::Vfx::new(&a);
-    let mut state = kumite_game::sound::SoundState::default();
+    let sound = tekken::sound::SoundData::load(&a).unwrap();
+    let mut vfx = tekken::vfx::Vfx::new(&a);
+    let mut state = tekken::sound::SoundState::default();
     // a timed sound script with an entry for the opponent (cmd 2)
     let scripts: serde_json::Value = kumite_sim::data::load(&a.root.join("gamedata/sound.json")).unwrap();
     let scripts = scripts["scripts"]["entries"].as_array().unwrap();
@@ -150,14 +151,14 @@ fn the_widened_melees_hits_are_heard() {
     let costumes = data.soldier_costumes[0];
     let soldiers = [0, 1].map(|k| Actor::load(&a, 259 + 4 * costumes[k].min(3)).unwrap());
     let game = Game::load(&a, [MODEL_131, 259 + 4 * costumes[0].min(3)]).unwrap();
-    let mut bout = Bout::new(game, kumite_game::ai_data(&a).unwrap(), 1, false);
+    let mut bout = Bout::new(game, tekken::ai_data(&a).unwrap(), 1, false);
     bout.force = true;
     let mut st = ForceStage::new(data, 0, soldiers, 7 * 4, 7, 0, 0, 0, 0);
     st.setup(&mut bout.game);
     st.widen(&mut bout.game);
     bout.game.join_partner(&Actor::load(&a, MODEL_71).unwrap());
     bout.game.join_player(2, &Actor::load(&a, MODEL_71).unwrap());
-    let sound = kumite_game::sound::SoundData::load(&a).unwrap();
+    let sound = tekken::sound::SoundData::load(&a).unwrap();
     let hit = kumite_sim::HitEvent {
         attacker: 4,
         anim: String::new(),
@@ -177,7 +178,7 @@ fn the_widened_melees_hits_are_heard() {
         throw: false,
     };
     bout.game.fight.hits = vec![hit];
-    let mut state = kumite_game::sound::SoundState::default();
+    let mut state = tekken::sound::SoundState::default();
     let heard = sound.step_with_partner(&bout, &mut state, ["m131", "m259"], [0, 1], Some(("m071", 2)), None, &[Some(("m071", 2)), None]);
     assert!(!heard.is_empty(), "3P's K.O. makes no sound");
 }
@@ -192,7 +193,7 @@ fn a_soldier_that_went_down_in_a_throw_comes_back_fresh() {
     let costumes = data.soldier_costumes[0];
     let soldiers = [0, 1].map(|k| Actor::load(&a, 259 + 4 * costumes[k].min(3)).unwrap());
     let game = Game::load(&a, [MODEL_131, 259 + 4 * costumes[0].min(3)]).unwrap();
-    let mut bout = Bout::new(game, kumite_game::ai_data(&a).unwrap(), 1, false);
+    let mut bout = Bout::new(game, tekken::ai_data(&a).unwrap(), 1, false);
     bout.force = true;
     let mut st = ForceStage::new(data, 0, soldiers, 7 * 4, 7, 0, 0, 0, 0);
     st.setup(&mut bout.game);
@@ -220,7 +221,7 @@ fn a_tekken_2_player_with_no_one_to_fight_turns_to_the_way_on() {
     let costumes = data.soldier_costumes[0];
     let soldiers = [0, 1].map(|k| Actor::load(&a, 259 + 4 * costumes[k].min(3)).unwrap());
     let game = Game::load(&a, [T2_BRUCE, 259 + 4 * costumes[0].min(3)]).unwrap();
-    let mut bout = Bout::new(game, kumite_game::ai_data(&a).unwrap(), 1, false);
+    let mut bout = Bout::new(game, tekken::ai_data(&a).unwrap(), 1, false);
     bout.force = true;
     let mut st = ForceStage::new(data, 0, soldiers, 34 * 4, 34, 0, 0, 0, 0);
     st.setup(&mut bout.game);
@@ -245,8 +246,8 @@ fn co_op_has_a_soldier_a_player_in_play() {
     let costumes = data.soldier_costumes[0];
     let soldiers = [0, 1].map(|k| Actor::load(&a, 259 + 4 * costumes[k].min(3)).unwrap());
     let mut game = Game::load(&a, [MODEL_131, 259 + 4 * costumes[0].min(3)]).unwrap();
-    game.round_frames = kumite_game::force::CLOCK;
-    let mut bout = Bout::new(game, kumite_game::ai_data(&a).unwrap(), 1, false);
+    game.round_frames = tekken::force::CLOCK;
+    let mut bout = Bout::new(game, tekken::ai_data(&a).unwrap(), 1, false);
     bout.force = true;
     let mut st = ForceStage::new(data, 1, soldiers, 7 * 4, 7, 0, 0, 0, 0);
     st.setup(&mut bout.game);

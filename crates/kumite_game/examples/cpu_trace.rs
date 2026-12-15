@@ -1,12 +1,12 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // tests and tools: a failure stops them
-use kumite_game::{bout::Bout, Game};
+use kumite_game::tekken::{bout::Bout, Game};
 use kumite_sim::input::Pad;
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let m: Vec<usize> = args[1].split(',').map(|s| s.parse().unwrap()).collect();
     let every: u32 = args.get(2).map_or(60, |s| s.parse().unwrap());
     let assets = kumite_assets::Assets::new(std::env::var_os("OPENKUMITE_ASSETS").map_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets"), std::path::PathBuf::from))?;
-    let mut b = Bout::new(Game::load(&assets, [m[0], m[1]])?, kumite_game::ai_data(&assets)?, 2, false);
+    let mut b = Bout::new(Game::load(&assets, [m[0], m[1]])?, kumite_game::tekken::ai_data(&assets)?, 2, false);
     b.set_cpu(0, Some((2, 9)));
     b.set_cpu(1, Some((2, 9)));
     for i in 0..7200u32 {

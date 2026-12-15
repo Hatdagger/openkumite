@@ -9,8 +9,8 @@
 use crate::dataui::Jobs;
 use crate::debug::EguiLayer;
 use crate::gamedata::{Abilities, Command, Screen};
+use crate::games::{Launcher, Session};
 use crate::packs::Part;
-use crate::App;
 use jni::objects::{JObject, JString};
 use jni::{jni_sig, jni_str, JValue};
 use kumite_render::Renderer;
@@ -38,15 +38,17 @@ fn android_main(android: AndroidApp) {
     if let Some(dir) = android.internal_data_path() {
         std::env::set_var("OPENKUMITE_SAVE_DIR", dir);
     }
-    kumite_beast::platform::android::set_app(android.clone());
+    kumite_game::bloody_roar::platform::android::set_app(android.clone());
     let files = android.external_data_path().unwrap_or_default();
     // (a copy cut off when the process ended: nothing copies it now)
     let _ = std::fs::remove_dir_all(files.join("assets.part"));
     let _ = std::fs::remove_dir_all(files.join("import.part"));
     let mut root = Root { now: Now::Data(Box::new(Data::new(&files, None, None))), android: android.clone(), files };
-    if crate::packs::activate(&root.files.join("assets")).ready() {
-        match game(&root.files) {
-            Ok(app) => root.now = app,
+    let data = root.files.join("assets");
+    let state = crate::packs::activate(&data);
+    if state.ready() {
+        match game(&data, state.game, None) {
+            Ok(app) => root.now = Now::Game(app),
             Err(e) => root.data_message(format!("{e:#}")),
         }
     }
@@ -63,18 +65,9 @@ fn android_main(android: AndroidApp) {
 }
 
 /// The game on the assets kept in the app's files folder.
-fn game(files: &Path) -> anyhow::Result<Now> {
-    crate::packs::activate(&files.join("assets"));
-    if crate::beast::selected() {
-        let root = crate::packs::game_root(&files.join("assets"), crate::packs::game());
-        return Ok(Now::Beast(Box::new(crate::beast::Play::new(root, vec![]))));
-    }
-    if crate::packs::game() == crate::packs::Game::Vf4 {
-        let root = crate::packs::game_root(&files.join("assets"), crate::packs::Game::Vf4);
-        return Ok(Now::Vf4(Box::new(crate::vf4front::Play::new(&root, &["openkumite".into()]))));
-    }
-    let app = crate::new_app(crate::packs::game_root(&files.join("assets"), crate::packs::game()), vec!["openkumite".into()])?;
-    app.map(Now::Game).ok_or_else(|| anyhow::anyhow!("the game did not start"))
+fn game(data: &Path, title: kumite_catalog::Game, launcher: Option<Launcher<'_>>) -> anyhow::Result<Session> {
+    let root = crate::packs::game_root(data, title);
+    Session::start(title, root, &["openkumite".into()], launcher)?.ok_or_else(|| anyhow::anyhow!("the game did not start"))
 }
 
 /// The buttons at the top centre: Game data (on the title and the main menu: `with_data`) and Touch controls (there,
@@ -164,9 +157,7 @@ struct Root {
 
 enum Now {
     Data(Box<Data>),
-    Game(Box<App>),
-    Beast(Box<crate::beast::Play>),
-    Vf4(Box<crate::vf4front::Play>),
+    Game(Session),
 }
 
 impl Root {
@@ -179,61 +170,29 @@ impl Root {
     /// From one screen to the other: the game asked for the Game data screen; the data copied, or the player back.
     fn switch(&mut self, event_loop: &ActiveEventLoop) {
         match &mut self.now {
-            Now::Beast(app) if app.game_data => {
-                let mut d = Data::new(&self.files, app.window.take(), None);
-                if let Some(m) = app.message.take() {
-                    d.set_message(m);
+            Now::Game(app) => {
+                let Some(back) = app.return_to_data() else { return };
+                let resume = back.renderer.is_none() && !back.suspended;
+                let mut d = Data::new(&self.files, back.window, back.renderer);
+                d.suspended = back.suspended;
+                if let Some(message) = back.message {
+                    d.set_message(message);
                 }
+                // Drop the game and its GPU surface before recreating the launcher renderer.
                 self.now = Now::Data(Box::new(d));
-                if let Now::Data(d) = &mut self.now {
-                    d.resumed(event_loop);
+                if resume {
+                    if let Now::Data(d) = &mut self.now {
+                        d.resumed(event_loop);
+                    }
                 }
-            }
-            Now::Vf4(app) if app.game_data => {
-                let mut d = Data::new(&self.files, app.window.take(), app.renderer.take());
-                d.suspended = app.suspended;
-                self.now = Now::Data(Box::new(d));
-            }
-            Now::Game(app) if app.game_data => {
-                let suspended = app.suspended;
-                let mut d = Data::new(&self.files, app.window.take(), app.renderer.take());
-                d.suspended = suspended;
-                if let Some(m) = app.data_message.take() {
-                    d.set_message(m);
-                }
-                self.now = Now::Data(Box::new(d));
             }
             Now::Data(d) if d.play && !d.suspended => {
                 d.play = false;
-                match game(&self.files) {
-                    Ok(Now::Game(mut app)) => {
-                        if let (Some(w), Some(r)) = (d.window.take(), d.renderer.take()) {
-                            app.start(event_loop, w, r);
-                            app.take_window();
-                        }
-                        self.now = Now::Game(app);
-                    }
-                    Ok(Now::Beast(mut play)) => {
-                        play.window = d.window.take();
-                        self.now = Now::Beast(play);
-                        if let Now::Beast(play) = &mut self.now {
-                            play.resumed(event_loop);
-                        }
-                    }
-                    Ok(Now::Vf4(mut app)) => {
-                        if let (Some(w), Some(r)) = (d.window.take(), d.renderer.take()) {
-                            if let Err(e) = app.attach(w, r) {
-                                d.window = app.window.take();
-                                d.renderer = app.renderer.take();
-                                d.set_message(format!("VF4: {e:#}"));
-                                return;
-                            }
-                        } else {
-                            app.resumed(event_loop);
-                        }
-                        self.now = Now::Vf4(app);
-                    }
-                    Ok(Now::Data(_)) => unreachable!(),
+                let data = self.files.join("assets");
+                let title = crate::packs::activate(&data).game;
+                let launcher = Launcher { event_loop, window: &mut d.window, renderer: &mut d.renderer, gamepads: &mut d.screen.gamepads };
+                match game(&data, title, Some(launcher)) {
+                    Ok(app) => self.now = Now::Game(app),
                     Err(e) => {
                         log::error!("{e:#}");
                         d.set_message(format!("{e:#}"));
@@ -249,8 +208,6 @@ impl ApplicationHandler for Root {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         match &mut self.now {
             Now::Game(app) => app.resumed(event_loop),
-            Now::Beast(app) => app.resumed(event_loop),
-            Now::Vf4(app) => app.resumed(event_loop),
             Now::Data(d) => d.resumed(event_loop),
         }
     }
@@ -258,8 +215,6 @@ impl ApplicationHandler for Root {
     fn suspended(&mut self, event_loop: &ActiveEventLoop) {
         match &mut self.now {
             Now::Game(app) => app.suspended(event_loop),
-            Now::Beast(app) => app.suspended(event_loop),
-            Now::Vf4(app) => app.suspended(event_loop),
             Now::Data(d) => {
                 d.suspended = true;
                 if let Some(r) = d.renderer.as_mut() {
@@ -272,8 +227,6 @@ impl ApplicationHandler for Root {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         match &mut self.now {
             Now::Game(app) => app.window_event(event_loop, id, event),
-            Now::Beast(app) => app.window_event(event_loop, id, event),
-            Now::Vf4(app) => app.window_event(event_loop, id, event),
             Now::Data(d) => d.window_event(event_loop, &self.android, &self.files, event),
         }
         self.switch(event_loop);
@@ -282,8 +235,6 @@ impl ApplicationHandler for Root {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         match &mut self.now {
             Now::Game(app) => app.about_to_wait(event_loop),
-            Now::Beast(app) => app.about_to_wait(event_loop),
-            Now::Vf4(app) => app.about_to_wait(event_loop),
             Now::Data(d) if d.suspended => event_loop.set_control_flow(ControlFlow::Wait),
             Now::Data(d) => {
                 event_loop.set_control_flow(ControlFlow::Poll);

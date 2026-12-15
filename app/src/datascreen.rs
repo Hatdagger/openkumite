@@ -14,9 +14,9 @@ use crate::debug::EguiLayer;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::gamedata::{Abilities, Part};
 use crate::gamedata::{Command, Screen, Status};
+use crate::games::{Launcher, Session};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::packs;
-use crate::App;
 use kumite_render::Renderer;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -34,54 +34,20 @@ pub struct Root {
 
 enum Now {
     Data(Box<Data>),
-    Game(Box<App>),
-    Beast(Box<crate::beast::Play>),
-    Vf4(Box<crate::vf4front::Play>),
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-    Doa2(Box<crate::doa2play::Play>),
+    Game(Session),
 }
 
 impl Root {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn run(mut self) -> anyhow::Result<()> {
         winit::event_loop::EventLoop::new()?.run_app(&mut self)?;
-        if let Now::Vf4(app) = &mut self.now {
-            app.result()?;
-        }
-        #[cfg(not(target_os = "android"))]
-        if let Now::Doa2(app) = &mut self.now {
+        if let Now::Game(app) = &mut self.now {
             app.result()?;
         }
         Ok(())
     }
 
-    /// Dead or Alive 2 straight away.
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-    pub fn doa2(root: PathBuf, args: Vec<String>) -> Self {
-        let game = crate::doa2play::Play::new(&packs::game_root(&root, packs::Game::Doa2), &args);
-        Self { root, args, now: Now::Doa2(Box::new(game)) }
-    }
-
-    pub fn beast(root: PathBuf, args: Vec<String>) -> Self {
-        #[cfg(not(target_arch = "wasm32"))]
-        let game_root = packs::game_root(&root, packs::game());
-        #[cfg(target_arch = "wasm32")]
-        let game_root = root.clone();
-        let play = crate::beast::Play::new(game_root, args.clone());
-        Self { root, args, now: Now::Beast(Box::new(play)) }
-    }
-
-    pub fn vf4(root: PathBuf, args: Vec<String>) -> Self {
-        #[cfg(not(target_arch = "wasm32"))]
-        let game_root = packs::game_root(&root, packs::Game::Vf4);
-        #[cfg(target_arch = "wasm32")]
-        let game_root = root.clone();
-        let game = crate::vf4front::Play::new(&game_root, &args);
-        Self { root, args, now: Now::Vf4(Box::new(game)) }
-    }
-
-    /// The game straight away.
-    pub fn game(root: PathBuf, args: Vec<String>, app: Box<App>) -> Self {
+    pub fn game(root: PathBuf, args: Vec<String>, app: Session) -> Self {
         Self { root, args, now: Now::Game(app) }
     }
 
@@ -94,25 +60,18 @@ impl Root {
     /// From one to the other: the game asked for the screen; the screen's Play.
     fn switch(&mut self, event_loop: &ActiveEventLoop) {
         match &mut self.now {
-            Now::Beast(app) if app.game_data => {
-                let mut d = Data::new(&self.root, app.window.take(), None);
-                d.message = app.message.take();
+            Now::Game(app) => {
+                let Some(back) = app.return_to_data() else { return };
+                let resume = back.renderer.is_none();
+                let mut d = Data::new(&self.root, back.window, back.renderer);
+                d.message = back.message;
+                // Drop the game and its GPU surface before recreating the launcher renderer.
                 self.now = Now::Data(Box::new(d));
-                if let Now::Data(d) = &mut self.now {
-                    d.resumed(event_loop);
+                if resume {
+                    if let Now::Data(d) = &mut self.now {
+                        d.resumed(event_loop);
+                    }
                 }
-            }
-            Now::Vf4(app) if app.game_data => {
-                self.now = Now::Data(Box::new(Data::new(&self.root, app.window.take(), app.renderer.take())));
-            }
-            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-            Now::Doa2(app) if app.game_data => {
-                self.now = Now::Data(Box::new(Data::new(&self.root, app.window.take(), app.renderer.take())));
-            }
-            Now::Game(app) if app.game_data => {
-                let mut d = Data::new(&self.root, app.window.take(), app.renderer.take());
-                d.message = app.data_message.take();
-                self.now = Now::Data(Box::new(d));
             }
             Now::Data(d) if d.play => {
                 d.play = false;
@@ -124,59 +83,16 @@ impl Root {
                 }
                 #[cfg(target_arch = "wasm32")]
                 d.host.leave();
-                // (the main game's own root: Tekken Tag Tournament's is its pack's assets/)
                 #[cfg(not(target_arch = "wasm32"))]
-                let root = packs::game_root(&self.root, packs::activate(&self.root).game);
+                let (title, root) = {
+                    let title = packs::activate(&self.root).game;
+                    (title, packs::game_root(&self.root, title))
+                };
                 #[cfg(target_arch = "wasm32")]
-                let root = self.root.clone();
-                if crate::beast::selected() {
-                    let mut play = crate::beast::Play::new(root, self.args.clone());
-                    play.window = d.window.take();
-                    self.now = Now::Beast(Box::new(play));
-                    if let Now::Beast(play) = &mut self.now {
-                        play.resumed(event_loop);
-                    }
-                    return;
-                }
-                #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-                if crate::save::main_game().as_deref() == Some("doa2") {
-                    let mut app = crate::doa2play::Play::new(&root, &self.args);
-                    match (d.window.take(), d.renderer.take()) {
-                        (Some(w), Some(r)) => app.attach(w, r),
-                        _ => app.resumed(event_loop),
-                    }
-                    self.now = Now::Doa2(Box::new(app));
-                    return;
-                }
-                if crate::save::main_game().as_deref() == Some("vf4") {
-                    // Keep the launcher pad order. Do not turn a held Play press into another Start.
-                    let mut pads = d.screen.gamepads.take().unwrap_or_else(crate::gamepad::Gamepads::new);
-                    pads.pads4(&Default::default());
-                    let mut app = crate::vf4front::Play::with_gamepads(&root, &self.args, pads);
-                    if let (Some(w), Some(r)) = (d.window.take(), d.renderer.take()) {
-                        if let Err(e) = app.attach(w, r) {
-                            d.screen.gamepads = Some(app.gamepads);
-                            d.window = app.window.take();
-                            d.renderer = app.renderer.take();
-                            d.message = Some(format!("The game did not start: {e:#}"));
-                            return;
-                        }
-                    } else {
-                        app.resumed(event_loop);
-                    }
-                    self.now = Now::Vf4(Box::new(app));
-                    return;
-                }
-                match crate::new_app(root, self.args.clone()) {
-                    Ok(Some(mut app)) => {
-                        if let (Some(w), Some(r)) = (d.window.take(), d.renderer.take()) {
-                            // (the game's own name back: the screen's was "game data")
-                            w.set_title("OpenKumite");
-                            app.start(event_loop, w, r);
-                            app.take_window();
-                        }
-                        self.now = Now::Game(app);
-                    }
+                let (title, root) = (kumite_catalog::Game::saved(crate::save::main_game().as_deref()), self.root.clone());
+                let launcher = Launcher { event_loop, window: &mut d.window, renderer: &mut d.renderer, gamepads: &mut d.screen.gamepads };
+                match Session::start(title, root, &self.args, Some(launcher)) {
+                    Ok(Some(app)) => self.now = Now::Game(app),
                     Ok(None) => event_loop.exit(),
                     Err(e) => {
                         log::error!("{e:#}");
@@ -193,10 +109,6 @@ impl ApplicationHandler for Root {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         match &mut self.now {
             Now::Game(app) => app.resumed(event_loop),
-            Now::Beast(app) => app.resumed(event_loop),
-            Now::Vf4(app) => app.resumed(event_loop),
-            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-            Now::Doa2(app) => app.resumed(event_loop),
             Now::Data(d) => d.resumed(event_loop),
         }
     }
@@ -204,10 +116,6 @@ impl ApplicationHandler for Root {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         match &mut self.now {
             Now::Game(app) => app.window_event(event_loop, id, event),
-            Now::Beast(app) => app.window_event(event_loop, id, event),
-            Now::Vf4(app) => app.window_event(event_loop, id, event),
-            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-            Now::Doa2(app) => app.window_event(event_loop, id, event),
             Now::Data(d) => d.window_event(event_loop, event),
         }
         self.switch(event_loop);
@@ -216,10 +124,6 @@ impl ApplicationHandler for Root {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         match &mut self.now {
             Now::Game(app) => app.about_to_wait(event_loop),
-            Now::Beast(app) => app.about_to_wait(event_loop),
-            Now::Vf4(app) => app.about_to_wait(event_loop),
-            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-            Now::Doa2(app) => app.about_to_wait(event_loop),
             Now::Data(d) => {
                 d.arrived();
                 event_loop.set_control_flow(ControlFlow::wait_duration(std::time::Duration::from_millis(33)));

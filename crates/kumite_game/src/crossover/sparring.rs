@@ -1,9 +1,9 @@
 //! Deterministic exhibition inputs. Commands pass through the native drivers;
 //! this never selects a motion, applies damage or bypasses recovery directly.
 use super::{Match, Phase};
+use crate::virtua_fighter::vf4::fight::{Buttons, State};
 use kumite_sim::ai::{Ai, AiData, AiRng, Sight};
 use kumite_sim::input::Pad;
-use kumite_vf4::fight::{Buttons, State};
 use std::sync::Arc;
 
 pub struct Technique {

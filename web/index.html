@@ -658,10 +658,10 @@
       let size = ttt.size;
       const arcade = await pack('arcade');
       if (arcade?.files.has('manifest.json')) for (const [p, b] of under(arcade, 'assets/')) files.set(p, b);
-      // (its manifest's arena titles: app/src/ttt.rs arcade_arenas)
+      // (its manifest's arena titles: app/src/games/tekken/ttt.rs arcade_arenas)
       if (arcade?.files.has('manifest.json')) files.set('arcade/manifest.json', arcade.files.get('manifest.json'));
       size += arcade?.size ?? 0;
-      // (the Tekken 4 pack's arenas as they are, and its manifest: app/src/ttt.rs t4_manifest)
+      // (the Tekken 4 pack's arenas as they are, and its manifest: app/src/games/tekken/ttt.rs t4_manifest)
       const t4 = await pack('t4');
       if (mountedGame === 't4' && !t4?.files.has('manifest.json')) return null;
       if (t4?.files.has('manifest.json')) {

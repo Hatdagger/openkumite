@@ -37,31 +37,7 @@ impl Match {
             t.crossover_intro(position, self.screen_right);
             900
         } else {
-            let f = &mut self.tekken.fight.fighters[0];
-            f.position = position.with_y(0.0) * crate::UNITS;
-            f.floor = position.y * crate::UNITS;
-            let alias = f.moveset.fixed.round_start[0];
-            f.play_alias(alias);
-            // Starting a move normally turns toward the fight opponent. The
-            // native team entrance instead faces the director's fixed shot.
-            f.yaw = 0.0;
-            f.root_yaw = 0.0;
-            let frames = i64::from(f.current_move(&self.tekken.fight.data).frames.min(255));
-            let start = self
-                .tekken
-                .camera
-                .data()
-                .team_intro
-                .as_ref()
-                .and_then(|t| self.tekken.characters[0].and_then(|c| t.start_frames.get(usize::try_from(c).ok()?)))
-                .and_then(|l| l.iter().find(|e| e[0] == alias as i64))
-                .map_or(1, |e| e[1]);
-            f.frame = (if frames < start + 90 { frames - 90 } else { start }).max(1) as u32;
-            let base = [(position.x * crate::UNITS) as i64, -((position.y + 1.425) * crate::UNITS) as i64, -(position.z * crate::UNITS) as i64];
-            if let Some(shot) = kumite_sim::camera::Shot::team(self.tekken.camera.data(), base, 0, false) {
-                self.tekken.camera_mode = crate::CameraMode::Shot { shot, follow: None };
-                self.tekken.step_camera_only();
-            }
+            self.tekken.crossover_intro(position);
             90
         };
         self.refresh();

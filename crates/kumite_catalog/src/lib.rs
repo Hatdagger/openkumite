@@ -5,6 +5,9 @@
 /// for this check. The outer pack format tracks converter changes independently.
 pub const MIN_TEKKEN_ASSET_FORMAT: u64 = 8;
 
+/// Shared by the DOA2 runtime and the pack inspector in the browser worker.
+pub const DOA2_FORMAT: i64 = 5;
+
 /// The game data's parts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Part {
@@ -60,7 +63,7 @@ impl Part {
     }
 
     /// The pack's short name (its folder under packs/, its manifest's "pack").
-    pub fn kind(self) -> &'static str {
+    pub const fn kind(self) -> &'static str {
         match self {
             Part::T3 => "t3",
             Part::T2 => "t2",
@@ -75,6 +78,15 @@ impl Part {
             Part::Doa2 => "doa2",
         }
     }
+}
+
+/// Titles in a family enter the same front end while retaining their own game IDs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Family {
+    Tekken,
+    BloodyRoar,
+    VirtuaFighter,
+    DeadOrAlive,
 }
 
 /// The main game: the one the game plays (the Game data screen's MAIN GAME).
@@ -96,6 +108,15 @@ pub enum Game {
 impl Game {
     /// Launcher order. Optional add-ons have no standalone entry.
     pub const ALL: [Self; 8] = [Self::T3, Self::Ttt, Self::T4, Self::Vf4, Self::Doa2, Self::Br1, Self::Br2, Self::Br3];
+
+    pub const fn family(self) -> Family {
+        match self {
+            Self::T3 | Self::Ttt | Self::T4 => Family::Tekken,
+            Self::Br1 | Self::Br2 | Self::Br3 => Family::BloodyRoar,
+            Self::Vf4 => Family::VirtuaFighter,
+            Self::Doa2 => Family::DeadOrAlive,
+        }
+    }
 
     pub fn from_part(part: Part) -> Option<Self> {
         Self::ALL.into_iter().find(|game| game.part() == part)
@@ -123,3 +144,28 @@ impl Game {
 
 mod resolve;
 pub use resolve::{Decision, Inventory, PackState};
+
+#[cfg(test)]
+mod family_tests {
+    use super::*;
+
+    #[test]
+    fn saved_games_keep_their_family_and_pack_identity() {
+        let cases = [
+            ("t3", Family::Tekken),
+            ("ttt", Family::Tekken),
+            ("t4", Family::Tekken),
+            ("br1", Family::BloodyRoar),
+            ("br2", Family::BloodyRoar),
+            ("br3", Family::BloodyRoar),
+            ("doa2", Family::DeadOrAlive),
+            ("vf4", Family::VirtuaFighter),
+        ];
+        assert_eq!(cases.len(), Game::ALL.len());
+        for (id, family) in cases {
+            let game = Game::saved(Some(id));
+            assert_eq!(game.family(), family);
+            assert_eq!(game.part().kind(), id);
+        }
+    }
+}

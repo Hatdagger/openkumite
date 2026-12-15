@@ -338,7 +338,7 @@ pub fn mix(events: &[(u64, Event)], steps: u64, music_volume: f32) -> Vec<f32> {
         cache.get(p).cloned()
     };
     // the music: each track from its start to the next change
-    let changes: Vec<(usize, &Option<kumite_game::sound::Track>)> = events.iter().filter_map(|(s, e)| if let Event::Music(m) = e { Some((sample_of(*s), m)) } else { None }).collect();
+    let changes: Vec<(usize, &Option<kumite_game::tekken::sound::Track>)> = events.iter().filter_map(|(s, e)| if let Event::Music(m) = e { Some((sample_of(*s), m)) } else { None }).collect();
     let ducks: Vec<(usize, f32)> = events.iter().filter_map(|(s, e)| if let Event::Duck(d) = e { Some((sample_of(*s), *d)) } else { None }).collect();
     for (k, (start, track)) in changes.iter().enumerate() {
         let Some(t) = track else { continue };

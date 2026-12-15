@@ -106,7 +106,7 @@ pub(super) struct ContactPose {
     foot_lift: [f32; 2],
 }
 impl ContactPose {
-    pub fn new(winner: &Character, loser: &kumite_vf4::data::Fighter) -> anyhow::Result<Self> {
+    pub fn new(winner: &Character, loser: &crate::virtua_fighter::vf4::data::Fighter) -> anyhow::Result<Self> {
         use anyhow::Context;
         let model = kumite_assets::vf4::Model::from_glb(&kumite_fs::read(&loser.model)?)?;
         let mut vertices = Vec::new();

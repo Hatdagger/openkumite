@@ -4,9 +4,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // tests: a failure stops them
 
 use kumite_assets::Assets;
-use kumite_game::bout::{Bout, Phase};
-use kumite_game::force::{ForceData, ForceEvent, ForceStage};
-use kumite_game::{Actor, Game};
+use kumite_game::tekken;
+use kumite_game::tekken::bout::{Bout, Phase};
+use kumite_game::tekken::force::{ForceData, ForceEvent, ForceStage};
+use kumite_game::tekken::{Actor, Game};
 use kumite_sim::ai::{Ai, Style};
 use kumite_sim::input::Pad;
 use std::path::PathBuf;
@@ -49,9 +50,9 @@ fn play(a: &Assets, p: usize, partner: Option<usize>, styles: [Style; 2], late: 
     let soldier = |k: usize| 259 + 4 * data.soldier_costumes[0][k].min(3);
     let soldiers = [0, 1].map(|k| Actor::load(a, soldier(k)).unwrap());
     let mut game = Game::load(a, [model(p % 10, p / 10), soldier(0)]).unwrap();
-    game.round_frames = kumite_game::force::CLOCK;
+    game.round_frames = tekken::force::CLOCK;
     (game.ko_collapse, game.fight.ko_collapse) = (false, false);
-    let mut bout = Bout::new(game, kumite_game::ai_data(a).unwrap(), 1, false);
+    let mut bout = Bout::new(game, tekken::ai_data(a).unwrap(), 1, false);
     bout.force = true;
     let (d, l) = (1, data.ai_level(0));
     bout.set_cpu(1, Some((d, l)));
@@ -135,8 +136,8 @@ fn a_hurt_ai_player_goes_for_the_chicken() {
     let data: Arc<ForceData> = Arc::new(kumite_sim::data::load(&a.root.join("gamedata/force.json")).unwrap());
     let soldiers = [0, 1].map(|k| Actor::load(&a, 259 + 4 * data.soldier_costumes[0][k].min(3)).unwrap());
     let mut game = Game::load(&a, [model(0, 0), 259]).unwrap();
-    game.round_frames = kumite_game::force::CLOCK;
-    let mut bout = Bout::new(game, kumite_game::ai_data(&a).unwrap(), 1, false);
+    game.round_frames = tekken::force::CLOCK;
+    let mut bout = Bout::new(game, tekken::ai_data(&a).unwrap(), 1, false);
     bout.force = true;
     bout.set_cpu(0, Some((2, 9)));
     let mut st = ForceStage::new(data, 0, soldiers, 0, 0, 0, 0, 0, 0);
@@ -215,8 +216,8 @@ fn the_final_stages_character_starts_in_its_stance_as_on_the_ps1() {
     let soldier = |k: usize| 259 + 4 * data.soldier_costumes[0][k].min(3);
     let soldiers = [0, 1].map(|k| Actor::load(&a, soldier(k)).unwrap());
     let mut game = Game::load(&a, [model(0, 0), soldier(0)]).unwrap();
-    game.round_frames = kumite_game::force::CLOCK;
-    let mut bout = Bout::new(game, kumite_game::ai_data(&a).unwrap(), 1, false);
+    game.round_frames = tekken::force::CLOCK;
+    let mut bout = Bout::new(game, tekken::ai_data(&a).unwrap(), 1, false);
     bout.force = true;
     bout.set_cpu(1, Some((1, data.ai_level(0))));
     let mut st = ForceStage::new(data.clone(), data.final_index(), soldiers, 0, 0, 0, 0, 0, 0);

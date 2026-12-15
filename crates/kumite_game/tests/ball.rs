@@ -3,11 +3,12 @@
 //! (OPENKUMITE_ASSETS); skips without.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // tests: a failure stops them
 
+use kumite_game::tekken;
 mod ball_doubles;
 
 use kumite_assets::Assets;
-use kumite_game::bout::Bout;
-use kumite_game::{parse_script, Game};
+use kumite_game::tekken::bout::Bout;
+use kumite_game::tekken::{parse_script, Game};
 use kumite_sim::input::Pad;
 use std::path::PathBuf;
 
@@ -41,9 +42,9 @@ type Roots = [[i32; 3]; 2];
 fn ball_match(a: &Assets, models: [usize; 2], server: usize, p1: &str, p2: &str, frames: usize, mut each: impl FnMut(usize, &Bout)) {
     let mut g = Game::load(a, models).unwrap();
     let data = std::sync::Arc::new(kumite_sim::data::load(&a.root.join("gamedata/ball.json")).unwrap());
-    g.ball = Some(kumite_game::BallSetup { data, kind: 0, server, rounds: 0 });
+    g.ball = Some(tekken::BallSetup { data, kind: 0, server, rounds: 0 });
     g.round_frames = u32::MAX / 2;
-    let mut b = Bout::new(g, kumite_game::ai_data(a).unwrap(), 2, false);
+    let mut b = Bout::new(g, tekken::ai_data(a).unwrap(), 2, false);
     let (s1, s2) = (parse_script(p1).unwrap(), parse_script(p2).unwrap());
     for k in 0..frames {
         let pad = |s: &[Pad]| s.get(k).copied().unwrap_or_default();
@@ -236,10 +237,10 @@ fn a_partner_losing_a_point_is_juggled() {
     let Some(a) = assets() else { return };
     let mut g = Game::load(&a, [GON, JIN]).unwrap();
     let data = std::sync::Arc::new(kumite_sim::data::load(&a.root.join("gamedata/ball.json")).unwrap());
-    g.ball = Some(kumite_game::BallSetup { data, kind: 0, server: 1, rounds: 0 });
-    g.ball_team = Some([kumite_game::Actor::load(&a, 71).unwrap(), kumite_game::Actor::load(&a, 95).unwrap()]);
+    g.ball = Some(tekken::BallSetup { data, kind: 0, server: 1, rounds: 0 });
+    g.ball_team = Some([tekken::Actor::load(&a, 71).unwrap(), tekken::Actor::load(&a, 95).unwrap()]);
     g.round_frames = u32::MAX / 2;
-    let mut b = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, false);
+    let mut b = Bout::new(g, tekken::ai_data(&a).unwrap(), 2, false);
     let mut juggled = 0;
     for _ in 0..20000 {
         let before = [2, 3].map(|i| b.game.fight.actor(i).map_or(0, |f| f.health));
@@ -266,8 +267,8 @@ fn a_struck_fighter_takes_the_hitters_reaction_not_an_intro_pose() {
     let Some(a) = assets() else { return };
     let mut g = Game::load(&a, [127, JIN]).unwrap();
     let data = std::sync::Arc::new(kumite_sim::data::load(&a.root.join("gamedata/ball.json")).unwrap());
-    g.ball = Some(kumite_game::BallSetup { data, kind: 0, server: 0, rounds: 0 });
-    let mut b = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, false);
+    g.ball = Some(tekken::BallSetup { data, kind: 0, server: 0, rounds: 0 });
+    let mut b = Bout::new(g, tekken::ai_data(&a).unwrap(), 2, false);
     b.set_cpu(0, Some((2, 9)));
     b.set_cpu(1, Some((2, 9)));
     let mut was = [0; 2];

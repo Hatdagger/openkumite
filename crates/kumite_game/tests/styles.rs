@@ -4,8 +4,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // tests: a failure stops them
 
 use kumite_assets::Assets;
-use kumite_game::bout::{Bout, Phase};
-use kumite_game::Game;
+use kumite_game::tekken;
+use kumite_game::tekken::bout::{Bout, Phase};
+use kumite_game::tekken::Game;
 use kumite_sim::ai::{Ai, Style};
 use kumite_sim::input::Pad;
 use std::path::PathBuf;
@@ -30,7 +31,7 @@ struct Run {
 
 /// A hard (level 9) CPU match of `pair`, seat `seat` playing `style` (None: as `set_cpu` makes it).
 fn play(a: &Assets, pair: [usize; 2], seat: usize, style: Option<Style>) -> Run {
-    let mut b = Bout::new(Game::load(a, pair).unwrap(), kumite_game::ai_data(a).unwrap(), 2, false);
+    let mut b = Bout::new(Game::load(a, pair).unwrap(), tekken::ai_data(a).unwrap(), 2, false);
     b.set_cpu(0, Some((2, 9)));
     b.set_cpu(1, Some((2, 9)));
     if let Some(s) = style {
@@ -108,15 +109,15 @@ fn each_style_does_its_thing_more_than_classic() {
 
 #[test]
 fn a_cpu_force_player_walks_on_to_the_soldiers() {
-    use kumite_game::force::{ForceData, ForceEvent, ForceStage};
+    use kumite_game::tekken::force::{ForceData, ForceEvent, ForceStage};
     let Some(a) = assets() else { return };
     let data: std::sync::Arc<ForceData> = std::sync::Arc::new(kumite_sim::data::load(&a.root.join("gamedata/force.json")).unwrap());
     let costumes = data.soldier_costumes[0];
-    let soldiers = [0, 1].map(|k| kumite_game::Actor::load(&a, 259 + 4 * costumes[k].min(3)).unwrap());
+    let soldiers = [0, 1].map(|k| tekken::Actor::load(&a, 259 + 4 * costumes[k].min(3)).unwrap());
     let mut game = Game::load(&a, [131, 259 + 4 * costumes[0].min(3)]).unwrap();
-    game.round_frames = kumite_game::force::CLOCK;
+    game.round_frames = tekken::force::CLOCK;
     (game.ko_collapse, game.fight.ko_collapse) = (false, false);
-    let mut bout = Bout::new(game, kumite_game::ai_data(&a).unwrap(), 1, false);
+    let mut bout = Bout::new(game, tekken::ai_data(&a).unwrap(), 1, false);
     bout.force = true;
     bout.set_cpu(0, Some((2, 9)));
     bout.set_cpu(1, Some((1, 0)));

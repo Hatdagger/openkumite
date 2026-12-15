@@ -1,7 +1,7 @@
 //! Print both fighters' state every N frames for an input script: `cargo run --example trace -- "f*120,1" [N] [dummy]`
 //! (`dummy`: P2 is a CPU-style dummy without neutral guard).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // tests and tools: a failure stops them
-use kumite_game::{parse_script, Game};
+use kumite_game::tekken::{parse_script, Game};
 
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().collect();

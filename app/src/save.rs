@@ -14,6 +14,7 @@
 //! runs, and another saves nothing (it would drop the first one's records). Browser tabs share the page's storage
 //! with no such lock: the last tab to save wins.
 
+use kumite_game::virtua_fighter::vf4;
 use serde::{Deserialize, Serialize};
 
 pub const FILE: &str = "openkumite_save.json";
@@ -113,12 +114,12 @@ pub struct Records {
     pub t4: Option<crate::t4front::Progress>,
     /// Evolution's per-player, per-character VS personal records.
     #[serde(default)]
-    pub vf4: kumite_vf4::versus::Records,
+    pub vf4: vf4::versus::Records,
     /// Command Training clears and fastest full-list time, keyed by CMTR bank.
     #[serde(default)]
-    pub vf4_command: std::collections::BTreeMap<String, kumite_vf4::command::Record>,
+    pub vf4_command: std::collections::BTreeMap<String, vf4::command::Record>,
     #[serde(default)]
-    pub vf4_actions: Vec<kumite_vf4::training_files::ActionFile>,
+    pub vf4_actions: Vec<vf4::training_files::ActionFile>,
     #[serde(skip)]
     pub new: Vec<NewRecord>,
 }
@@ -512,7 +513,7 @@ mod tests {
     fn vf4_training_records_round_trip_without_losing_vs_records() {
         let mut records = Records::default();
         records.vf4.finish(["AKI", "LAU"], [0, 1], Some(0));
-        records.vf4_command.insert("aki".to_owned(), kumite_vf4::command::Record { cleared: [32, 34].into(), best_frames: Some(3600) });
+        records.vf4_command.insert("aki".to_owned(), vf4::command::Record { cleared: [32, 34].into(), best_frames: Some(3600) });
         let text = serde_json::to_string(&records).unwrap();
         let (loaded, broken) = choose(Some(&text), None);
         assert!(!broken);

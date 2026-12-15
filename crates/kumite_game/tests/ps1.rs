@@ -5,8 +5,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // tests: a failure stops them
 
 use kumite_assets::Assets;
-use kumite_game::sound::{FightSound, SoundData};
-use kumite_game::{parse_script, Game};
+use kumite_game::tekken;
+use kumite_game::tekken::sound::{FightSound, SoundData};
+use kumite_game::tekken::{parse_script, Game};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -100,7 +101,7 @@ fn rows_at(a: &Assets, models: [usize; 2], copy: Option<usize>, lead: u32, p1: &
                 let l: Vec<String> = g.fight.objects.list.iter().map(|o| format!("{:?}.{}.{}", o.kind, o.state, o.count)).collect();
                 eprintln!("{k} rs {:08x} g={} {}", g.fight.objects.seed, g.fight.objects.count, l.join(" "));
             }
-            let heard: Vec<&kumite_game::sound::Sound> = g.sound.iter().flat_map(|s| &s.heard).collect();
+            let heard: Vec<&tekken::sound::Sound> = g.sound.iter().flat_map(|s| &s.heard).collect();
             if sounds {
                 for s in &heard {
                     eprintln!("{k} snd {} {:.3} {:.3}", s.file.display(), s.volume, s.speed);
@@ -127,8 +128,8 @@ fn rows_at(a: &Assets, models: [usize; 2], copy: Option<usize>, lead: u32, p1: &
 
 /// Where round 1's intros leave the fighters (a bout's call with neutral pads: alias 0 each, as the PS1's case had).
 fn intro_ends(a: &Assets, models: [usize; 2]) -> [glam::Vec3; 2] {
-    use kumite_game::bout::{Bout, Phase};
-    let mut b = Bout::new(Game::load(a, models).unwrap(), kumite_game::ai_data(a).unwrap(), 2, true);
+    use kumite_game::tekken::bout::{Bout, Phase};
+    let mut b = Bout::new(Game::load(a, models).unwrap(), tekken::ai_data(a).unwrap(), 2, true);
     while b.phase != Phase::Fight {
         b.step(Default::default());
     }
@@ -914,14 +915,14 @@ fn true_ogres_hand_is_hit_where_his_wave_puts_it_as_on_the_ps1() {
 }
 
 /// Stage 0's far floor fading (mode 0, 0x80048E58) as the PS1's (0x8004960C in PCSX-Redux, VS at vsync 800): roots
-/// (-62, 55) and (833, 1), the eye at (214, -5487); (x, z, the vertex's SZ, colour). Its spotlights: kumite_game::floor.
+/// (-62, 55) and (833, 1), the eye at (214, -5487); (x, z, the vertex's SZ, colour). Its spotlights: kumite_game::tekken::floor.
 #[test]
 fn floor_fades_as_the_ps1() {
     let Some(a) = assets() else { return };
     let Some(l) = a.stage(0).unwrap().floor_shading else { return eprintln!("skipping: the pack predates the floors' shading") };
     let want = [(1800, 7200, 12726, 96), (-3600, 9000, 14369, 85), (5400, 9000, 14630, 83), (3600, 1800, 7381, 124), (0, 3600, 9076, 117), (-3600, 5400, 10770, 108), (3600, 0, 5582, 128)];
     let depth = |x, z| want.iter().find(|w| (w.0, w.1) == (x, z)).map_or(0, |w| w.2);
-    let (centre, s) = kumite_game::floor::shades(&l, [[-62, 55], [833, 1]], [214, -5487], depth, false, false, None);
+    let (centre, s) = tekken::floor::shades(&l, [[-62, 55], [833, 1]], [214, -5487], depth, false, false, None);
     assert_eq!(centre, [0, 0]);
     for (x, z, _, c) in want {
         assert_eq!(s[((z / 1800 + 5) * 11 + x / 1800 + 5) as usize], c, "at {x}, {z}");
@@ -936,7 +937,7 @@ fn force_floor_fades_as_the_ps1() {
     let Some(l) = a.stage(15).unwrap().floor_shading else { return eprintln!("skipping: the pack predates Force's floor shading") };
     let want = [(-5000, 2500, 10081, 119), (0, 2500, 10081, 119), (0, 0, 7666, 127), (5000, 0, 7666, 127), (0, -2500, 5250, 128)];
     let depth = |x, z| want.iter().find(|w| (w.0, w.1) == (x, z)).map_or(0, |w| w.2);
-    let (centre, s) = kumite_game::floor::shades(&l, [[10, 112], [0, 0]], [0, -7000], depth, false, false, Some(false));
+    let (centre, s) = tekken::floor::shades(&l, [[10, 112], [0, 0]], [0, -7000], depth, false, false, Some(false));
     assert_eq!(centre, [0, 0]);
     for (x, z, _, c) in want {
         assert_eq!(s[((z / 2500 + 5) * 11 + x / 2500 + 5) as usize], c, "at {x}, {z}");

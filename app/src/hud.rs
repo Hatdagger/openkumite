@@ -5,7 +5,8 @@
 
 use crate::art::{int as u, num as n, pair as xy, Art, Screen as View, Tex};
 use egui::Color32;
-use kumite_game::bout::{Announcement, Bout, Phase};
+use kumite_game::tekken;
+use kumite_game::tekken::bout::{Announcement, Bout, Phase};
 use serde_json::Value;
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
@@ -611,7 +612,7 @@ impl Hud {
         let Some(vp) = self.view_proj else { return Vec::new() };
         let mut out = Vec::new();
         for (s, c, world, life) in &self.state.ball.texts {
-            let clip = vp * (*world / kumite_game::UNITS).extend(1.0);
+            let clip = vp * (*world / tekken::UNITS).extend(1.0);
             if clip.w <= 0.0 {
                 continue;
             }
@@ -1097,7 +1098,7 @@ pub struct T4Hud {
 }
 
 /// TEKKEN FORCE's HUD this frame: the score, 2P..4P's health, the soldiers felled (FM+0x79C), the CHAIN line while
-/// shown (links, slide, flash: [`kumite_game::t4::force::Force::chain`]), the TIME BONUS popups (seconds, frames left,
+/// shown (links, slide, flash: [`kumite_game::tekken::t4::force::Force::chain`]), the TIME BONUS popups (seconds, frames left,
 /// line) and the texts over the scene (text, colour id, its pen's top left on 640 x 448).
 pub struct T4Force {
     pub score: u32,
@@ -1425,7 +1426,7 @@ const LABEL_ADV: f32 = 27.0 * 0.4;
 /// apart), each glyph scaled about the middle of its pen step (x + adv / 2, y + cell_h / 2: t4conv `fightui.js`, PCSX2
 /// ref_vs FIGHT! within a pixel); places on the 640 x 448 screen. The wide HUD moves a text whole (a text across the
 /// middle stays), its letters as close as on the 4:3 screen.
-pub fn t4_banners(painter: &egui::Painter, v: &View, art: &Art, root: &std::path::Path, doc: &Value, banners: &[kumite_game::t4::Banner]) {
+pub fn t4_banners(painter: &egui::Painter, v: &View, art: &Art, root: &std::path::Path, doc: &Value, banners: &[tekken::t4::Banner]) {
     use egui::{Pos2, Rect};
     let g = &doc["banners"]["glyphs"];
     let (cw, ch) = (n(&g["cell"][0]).max(1.0), n(&g["cell"][1]).max(1.0));

@@ -10,7 +10,8 @@
 use crate::hud::{tag::TagHud, HudState};
 use crate::replay::{self, Entry, ReplayFile};
 use egui::{Align2, Color32, RichText};
-use kumite_game::bout::Bout;
+use kumite_game::tekken;
+use kumite_game::tekken::bout::Bout;
 
 /// Steps between the copies a seek starts from (5 seconds).
 pub const SNAPSHOT_EVERY: usize = 300;
@@ -50,9 +51,9 @@ pub enum Match {
         hud: Box<HudState>,
         heard: Box<crate::Heard>,
     },
-    Tag(Box<kumite_game::tag::TagGame>, Box<TagHud>),
+    Tag(Box<tekken::tag::TagGame>, Box<TagHud>),
     /// Tekken Bowl's game and the steps bowled.
-    Bowl(Box<kumite_game::bowl::BowlScene>, usize),
+    Bowl(Box<tekken::bowl::BowlScene>, usize),
 }
 
 pub struct View {

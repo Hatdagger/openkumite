@@ -38,10 +38,10 @@ pub(super) fn vf_subjects(setup: &Setup, fight: &Fight) -> [Vec3; 2] {
 }
 
 impl Match {
-    pub(super) fn new_grapple_camera(&self) -> kumite_vf4::camera::Camera {
+    pub(super) fn new_grapple_camera(&self) -> crate::virtua_fighter::vf4::camera::Camera {
         let [a, b] = vf_subjects(&self.setup, &self.virtua);
         let [a, b] = if (b - a).dot(self.screen_right) >= 0.0 { [a, b] } else { [b, a] };
-        kumite_vf4::camera::Camera::new(a, b, [a.y, b.y], self.setup.stage.floor_y)
+        crate::virtua_fighter::vf4::camera::Camera::new(a, b, [a.y, b.y], self.setup.stage.floor_y)
     }
 
     pub(super) fn step_grapple_camera(&mut self) {
@@ -64,7 +64,7 @@ impl Match {
                     let (e, a, fov) = t.crossover_camera();
                     (e, a, fov.unwrap_or(40f32.to_radians()))
                 } else {
-                    let (eye, forward, fov) = crate::view_camera(&self.tekken.camera.view);
+                    let (eye, forward, fov) = crate::tekken::view_camera(&self.tekken.camera.view);
                     (eye + Vec3::Y * self.setup.stage.floor_y, eye + forward + Vec3::Y * self.setup.stage.floor_y, fov)
                 };
                 ActionCamera { eye, target, fov, roll: 0.0, weight: 1.0 }

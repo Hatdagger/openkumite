@@ -11,7 +11,8 @@
 //! 6 load state.
 
 use glam::{Mat4, Vec3};
-use kumite_game::{Game, UNITS};
+use kumite_game::tekken;
+use kumite_game::tekken::{Game, UNITS};
 use kumite_render::{wgpu, LineVertex, Overlay, RenderStats};
 use kumite_sim::data::Bank;
 use kumite_sim::input::Pad;
@@ -298,7 +299,7 @@ impl Debug {
                 let n = rec.len();
                 self.record = rec;
                 self.replay_pos = 0;
-                self.say(format!("recorded {n} frames: {}", short(&kumite_game::format_script(&self.record), 120)));
+                self.say(format!("recorded {n} frames: {}", short(&tekken::format_script(&self.record), 120)));
             }
             None => {
                 self.recording = Some(Vec::new());
@@ -636,7 +637,7 @@ impl Debug {
         ui.add_enabled_ui(!self.record.is_empty(), |ui| {
             ui.horizontal(|ui| {
                 if ui.button("Copy script").clicked() {
-                    ui.ctx().copy_text(kumite_game::format_script(&self.record));
+                    ui.ctx().copy_text(tekken::format_script(&self.record));
                     self.say("recording copied as a --p1 script");
                 }
                 if ui.button("Save").clicked() {

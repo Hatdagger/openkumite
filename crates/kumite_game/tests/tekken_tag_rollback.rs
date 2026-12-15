@@ -5,8 +5,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // tests: a failure stops them
 
 use kumite_assets::Assets;
-use kumite_game::bout::Bout;
-use kumite_game::{Actor, Game};
+use kumite_game::tekken;
+use kumite_game::tekken::bout::Bout;
+use kumite_game::tekken::{Actor, Game};
 use kumite_sim::input::Pad;
 
 /// Frames each match runs.
@@ -27,7 +28,7 @@ fn pad(f: usize, salt: usize) -> Pad {
 fn bout(a: &Assets, models: [usize; 4]) -> Bout {
     let mut g = Game::load(a, [models[0], models[2]]).unwrap();
     g.start_tag([Actor::load(a, models[1]).unwrap(), Actor::load(a, models[3]).unwrap()]);
-    let mut b = Bout::new(g, kumite_game::ai_data(a).unwrap(), 2, true);
+    let mut b = Bout::new(g, tekken::ai_data(a).unwrap(), 2, true);
     b.set_cpu(1, Some((2, 7)));
     b
 }

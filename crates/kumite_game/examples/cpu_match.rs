@@ -1,8 +1,9 @@
 //! Run a whole CPU-vs-CPU match headless and print what happens:
 //! `cargo run --release --example cpu_match -- [P1 model] [P2 model] [difficulty] [level]`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // tests and tools: a failure stops them
-use kumite_game::bout::{Bout, Phase};
-use kumite_game::Game;
+use kumite_game::tekken;
+use kumite_game::tekken::bout::{Bout, Phase};
+use kumite_game::tekken::Game;
 use kumite_sim::input::Pad;
 use std::collections::BTreeMap;
 
@@ -12,7 +13,7 @@ fn main() -> anyhow::Result<()> {
     let (diff, level) = (*args.get(2).unwrap_or(&1), *args.get(3).unwrap_or(&4));
     let assets = kumite_assets::Assets::new(std::env::var_os("OPENKUMITE_ASSETS").map_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets"), std::path::PathBuf::from))?;
     let game = Game::load(&assets, [m1, m2])?;
-    let mut bout = Bout::new(game, kumite_game::ai_data(&assets)?, 2, true);
+    let mut bout = Bout::new(game, tekken::ai_data(&assets)?, 2, true);
     bout.set_cpu(0, Some((diff, level)));
     bout.set_cpu(1, Some((diff, level)));
     let (mut hits, mut blocks) = ([0; 2], [0; 2]);

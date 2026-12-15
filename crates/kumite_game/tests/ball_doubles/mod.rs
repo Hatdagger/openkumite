@@ -1,8 +1,9 @@
 //! Ball 2 ON 2's rules (OpenKumite's own), for both games' tests.
 
 use kumite_assets::Assets;
-use kumite_game::bout::{Bout, Phase};
-use kumite_game::Game;
+use kumite_game::tekken;
+use kumite_game::tekken::bout::{Bout, Phase};
+use kumite_game::tekken::Game;
 use kumite_sim::ball::BallEvent;
 use kumite_sim::input::Pad;
 use kumite_sim::{RoundState, ONE};
@@ -20,11 +21,11 @@ pub fn rules(a: &Assets, models: [usize; 2], team: [usize; 2], camera: Option<&P
             g.load_camera(c).unwrap();
         }
         let data = std::sync::Arc::new(kumite_sim::data::load(&a.root.join("gamedata/ball.json")).unwrap());
-        g.ball = Some(kumite_game::BallSetup { data, kind: 0, server, rounds: 0 });
-        g.ball_team = Some(team.map(|m| kumite_game::Actor::load(a, m).unwrap()));
+        g.ball = Some(tekken::BallSetup { data, kind: 0, server, rounds: 0 });
+        g.ball_team = Some(team.map(|m| tekken::Actor::load(a, m).unwrap()));
         g.round_frames = u32::MAX / 2;
         (g.ko_collapse, g.fight.ko_collapse) = (false, false);
-        let mut b = Bout::new(g, kumite_game::ai_data(a).unwrap(), 1, false);
+        let mut b = Bout::new(g, tekken::ai_data(a).unwrap(), 1, false);
         b.set_cpu(0, Some((2, 9)));
         b.set_cpu(1, Some((2, 9)));
         b.partner_cpu = Some(kumite_sim::ai::Ai::new(2, 9, 0));
@@ -57,10 +58,10 @@ pub fn rules(a: &Assets, models: [usize; 2], team: [usize; 2], camera: Option<&P
                     }
                 }
                 // everyone standing in the picture sideways (the root, 900 up: 256 of the 512 pixels each way)
-                let (eye, forward, fovy) = kumite_game::view_camera(&b.game.camera.view);
+                let (eye, forward, fovy) = tekken::view_camera(&b.game.camera.view);
                 let right = forward.cross(glam::Vec3::Y).normalize_or_zero();
                 for i in order.into_iter().filter(|&i| f.actor(i).unwrap().health > 0) {
-                    let d = (f.actor(i).unwrap().root() + glam::Vec3::Y * 900.0) / kumite_game::UNITS - eye;
+                    let d = (f.actor(i).unwrap().root() + glam::Vec3::Y * 900.0) / tekken::UNITS - eye;
                     let depth = d.dot(forward);
                     seen += 1;
                     off += usize::from(depth <= 0.0 || (d.dot(right) / depth).abs() > (fovy / 2.0).tan() * 256.0 / 240.0);

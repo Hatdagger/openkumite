@@ -4,7 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // tests: a failure stops them
 
 use kumite_assets::Assets;
-use kumite_game::tag::{Slot, TagGame, TagPhase};
+use kumite_game::tekken::tag::{Slot, TagGame, TagPhase};
 use kumite_sim::input::Pad;
 use ok_converter_common::io::StdFs;
 use std::path::PathBuf;
@@ -42,7 +42,7 @@ fn assets() -> Option<Assets> {
 fn brawl(a: &Assets, records: [usize; 4], teams: [usize; 4], human: bool) -> (TagGame, Vec<u64>, Vec<(usize, usize)>, f32) {
     let cpu = Some((2, 9));
     let slots: [Slot; 4] = std::array::from_fn(|k| Slot { record: records[k], cpu: if k == 0 && human { None } else { cpu } });
-    let mut g = TagGame::load(a, slots, teams.to_vec(), kumite_game::ai_data(a).unwrap(), 2).unwrap();
+    let mut g = TagGame::load(a, slots, teams.to_vec(), kumite_game::tekken::ai_data(a).unwrap(), 2).unwrap();
     g.set_arena(1);
     let (mut hashes, mut hits, mut widest) = (Vec::new(), Vec::new(), 0.0f32);
     while !g.finished() && hashes.len() < 60 * 60 * 8 {

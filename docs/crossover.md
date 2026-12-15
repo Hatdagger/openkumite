@@ -286,7 +286,7 @@ openkumite --assets ROOT --mode crossover --player t4:jin \
   --opponent doa2:kasumi --stage vf4:ARE --ai 1,2
 ```
 
-The fighter runs `kumite_doa2`'s own two-sided simulation (`action::crossover::Cross`): its side 0
+The fighter runs `kumite_game::dead_or_alive::doa2`'s own two-sided simulation (`action::crossover::Cross`): its side 0
 is the fighter, side 1 a stand-in with the same fighter's tables that each frame stands where the
 foreign fighter stands. Crossover decisions for DOA2 rules with no counterpart:
 
@@ -329,7 +329,7 @@ foreign fighter stands. Crossover decisions for DOA2 rules with no counterpart:
 - Her parts keep DOA2's own lighting formula but take the VF4 arena's lights; the arena's ambient
   counts by half, as VF4 materials take a share of it. Her drop shadow is the VF4 fighters' kind
   (her opaque triangles flattened on the floor). She raises no TTT landing dust.
-- With the DOA2 seat in `--ai`, DOA2's own CPU plays her (`kumite_doa2::cpu`, 0x2040C8, VS at NORMAL as
+- With the DOA2 seat in `--ai`, DOA2's own CPU plays her (`kumite_game::dead_or_alive::doa2::cpu`, 0x2040C8, VS at NORMAL as
   `round::start` sets a CPU side): it picks her strings, follow-ups, guards and holds itself and
   learns the opponent's habits from the stand-in's actions. Otherwise the pad drives her.
   A T4 opponent plays with Tekken 4's own CPU (above).
@@ -447,7 +447,7 @@ volumes, native command timing and paired throws. The capture report records
 `t4_body_scale` so videos can be traced to their actual calibration.
 
 Tekken 4's EXTRA FIGHTERS (TTT fighters in T4's own fights) go the other way:
-the TTT fighter is drawn and hit at `kumite_game::t4::TTT_SCALE`, 1.0293, about
+the TTT fighter is drawn and hit at `kumite_game::tekken::t4::TTT_SCALE`, 1.0293, about
 its feet. That is the median, over the 14 fighters both packs have, of T4's
 head-to-ankle span over TTT's (0.984 .. 1.073 by fighter); TTT's
 models stand at their profile heights, so every TTT fighter keeps its own size

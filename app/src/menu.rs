@@ -6,6 +6,7 @@
 use crate::art::{additive, int, modulate, num, pair, Art, Screen as View, Tex};
 use egui::Rect;
 use egui::{Color32, Pos2};
+use kumite_game::tekken;
 use serde_json::Value;
 
 /// The menus' system sounds (SePlay codes, bank 1; all through 0x800753BC(0, code, 0)), by their role (screens.json
@@ -770,7 +771,7 @@ impl Roster {
                 // no arenas, every fight on arena 0)
                 &gamedata.parent().and_then(|root| kumite_fs::read(&root.join("stages/index.json")).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default(),
                 &read("rounds.json"),
-                kumite_fs::exists(&gamedata.join("endings.json")).then(|| kumite_game::ending::EndingData::load(gamedata).map_err(|e| log::warn!("endings.json: {e:#}")).ok()).flatten(),
+                kumite_fs::exists(&gamedata.join("endings.json")).then(|| tekken::ending::EndingData::load(gamedata).map_err(|e| log::warn!("endings.json: {e:#}")).ok()).flatten(),
                 match gamedata.parent() {
                     Some(root) if roster["front_end"].is_object() => crate::ttt::arcade_arenas(root).into_iter().chain(crate::ttt::t4_arenas(root)).collect(),
                     _ => Vec::new(),
@@ -1028,8 +1029,8 @@ pub const GAME_OVER_FRAMES: u32 = 120;
 
 /// The continue count's voice at `countdown` (0x80050100): "continue?" as it shows, then each number 8 .. 1 as it
 /// shows (PS1, t3sim47: 88 frames after "continue?", every 90), then the end.
-pub fn continue_call(countdown: u32) -> Option<kumite_game::sound::Call> {
-    use kumite_game::sound::Call;
+pub fn continue_call(countdown: u32) -> Option<tekken::sound::Call> {
+    use kumite_game::tekken::sound::Call;
     match countdown {
         CONTINUE_FRAMES => Some(Call::ContinueStart),
         c if c % CONTINUE_STEP == 0 && c > 0 && c < CONTINUE_FRAMES => Some(Call::Count(c / CONTINUE_STEP)),
@@ -2986,7 +2987,7 @@ mod tests {
     /// The PS1 speaks every number from 8 down (t3sim47's arcade CONTINUE?: 8 at +88, 1 at +718, the end at +807).
     #[test]
     fn the_continue_count_speaks_8_to_1() {
-        use kumite_game::sound::Call;
+        use kumite_game::tekken::sound::Call;
         let calls: Vec<(u32, Call)> = (1..=CONTINUE_FRAMES).rev().filter_map(|c| continue_call(c).map(|k| (CONTINUE_FRAMES - c, k))).collect();
         let mut want = vec![(0, Call::ContinueStart)];
         want.extend((1..=8).rev().map(|n| (CONTINUE_FRAMES - n * CONTINUE_STEP, Call::Count(n))));
@@ -3033,7 +3034,7 @@ mod tests {
     #[test]
     fn arcade_opponents_play_their_stage_and_music() {
         let (Some(r), Ok(a)) = (roster(), kumite_assets::Assets::new(crate::test_assets())) else { return };
-        let Ok(sound) = kumite_game::sound::SoundData::load(&a) else { return };
+        let Ok(sound) = tekken::sound::SoundData::load(&a) else { return };
         #[rustfmt::skip]
         let table = [
             (0, 0, 7, "42", "16"), (1, 1, 8, "35", "10"), (2, 5, 9, "36", "11"), (3, 11, 10, "33", "09"), (4, 2, 11, "46", "20"),

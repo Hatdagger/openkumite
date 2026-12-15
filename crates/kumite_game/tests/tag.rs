@@ -3,7 +3,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // tests and tools: a failure stops them
 
 use kumite_assets::Assets;
-use kumite_game::tag::{Slot, TagGame, TagPhase};
+use kumite_game::tekken;
+use kumite_game::tekken::tag::{Slot, TagGame, TagPhase};
 use kumite_sim::input::Pad;
 use kumite_sim::melee::RETARGET_MARGIN;
 use std::path::PathBuf;
@@ -28,7 +29,7 @@ fn four_cpus_play_a_match() {
     let Some(a) = assets() else { return };
     let cpu = Some((2, 9));
     let slots = [MODEL_71, MODEL_79, MODEL_103, MODEL_87].map(|record| Slot { record, cpu });
-    let mut g = TagGame::load(&a, slots, vec![0, 0, 1, 1], kumite_game::ai_data(&a).unwrap(), 2).expect("load");
+    let mut g = TagGame::load(&a, slots, vec![0, 0, 1, 1], tekken::ai_data(&a).unwrap(), 2).expect("load");
     let mut struck = [false; 4];
     let mut hit = [false; 4];
     let mut frames = 0;
@@ -57,7 +58,7 @@ fn four_cpus_play_a_match() {
 fn the_rounds_run_on_the_clock_set() {
     let Some(a) = assets() else { return };
     let slots = [MODEL_71, MODEL_79, MODEL_103, MODEL_87].map(|record| Slot { record, cpu: None });
-    let mut g = TagGame::load(&a, slots, vec![0, 0, 1, 1], kumite_game::ai_data(&a).unwrap(), 2).expect("load").with_round_frames(300);
+    let mut g = TagGame::load(&a, slots, vec![0, 0, 1, 1], tekken::ai_data(&a).unwrap(), 2).expect("load").with_round_frames(300);
     for round in 1..=2 {
         assert_eq!(g.melee.clock, 300);
         let (mut fought, mut frames) = (0, 0);
@@ -78,7 +79,7 @@ fn the_rounds_run_on_the_clock_set() {
 fn targets_are_the_cheapest_foes() {
     let Some(a) = assets() else { return };
     let slots = [MODEL_71, MODEL_79, MODEL_103, MODEL_87].map(|record| Slot { record, cpu: None });
-    let mut g = TagGame::load(&a, slots, vec![0, 0, 1, 1], kumite_game::ai_data(&a).unwrap(), 1).expect("load");
+    let mut g = TagGame::load(&a, slots, vec![0, 0, 1, 1], tekken::ai_data(&a).unwrap(), 1).expect("load");
     for _ in 0..400 {
         g.step([Pad::default(); 4]);
     }
@@ -113,7 +114,7 @@ fn each_for_themselves_the_last_one_standing_wins() {
     let Some(a) = assets() else { return };
     let cpu = Some((2, 9));
     let slots = [MODEL_71, MODEL_79, MODEL_103, MODEL_87].map(|record| Slot { record, cpu });
-    let mut g = TagGame::load(&a, slots, vec![0, 1, 2, 3], kumite_game::ai_data(&a).unwrap(), 2).expect("load");
+    let mut g = TagGame::load(&a, slots, vec![0, 1, 2, 3], tekken::ai_data(&a).unwrap(), 2).expect("load");
     assert_eq!(g.wins.len(), 4);
     let mut hit_by = [[false; 4]; 4];
     let mut frames = 0;
@@ -147,7 +148,7 @@ fn a_cpu_turns_round_to_its_target_behind() {
     }
     let slot = |record, cpu| Slot { record, cpu };
     let slots = [slot(MODEL_904, Some((2, 9))), slot(MODEL_902, Some((2, 9))), slot(MODEL_904, None), slot(MODEL_902, None)];
-    let mut g = TagGame::load(&a, slots, vec![0, 0, 1, 1], kumite_game::ai_data(&a).unwrap(), 1).expect("load");
+    let mut g = TagGame::load(&a, slots, vec![0, 0, 1, 1], tekken::ai_data(&a).unwrap(), 1).expect("load");
     while g.phase != TagPhase::Fight {
         g.step([Pad::default(); 4]);
     }
@@ -202,7 +203,7 @@ fn target_presses_lock_on_and_play_again_alike() {
     let Some(a) = assets() else { return };
     let mut slots = [MODEL_71, MODEL_79, MODEL_103, MODEL_87].map(|record| Slot { record, cpu: Some((2, 9)) });
     slots[0].cpu = None;
-    let load = || TagGame::load(&a, slots, vec![0, 1, 2, 3], kumite_game::ai_data(&a).unwrap(), 2).expect("load");
+    let load = || TagGame::load(&a, slots, vec![0, 1, 2, 3], tekken::ai_data(&a).unwrap(), 2).expect("load");
     // a press every 2 s, and some moves between
     let pad = |f: usize| Pad {
         right: f % 50 < 20,

@@ -6,7 +6,7 @@
 //! (`__okaudio.loop`: a buffer source, which loops seamlessly from `loopStart`), and so do Tekken 3's sounds, each on
 //! its SPU voice (stopped at the voice's next sound or key off) as the native player's.
 
-use kumite_game::sound::Track;
+use kumite_game::tekken::sound::Track;
 use std::collections::HashMap;
 use std::path::Path;
 use wasm_bindgen::JsCast;
@@ -187,7 +187,7 @@ impl Audio {
 
     /// A fight's sound: Tekken 3's keys its voice off first (SePlay 0x800753BC; one without a file only that), a
     /// looping one plays on from its loop point until then (Web Audio); the others as [`Audio::sfx`].
-    pub fn sound(&mut self, s: &kumite_game::sound::Sound) {
+    pub fn sound(&mut self, s: &kumite_game::tekken::sound::Sound) {
         let Some(v) = s.voice else { return self.sfx(&s.file, s.volume, s.speed) };
         self.key_off(v);
         if s.file.as_os_str().is_empty() || self.muted || !allowed() {

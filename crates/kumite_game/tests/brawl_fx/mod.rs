@@ -2,7 +2,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)] // tests: a failure stops them
 
 use kumite_assets::Assets;
-use kumite_game::tag::{Slot, TagGame, TagPhase};
+use kumite_game::tekken;
+use kumite_game::tekken::tag::{Slot, TagGame, TagPhase};
 use kumite_sim::input::Pad;
 
 /// Actor 0 (`records[0]`, facing +x) plays `script` at actor 2 standing `gap` in front, actor 1 in the way halfway,
@@ -10,7 +11,7 @@ use kumite_sim::input::Pad;
 /// something additive is drawn within a metre of each one's root, the state hashes.
 pub fn in_the_way(a: &Assets, records: [usize; 4], teams: [usize; 4], script: &str, gap: f32) -> (Vec<(usize, usize, u32)>, [usize; 4], Vec<u64>) {
     let slots = records.map(|record| Slot { record, cpu: None });
-    let mut g = TagGame::load(a, slots, teams.to_vec(), kumite_game::ai_data(a).unwrap(), 2).expect("load");
+    let mut g = TagGame::load(a, slots, teams.to_vec(), tekken::ai_data(a).unwrap(), 2).expect("load");
     while g.phase != TagPhase::Fight {
         g.step([Pad::default(); 4]);
     }
@@ -20,9 +21,9 @@ pub fn in_the_way(a: &Assets, records: [usize; 4], teams: [usize; 4], script: &s
         (f.position, f.yaw, f.root_yaw, f.guard_input) = (glam::Vec3::new(x, 0.0, z), yaw, yaw, false);
     }
     g.melee.target[0] = 2;
-    let mut vfx = kumite_game::vfx::Vfx::new(a);
+    let mut vfx = tekken::vfx::Vfx::new(a);
     let (mut hits, mut near, mut hashes) = (Vec::new(), [0; 4], Vec::new());
-    for pad in kumite_game::parse_script(script).unwrap() {
+    for pad in tekken::parse_script(script).unwrap() {
         g.step([pad, Pad::default(), Pad::default(), Pad::default()]);
         hashes.push(g.state_hash());
         hits.extend(g.melee.hits.iter().map(|h| (h.attacker, h.victim, h.limb)));
@@ -34,12 +35,12 @@ pub fn in_the_way(a: &Assets, records: [usize; 4], teams: [usize; 4], script: &s
             Some(place.transform_point3(pose.get(node)?.w_axis.truncate()))
         };
         let node = |i: usize, name: &str| g.bodies[i].character.nodes.iter().position(|n| n.name == name);
-        vfx.step_actors(&g.melee.hits, &models, &actors, kumite_game::view_camera(&g.camera.view).0, &at, &node, false);
+        vfx.step_actors(&g.melee.hits, &models, &actors, tekken::view_camera(&g.camera.view).0, &at, &node, false);
         vfx.objects(&g.melee.objects, &models);
         let drawn = vfx.sprites();
         for (k, n) in near.iter_mut().enumerate() {
             let root = g.melee.actors[k].root() / 1000.0;
-            *n += usize::from(drawn.iter().any(|s| s.blend == kumite_game::vfx::Blend::Add && s.pos.distance(root) < 1.0));
+            *n += usize::from(drawn.iter().any(|s| s.blend == tekken::vfx::Blend::Add && s.pos.distance(root) < 1.0));
         }
     }
     eprintln!("{records:?} {teams:?} {script}: hits {hits:?}, drawn near {near:?}");

@@ -6,6 +6,7 @@
 use crate::art::{int as u, num as n, pair as xy, Art, Screen as View, Tex};
 use crate::menu::{sfx, Key};
 use egui::Color32;
+use kumite_game::tekken;
 use kumite_sim::input::Pad;
 use kumite_sim::HitEvent;
 use serde_json::Value;
@@ -367,7 +368,7 @@ impl Practice {
                 if self.markers.len() >= d.marker_ring {
                     self.markers.remove(0);
                 }
-                self.markers.push(Marker { kind, timer: d.marker_frames, point: h.point / kumite_game::UNITS, screen: Default::default() });
+                self.markers.push(Marker { kind, timer: d.marker_frames, point: h.point / tekken::UNITS, screen: Default::default() });
             }
         }
     }
@@ -659,9 +660,9 @@ mod tests {
         let mut p = Practice::new(d);
         for value in STAND..CONTROLLER {
             p.values[0][2] = value;
-            let mut g = kumite_game::Game::load(&a, [71, 71]).expect("Paul");
+            let mut g = tekken::Game::load(&a, [71, 71]).expect("Paul");
             assert!(g.fight.fighters[1].play_alias(153));
-            let lying = |g: &kumite_game::Game| g.fight.fighters[1].current_move(&g.fight.data).posture.raw & 0x204 != 0;
+            let lying = |g: &tekken::Game| g.fight.fighters[1].current_move(&g.fight.data).posture.raw & 0x204 != 0;
             let mut up = None;
             for k in 0..60 {
                 let f = &g.fight;

@@ -5,9 +5,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // tests: a failure stops them
 
 use kumite_assets::Assets;
-use kumite_game::bout::{Bout, Phase};
-use kumite_game::sound::{SoundData, SoundState};
-use kumite_game::{parse_script, Game};
+use kumite_game::tekken;
+use kumite_game::tekken::bout::{Bout, Phase};
+use kumite_game::tekken::sound::{SoundData, SoundState};
+use kumite_game::tekken::{parse_script, Game};
 use kumite_sim::input::Pad;
 
 /// Paul's and Lei's first models (movesets/index.json).
@@ -28,7 +29,7 @@ struct Run {
 }
 
 fn run(a: &Assets) -> Run {
-    let mut b = Bout::new(Game::load(a, [PAUL, LEI]).unwrap(), kumite_game::ai_data(a).unwrap(), 2, false);
+    let mut b = Bout::new(Game::load(a, [PAUL, LEI]).unwrap(), tekken::ai_data(a).unwrap(), 2, false);
     // Paul: a jab from the start, walk in, a jab; Lei walks in (no guard while walking)
     let p1 = parse_script("n*4,1,n*76,f*30,n*10,1,n*60").unwrap();
     let p2 = parse_script("n*20,b*400").unwrap();
@@ -87,9 +88,9 @@ fn start_skips_the_character_entrance_and_keeps_the_round_call() {
     for team in [false, true] {
         let mut g = Game::load(&a, [PAUL, LEI]).unwrap();
         if team {
-            g.start_tag([kumite_game::Actor::load(&a, LAW).unwrap(), kumite_game::Actor::load(&a, JIN).unwrap()]);
+            g.start_tag([tekken::Actor::load(&a, LAW).unwrap(), tekken::Actor::load(&a, JIN).unwrap()]);
         }
-        let mut b = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, true);
+        let mut b = Bout::new(g, tekken::ai_data(&a).unwrap(), 2, true);
         b.team_intro = team;
         for _ in 0..12 {
             b.step([Pad::default(); 2]);
@@ -158,7 +159,7 @@ fn paul_against_lei() {
 
 /// Xiaoyu's jab at Lei standing `gap` away: did it reach him (a hit or a block)?
 fn xiaoyu_jab_reaches(a: &Assets, gap: f32) -> bool {
-    let mut b = Bout::new(Game::load(a, [XIAOYU, LEI]).unwrap(), kumite_game::ai_data(a).unwrap(), 2, false);
+    let mut b = Bout::new(Game::load(a, [XIAOYU, LEI]).unwrap(), tekken::ai_data(a).unwrap(), 2, false);
     while b.phase != Phase::Fight {
         b.step([Pad::default(); 2]);
     }
@@ -189,7 +190,7 @@ fn a_strike_reaches_in_the_pose_of_its_frame() {
 #[test]
 fn a_move_takes_a_held_direction_in_its_end_window() {
     let Some(a) = assets() else { return };
-    let mut b = Bout::new(Game::load(&a, [XIAOYU, LEI]).unwrap(), kumite_game::ai_data(&a).unwrap(), 2, false);
+    let mut b = Bout::new(Game::load(&a, [XIAOYU, LEI]).unwrap(), tekken::ai_data(&a).unwrap(), 2, false);
     while b.phase != Phase::Fight {
         b.step([Pad::default(); 2]);
     }
@@ -207,7 +208,7 @@ fn a_move_takes_a_held_direction_in_its_end_window() {
 #[test]
 fn a_jump_goes_toward_the_opponent() {
     let Some(a) = assets() else { return };
-    let mut b = Bout::new(Game::load(&a, [PAUL, LEI]).unwrap(), kumite_game::ai_data(&a).unwrap(), 2, false);
+    let mut b = Bout::new(Game::load(&a, [PAUL, LEI]).unwrap(), tekken::ai_data(&a).unwrap(), 2, false);
     while b.phase != Phase::Fight {
         b.step([Pad::default(); 2]);
     }
@@ -221,7 +222,7 @@ fn a_jump_goes_toward_the_opponent() {
     assert!((950.0..1100.0).contains(&went), "{went}");
     // against Hwoarang (audit 0_cmd02, the PS2's two frames of pad latency): the last frame's pair distance, 1976
     // less 500 over 29 frames, 50, times the sine 0x7FF8 over 0x7FFF: 49 a frame, -1000 to 29 as in PCSX2
-    let mut b = Bout::new(Game::load(&a, [PAUL, HWOARANG]).unwrap(), kumite_game::ai_data(&a).unwrap(), 2, false);
+    let mut b = Bout::new(Game::load(&a, [PAUL, HWOARANG]).unwrap(), tekken::ai_data(&a).unwrap(), 2, false);
     while b.phase != Phase::Fight {
         b.step([Pad::default(); 2]);
     }
@@ -237,7 +238,7 @@ fn a_jump_goes_toward_the_opponent() {
 #[test]
 fn a_sidestep_circles_the_opponent() {
     let Some(a) = assets() else { return };
-    let mut b = Bout::new(Game::load(&a, [JULIA, HWOARANG]).unwrap(), kumite_game::ai_data(&a).unwrap(), 2, false);
+    let mut b = Bout::new(Game::load(&a, [JULIA, HWOARANG]).unwrap(), tekken::ai_data(&a).unwrap(), 2, false);
     while b.phase != Phase::Fight {
         b.step([Pad::default(); 2]);
     }
@@ -255,7 +256,7 @@ fn a_sidestep_circles_the_opponent() {
 #[test]
 fn a_ground_roll_goes_sideways() {
     let Some(a) = assets() else { return };
-    let mut b = Bout::new(Game::load(&a, [KING, LEI]).unwrap(), kumite_game::ai_data(&a).unwrap(), 2, false);
+    let mut b = Bout::new(Game::load(&a, [KING, LEI]).unwrap(), tekken::ai_data(&a).unwrap(), 2, false);
     while b.phase != Phase::Fight {
         b.step([Pad::default(); 2]);
     }
@@ -281,7 +282,7 @@ fn a_ground_roll_goes_sideways() {
 fn back_turned_commands_as_on_the_ps2() {
     let Some(a) = assets() else { return };
     let run = |model: usize, script: &str| {
-        let mut b = Bout::new(Game::load(&a, [model, LEI]).unwrap(), kumite_game::ai_data(&a).unwrap(), 2, false);
+        let mut b = Bout::new(Game::load(&a, [model, LEI]).unwrap(), tekken::ai_data(&a).unwrap(), 2, false);
         while b.phase != Phase::Fight {
             b.step([Pad::default(); 2]);
         }
@@ -301,7 +302,7 @@ fn back_turned_commands_as_on_the_ps2() {
 #[test]
 fn a_motion_input_ending_in_a_direction_waits_for_the_stance() {
     let Some(a) = assets() else { return };
-    let mut b = Bout::new(Game::load(&a, [GUN_JACK, LEI]).unwrap(), kumite_game::ai_data(&a).unwrap(), 2, false);
+    let mut b = Bout::new(Game::load(&a, [GUN_JACK, LEI]).unwrap(), tekken::ai_data(&a).unwrap(), 2, false);
     while b.phase != Phase::Fight {
         b.step([Pad::default(); 2]);
     }
@@ -318,7 +319,7 @@ fn a_motion_input_ending_in_a_direction_waits_for_the_stance() {
 #[test]
 fn a_jumps_drift_as_on_the_ps2() {
     let Some(a) = assets() else { return };
-    let mut b = Bout::new(Game::load(&a, [TRUE_OGRE, LEI]).unwrap(), kumite_game::ai_data(&a).unwrap(), 2, false);
+    let mut b = Bout::new(Game::load(&a, [TRUE_OGRE, LEI]).unwrap(), tekken::ai_data(&a).unwrap(), 2, false);
     while b.phase != Phase::Fight {
         b.step([Pad::default(); 2]);
     }
@@ -337,8 +338,8 @@ fn a_jumps_drift_as_on_the_ps2() {
 fn a_jump_drifts_along_its_basis() {
     let Some(a) = assets() else { return };
     let mut g = Game::load(&a, [YOSHIMITSU, 426]).unwrap();
-    g.start_tag([kumite_game::Actor::load(&a, PAUL).unwrap(), kumite_game::Actor::load(&a, PAUL).unwrap()]);
-    let mut b = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, false);
+    g.start_tag([tekken::Actor::load(&a, PAUL).unwrap(), tekken::Actor::load(&a, PAUL).unwrap()]);
+    let mut b = Bout::new(g, tekken::ai_data(&a).unwrap(), 2, false);
     let hold = Pad { buttons: 3, ..Pad::default() };
     while b.phase != Phase::Fight {
         b.step([hold; 2]);
@@ -361,8 +362,8 @@ fn a_jump_drifts_along_its_basis() {
 fn a_jump_drift_floors_in_the_games_z() {
     let Some(a) = assets() else { return };
     let mut g = Game::load(&a, [624, 426]).unwrap();
-    g.start_tag([kumite_game::Actor::load(&a, PAUL).unwrap(), kumite_game::Actor::load(&a, PAUL).unwrap()]);
-    let mut b = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, false);
+    g.start_tag([tekken::Actor::load(&a, PAUL).unwrap(), tekken::Actor::load(&a, PAUL).unwrap()]);
+    let mut b = Bout::new(g, tekken::ai_data(&a).unwrap(), 2, false);
     let hold = Pad { buttons: 3, ..Pad::default() };
     while b.phase != Phase::Fight {
         b.step([hold; 2]);
@@ -385,8 +386,8 @@ fn a_jump_drift_floors_in_the_games_z() {
 fn a_strike_lands_in_the_pose_before_the_push() {
     let Some(a) = assets() else { return };
     let mut g = Game::load(&a, [672, 426]).unwrap();
-    g.start_tag([kumite_game::Actor::load(&a, PAUL).unwrap(), kumite_game::Actor::load(&a, PAUL).unwrap()]);
-    let mut b = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, false);
+    g.start_tag([tekken::Actor::load(&a, PAUL).unwrap(), tekken::Actor::load(&a, PAUL).unwrap()]);
+    let mut b = Bout::new(g, tekken::ai_data(&a).unwrap(), 2, false);
     let hold = Pad { buttons: 3, ..Pad::default() };
     while b.phase != Phase::Fight {
         b.step([hold; 2]);
@@ -410,8 +411,8 @@ fn a_strike_lands_in_the_pose_before_the_push() {
 fn the_push_spheres_turn_with_the_games_sines() {
     let Some(a) = assets() else { return };
     let mut g = Game::load(&a, [528, 426]).unwrap();
-    g.start_tag([kumite_game::Actor::load(&a, PAUL).unwrap(), kumite_game::Actor::load(&a, PAUL).unwrap()]);
-    let mut b = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, false);
+    g.start_tag([tekken::Actor::load(&a, PAUL).unwrap(), tekken::Actor::load(&a, PAUL).unwrap()]);
+    let mut b = Bout::new(g, tekken::ai_data(&a).unwrap(), 2, false);
     let hold = Pad { buttons: 3, ..Pad::default() };
     while b.phase != Phase::Fight {
         b.step([hold; 2]);
@@ -435,8 +436,8 @@ fn the_push_spheres_turn_with_the_games_sines() {
 fn the_tracking_turns_in_the_games_angles() {
     let Some(a) = assets() else { return };
     let mut g = Game::load(&a, [384, 426]).unwrap();
-    g.start_tag([kumite_game::Actor::load(&a, PAUL).unwrap(), kumite_game::Actor::load(&a, PAUL).unwrap()]);
-    let mut b = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, false);
+    g.start_tag([tekken::Actor::load(&a, PAUL).unwrap(), tekken::Actor::load(&a, PAUL).unwrap()]);
+    let mut b = Bout::new(g, tekken::ai_data(&a).unwrap(), 2, false);
     let hold = Pad { buttons: 3, ..Pad::default() };
     while b.phase != Phase::Fight {
         b.step([hold; 2]);
@@ -465,8 +466,8 @@ fn the_tracking_turns_in_the_games_angles() {
 fn a_sidestep_turns_and_a_reaction_eases_as_the_game() {
     let Some(a) = assets() else { return };
     let mut g = Game::load(&a, [PAUL, 426]).unwrap();
-    g.start_tag([kumite_game::Actor::load(&a, PAUL).unwrap(), kumite_game::Actor::load(&a, PAUL).unwrap()]);
-    let mut b = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, false);
+    g.start_tag([tekken::Actor::load(&a, PAUL).unwrap(), tekken::Actor::load(&a, PAUL).unwrap()]);
+    let mut b = Bout::new(g, tekken::ai_data(&a).unwrap(), 2, false);
     let hold = Pad { buttons: 3, ..Pad::default() };
     while b.phase != Phase::Fight {
         b.step([hold; 2]);
@@ -490,8 +491,8 @@ fn a_sidestep_turns_and_a_reaction_eases_as_the_game() {
 fn the_struck_turn_in_the_hit_stop() {
     let Some(a) = assets() else { return };
     let mut g = Game::load(&a, [PAUL, 426]).unwrap();
-    g.start_tag([kumite_game::Actor::load(&a, PAUL).unwrap(), kumite_game::Actor::load(&a, PAUL).unwrap()]);
-    let mut b = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, false);
+    g.start_tag([tekken::Actor::load(&a, PAUL).unwrap(), tekken::Actor::load(&a, PAUL).unwrap()]);
+    let mut b = Bout::new(g, tekken::ai_data(&a).unwrap(), 2, false);
     let hold = Pad { buttons: 3, ..Pad::default() };
     while b.phase != Phase::Fight {
         b.step([hold; 2]);
@@ -510,8 +511,8 @@ fn the_struck_turn_in_the_hit_stop() {
 fn a_reaction_starts_the_frame_after_the_hit() {
     let Some(a) = assets() else { return };
     let mut g = Game::load(&a, [492, 426]).unwrap();
-    g.start_tag([kumite_game::Actor::load(&a, PAUL).unwrap(), kumite_game::Actor::load(&a, PAUL).unwrap()]);
-    let mut b = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, false);
+    g.start_tag([tekken::Actor::load(&a, PAUL).unwrap(), tekken::Actor::load(&a, PAUL).unwrap()]);
+    let mut b = Bout::new(g, tekken::ai_data(&a).unwrap(), 2, false);
     let hold = Pad { buttons: 3, ..Pad::default() };
     while b.phase != Phase::Fight {
         b.step([hold; 2]);
@@ -535,8 +536,8 @@ fn a_reaction_starts_the_frame_after_the_hit() {
 fn a_reversal_starts_the_frame_after_the_hit() {
     let Some(a) = assets() else { return };
     let mut g = Game::load(&a, [LAW, 426]).unwrap();
-    g.start_tag([kumite_game::Actor::load(&a, PAUL).unwrap(), kumite_game::Actor::load(&a, PAUL).unwrap()]);
-    let mut b = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, false);
+    g.start_tag([tekken::Actor::load(&a, PAUL).unwrap(), tekken::Actor::load(&a, PAUL).unwrap()]);
+    let mut b = Bout::new(g, tekken::ai_data(&a).unwrap(), 2, false);
     let hold = Pad { buttons: 3, ..Pad::default() };
     while b.phase != Phase::Fight {
         b.step([hold; 2]);
@@ -560,8 +561,8 @@ fn a_reversal_starts_the_frame_after_the_hit() {
 fn a_chicken_turns_the_reverser_round() {
     let Some(a) = assets() else { return };
     let mut g = Game::load(&a, [PAUL, 426]).unwrap();
-    g.start_tag([kumite_game::Actor::load(&a, PAUL).unwrap(), kumite_game::Actor::load(&a, PAUL).unwrap()]);
-    let mut b = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, false);
+    g.start_tag([tekken::Actor::load(&a, PAUL).unwrap(), tekken::Actor::load(&a, PAUL).unwrap()]);
+    let mut b = Bout::new(g, tekken::ai_data(&a).unwrap(), 2, false);
     while b.phase != Phase::Fight {
         b.step([Pad { buttons: 3, ..Pad::default() }; 2]);
     }
@@ -584,8 +585,8 @@ fn a_chicken_turns_the_reverser_round() {
 fn a_chickened_reverser_takes_the_breakers_scale() {
     let Some(a) = assets() else { return };
     let mut g = Game::load(&a, [NINA, 426]).unwrap();
-    g.start_tag([kumite_game::Actor::load(&a, PAUL).unwrap(), kumite_game::Actor::load(&a, PAUL).unwrap()]);
-    let mut b = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, false);
+    g.start_tag([tekken::Actor::load(&a, PAUL).unwrap(), tekken::Actor::load(&a, PAUL).unwrap()]);
+    let mut b = Bout::new(g, tekken::ai_data(&a).unwrap(), 2, false);
     while b.phase != Phase::Fight {
         b.step([Pad { buttons: 3, ..Pad::default() }; 2]);
     }
@@ -608,8 +609,8 @@ fn a_chickened_reverser_takes_the_breakers_scale() {
 fn a_chain_throw_part_keeps_the_origin() {
     let Some(a) = assets() else { return };
     let mut g = Game::load(&a, [NINA, 426]).unwrap();
-    g.start_tag([kumite_game::Actor::load(&a, PAUL).unwrap(), kumite_game::Actor::load(&a, PAUL).unwrap()]);
-    let mut b = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, false);
+    g.start_tag([tekken::Actor::load(&a, PAUL).unwrap(), tekken::Actor::load(&a, PAUL).unwrap()]);
+    let mut b = Bout::new(g, tekken::ai_data(&a).unwrap(), 2, false);
     while b.phase != Phase::Fight {
         b.step([Pad { buttons: 3, ..Pad::default() }; 2]);
     }
@@ -633,8 +634,8 @@ fn a_chain_throw_part_keeps_the_origin() {
 fn a_throw_links_as_the_game() {
     let Some(a) = assets() else { return };
     let mut g = Game::load(&a, [654, 426]).unwrap();
-    g.start_tag([kumite_game::Actor::load(&a, PAUL).unwrap(), kumite_game::Actor::load(&a, PAUL).unwrap()]);
-    let mut b = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, false);
+    g.start_tag([tekken::Actor::load(&a, PAUL).unwrap(), tekken::Actor::load(&a, PAUL).unwrap()]);
+    let mut b = Bout::new(g, tekken::ai_data(&a).unwrap(), 2, false);
     let hold = Pad { buttons: 3, ..Pad::default() };
     while b.phase != Phase::Fight {
         b.step([hold; 2]);
@@ -693,8 +694,8 @@ fn play_tag(m: [usize; 2], script: &str, alias: usize, frames: &[u32]) -> Vec<(f
 fn play_pair(m: [usize; 2], scripts: [&str; 2], who: usize, alias: usize, frames: &[u32]) -> Vec<(f32, f32)> {
     let Some(a) = assets() else { return Vec::new() };
     let mut g = Game::load(&a, m).unwrap();
-    g.start_tag([kumite_game::Actor::load(&a, PAUL).unwrap(), kumite_game::Actor::load(&a, PAUL).unwrap()]);
-    let mut b = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, false);
+    g.start_tag([tekken::Actor::load(&a, PAUL).unwrap(), tekken::Actor::load(&a, PAUL).unwrap()]);
+    let mut b = Bout::new(g, tekken::ai_data(&a).unwrap(), 2, false);
     while b.phase != Phase::Fight {
         b.step([Pad { buttons: 3, ..Pad::default() }; 2]);
     }
@@ -715,7 +716,7 @@ fn play_pair(m: [usize; 2], scripts: [&str; 2], who: usize, alias: usize, frames
 #[test]
 fn full_health_keeps_its_fraction() {
     let Some(a) = assets() else { return };
-    let b = Bout::new(Game::load(&a, [PAUL, 426]).unwrap(), kumite_game::ai_data(&a).unwrap(), 2, false);
+    let b = Bout::new(Game::load(&a, [PAUL, 426]).unwrap(), tekken::ai_data(&a).unwrap(), 2, false);
     let f = &b.game.fight.fighters[1];
     assert_eq!((f.max_health, f.health), (619315 << 4, 619315 << 4));
     assert!(f.health - 151 * kumite_sim::ONE > 0);
@@ -741,8 +742,8 @@ fn the_tag_runs_off_and_comes_in_as_the_game() {
 fn the_camera_chases_a_run_off_as_the_game() {
     let Some(a) = assets() else { return };
     let mut g = Game::load(&a, [450, 426]).unwrap();
-    g.start_tag([kumite_game::Actor::load(&a, PAUL).unwrap(), kumite_game::Actor::load(&a, PAUL).unwrap()]);
-    let mut b = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, false);
+    g.start_tag([tekken::Actor::load(&a, PAUL).unwrap(), tekken::Actor::load(&a, PAUL).unwrap()]);
+    let mut b = Bout::new(g, tekken::ai_data(&a).unwrap(), 2, false);
     while b.phase != Phase::Fight {
         b.step([Pad { buttons: 3, ..Pad::default() }; 2]);
     }
@@ -764,8 +765,8 @@ fn the_camera_chases_a_run_off_as_the_game() {
 fn the_push_after_a_throw_steps_from_its_end() {
     let Some(a) = assets() else { return };
     let mut g = Game::load(&a, [624, 426]).unwrap();
-    g.start_tag([kumite_game::Actor::load(&a, PAUL).unwrap(), kumite_game::Actor::load(&a, PAUL).unwrap()]);
-    let mut b = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, false);
+    g.start_tag([tekken::Actor::load(&a, PAUL).unwrap(), tekken::Actor::load(&a, PAUL).unwrap()]);
+    let mut b = Bout::new(g, tekken::ai_data(&a).unwrap(), 2, false);
     while b.phase != Phase::Fight {
         b.step([Pad { buttons: 3, ..Pad::default() }; 2]);
     }
@@ -789,8 +790,8 @@ fn the_push_after_a_throw_steps_from_its_end() {
 fn the_tracking_reads_last_frames_jump_window() {
     let Some(a) = assets() else { return };
     let mut g = Game::load(&a, [516, 426]).unwrap();
-    g.start_tag([kumite_game::Actor::load(&a, PAUL).unwrap(), kumite_game::Actor::load(&a, PAUL).unwrap()]);
-    let mut b = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, false);
+    g.start_tag([tekken::Actor::load(&a, PAUL).unwrap(), tekken::Actor::load(&a, PAUL).unwrap()]);
+    let mut b = Bout::new(g, tekken::ai_data(&a).unwrap(), 2, false);
     while b.phase != Phase::Fight {
         b.step([Pad { buttons: 3, ..Pad::default() }; 2]);
     }
@@ -813,8 +814,8 @@ fn the_tracking_reads_last_frames_jump_window() {
 fn an_end_link_with_no_turn_takes_the_facing_as_basis() {
     let Some(a) = assets() else { return };
     let mut g = Game::load(&a, [450, 426]).unwrap();
-    g.start_tag([kumite_game::Actor::load(&a, PAUL).unwrap(), kumite_game::Actor::load(&a, PAUL).unwrap()]);
-    let mut b = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, false);
+    g.start_tag([tekken::Actor::load(&a, PAUL).unwrap(), tekken::Actor::load(&a, PAUL).unwrap()]);
+    let mut b = Bout::new(g, tekken::ai_data(&a).unwrap(), 2, false);
     while b.phase != Phase::Fight {
         b.step([Pad { buttons: 3, ..Pad::default() }; 2]);
     }
@@ -839,8 +840,8 @@ fn an_end_link_with_no_turn_takes_the_facing_as_basis() {
 fn the_tag_throws_partner_comes_in_on_the_leaving_ones_angle() {
     let Some(a) = assets() else { return };
     let mut g = Game::load(&a, [585, 426]).unwrap();
-    g.start_tag([kumite_game::Actor::load(&a, PAUL).unwrap(), kumite_game::Actor::load(&a, PAUL).unwrap()]);
-    let mut b = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, false);
+    g.start_tag([tekken::Actor::load(&a, PAUL).unwrap(), tekken::Actor::load(&a, PAUL).unwrap()]);
+    let mut b = Bout::new(g, tekken::ai_data(&a).unwrap(), 2, false);
     while b.phase != Phase::Fight {
         b.step([Pad { buttons: 3, ..Pad::default() }; 2]);
     }
@@ -864,8 +865,8 @@ fn the_tag_throws_partner_comes_in_on_the_leaving_ones_angle() {
 fn a_struck_fighter_holds_the_ease_through_its_jump_window() {
     let Some(a) = assets() else { return };
     let mut g = Game::load(&a, [585, 426]).unwrap();
-    g.start_tag([kumite_game::Actor::load(&a, PAUL).unwrap(), kumite_game::Actor::load(&a, PAUL).unwrap()]);
-    let mut b = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, false);
+    g.start_tag([tekken::Actor::load(&a, PAUL).unwrap(), tekken::Actor::load(&a, PAUL).unwrap()]);
+    let mut b = Bout::new(g, tekken::ai_data(&a).unwrap(), 2, false);
     while b.phase != Phase::Fight {
         b.step([Pad { buttons: 3, ..Pad::default() }; 2]);
     }
@@ -890,8 +891,8 @@ fn a_struck_fighter_holds_the_ease_through_its_jump_window() {
 fn a_rehit_into_the_same_reaction_ends_its_ease() {
     let Some(a) = assets() else { return };
     let mut g = Game::load(&a, [585, 426]).unwrap();
-    g.start_tag([kumite_game::Actor::load(&a, PAUL).unwrap(), kumite_game::Actor::load(&a, PAUL).unwrap()]);
-    let mut b = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, false);
+    g.start_tag([tekken::Actor::load(&a, PAUL).unwrap(), tekken::Actor::load(&a, PAUL).unwrap()]);
+    let mut b = Bout::new(g, tekken::ai_data(&a).unwrap(), 2, false);
     while b.phase != Phase::Fight {
         b.step([Pad { buttons: 3, ..Pad::default() }; 2]);
     }
@@ -913,8 +914,8 @@ fn a_rehit_into_the_same_reaction_ends_its_ease() {
 fn the_partner_comes_in_turning_to_the_opponent() {
     let Some(a) = assets() else { return };
     let mut g = Game::load(&a, [624, 426]).unwrap();
-    g.start_tag([kumite_game::Actor::load(&a, PAUL).unwrap(), kumite_game::Actor::load(&a, PAUL).unwrap()]);
-    let mut b = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, false);
+    g.start_tag([tekken::Actor::load(&a, PAUL).unwrap(), tekken::Actor::load(&a, PAUL).unwrap()]);
+    let mut b = Bout::new(g, tekken::ai_data(&a).unwrap(), 2, false);
     let hold = Pad { buttons: 3, ..Pad::default() };
     while b.phase != Phase::Fight {
         b.step([hold; 2]);
@@ -944,12 +945,12 @@ fn the_partner_comes_in_turning_to_the_opponent() {
 fn yoshimitsus_side_throw_camera_samples_on_odd_frames() {
     let Some(a) = assets() else { return };
     let mut g = Game::load(&a, [YOSHIMITSU, HWOARANG]).unwrap();
-    g.start_tag([kumite_game::Actor::load(&a, PAUL).unwrap(), kumite_game::Actor::load(&a, PAUL).unwrap()]);
+    g.start_tag([tekken::Actor::load(&a, PAUL).unwrap(), tekken::Actor::load(&a, PAUL).unwrap()]);
     g.set_arena(16);
     // (the sound player: Yoshimitsu's grab draws its voice, 0x376578, two frames before its camera's draws)
     let voices = g.fight.fighters.each_ref().map(|f| f.character.unwrap_or(0) as usize);
-    g.sound = Some(Box::new(kumite_game::sound::FightSound::new(std::sync::Arc::new(SoundData::load(&a).unwrap()), [String::new(), String::new()], voices, SoundState::default())));
-    let mut b = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, false);
+    g.sound = Some(Box::new(tekken::sound::FightSound::new(std::sync::Arc::new(SoundData::load(&a).unwrap()), [String::new(), String::new()], voices, SoundState::default())));
+    let mut b = Bout::new(g, tekken::ai_data(&a).unwrap(), 2, false);
     while b.phase != Phase::Fight {
         b.step([Pad { buttons: 3, ..Pad::default() }; 2]);
     }
@@ -988,9 +989,9 @@ fn yoshimitsus_side_throw_camera_samples_on_odd_frames() {
 fn arena_tasks(a: &Assets, g: &mut Game, stage: usize) {
     let stages: serde_json::Value = serde_json::from_slice(&std::fs::read(a.root.join("gamedata/stages.json")).unwrap()).unwrap();
     let s = stages["stages"].as_array().unwrap().iter().find(|s| s["id"] == stage).unwrap();
-    g.weather = kumite_game::weather::Weather::new(&s["weather"]);
+    g.weather = tekken::weather::Weather::new(&s["weather"]);
     for (n, p) in s["people"].as_array().into_iter().flatten().enumerate() {
-        let mut w = kumite_game::crowd::Walker::new(p, &s["walk"], &s["scales"], n as u32 + 1);
+        let mut w = tekken::crowd::Walker::new(p, &s["walk"], &s["scales"], n as u32 + 1);
         let base = p["model"].as_u64().unwrap();
         let models = std::iter::once(0).chain(p["script"].as_array().unwrap().iter().map(|x| x["model"].as_i64().unwrap_or(0))).map(|d| base.checked_add_signed(d).unwrap());
         for k in models {
@@ -1025,15 +1026,15 @@ fn arena_tasks(a: &Assets, g: &mut Game, stage: usize) {
 fn the_cpus_draw_and_choose_as_the_ps2s() {
     let Some(a) = assets() else { return };
     let mut g = Game::load(&a, [YOSHIMITSU, HWOARANG]).unwrap();
-    g.start_tag([kumite_game::Actor::load(&a, PAUL).unwrap(), kumite_game::Actor::load(&a, PAUL).unwrap()]);
+    g.start_tag([tekken::Actor::load(&a, PAUL).unwrap(), tekken::Actor::load(&a, PAUL).unwrap()]);
     g.set_arena(16);
     arena_tasks(&a, &mut g, 16);
-    let mut v = kumite_game::vfx::Vfx::new(&a);
+    let mut v = tekken::vfx::Vfx::new(&a);
     v.set_stage(16);
     g.dust = v.tag_dust();
     let voices = g.fight.fighters.each_ref().map(|f| f.character.unwrap_or(0) as usize);
-    g.sound = Some(Box::new(kumite_game::sound::FightSound::new(std::sync::Arc::new(SoundData::load(&a).unwrap()), [String::new(), String::new()], voices, SoundState::default())));
-    let mut b = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, false);
+    g.sound = Some(Box::new(tekken::sound::FightSound::new(std::sync::Arc::new(SoundData::load(&a).unwrap()), [String::new(), String::new()], voices, SoundState::default())));
+    let mut b = Bout::new(g, tekken::ai_data(&a).unwrap(), 2, false);
     b.set_cpu(0, Some((1, 0)));
     b.set_cpu(1, Some((1, 0)));
     // (PCSX2's +0x12C: the human guard flag the recording left them)
@@ -1163,15 +1164,15 @@ fn a_second_cpu_fight_draws_as_the_ps2s() {
 #[allow(clippy::type_complexity)]
 fn king_and_law(a: &Assets, arena: usize, level: (usize, usize), human: bool, skip: usize, row1: (u32, u32, [(i32, i32, u32); 2], [i16; 2], u32, Option<[u32; 3]>), ps2: &[(usize, u32)]) -> Bout {
     let mut g = Game::load(a, [384, LAW]).unwrap();
-    g.start_tag([kumite_game::Actor::load(a, NINA).unwrap(), kumite_game::Actor::load(a, XIAOYU).unwrap()]);
+    g.start_tag([tekken::Actor::load(a, NINA).unwrap(), tekken::Actor::load(a, XIAOYU).unwrap()]);
     g.set_arena(arena);
     arena_tasks(a, &mut g, arena);
-    let mut v = kumite_game::vfx::Vfx::new(a);
+    let mut v = tekken::vfx::Vfx::new(a);
     v.set_stage(arena);
     g.dust = v.tag_dust();
     let voices = g.fight.fighters.each_ref().map(|f| f.character.unwrap_or(0) as usize);
-    g.sound = Some(Box::new(kumite_game::sound::FightSound::new(std::sync::Arc::new(SoundData::load(a).unwrap()), [String::new(), String::new()], voices, SoundState::default())));
-    let mut b = Bout::new(g, kumite_game::ai_data(a).unwrap(), 2, false);
+    g.sound = Some(Box::new(tekken::sound::FightSound::new(std::sync::Arc::new(SoundData::load(a).unwrap()), [String::new(), String::new()], voices, SoundState::default())));
+    let mut b = Bout::new(g, tekken::ai_data(a).unwrap(), 2, false);
     while b.phase != Phase::Fight {
         b.step([Pad::default(); 2]);
     }
@@ -1261,8 +1262,8 @@ fn an_easy_cpu_fight_draws_as_the_ps2s() {
 fn eddys_run_off_follows_the_cameras_yaw() {
     let Some(a) = assets() else { return };
     let mut g = Game::load(&a, [450, HWOARANG]).unwrap();
-    g.start_tag([kumite_game::Actor::load(&a, PAUL).unwrap(), kumite_game::Actor::load(&a, PAUL).unwrap()]);
-    let mut b = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, false);
+    g.start_tag([tekken::Actor::load(&a, PAUL).unwrap(), tekken::Actor::load(&a, PAUL).unwrap()]);
+    let mut b = Bout::new(g, tekken::ai_data(&a).unwrap(), 2, false);
     while b.phase != Phase::Fight {
         b.step([Pad { buttons: 3, ..Pad::default() }; 2]);
     }
@@ -1288,8 +1289,8 @@ fn eddys_run_off_follows_the_cameras_yaw() {
 fn the_fight_camera_follows_as_the_game() {
     let Some(a) = assets() else { return };
     let mut g = Game::load(&a, [NINA, 426]).unwrap();
-    g.start_tag([kumite_game::Actor::load(&a, PAUL).unwrap(), kumite_game::Actor::load(&a, PAUL).unwrap()]);
-    let mut b = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, false);
+    g.start_tag([tekken::Actor::load(&a, PAUL).unwrap(), tekken::Actor::load(&a, PAUL).unwrap()]);
+    let mut b = Bout::new(g, tekken::ai_data(&a).unwrap(), 2, false);
     while b.phase != Phase::Fight {
         b.step([Pad { buttons: 3, ..Pad::default() }; 2]);
     }
@@ -1314,7 +1315,7 @@ fn the_fight_camera_follows_as_the_game() {
 #[test]
 fn the_fight_camera_turns_from_the_rounds_start() {
     let Some(a) = assets() else { return };
-    let mut b = Bout::new(Game::load(&a, [450, 426]).unwrap(), kumite_game::ai_data(&a).unwrap(), 2, false);
+    let mut b = Bout::new(Game::load(&a, [450, 426]).unwrap(), tekken::ai_data(&a).unwrap(), 2, false);
     while b.phase != Phase::Fight {
         b.step([Pad { buttons: 3, ..Pad::default() }; 2]);
     }
@@ -1329,7 +1330,7 @@ fn the_fight_camera_turns_from_the_rounds_start() {
 #[test]
 fn ogres_slot_0x13_strikes() {
     let Some(a) = assets() else { return };
-    let mut b = Bout::new(Game::load(&a, [OGRE_FIRST, LEI]).unwrap(), kumite_game::ai_data(&a).unwrap(), 2, false);
+    let mut b = Bout::new(Game::load(&a, [OGRE_FIRST, LEI]).unwrap(), tekken::ai_data(&a).unwrap(), 2, false);
     while b.phase != Phase::Fight {
         b.step([Pad::default(); 2]);
     }
@@ -1351,8 +1352,8 @@ fn ogres_slot_0x13_strikes() {
 fn yoshimitsus_sword_strikes() {
     let Some(a) = assets() else { return };
     let mut g = Game::load(&a, [YOSHIMITSU, HWOARANG]).unwrap();
-    g.start_tag([kumite_game::Actor::load(&a, PAUL).unwrap(), kumite_game::Actor::load(&a, PAUL).unwrap()]);
-    let mut b = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, false);
+    g.start_tag([tekken::Actor::load(&a, PAUL).unwrap(), tekken::Actor::load(&a, PAUL).unwrap()]);
+    let mut b = Bout::new(g, tekken::ai_data(&a).unwrap(), 2, false);
     while b.phase != Phase::Fight {
         b.step([Pad::default(); 2]);
     }
@@ -1370,12 +1371,12 @@ fn yoshimitsus_sword_strikes() {
 fn the_tails_strike_slots_are_where_the_ps2_has_them() {
     let Some(a) = assets() else { return };
     for (model, slot, want) in [(TRUE_OGRE, 20, glam::Vec3::new(-478.0, 704.0, -174.0)), (ROGER, 18, glam::Vec3::new(-167.0, 818.0, -140.0))] {
-        let mut b = Bout::new(Game::load(&a, [model, HWOARANG]).unwrap(), kumite_game::ai_data(&a).unwrap(), 2, false);
+        let mut b = Bout::new(Game::load(&a, [model, HWOARANG]).unwrap(), tekken::ai_data(&a).unwrap(), 2, false);
         while b.phase != Phase::Fight {
             b.step([Pad::default(); 2]);
         }
         let (pose, place) = b.game.pose(0);
-        let at = kumite_game::volumes(&b.game.bodies[0], &pose, place).bones[slot] - b.game.fight.fighters[0].root();
+        let at = tekken::volumes(&b.game.bodies[0], &pose, place).bones[slot] - b.game.fight.fighters[0].root();
         assert!(at.distance(want) < 150.0, "model {model} slot {slot}: {at}");
     }
 }
@@ -1388,8 +1389,8 @@ fn the_tails_strike_slots_are_where_the_ps2_has_them() {
 fn true_ogres_fire_burns() {
     let Some(a) = assets() else { return };
     let mut g = Game::load(&a, [TRUE_OGRE, HWOARANG]).unwrap();
-    g.start_tag([kumite_game::Actor::load(&a, PAUL).unwrap(), kumite_game::Actor::load(&a, PAUL).unwrap()]);
-    let mut b = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, false);
+    g.start_tag([tekken::Actor::load(&a, PAUL).unwrap(), tekken::Actor::load(&a, PAUL).unwrap()]);
+    let mut b = Bout::new(g, tekken::ai_data(&a).unwrap(), 2, false);
     while b.phase != Phase::Fight {
         b.step([Pad::default(); 2]);
     }
@@ -1413,8 +1414,8 @@ fn true_ogres_fire_burns() {
 fn true_ogres_low_fire_lands_as_on_the_ps2() {
     let Some(a) = assets() else { return };
     let mut g = Game::load(&a, [TRUE_OGRE, 426]).unwrap();
-    g.start_tag([kumite_game::Actor::load(&a, PAUL).unwrap(), kumite_game::Actor::load(&a, PAUL).unwrap()]);
-    let mut b = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, false);
+    g.start_tag([tekken::Actor::load(&a, PAUL).unwrap(), tekken::Actor::load(&a, PAUL).unwrap()]);
+    let mut b = Bout::new(g, tekken::ai_data(&a).unwrap(), 2, false);
     let hold = Pad { buttons: 3, ..Pad::default() };
     while b.phase != Phase::Fight {
         b.step([hold; 2]);
@@ -1438,10 +1439,10 @@ fn true_ogres_low_fire_lands_as_on_the_ps2() {
 /// frame (gp-0x74D8) and the faces (Hwoarang's blink 75 frames off; True Ogre's never comes).
 fn ogre_from_the_ps2s_rand(a: &Assets) -> Bout {
     let mut g = Game::load(a, [TRUE_OGRE, HWOARANG]).unwrap();
-    g.start_tag([kumite_game::Actor::load(a, PAUL).unwrap(), kumite_game::Actor::load(a, PAUL).unwrap()]);
+    g.start_tag([tekken::Actor::load(a, PAUL).unwrap(), tekken::Actor::load(a, PAUL).unwrap()]);
     let sound = std::sync::Arc::new(SoundData::load(a).unwrap());
-    g.sound = Some(Box::new(kumite_game::sound::FightSound::new(sound, [String::new(), String::new()], [0, 1], SoundState::default())));
-    let mut b = Bout::new(g, kumite_game::ai_data(a).unwrap(), 2, false);
+    g.sound = Some(Box::new(tekken::sound::FightSound::new(sound, [String::new(), String::new()], [0, 1], SoundState::default())));
+    let mut b = Bout::new(g, tekken::ai_data(a).unwrap(), 2, false);
     while b.phase != Phase::Fight {
         b.step([Pad::default(); 2]);
     }
@@ -1534,7 +1535,7 @@ fn true_ogres_fire_draws_from_the_ps2s_one_rand() {
 fn true_ogres_fire_sparks_and_sets_the_floor_alight() {
     let Some(a) = assets() else { return };
     let mut b = ogre_from_the_ps2s_rand(&a);
-    let mut v = kumite_game::vfx::Vfx::new(&a);
+    let mut v = tekken::vfx::Vfx::new(&a);
     let (mut sparks, mut floor, mut feet) = (0, 0, None);
     for (k, pad) in parse_script("n*63,f*30,n*2,1+2*2,n*150").unwrap().into_iter().enumerate() {
         // (the fire at his feet stands at his root as drawn the frame before the hit, player +0x590 / +0x598)
@@ -1567,12 +1568,12 @@ fn effects_log() {
     let Some(a) = assets() else { return };
     let model = std::env::var("OK_FX_MODEL").ok().and_then(|m| m.parse().ok()).unwrap_or(PAUL);
     let mut g = Game::load(&a, [model, HWOARANG]).unwrap();
-    g.start_tag([kumite_game::Actor::load(&a, PAUL).unwrap(), kumite_game::Actor::load(&a, KING).unwrap()]);
-    let mut b = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, false);
+    g.start_tag([tekken::Actor::load(&a, PAUL).unwrap(), tekken::Actor::load(&a, KING).unwrap()]);
+    let mut b = Bout::new(g, tekken::ai_data(&a).unwrap(), 2, false);
     while b.phase != Phase::Fight {
         b.step([Pad::default(); 2]);
     }
-    let mut v = kumite_game::vfx::Vfx::new(&a);
+    let mut v = tekken::vfx::Vfx::new(&a);
     let script = std::env::var("OK_FX_SCRIPT").unwrap_or_else(|_| "f*60,n*6,b+1+2*2,n*120".into());
     let p2 = parse_script("d*400").unwrap();
     for (k, pad) in parse_script(&script).unwrap().into_iter().enumerate() {
@@ -1580,8 +1581,8 @@ fn effects_log() {
         v.step(&b.game);
         let s = v.sprites();
         let heavy: std::collections::HashSet<u32> = v.data.as_ref().map(|d| d.heavy.iter().flat_map(|h| h.iter().copied()).collect()).unwrap_or_default();
-        let dust = |x: &&kumite_game::vfx::Sprite| x.blend == kumite_game::vfx::Blend::Alpha;
-        let kinds: [(&str, Vec<&kumite_game::vfx::Sprite>); 4] = [
+        let dust = |x: &&tekken::vfx::Sprite| x.blend == tekken::vfx::Blend::Alpha;
+        let kinds: [(&str, Vec<&tekken::vfx::Sprite>); 4] = [
             ("char", s.iter().filter(|x| x.sheet > 0).collect()),
             ("burst", s.iter().filter(|x| x.sheet == 0 && !heavy.contains(&x.cell) && !dust(x)).collect()),
             ("heavy", s.iter().filter(|x| x.sheet == 0 && heavy.contains(&x.cell)).collect()),
@@ -1605,12 +1606,12 @@ fn effects_log() {
 fn pauls_burning_fist_flames_as_it_charges() {
     let Some(a) = assets() else { return };
     let mut g = Game::load(&a, [PAUL, HWOARANG]).unwrap();
-    g.start_tag([kumite_game::Actor::load(&a, JIN).unwrap(), kumite_game::Actor::load(&a, KING).unwrap()]);
-    let mut b = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, false);
+    g.start_tag([tekken::Actor::load(&a, JIN).unwrap(), tekken::Actor::load(&a, KING).unwrap()]);
+    let mut b = Bout::new(g, tekken::ai_data(&a).unwrap(), 2, false);
     while b.phase != Phase::Fight {
         b.step([Pad::default(); 2]);
     }
-    let mut v = kumite_game::vfx::Vfx::new(&a);
+    let mut v = tekken::vfx::Vfx::new(&a);
     let (mut seen, mut flames) = (0, vec![]);
     for pad in parse_script("n*4,b+1+2*2,n*60").unwrap() {
         b.step([pad, Pad::default()]);
@@ -1631,14 +1632,14 @@ fn pauls_burning_fist_flames_as_it_charges() {
 fn devils_laser_strikes() {
     let Some(a) = assets() else { return };
     let mut g = Game::load(&a, [DEVIL, HWOARANG]).unwrap();
-    g.start_tag([kumite_game::Actor::load(&a, PAUL).unwrap(), kumite_game::Actor::load(&a, PAUL).unwrap()]);
-    let mut b = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, false);
+    g.start_tag([tekken::Actor::load(&a, PAUL).unwrap(), tekken::Actor::load(&a, PAUL).unwrap()]);
+    let mut b = Bout::new(g, tekken::ai_data(&a).unwrap(), 2, false);
     while b.phase != Phase::Fight {
         b.step([Pad::default(); 2]);
     }
     let mut at = None;
     // (drawn as the PS2's 0x3A8D08: strips along it, the eye flare its first 15 frames; a pack of format 65 on)
-    let mut v = kumite_game::vfx::Vfx::new(&a);
+    let mut v = tekken::vfx::Vfx::new(&a);
     let drawn = v.data.as_ref().is_some_and(|d| d.characters.get(&DEVIL).is_some_and(|c| c.burst.is_some()));
     let (mut strips, mut flares) = (0, 0);
     for pad in parse_script("n*4,1+2+3+4*2,n*80,n+1+2*2,n*60").unwrap() {
@@ -1661,7 +1662,7 @@ fn devils_laser_strikes() {
 #[test]
 fn true_ogres_arm_waves_as_on_the_ps2() {
     let Some(a) = assets() else { return };
-    let mut b = Bout::new(Game::load(&a, [TRUE_OGRE, HWOARANG]).unwrap(), kumite_game::ai_data(&a).unwrap(), 2, false);
+    let mut b = Bout::new(Game::load(&a, [TRUE_OGRE, HWOARANG]).unwrap(), tekken::ai_data(&a).unwrap(), 2, false);
     // (his intro alias 6, as the recording's flip gave him: × held at the call)
     b.step([parse_script("3").unwrap()[0], Pad::default()]);
     while b.phase != Phase::Fight {
@@ -1684,7 +1685,7 @@ fn true_ogres_arm_waves_as_on_the_ps2() {
 #[test]
 fn true_ogres_wave_starts_again_with_the_round_as_on_the_ps2() {
     let Some(a) = assets() else { return };
-    let mut b = Bout::new(Game::load(&a, [TRUE_OGRE, HWOARANG]).unwrap(), kumite_game::ai_data(&a).unwrap(), 2, false);
+    let mut b = Bout::new(Game::load(&a, [TRUE_OGRE, HWOARANG]).unwrap(), tekken::ai_data(&a).unwrap(), 2, false);
     while b.phase != Phase::Fight {
         b.step([Pad::default(); 2]);
     }
@@ -1700,11 +1701,11 @@ fn true_ogres_wave_starts_again_with_the_round_as_on_the_ps2() {
 #[test]
 fn yoshimitsus_mist_puffs() {
     let Some(a) = assets() else { return };
-    let mut b = Bout::new(Game::load(&a, [YOSHIMITSU, HWOARANG]).unwrap(), kumite_game::ai_data(&a).unwrap(), 2, false);
+    let mut b = Bout::new(Game::load(&a, [YOSHIMITSU, HWOARANG]).unwrap(), tekken::ai_data(&a).unwrap(), 2, false);
     while b.phase != Phase::Fight {
         b.step([Pad::default(); 2]);
     }
-    let mut v = kumite_game::vfx::Vfx::new(&a);
+    let mut v = tekken::vfx::Vfx::new(&a);
     let (mut puffs, mut drawn, mut hit) = (0, 0, false);
     for pad in parse_script("n*20,b*3,b+1+2*2,b*12,1*2,n*100").unwrap() {
         b.step([pad, Pad::default()]);
@@ -1725,8 +1726,8 @@ fn yoshimitsus_mist_puffs() {
 fn jack2s_walk_pushes_and_his_grab_misses_as_on_the_ps2() {
     let Some(a) = assets() else { return };
     let mut g = Game::load(&a, [603, HWOARANG]).unwrap();
-    g.start_tag([kumite_game::Actor::load(&a, PAUL).unwrap(), kumite_game::Actor::load(&a, PAUL).unwrap()]);
-    let mut b = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, false);
+    g.start_tag([tekken::Actor::load(&a, PAUL).unwrap(), tekken::Actor::load(&a, PAUL).unwrap()]);
+    let mut b = Bout::new(g, tekken::ai_data(&a).unwrap(), 2, false);
     while b.phase != Phase::Fight {
         b.step([Pad::default(); 2]);
     }
@@ -1752,8 +1753,8 @@ fn jack2s_walk_pushes_and_his_grab_misses_as_on_the_ps2() {
 fn kazuyas_slots_and_walk_push_as_on_the_ps2() {
     let Some(a) = assets() else { return };
     let mut g = Game::load(&a, [585, 426]).unwrap();
-    g.start_tag([kumite_game::Actor::load(&a, PAUL).unwrap(), kumite_game::Actor::load(&a, PAUL).unwrap()]);
-    let mut b = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, false);
+    g.start_tag([tekken::Actor::load(&a, PAUL).unwrap(), tekken::Actor::load(&a, PAUL).unwrap()]);
+    let mut b = Bout::new(g, tekken::ai_data(&a).unwrap(), 2, false);
     while b.phase != Phase::Fight {
         b.step([Pad::default(); 2]);
     }
@@ -1806,8 +1807,8 @@ fn the_hit_frames_push_and_a_scaled_roots_height_as_on_the_ps2() {
     let Some(a) = assets() else { return };
     let run = |model: usize, script: &str, each: &mut dyn FnMut(&Bout)| {
         let mut g = Game::load(&a, [model, 426]).unwrap();
-        g.start_tag([kumite_game::Actor::load(&a, PAUL).unwrap(), kumite_game::Actor::load(&a, PAUL).unwrap()]);
-        let mut b = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, false);
+        g.start_tag([tekken::Actor::load(&a, PAUL).unwrap(), tekken::Actor::load(&a, PAUL).unwrap()]);
+        let mut b = Bout::new(g, tekken::ai_data(&a).unwrap(), 2, false);
         while b.phase != Phase::Fight {
             b.step([Pad::default(); 2]);
         }
@@ -1847,7 +1848,7 @@ fn the_hit_frames_push_and_a_scaled_roots_height_as_on_the_ps2() {
 #[test]
 fn mokujin_fights_with_a_copied_moveset() {
     let Some(a) = assets() else { return };
-    let mut b = Bout::new(Game::load(&a, [540, HWOARANG]).unwrap(), kumite_game::ai_data(&a).unwrap(), 2, false);
+    let mut b = Bout::new(Game::load(&a, [540, HWOARANG]).unwrap(), tekken::ai_data(&a).unwrap(), 2, false);
     while b.phase != Phase::Fight {
         b.step([Pad::default(); 2]);
     }
@@ -1879,7 +1880,7 @@ fn unknown_takes_other_fighters_moves() {
     // the movesets of the bodies she may take (0x4FFC60: not Jack's, Ogre's, Mokujin's, Roger's, Ganryu's, Devil's)
     let pool = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 17, 18, 21, 22, 23, 24, 26, 28, 29, 30];
     let fight = |cpu: bool| {
-        let mut b = Bout::new(Game::load(&a, [XIAOYU, UNKNOWN]).unwrap(), kumite_game::ai_data(&a).unwrap(), 2, false);
+        let mut b = Bout::new(Game::load(&a, [XIAOYU, UNKNOWN]).unwrap(), tekken::ai_data(&a).unwrap(), 2, false);
         if cpu {
             b.set_cpu(1, Some((1, 7)));
         }
@@ -1925,8 +1926,8 @@ fn the_finals_unknown_fights_the_tag_battle_alone() {
     let Some(a) = assets() else { return };
     let mut g = Game::load(&a, [XIAOYU, UNKNOWN]).unwrap();
     g.solo = [false, true];
-    g.start_tag([kumite_game::Actor::load(&a, PAUL).unwrap(), kumite_game::Actor::load(&a, UNKNOWN).unwrap()]);
-    let mut b = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 1, false);
+    g.start_tag([tekken::Actor::load(&a, PAUL).unwrap(), tekken::Actor::load(&a, UNKNOWN).unwrap()]);
+    let mut b = Bout::new(g, tekken::ai_data(&a).unwrap(), 1, false);
     b.team_intro = true;
     b.set_cpu(1, Some((1, 7)));
     while b.phase != Phase::Fight {
@@ -1967,7 +1968,7 @@ fn jack2_is_drawn_with_the_games_joints() {
 #[test]
 fn twist_copies_turn_with_their_slot() {
     let Some(a) = assets() else { return };
-    let mut b = Bout::new(Game::load(&a, [PAUL, HWOARANG]).unwrap(), kumite_game::ai_data(&a).unwrap(), 2, false);
+    let mut b = Bout::new(Game::load(&a, [PAUL, HWOARANG]).unwrap(), tekken::ai_data(&a).unwrap(), 2, false);
     let twins = b.game.bodies[0].twins.clone();
     assert!(twins.iter().any(|&(c, n)| b.game.bodies[0].character.nodes[c].name == "upperarm_A.1" && b.game.bodies[0].character.nodes[n].name == "upperarm_A"), "{twins:?}");
     let mut eased = 0;
@@ -1986,9 +1987,9 @@ fn twist_copies_turn_with_their_slot() {
 #[test]
 fn pauls_belt_sways() {
     let Some(a) = assets() else { return };
-    let mut b = Bout::new(Game::load(&a, [PAUL, HWOARANG]).unwrap(), kumite_game::ai_data(&a).unwrap(), 2, false);
+    let mut b = Bout::new(Game::load(&a, [PAUL, HWOARANG]).unwrap(), tekken::ai_data(&a).unwrap(), 2, false);
     let belt = b.game.bodies[0].character.cloth.first().map(|c| c.node).expect("Paul's belt");
-    let mut cloth = kumite_game::Cloth::default();
+    let mut cloth = tekken::Cloth::default();
     let mut moved = 0.0f32;
     for (k, pad) in parse_script("n*60,f*60,n*60").unwrap().into_iter().enumerate() {
         b.step([pad, Pad::default()]);
@@ -2011,8 +2012,8 @@ fn pauls_belt_sways() {
 fn the_push_after_a_guard_parts_them_as_on_the_ps2() {
     let Some(a) = assets() else { return };
     let mut g = Game::load(&a, [PAUL, HWOARANG]).unwrap();
-    g.start_tag([kumite_game::Actor::load(&a, LAW).unwrap(), kumite_game::Actor::load(&a, PAUL).unwrap()]);
-    let mut b = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, false);
+    g.start_tag([tekken::Actor::load(&a, LAW).unwrap(), tekken::Actor::load(&a, PAUL).unwrap()]);
+    let mut b = Bout::new(g, tekken::ai_data(&a).unwrap(), 2, false);
     while b.phase != Phase::Fight {
         b.step([Pad::default(); 2]);
     }
@@ -2039,8 +2040,8 @@ fn sidestep_pushback_and_dash_as_the_ps2() {
     let Some(a) = assets() else { return };
     let run = |script: &str, mut each: Box<dyn FnMut(&kumite_sim::Fighter, &kumite_sim::Fighter) + '_>| {
         let mut g = Game::load(&a, [PAUL, HWOARANG]).unwrap();
-        g.start_tag([kumite_game::Actor::load(&a, LAW).unwrap(), kumite_game::Actor::load(&a, PAUL).unwrap()]);
-        let mut b = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, false);
+        g.start_tag([tekken::Actor::load(&a, LAW).unwrap(), tekken::Actor::load(&a, PAUL).unwrap()]);
+        let mut b = Bout::new(g, tekken::ai_data(&a).unwrap(), 2, false);
         while b.phase != Phase::Fight {
             b.step([Pad::default(); 2]);
         }
@@ -2126,8 +2127,8 @@ const ENTRANCE: usize = 5397;
 
 fn tag_bout(a: &Assets, p1_partner: usize) -> Bout {
     let mut g = Game::load(a, [PAUL, LEI]).unwrap();
-    g.start_tag([kumite_game::Actor::load(a, p1_partner).unwrap(), kumite_game::Actor::load(a, JIN).unwrap()]);
-    let mut b = Bout::new(g, kumite_game::ai_data(a).unwrap(), 2, false);
+    g.start_tag([tekken::Actor::load(a, p1_partner).unwrap(), tekken::Actor::load(a, JIN).unwrap()]);
+    let mut b = Bout::new(g, tekken::ai_data(a).unwrap(), 2, false);
     while b.phase != Phase::Fight {
         b.step([Pad::default(); 2]);
     }
@@ -2154,7 +2155,7 @@ fn lei_jabs(b: &mut Bout) {
 #[test]
 fn the_round_one_intros_differ_as_on_the_ps2() {
     let Some(a) = assets() else { return };
-    let mut b = Bout::new(Game::load(&a, [PAUL, LEI]).unwrap(), kumite_game::ai_data(&a).unwrap(), 2, false);
+    let mut b = Bout::new(Game::load(&a, [PAUL, LEI]).unwrap(), tekken::ai_data(&a).unwrap(), 2, false);
     b.step([Pad::default(); 2]);
     let aliases = b.game.fight.fighters.each_ref().map(|f| f.alias);
     assert!(aliases == [4, 6] || aliases == [6, 4], "{aliases:?}");
@@ -2327,7 +2328,7 @@ fn tekken_tags_camera() {
 #[test]
 fn a_single_match_keeps_its_fly_in() {
     let Some(a) = assets() else { return };
-    let mut b = Bout::new(Game::load(&a, [XIAOYU, LEI]).unwrap(), kumite_game::ai_data(&a).unwrap(), 2, true);
+    let mut b = Bout::new(Game::load(&a, [XIAOYU, LEI]).unwrap(), tekken::ai_data(&a).unwrap(), 2, true);
     b.team_intro = true;
     b.step([Pad::default(); 2]);
     b.step([Pad::default(); 2]);
@@ -2346,8 +2347,8 @@ fn the_teams_show_before_round_1() {
     let run = |cpus: &[usize], solo: bool| {
         let mut g = Game::load(&a, [PAUL, if solo { UNKNOWN } else { LEI }]).unwrap();
         g.solo = [false, solo];
-        g.start_tag([kumite_game::Actor::load(&a, LAW).unwrap(), kumite_game::Actor::load(&a, if solo { UNKNOWN } else { JIN }).unwrap()]);
-        let mut b = Bout::new(g, kumite_game::ai_data(&a).unwrap(), 2, false);
+        g.start_tag([tekken::Actor::load(&a, LAW).unwrap(), tekken::Actor::load(&a, if solo { UNKNOWN } else { JIN }).unwrap()]);
+        let mut b = Bout::new(g, tekken::ai_data(&a).unwrap(), 2, false);
         b.team_intro = true;
         for &i in cpus {
             b.set_cpu(i, Some((1, 0)));
@@ -2532,7 +2533,7 @@ fn the_ko_replay_has_its_own_shots() {
         let mut eyes = Vec::new();
         while !matches!(b.phase, Phase::Result { .. }) && eyes.len() < 400 {
             if matches!(b.phase, Phase::Replay { .. }) {
-                assert!(matches!(b.game.camera_mode, kumite_game::CameraMode::Shot { .. }));
+                assert!(matches!(b.game.camera_mode, tekken::CameraMode::Shot { .. }));
                 eyes.push(b.game.camera.view.eye);
             }
             b.step([Pad::default(); 2]);
@@ -2554,7 +2555,7 @@ fn the_swaying_nodes_follow_the_ko_replay() {
     let mut b = tag_bout(&a, LAW);
     b.game.fight.fighters[0].health = kumite_sim::ONE;
     let (walk, jab) = (parse_script("f").unwrap()[0], parse_script("1").unwrap()[0]);
-    let mut cloth: [kumite_game::Cloth; 2] = Default::default();
+    let mut cloth: [tekken::Cloth; 2] = Default::default();
     let (mut k, mut replayed) = (0, 0);
     while !matches!(b.phase, Phase::Result { .. }) && k < 1200 {
         b.step(if b.phase == Phase::Fight { [walk, if k % 20 == 0 { jab } else { Pad::default() }] } else { [Pad::default(); 2] });
@@ -2603,7 +2604,7 @@ fn paul_jabs(a: &Assets, s: &SoundData, b: &mut Bout, st: &mut SoundState) -> Ve
 fn the_round_call_starts_the_fight_on_frame_151_then_91() {
     let Some(a) = assets() else { return };
     let s = SoundData::load(&a).unwrap();
-    let mut b = Bout::new(Game::load(&a, [PAUL, LEI]).unwrap(), kumite_game::ai_data(&a).unwrap(), 2, false);
+    let mut b = Bout::new(Game::load(&a, [PAUL, LEI]).unwrap(), tekken::ai_data(&a).unwrap(), 2, false);
     let mut st = SoundState::default();
     for (round, starts, motions, calls) in
         [(1, 151, [4, 6], [(61, "001/090.wav"), (100, "001/072.wav"), (150, "001/091.wav")]), (2, 91, [5, 5], [(1, "001/090.wav"), (40, "001/073.wav"), (90, "001/091.wav")])]
@@ -2625,7 +2626,7 @@ fn the_round_call_starts_the_fight_on_frame_151_then_91() {
         b.resume_match(1, [0, 0]);
     }
     // (the calls' level measured in PCSX2: 0.77 of their volume byte 29's)
-    let call = s.announce(kumite_game::bout::Announcement::Round(1), [true; 2]).unwrap();
+    let call = s.announce(tekken::bout::Announcement::Round(1), [true; 2]).unwrap();
     assert!((call.volume - 29.0 / 51.0 * 0.77).abs() < 1e-6, "{}", call.volume);
     let music = s.arena_music(0).unwrap();
     assert!(music.file.ends_with("audio/music/22.flac") && music.looped, "{}", music.file.display());
@@ -2690,7 +2691,7 @@ fn the_winner_poses_with_its_partner() {
         let mut b = if partner {
             tag_bout(&a, LAW)
         } else {
-            let mut b = Bout::new(Game::load(&a, [PAUL, LEI]).unwrap(), kumite_game::ai_data(&a).unwrap(), 2, false);
+            let mut b = Bout::new(Game::load(&a, [PAUL, LEI]).unwrap(), tekken::ai_data(&a).unwrap(), 2, false);
             while b.phase != Phase::Fight {
                 b.step([Pad::default(); 2]);
             }
@@ -2747,7 +2748,7 @@ fn pairs_pose_their_own() {
         [(498, 522, 4770, [4775, 4775], 1562.0), (492, 522, 4770, [4775, 4775], 1562.0), (501, 522, 4770, [4770, 4770], 3238.0), (456, NINA, 4771, [4771, 4771], 3072.0)]
     {
         let mut g = Game::load(&a, [winner, PAUL]).unwrap();
-        g.start_tag([kumite_game::Actor::load(&a, partner).unwrap(), kumite_game::Actor::load(&a, LAW).unwrap()]);
+        g.start_tag([tekken::Actor::load(&a, partner).unwrap(), tekken::Actor::load(&a, LAW).unwrap()]);
         assert!(g.pose_partner(0));
         g.pose_places(0, false, [pick; 2]);
         let f = &g.fight.fighters;
@@ -2781,7 +2782,7 @@ fn ogres_lose_their_own_way() {
     let Some(a) = assets() else { return };
     for (loser, partner) in [(OGRE_FIRST, PAUL), (TRUE_OGRE, PAUL)] {
         let mut g = Game::load(&a, [LEI, loser]).unwrap();
-        g.start_tag([kumite_game::Actor::load(&a, LAW).unwrap(), kumite_game::Actor::load(&a, partner).unwrap()]);
+        g.start_tag([tekken::Actor::load(&a, LAW).unwrap(), tekken::Actor::load(&a, partner).unwrap()]);
         assert!(g.pose_partner(1));
         g.pose_places(1, true, [4776; 2]);
         let f = &g.fight.fighters;
@@ -2822,7 +2823,7 @@ fn cpu_run(a: &Assets, cpu: [Option<(usize, usize)>; 2], frames: usize) -> CpuRu
 
 /// `rounds` to win the match: more fighting time for rare behaviour (the round flow takes its own frames).
 fn cpu_run_of(a: &Assets, models: [usize; 2], cpu: [Option<(usize, usize)>; 2], frames: usize, rounds: u32) -> CpuRun {
-    let mut b = Bout::new(Game::load(a, models).unwrap(), kumite_game::ai_data(a).unwrap(), rounds, false);
+    let mut b = Bout::new(Game::load(a, models).unwrap(), tekken::ai_data(a).unwrap(), rounds, false);
     for (k, c) in cpu.into_iter().enumerate() {
         b.set_cpu(k, c);
     }
@@ -2930,7 +2931,7 @@ fn king_throws_canned_and_delays_inputs() {
 
 /// The distance the top CPU (Lei) keeps over 30 frames from Yoshimitsu starting `alias` `gap` away.
 fn against_yoshimitsu(a: &Assets, alias: usize, gap: f32) -> f32 {
-    let mut b = Bout::new(Game::load(a, [YOSHIMITSU, LEI]).unwrap(), kumite_game::ai_data(a).unwrap(), 2, false);
+    let mut b = Bout::new(Game::load(a, [YOSHIMITSU, LEI]).unwrap(), tekken::ai_data(a).unwrap(), 2, false);
     b.set_cpu(1, Some((4, 7)));
     while b.phase != Phase::Fight {
         b.step([Pad::default(); 2]);
@@ -2964,7 +2965,7 @@ const FIRE_BREATH: usize = 0xBA9;
 
 /// The frames of 90 the top CPU (Lei), lying 1500 from Ogre, stays down while Ogre plays `alias`.
 fn lying_against_ogre(a: &Assets, alias: usize) -> usize {
-    let mut b = Bout::new(Game::load(a, [OGRE, LEI]).unwrap(), kumite_game::ai_data(a).unwrap(), 2, false);
+    let mut b = Bout::new(Game::load(a, [OGRE, LEI]).unwrap(), tekken::ai_data(a).unwrap(), 2, false);
     b.set_cpu(1, Some((4, 7)));
     while b.phase != Phase::Fight {
         b.step([Pad::default(); 2]);
@@ -3001,7 +3002,7 @@ fn the_cpu_stays_down_under_the_fire_breath() {
 #[test]
 fn a_walk_carries_the_one_it_pushes() {
     let Some(a) = assets() else { return };
-    let mut b = Bout::new(Game::load(&a, [XIAOYU, LEI]).unwrap(), kumite_game::ai_data(&a).unwrap(), 2, false);
+    let mut b = Bout::new(Game::load(&a, [XIAOYU, LEI]).unwrap(), tekken::ai_data(&a).unwrap(), 2, false);
     while b.phase != Phase::Fight {
         b.step([Pad::default(); 2]);
     }
@@ -3026,9 +3027,9 @@ fn arcade_cell(a: &Assets, cpu: [usize; 2], level: usize, hold: bool, seeds: imp
     let (mut damage, mut steps, mut hashes) = (0, 0, Vec::new());
     for seed in seeds {
         let mut g = Game::load(a, [XIAOYU, cpu[0]]).unwrap();
-        g.start_tag([kumite_game::Actor::load(a, YOSHIMITSU).unwrap(), kumite_game::Actor::load(a, cpu[1]).unwrap()]);
+        g.start_tag([tekken::Actor::load(a, YOSHIMITSU).unwrap(), tekken::Actor::load(a, cpu[1]).unwrap()]);
         g.copy_seed = seed;
-        let mut b = Bout::new(g, kumite_game::ai_data(a).unwrap(), 2, false);
+        let mut b = Bout::new(g, tekken::ai_data(a).unwrap(), 2, false);
         b.set_cpu(1, Some((1, level)));
         // (as the PS2's matches, rand() reseeded a match: holding back presses, and a press seeds it from the main loop's
         // count, 0x35C370, the same in every match here)
@@ -3078,8 +3079,8 @@ fn the_arcade_cpus_beat_a_still_fighter_as_the_ps2_does() {
 }
 
 /// Each frame of an ending: the scene frame, the camera, each slot's cast member and root, the fades.
-fn play_ending(a: &Assets, d: &kumite_game::ending::EndingData, e: usize) -> Vec<String> {
-    let mut s = kumite_game::ending::EndingScene::new(a, d, e, 0).unwrap();
+fn play_ending(a: &Assets, d: &tekken::ending::EndingData, e: usize) -> Vec<String> {
+    let mut s = tekken::ending::EndingScene::new(a, d, e, 0).unwrap();
     let mut out = Vec::new();
     while !s.done && out.len() < 8000 {
         s.step();
@@ -3094,13 +3095,13 @@ fn play_ending(a: &Assets, d: &kumite_game::ending::EndingData, e: usize) -> Vec
 #[test]
 fn theater_plays_every_ending() {
     let Some(a) = assets() else { return };
-    let d = kumite_game::ending::EndingData::load(&a.root.join("gamedata")).unwrap();
+    let d = tekken::ending::EndingData::load(&a.root.join("gamedata")).unwrap();
     let unknown = d.raw["playback"]["unknown"].as_u64();
     let mut played = 0;
     for c in 0..34 {
         for k in (0..8).filter(|&k| d.raw["theater"]["labels"][c][k].is_string()) {
             let Some(e) = d.ending(c, k).filter(|&e| Some(e as u64) != unknown) else { continue };
-            let mut s = kumite_game::ending::EndingScene::new(&a, &d, e, k).unwrap_or_else(|err| panic!("character {c} costume {k}: {err:#}"));
+            let mut s = tekken::ending::EndingScene::new(&a, &d, e, k).unwrap_or_else(|err| panic!("character {c} costume {k}: {err:#}"));
             let mut f = 0;
             while !s.done && f < 20000 {
                 s.step();
@@ -3111,7 +3112,7 @@ fn theater_plays_every_ending() {
         }
     }
     assert!(played > 60, "{played}");
-    assert!((0..2).all(|cast| kumite_game::ending::EndingScene::embu(&a, &d, cast).is_ok()));
+    assert!((0..2).all(|cast| tekken::ending::EndingScene::embu(&a, &d, cast).is_ok()));
 }
 
 /// The EMBU's camera as PCSX2 showed it at its counter 1100, one ahead of the view (our frame 1099): the view 0x415808's eye (-339, -2152,
@@ -3121,15 +3122,15 @@ fn theater_plays_every_ending() {
 #[test]
 fn the_embus_camera_is_the_ps2s() {
     let Some(a) = assets() else { return };
-    let d = kumite_game::ending::EndingData::load(&a.root.join("gamedata")).unwrap();
-    let mut s = kumite_game::ending::EndingScene::embu(&a, &d, 0).unwrap();
+    let d = tekken::ending::EndingData::load(&a.root.join("gamedata")).unwrap();
+    let mut s = tekken::ending::EndingScene::embu(&a, &d, 0).unwrap();
     while s.frame() < 1099 {
         s.step();
     }
     let (eye, _, _) = s.camera();
     assert!((eye - glam::Vec3::new(0.339, 2.152, -2.338)).abs().max_element() < 0.002, "{eye}");
     assert!(s.people.is_none());
-    assert_eq!(kumite_game::ending::EndingScene::embu(&a, &d, 1).unwrap().people.expect("the EMBU's people: a pack before converter format 40, convert the game again")["set"], 30);
+    assert_eq!(tekken::ending::EndingScene::embu(&a, &d, 1).unwrap().people.expect("the EMBU's people: a pack before converter format 40, convert the game again")["set"], 30);
 }
 
 /// Arena 4's lightning: the arena's stage plays its still channels 0-6 (the bolts' resting on their cleared
@@ -3143,8 +3144,8 @@ fn arena_4s_lightning() {
     assert!((0..7).all(|k| still.iter().any(|&(c, _, _)| c == Some(k))), "arena 4's channels (convert the game again): {still:?}");
     assert!(still.iter().all(|&(c, start, n)| c.is_none_or(|k| (start, n) == if k < 4 { (1, 2) } else { (3, 4) })), "{still:?}");
     let stages: serde_json::Value = serde_json::from_slice(&std::fs::read(a.root.join("gamedata/stages.json")).unwrap()).unwrap();
-    assert!(kumite_game::weather::Weather::new(&stages["stages"][4]["weather"]).is_some());
-    assert!(kumite_game::weather::Weather::new(&stages["stages"][12]["weather"]).is_some());
+    assert!(tekken::weather::Weather::new(&stages["stages"][4]["weather"]).is_some());
+    assert!(tekken::weather::Weather::new(&stages["stages"][12]["weather"]).is_some());
 }
 
 /// Arena 8's smoke draws from the fight's one rand() as PCSX2's 0x3A0CE8 (audit39's r_yoshi_arena8: rows 24, 56, 88,
@@ -3153,7 +3154,7 @@ fn arena_4s_lightning() {
 fn arena_8s_smoke_draws_3_every_32_frames() {
     let Some(a) = assets() else { return };
     let stages: serde_json::Value = serde_json::from_slice(&std::fs::read(a.root.join("gamedata/stages.json")).unwrap()).unwrap();
-    let mut w = kumite_game::weather::Weather::new(&stages["stages"][8]["weather"]).unwrap();
+    let mut w = tekken::weather::Weather::new(&stages["stages"][8]["weather"]).unwrap();
     let mut draws = Vec::new();
     for k in 0..128 {
         let before = w.seed;
@@ -3170,7 +3171,7 @@ fn arena_8s_smoke_draws_3_every_32_frames() {
 #[test]
 fn an_ending_plays_to_its_end() {
     let Some(a) = assets() else { return };
-    let d = kumite_game::ending::EndingData::load(&a.root.join("gamedata")).unwrap();
+    let d = tekken::ending::EndingData::load(&a.root.join("gamedata")).unwrap();
     // King's ending: King, then Armor King and Mokujin swapped into slot 1; 1800 frames, op -1 on the last
     assert_eq!(d.ending(3, 0), Some(4));
     let r = play_ending(&a, &d, 4);
@@ -3190,9 +3191,9 @@ fn an_ending_plays_to_its_end() {
 /// (op 22 from frame 899: radius 640 to 0 over 120 frames, then held), ending 22's oval (op 23, 136 frames from 120).
 #[test]
 fn an_endings_overlays() {
-    use kumite_game::ending::{EndingScene, Overlay};
+    use kumite_game::tekken::ending::{EndingScene, Overlay};
     let Some(a) = assets() else { return };
-    let d = kumite_game::ending::EndingData::load(&a.root.join("gamedata")).unwrap();
+    let d = tekken::ending::EndingData::load(&a.root.join("gamedata")).unwrap();
     let at = |e: usize, frames: &[i32]| -> Vec<Vec<Overlay>> {
         let mut s = EndingScene::new(&a, &d, e, 0).unwrap();
         let mut out = vec![];
@@ -3214,8 +3215,8 @@ fn an_endings_overlays() {
 #[test]
 fn jins_mark_in_ending_13() {
     let Some(a) = assets() else { return };
-    let d = kumite_game::ending::EndingData::load(&a.root.join("gamedata")).unwrap();
-    let mut s = kumite_game::ending::EndingScene::new(&a, &d, 13, 0).unwrap();
+    let d = tekken::ending::EndingData::load(&a.root.join("gamedata")).unwrap();
+    let mut s = tekken::ending::EndingScene::new(&a, &d, 13, 0).unwrap();
     let mut marks = vec![];
     while s.frame() < 511 {
         s.step();
@@ -3232,8 +3233,8 @@ fn jins_mark_in_ending_13() {
 #[test]
 fn jins_face_moves_in_ending_28() {
     let Some(a) = assets() else { return };
-    let d = kumite_game::ending::EndingData::load(&a.root.join("gamedata")).unwrap();
-    let s = kumite_game::ending::EndingScene::new(&a, &d, 28, 0).unwrap();
+    let d = tekken::ending::EndingData::load(&a.root.join("gamedata")).unwrap();
+    let s = tekken::ending::EndingScene::new(&a, &d, 28, 0).unwrap();
     let jin = s.characters.iter().position(|c| c.nodes.get(23).is_some_and(|n| n.name == "node_23")).unwrap();
     let clip = s.characters[jin].clip("ending_28_1").unwrap();
     let Some(places) = s.characters[jin].clips[clip].translations[23].clone() else { return eprintln!("no face track: convert the game again") };
@@ -3249,8 +3250,8 @@ fn devils_wings_open_in_ending_32() {
     let devil = a.character(663).unwrap();
     let w = devil.wings.as_ref().expect("Devil's wings (convert the game again)");
     assert_eq!((w.nodes, w.frames.len()), ([103, 105, 107, 104, 106, 108], 47));
-    let d = kumite_game::ending::EndingData::load(&a.root.join("gamedata")).unwrap();
-    let mut s = kumite_game::ending::EndingScene::new(&a, &d, 32, 0).unwrap();
+    let d = tekken::ending::EndingData::load(&a.root.join("gamedata")).unwrap();
+    let mut s = tekken::ending::EndingScene::new(&a, &d, 32, 0).unwrap();
     let mut tip = vec![];
     while s.frame() < 840 {
         s.step();
@@ -3278,8 +3279,8 @@ fn arena_texture_channels() {
 #[test]
 fn bryans_gun_in_ending_20() {
     let Some(a) = assets() else { return };
-    let d = kumite_game::ending::EndingData::load(&a.root.join("gamedata")).unwrap();
-    let mut s = kumite_game::ending::EndingScene::new(&a, &d, 20, 0).unwrap();
+    let d = tekken::ending::EndingData::load(&a.root.join("gamedata")).unwrap();
+    let mut s = tekken::ending::EndingScene::new(&a, &d, 20, 0).unwrap();
     assert_eq!(s.prop_files(), vec![(0, "stages/stage_05_prop_0.glb".to_string())]);
     assert!(a.root.join("stages/stage_05_prop_0.glb").exists(), "convert the game again");
     while s.frame() < 300 {
@@ -3294,7 +3295,7 @@ fn bryans_gun_in_ending_20() {
 /// states.
 #[test]
 fn tekken_bowl_from_the_pack() {
-    use kumite_game::bowl::BowlScene;
+    use kumite_game::tekken::bowl::BowlScene;
     use kumite_sim::bowl::{Phase as Bowl, CROSS};
     let Some(a) = assets() else { return };
     let play = || {
@@ -3337,7 +3338,7 @@ fn fingers_take_the_poses() {
         return;
     };
     let a = Assets::new(std::path::Path::new(&root)).unwrap();
-    let mut b = Bout::new(Game::load(&a, [PAUL, XIAOYU]).unwrap(), kumite_game::ai_data(&a).unwrap(), 2, false);
+    let mut b = Bout::new(Game::load(&a, [PAUL, XIAOYU]).unwrap(), tekken::ai_data(&a).unwrap(), 2, false);
     for _ in 0..600 {
         if b.phase == Phase::Fight {
             break;
@@ -3363,7 +3364,7 @@ fn fingers_take_the_poses() {
 #[test]
 fn heads_and_eyes_follow_the_opponent() {
     let Some(a) = assets() else { return };
-    let mut b = Bout::new(Game::load(&a, [PAUL, LEI]).unwrap(), kumite_game::ai_data(&a).unwrap(), 2, false);
+    let mut b = Bout::new(Game::load(&a, [PAUL, LEI]).unwrap(), tekken::ai_data(&a).unwrap(), 2, false);
     while b.phase != Phase::Fight {
         b.step([Pad::default(); 2]);
     }
@@ -3397,14 +3398,14 @@ fn heads_and_eyes_follow_the_opponent() {
     assert!(drawn < anim - 20.0, "the head follows");
     let (pose, place) = b.game.pose_animated_for_tests(0);
     let centres = |v: &kumite_sim::BodyVolumes| v.hurt.iter().map(|s| s.centre).collect::<Vec<_>>();
-    assert_eq!(centres(&b.game.spheres()[0]), centres(&kumite_game::volumes(&b.game.bodies[0], &pose, place)), "the spheres keep the motion's head");
+    assert_eq!(centres(&b.game.spheres()[0]), centres(&tekken::volumes(&b.game.bodies[0], &pose, place)), "the spheres keep the motion's head");
 }
 
 /// The Bowl hall's floor edge (ALPHA 0x44, faded by its vertices' alpha) is blended, not cut out black.
 #[test]
 fn bowl_hall_floor_edge_is_blended() {
     let Some(a) = assets() else { return };
-    let hall = a.stage(kumite_game::bowl::ARENA).unwrap();
+    let hall = a.stage(tekken::bowl::ARENA).unwrap();
     assert!(hall.sky.iter().any(|m| m.blend == 3 && m.vertices.iter().any(|v| v.color[3] < 1.0)));
 }
 
@@ -3464,8 +3465,8 @@ fn eddys_sky_is_clamped_and_his_floor_repeats() {
 #[test]
 fn devils_beams_in_ending_35_run_as_on_the_ps2() {
     let Some(a) = assets() else { return };
-    let d = kumite_game::ending::EndingData::load(&a.root.join("gamedata")).unwrap();
-    let mut s = kumite_game::ending::EndingScene::new(&a, &d, 35, 0).unwrap();
+    let d = tekken::ending::EndingData::load(&a.root.join("gamedata")).unwrap();
+    let mut s = tekken::ending::EndingScene::new(&a, &d, 35, 0).unwrap();
     let mut ends = vec![];
     while s.frame() < 660 {
         s.step();
@@ -3528,8 +3529,8 @@ fn no_scenery_stands_before_the_fighters() {
     let mut b = paul_hwoarang(&a);
     let shot = |b: &Bout| {
         let f = &b.game.fight.fighters;
-        let (eye, forward, _) = kumite_game::view_camera(&b.game.camera.view);
-        (eye, forward, [f[0].root(), f[1].root()].map(|r| r / kumite_game::UNITS))
+        let (eye, forward, _) = tekken::view_camera(&b.game.camera.view);
+        (eye, forward, [f[0].root(), f[1].root()].map(|r| r / tekken::UNITS))
     };
     let mut shots = vec![shot(&b)];
     let (back, away) = (parse_script("b").unwrap()[0], parse_script("f").unwrap()[0]);
@@ -3550,7 +3551,7 @@ fn no_scenery_stands_before_the_fighters() {
         let (v, k) = (d.dot(q) / det, e2.dot(q) / det);
         u >= 0.0 && v >= 0.0 && u + v <= 1.0 && (0.0..0.97).contains(&k)
     };
-    for arena in (0..23).filter(|&n| n != 12 && n != kumite_game::bowl::ARENA) {
+    for arena in (0..23).filter(|&n| n != 12 && n != tekken::bowl::ARENA) {
         let st = kumite_assets::Stage::load(&a.root.join(format!("stages/stage_{arena:02}.glb"))).unwrap();
         // (what is near the fight and below the eye; shortcut: the objects the arena's code moves are left out, their
         // vertices are in their own axes)
@@ -3565,7 +3566,7 @@ fn no_scenery_stands_before_the_fighters() {
                 let turn = glam::Quat::from_rotation_y(k as f32 * std::f32::consts::TAU / 120.0);
                 let at = |p: glam::Vec3| mid + turn * (p - mid);
                 let (eye, forward, roots) = (at(eye), turn * forward, roots.map(at));
-                let cut = kumite_game::scenery_cut(eye, forward, roots);
+                let cut = tekken::scenery_cut(eye, forward, roots);
                 let drawn = |t: &[glam::Vec3; 3]| t.iter().all(|p| (*p + floor - eye).dot(forward) >= cut);
                 for r in roots {
                     for h in [0.4, 0.8, 1.2, 1.6] {
@@ -3582,8 +3583,8 @@ fn no_scenery_stands_before_the_fighters() {
 /// Paul and Law against Hwoarang and Paul at the fight's first frame (the PCSX2 runs' picks).
 fn paul_hwoarang(a: &Assets) -> Bout {
     let mut g = Game::load(a, [PAUL, HWOARANG]).unwrap();
-    g.start_tag([kumite_game::Actor::load(a, LAW).unwrap(), kumite_game::Actor::load(a, PAUL).unwrap()]);
-    let mut b = Bout::new(g, kumite_game::ai_data(a).unwrap(), 2, false);
+    g.start_tag([tekken::Actor::load(a, LAW).unwrap(), tekken::Actor::load(a, PAUL).unwrap()]);
+    let mut b = Bout::new(g, tekken::ai_data(a).unwrap(), 2, false);
     while b.phase != Phase::Fight {
         b.step([Pad::default(); 2]);
     }
@@ -3594,7 +3595,7 @@ fn paul_hwoarang(a: &Assets) -> Bout {
 #[test]
 fn arena_textures_are_smooth_without_mipmaps() {
     let Some(a) = assets() else { return };
-    let hall = a.stage(kumite_game::bowl::ARENA).unwrap();
+    let hall = a.stage(tekken::bowl::ARENA).unwrap();
     assert!(hall.smooth.iter().all(|s| *s) && !hall.filtered.iter().any(|f| *f));
 }
 
@@ -3603,7 +3604,7 @@ fn arena_textures_are_smooth_without_mipmaps() {
 #[test]
 fn unknowns_wolf_stands_behind_her() {
     let Some(a) = assets() else { return };
-    let mut b = Bout::new(Game::load(&a, [UNKNOWN, JULIA]).unwrap(), kumite_game::ai_data(&a).unwrap(), 2, false);
+    let mut b = Bout::new(Game::load(&a, [UNKNOWN, JULIA]).unwrap(), tekken::ai_data(&a).unwrap(), 2, false);
     while b.phase != Phase::Fight {
         b.step([Pad::default(); 2]);
     }
@@ -3622,8 +3623,8 @@ fn unknowns_wolf_stands_behind_her() {
 fn the_people_are_cut_at_the_nearer_fighter() {
     use glam::Vec3;
     let (eye, forward) = (Vec3::new(0.0, 1.0, 0.0), Vec3::NEG_Z);
-    assert_eq!(kumite_game::people_cut(eye, forward, [Vec3::new(-3.0, 0.0, -12.0), Vec3::new(3.0, 0.0, -9.0)]), 9.0);
-    assert_eq!(kumite_game::people_cut(eye, forward, [Vec3::new(0.0, 0.0, -1.0), Vec3::new(0.0, 0.0, -2.0)]), 3.0);
+    assert_eq!(tekken::people_cut(eye, forward, [Vec3::new(-3.0, 0.0, -12.0), Vec3::new(3.0, 0.0, -9.0)]), 9.0);
+    assert_eq!(tekken::people_cut(eye, forward, [Vec3::new(0.0, 0.0, -1.0), Vec3::new(0.0, 0.0, -2.0)]), 3.0);
 }
 
 /// The partner's win pose and the next round draw each face with its own face nodes: Law posing in Hwoarang's place,
@@ -3632,7 +3633,7 @@ fn the_people_are_cut_at_the_nearer_fighter() {
 fn a_win_pose_partner_keeps_its_own_face() {
     let Some(a) = assets() else { return };
     let mut g = Game::load(&a, [HWOARANG, KING]).unwrap();
-    g.start_tag([kumite_game::Actor::load(&a, XIAOYU).unwrap(), kumite_game::Actor::load(&a, LAW).unwrap()]);
+    g.start_tag([tekken::Actor::load(&a, XIAOYU).unwrap(), tekken::Actor::load(&a, LAW).unwrap()]);
     let check = |g: &Game, what: &str| {
         let ch = &g.bodies[0].character;
         let clip = &ch.clips[ch.clip("face").expect("a face track (convert the game again)")];
@@ -3666,7 +3667,7 @@ fn a_win_pose_partner_keeps_its_own_face() {
 fn a_win_pose_partner_starts_its_own_fingers_and_springs() {
     let Some(a) = assets() else { return };
     let mut g = Game::load(&a, [HWOARANG, TRUE_OGRE]).unwrap();
-    g.start_tag([kumite_game::Actor::load(&a, ROGER).unwrap(), kumite_game::Actor::load(&a, LAW).unwrap()]);
+    g.start_tag([tekken::Actor::load(&a, ROGER).unwrap(), tekken::Actor::load(&a, LAW).unwrap()]);
     let fresh = |g: &Game, what: &str| assert!(g.hands[1].turns.is_none() && g.springs[1].is_empty(), "{what}: the last model's fingers or springs");
     for _ in 0..120 {
         g.step([Pad::default(); 2]);
@@ -3698,10 +3699,10 @@ fn tag_foot_placement_matches_uncached_geometry_on_t4_stages() {
                 let b = &g.bodies[i];
                 let floor = g.shown_floor(i);
                 let start = std::time::Instant::now();
-                let a = kumite_game::feet::plant(b, &mut pose, place, &stage.ground, floor);
+                let a = tekken::feet::plant(b, &mut pose, place, &stage.ground, floor);
                 cached += start.elapsed();
                 let start = std::time::Instant::now();
-                let r = kumite_game::feet::plant_joints(&b.character, &b.twins, legs, "pelvis", &mut baseline, place, &stage.ground, floor);
+                let r = tekken::feet::plant_joints(&b.character, &b.twins, legs, "pelvis", &mut baseline, place, &stage.ground, floor);
                 direct += start.elapsed();
                 assert!(a == r && pose == baseline, "stage {id}, player {i}");
             }

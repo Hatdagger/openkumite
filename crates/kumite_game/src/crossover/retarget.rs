@@ -243,7 +243,7 @@ impl Rig {
         let kind = bones.iter().map(br3_joint).collect();
         Self { order: order(&parent), parent, units: 1., bind: bones.iter().map(|b| b.inverse_bind.inverse()).collect(), kind, torso_driver: None }
     }
-    pub fn vf4(joints: &[kumite_vf4::data::Joint]) -> Self {
+    pub fn vf4(joints: &[crate::virtua_fighter::vf4::data::Joint]) -> Self {
         let mut parent: Vec<_> = joints.iter().map(|j| j.parent).collect();
         // The exported skin hierarchy puts k_mune under the hips, but VF4's
         // procedural pose carries it through STN_MUNE and the torso-length

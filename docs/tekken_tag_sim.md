@@ -89,7 +89,7 @@ Tekken 3's data never goes through it. The whole move and cancel tables are the 
 
 ## The game
 
-`kumite_game::Game::load` builds a Tekken Tag fight from its pack: the fighters with their motions
+`kumite_game::tekken::Game::load` builds a Tekken Tag fight from its pack: the fighters with their motions
 (`movesets/motions_NN.json`), movesets through the dialect, hurt and push spheres from rules.json's tables on the posed
 skeleton, the 18 bone slots (`BONE_SLOTS`) for the strikes, the motions' root translation. `openkumite --assets
 <pack>/assets --fight --models 345,372 --stage 0` (or Tekken Tag the main game) plays a match of rounds for two
@@ -124,7 +124,7 @@ volume byte, the music's loop point, YOU WIN / LOSE. Tests: `kumite_game --test 
 
 ## Front end
 
-With a pack whose roster.json has `front_end` (converter format 8; `app/src/ttt.rs`), Tekken Tag gets its own front
+With a pack whose roster.json has `front_end` (converter format 8; `app/src/games/tekken/ttt.rs`), Tekken Tag gets its own front
 end in place of the `--fight` sandbox; an older pack keeps the plain one. Title (`134_003`, PRESS P1 START), the main
 menu 0x51EFE0 (ARCADE, VS BATTLE, TEAM BATTLE, TIME ATTACK, SURVIVAL, 1 ON 1, 1 ON 1 VS, PRACTICE, OPTIONS; THEATER
 once an ending was seen; TEKKEN BOWL once the unlock stage reaches the schedule's kind 5, 10; the locked GALLERY not
@@ -141,7 +141,7 @@ random draws start from the match's seed (Tekken Tag's rand() runs on through th
 The save (`openkumite_save_ttt.json`, `ttt`): the unlock stage (0x440818: a clear with a new ending or 50 matches
 advance it), points, the endings seen (`seen`, a bit per ending), options.
 
-Endings (a pack of converter format 10: `gamedata/endings.json`, `endings/`; `kumite_game::ending`): an Arcade, Time
+Endings (a pack of converter format 10: `gamedata/endings.json`, `endings/`; `kumite_game::tekken::ending`): an Arcade, Time
 Attack or 1 ON 1 clear picks the front member's ending by costume (0x51B678), the partner's when the front's was seen
 and the partner's was not (0x3AA9D4), and plays the staff roll alone for 4620 frames (BGM 6; the 434 lines of
 0x51B880 rising 1.5 px a frame, 32 px apart; START skips it), then the ending's scene under it, then the roll to its
@@ -173,7 +173,7 @@ bounds, the power meter wrapping at 100, CROSS on the wrap frame OVER CHARGED wi
 own speeds), the ball (fall, bounce, hook rescaled to its speed, the deck walls), the 25 spectators (a K.O. within 300),
 the end of a roll, the count, ten-pin scoring with STRIKE / SPARE / MISS / FOUL / SPLIT, the callouts (DOUBLE!!,
 TURKEY!!!, !!GREAT!!, PUNCH OUT, PERFECT, NICE COVER) and their announcer, the pin clatter, OVER CHARGED's charge (the
-runner's body against the pins, a FOUL). `kumite_game::bowl::BowlScene` puts the characters on it: the bowl motions by
+runner's body against the pins, a FOUL). `kumite_game::tekken::bowl::BowlScene` puts the characters on it: the bowl motions by
 hand (stand, steps, throw, the charges by style, the strike reaction), the hand's release point at frame 106 and the
 charge's travel from the motions, the camera. The app (`App::start_bowl`): TEKKEN BOWL's select (P1 picks; 2P's START
 joins; Mokujin and Unknown bowl with a random character's stats), the hall (arena 20), the ball, the pins and the pin
@@ -215,7 +215,7 @@ Tekken 3's `gamedata/force.json` in Tekken Tag's numbers: the stages 15-18 as ar
 final character (Doctor B., 35) as Tekken Tag's bodies of the same name, the boss routes by Tekken Tag's selection
 (body x 8 + costume), the final stage's music a new BGM, the chicken's, countdown and tally sounds a group of new ids
 (`SoundData::system` plays them), the chickens' pictures. TEKKEN FORCE (OpenKumite's entry, before OPTIONS) shows
-only with it; its select's one pick runs the game's Force (`kumite_game::force`, the app's `forcerun`) as Tekken 3
+only with it; its select's one pick runs the game's Force (`kumite_game::tekken::force`, the app's `forcerun`) as Tekken 3
 does, one player, no tag (OpenKumite's co-op, 2P's START, carries over). Its VS screen is the stage card, its HUD
 `ttt::force_hud` (Tekken Tag's strips and chrome font: the bars, the score, the clock, the popups, STAGE CLEAR!!
 and the tally), its end Tekken Tag's message page (the score, or GAME OVER). The stage music is the arena named

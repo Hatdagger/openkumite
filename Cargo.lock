@@ -3097,7 +3097,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "kumite_beast"
+name = "kumite_bloody_roar"
 version = "0.2.0"
 dependencies = [
  "bytemuck",
@@ -3169,17 +3169,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "kumite_doa2"
-version = "0.9.2"
-dependencies = [
- "anyhow",
- "glam",
- "kumite_fs",
- "kumite_sim",
- "serde_json",
-]
-
-[[package]]
 name = "kumite_fs"
 version = "0.9.2"
 dependencies = [
@@ -3195,14 +3184,15 @@ dependencies = [
  "anyhow",
  "glam",
  "kumite_assets",
- "kumite_doa2",
+ "kumite_bloody_roar",
+ "kumite_catalog",
  "kumite_fs",
  "kumite_packs",
  "kumite_sim",
- "kumite_vf4",
  "libm",
  "log",
  "ok_converter_common",
+ "ok_vf4_converter",
  "png",
  "serde",
  "serde_json",
@@ -3225,7 +3215,6 @@ version = "0.9.2"
 dependencies = [
  "anyhow",
  "kumite_catalog",
- "kumite_doa2",
  "ok_converter_common",
  "ok_hl_cs_converter",
  "ok_tekken2_converter",
@@ -3262,20 +3251,6 @@ dependencies = [
  "kumite_fs",
  "libm",
  "log",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "kumite_vf4"
-version = "0.9.2"
-dependencies = [
- "anyhow",
- "glam",
- "kumite_fs",
- "kumite_sim",
- "libm",
- "ok_vf4_converter",
  "serde",
  "serde_json",
 ]
@@ -4573,17 +4548,14 @@ dependencies = [
  "jni",
  "js-sys",
  "kumite_assets",
- "kumite_beast",
  "kumite_br_packs",
  "kumite_catalog",
- "kumite_doa2",
  "kumite_fs",
  "kumite_game",
  "kumite_net",
  "kumite_packs",
  "kumite_render",
  "kumite_sim",
- "kumite_vf4",
  "log",
  "matchbox_socket 0.14.0",
  "muxide",

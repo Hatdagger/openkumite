@@ -10,7 +10,7 @@ pub struct Gauge(TextureHandle);
 impl Gauge {
     pub fn load(ctx: &egui::Context, root: &Path) -> Result<Self> {
         let bytes = std::fs::read(root.join("game/image00/ISSHIKI/GAGE.TI")).context("missing BR3 gauge artwork")?;
-        let im = kumite_beast::formats::br3_ti::decode(&bytes, 0).context("invalid BR3 gauge artwork")?;
+        let im = kumite_game::bloody_roar::formats::br3_ti::decode(&bytes, 0).context("invalid BR3 gauge artwork")?;
         ensure!((im.width, im.height) == (256, 256), "unexpected BR3 gauge sheet size");
         let image = egui::ColorImage::from_rgba_unmultiplied([256, 256], &im.rgba);
         Ok(Self(ctx.load_texture("br3_gauge", image, egui::TextureOptions::LINEAR)))

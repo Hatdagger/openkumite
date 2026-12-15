@@ -5,7 +5,7 @@
 
 use kumite_render::StaticVertex;
 
-const UNITS: f32 = kumite_game::UNITS;
+const UNITS: f32 = kumite_game::tekken::UNITS;
 
 /// The blob of a fighter whose feet (bone slots 14 and 17) and head (slot 2) stand at these game positions (y
 /// down), `colour` the stage light table's +0x18: the triangles, each vertex's colour the amount taken off the

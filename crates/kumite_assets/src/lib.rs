@@ -911,7 +911,7 @@ pub struct Joint {
     /// Kept under the eye in x and z, its height kept (node extras `ps2_eye`: a Tekken 4 set of type 3, 0x23E1D8 with
     /// +0x50 set laying its copy at the eye; PCSX2 RAM, Beach: the env plane under the sea at the eye's x, z).
     pub eye: bool,
-    /// Its node's name (`object_K`: what the engine moves itself, `kumite_game::arena_motion`).
+    /// Its node's name (`object_K`: what the engine moves itself, `kumite_game::tekken::arena_motion`).
     pub name: String,
     /// A Tekken 4 effect node's fades (its alpha times [`Fade::at`]).
     pub fade: Option<Fade>,
@@ -1124,7 +1124,7 @@ pub struct Stage {
     /// whole tiles (the engine clips the floor copies to it).
     pub floor_patch: Option<[f32; 2]>,
     /// Tekken 3's, the arcade game's and Tekken 2's floor colours per vertex (scene extras `floor_shading`;
-    /// `kumite_game::floor`).
+    /// `kumite_game::tekken::floor`).
     pub floor_shading: Option<FloorShading>,
     /// Tekken Tag's floor cells (scene extras `floor_levels`): their levels of detail and the window they are laid in.
     pub floor_levels: Option<FloorLevels>,

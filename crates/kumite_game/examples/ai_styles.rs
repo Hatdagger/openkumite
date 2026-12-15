@@ -2,8 +2,9 @@
 //! `cargo run --release --example ai_styles -- [style ...] [hard level ...]` (levels 7 8 9 by default). Prints its
 //! rounds and matches won and what it did.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // tests and tools: a failure stops them
-use kumite_game::bout::{Bout, Phase};
-use kumite_game::Game;
+use kumite_game::tekken;
+use kumite_game::tekken::bout::{Bout, Phase};
+use kumite_game::tekken::Game;
 use kumite_sim::ai::{Ai, Style};
 use kumite_sim::input::Pad;
 
@@ -28,7 +29,7 @@ struct Counts {
 
 /// One match of `style` in seat `seat` against Classic; returns (rounds won, rounds lost, match won, the style's counts).
 fn play(assets: &kumite_assets::Assets, pair: [usize; 2], seat: usize, style: Style, level: usize) -> anyhow::Result<(u32, u32, bool, Counts)> {
-    let mut b = Bout::new(Game::load(assets, pair)?, kumite_game::ai_data(assets)?, 2, false);
+    let mut b = Bout::new(Game::load(assets, pair)?, tekken::ai_data(assets)?, 2, false);
     for i in 0..2 {
         b.set_cpu(i, Some((2, level)));
     }

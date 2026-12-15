@@ -82,15 +82,16 @@ their comparisons when `OK_VF4_ASSETS` is unset.
 
 ```sh
 export OK_VF4_ASSETS="/path/to/game-data/packs/vf4/assets"
-cargo test --release -p kumite_vf4
+cargo test --release -p kumite_game --lib virtua_fighter::vf4
+cargo test --release -p kumite_game --test vf4
 cargo test --release -p openkumite --lib vf4
-cargo run --release -p kumite_vf4 --example command_audit -- "$OK_VF4_ASSETS" /tmp/vf4-audit.json
+cargo run --release -p kumite_game --example command_audit -- "$OK_VF4_ASSETS" /tmp/vf4-audit.json
 ```
 
 The pack-backed run passed 216 VF4 tests and 17 frontend tests. All 1,850
 demonstrations triggered their expected move IDs. Recognition alone cannot
 verify each hit, timing window or animation. The checked-in fixtures in
-`crates/kumite_vf4/tests/` cover specific original sequences.
+`crates/kumite_game/tests/vf4/` cover specific original sequences.
 
 Chrome with simulated Gamepad API devices reached Versus, opened the P2
 profile menu, replaced P1 without moving P2, and paused and resumed a fight.
@@ -703,7 +704,7 @@ advertised as a completed menu mode.
 - Native move history preserves ten identities/motions, including shared
   follow-up disambiguation and delayed identities. Completing or changing an
   exercise clears recognition history; a demo never awards practice credit.
-- `cargo run -p kumite_vf4 --example command_audit -- ASSETS OUTPUT.json [CHAR_ID]`
+- `cargo run -p kumite_game --example command_audit -- ASSETS OUTPUT.json [CHAR_ID]`
   runs the converted demonstrations through normal native inputs and writes
   observed move IDs. Its results locate gaps; they do not prove full parity.
 - Goh's retail 66P demo accepts its attack after one dash frame. The native
@@ -1429,7 +1430,7 @@ Arcade progression and selector follow-up (2026-12-06, incomplete):
   the original signed per-character/per-costume offsets for the next build.
 - Live navigation confirmed Goh cannot move vertically into the locked cell.
   Eleven observed transitions are recorded in
-  `crates/kumite_vf4/tests/evo_ps2_selector_navigation.json`.
+  `crates/kumite_game/tests/vf4/evo_ps2_selector_navigation.json`.
 
 Remaining completion blockers still include Quest, command/trial training,
 settings and pause, persistent original-mode records, costumes/accessories,

@@ -1,6 +1,10 @@
 //! Crossover singles. One clock and contact pass for Tekken, VF4, DOA2 and BR3.
 //! VF4 stages retain their native walls and ring regardless of who occupies the second seat.
-use crate::Game;
+use crate::dead_or_alive::doa2;
+use crate::tekken;
+use crate::tekken::Game;
+use crate::virtua_fighter::vf4;
+use crate::virtua_fighter::vf4::fight::{Buttons, Fight, Setup};
 use anyhow::Result;
 use glam::Vec3;
 use kumite_assets::Assets;
@@ -9,7 +13,6 @@ use kumite_sim::{
     input::Pad,
     Floor, Walls,
 };
-use kumite_vf4::fight::{Buttons, Fight, Setup};
 use std::{path::Path, sync::Arc};
 
 pub mod br3;
@@ -34,24 +37,24 @@ pub enum Phase {
 }
 
 /// A DOA2 side as replayed: its fighters and their faces, hands and chests (the voices' mouths play back with them).
-type Doa2Shown = ([kumite_doa2::commands::Side; 2], [[kumite_doa2::face::Morph; 2]; 2], [[kumite_doa2::face::Hand; 2]; 2], [kumite_doa2::face::Chest; 2]);
+type Doa2Shown = ([doa2::commands::Side; 2], [[doa2::face::Morph; 2]; 2], [[doa2::face::Hand; 2]; 2], [doa2::face::Chest; 2]);
 
-fn doa2_shown(f: &kumite_doa2::commands::Fight) -> Doa2Shown {
+fn doa2_shown(f: &doa2::commands::Fight) -> Doa2Shown {
     (f.sides, f.faces, f.hands, f.chests)
 }
 
-fn doa2_show(f: &mut kumite_doa2::commands::Fight, s: Doa2Shown) {
+fn doa2_show(f: &mut doa2::commands::Fight, s: Doa2Shown) {
     (f.sides, f.faces, f.hands, f.chests) = s;
 }
 
 struct ReplayFrame {
     hits: Vec<Contact>,
-    tekken: [crate::Snapshot; 2],
-    virtua: kumite_vf4::fight::Fighter,
+    tekken: [tekken::Snapshot; 2],
+    virtua: vf4::fight::Fighter,
     positions: [Vec3; 2],
     axis: Vec3,
     fences: [bool; 24],
-    t4: Option<crate::t4::CrossoverSnapshot>,
+    t4: Option<tekken::t4::CrossoverSnapshot>,
     br3: Option<br3::State>,
     doa2: Option<Doa2Shown>,
     pose_override: [Option<Vec<glam::Mat4>>; 2],
@@ -60,7 +63,7 @@ struct ReplayFrame {
 
 pub struct Match {
     pub tekken: Game,
-    pub t4: Option<crate::t4::T4Fight>,
+    pub t4: Option<tekken::t4::T4Fight>,
     /// The Tekken 4 fighter has no Tag namesake to be sized to: Tekken 4's own size.
     pub t4_own_size: bool,
     pub setup: Setup,
@@ -68,7 +71,7 @@ pub struct Match {
     pub br3: Option<br3::Fighter>,
     br3_after_replay: Option<br3::State>,
     /// The DOA2 fighter. Against BR3 it plays P1, against Tekken it plays P2.
-    pub doa2: Option<kumite_doa2::action::crossover::Cross>,
+    pub doa2: Option<doa2::action::crossover::Cross>,
     /// Its costume, for retargeting paired actions.
     pub doa2_character: Option<kumite_assets::Character>,
     pub views: [View; 2],
@@ -95,8 +98,8 @@ pub struct Match {
     pub wall_contacts: [u32; 2],
     pub floor: Option<Arc<Floor>>,
     pub walls: Option<Arc<Walls>>,
-    pub doa2_cage: Option<kumite_doa2::ground::Cage>,
-    pub doa2_ground: Option<Arc<kumite_doa2::ground::Ground>>,
+    pub doa2_cage: Option<doa2::ground::Cage>,
+    pub doa2_ground: Option<Arc<doa2::ground::Ground>>,
     pub vf4_walls: bool,
     enclosed: bool,
     /// Loser of a ring-out, independent of remaining health.
@@ -113,9 +116,9 @@ pub struct Match {
     replay: std::collections::VecDeque<ReplayFrame>,
     replay_start: usize,
     ko_move_frames: u32,
-    after_replay: Option<kumite_vf4::fight::Fighter>,
+    after_replay: Option<vf4::fight::Fighter>,
     doa2_after_replay: Option<Doa2Shown>,
-    t4_after_replay: Option<crate::t4::CrossoverSnapshot>,
+    t4_after_replay: Option<tekken::t4::CrossoverSnapshot>,
     result_frames: u32,
     result_pair: Option<(retarget::Rig, retarget::Rig)>,
     result_contact: Option<result_contact::ContactPose>,
@@ -141,7 +144,7 @@ impl Match {
         let mut tekken = Game::load(ttt, [model, model])?;
         // Slot one supplies the native authored partner during a paired action.
         tekken.bodies[1] = tekken.bodies[0].clone();
-        let mut setup = kumite_vf4::setup(vf4, [fighter, fighter], stage)?;
+        let mut setup = vf4::setup(vf4, [fighter, fighter], stage)?;
         if !vf4_walls {
             setup.stage.crossover_external_arena();
         }
@@ -383,11 +386,7 @@ impl Match {
         // Native T4 push-out resolves half the penetration each frame. Keep a
         // root minimum too, while gradual limb separation avoids a visual snap.
         let distance = (0.72 - dist).max((overlap * 0.5).min(0.2)).max(0.0);
-        let rising = if self.foreign_opponent() {
-            self.views[1].down
-        } else {
-            matches!(self.virtua.f[0].state, kumite_vf4::fight::State::Down | kumite_vf4::fight::State::Landed | kumite_vf4::fight::State::Rising)
-        };
+        let rising = if self.foreign_opponent() { self.views[1].down } else { matches!(self.virtua.f[0].state, vf4::fight::State::Down | vf4::fight::State::Landed | vf4::fight::State::Rising) };
         let share = if rising && !self.views[0].down {
             1.0
         } else if self.views[0].down && !rising {
@@ -665,8 +664,8 @@ impl Match {
     }
 
     /// The same result call policy used by Tekken 3's round machine.
-    pub fn announcement(&self) -> crate::bout::Announcement {
-        use crate::bout::Announcement as A;
+    pub fn announcement(&self) -> tekken::bout::Announcement {
+        use crate::tekken::bout::Announcement as A;
         match self.winner {
             _ if self.clock == 0 => A::TimeUp,
             None => A::DoubleKo,
@@ -705,7 +704,7 @@ impl Match {
             let a = &self.replay[index];
             let b = &self.replay[index + 1];
             let half = self.phase_frame % 2 == 1;
-            self.tekken.display = Some(if half { std::array::from_fn(|i| crate::Snapshot { root: (a.tekken[i].root + b.tekken[i].root) * 0.5, ..a.tekken[i] }) } else { a.tekken });
+            self.tekken.display = Some(if half { std::array::from_fn(|i| tekken::Snapshot { root: (a.tekken[i].root + b.tekken[i].root) * 0.5, ..a.tekken[i] }) } else { a.tekken });
             self.virtua.f[0] = a.virtua.clone();
             self.pose_override = a.pose_override.clone();
             self.action_camera = a.camera;

@@ -5,8 +5,8 @@
 use super::{bar_step, Text, View};
 use crate::art::{Art, Tex};
 use egui::Color32;
-use kumite_game::bout::Announcement;
-use kumite_game::tag::{TagGame, TagPhase};
+use kumite_game::tekken::bout::Announcement;
+use kumite_game::tekken::tag::{TagGame, TagPhase};
 
 /// The second row of bars sits this far below the first (px).
 pub const ROW_DY: f32 = 52.0;
@@ -176,7 +176,8 @@ impl TagHud {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
-    use kumite_game::tag::Slot;
+    use kumite_game::tekken;
+    use kumite_game::tekken::tag::Slot;
 
     /// The tag brawl's HUD is drawn over the four fighters, none of it behind them (v0.7.5's videos: Paul's kick
     /// over Jun's bar, Gun Jack over P.Jack's name plate).
@@ -186,7 +187,7 @@ mod tests {
         let (Ok(a), Ok(b)) = (kumite_assets::Assets::new(&root), kumite_fs::read(&root.join("gamedata/screens.json"))) else { return };
         let d = super::super::HudData::load(&serde_json::from_slice(&b).unwrap(), &serde_json::Value::Null);
         let slots = [71, 79, 103, 87].map(|record| Slot { record, cpu: Some((2, 9)) });
-        let g = TagGame::load(&a, slots, vec![0, 0, 1, 1], kumite_game::ai_data(&a).unwrap(), 2).unwrap();
+        let g = TagGame::load(&a, slots, vec![0, 0, 1, 1], tekken::ai_data(&a).unwrap(), 2).unwrap();
         let ctx = egui::Context::default();
         let art = Art::load(&ctx, &root);
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| TagHud::default().draw(ui.ctx(), &art, &d, &g, &TagInfo::default(), false));

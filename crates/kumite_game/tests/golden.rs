@@ -12,10 +12,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // tests: a failure stops them
 
 use kumite_assets::Assets;
-use kumite_game::bout::{self, Bout, Phase};
-use kumite_game::force::{ForceData, ForceEvent, ForceStage};
-use kumite_game::tag::{Slot, TagGame};
-use kumite_game::{parse_script, Actor, BallSetup, Game};
+use kumite_game::tekken;
+use kumite_game::tekken::bout::{self, Bout, Phase};
+use kumite_game::tekken::force::{ForceData, ForceEvent, ForceStage};
+use kumite_game::tekken::tag::{Slot, TagGame};
+use kumite_game::tekken::{parse_script, Actor, BallSetup, Game};
 use kumite_sim::ai::Ai;
 use kumite_sim::input::Pad;
 use std::collections::BTreeMap;
@@ -70,7 +71,7 @@ fn fight(a: &Assets, models: [usize; 2], cpu: [Option<(usize, usize)>; 2], scrip
         game.round_frames = u32::MAX / 2;
         (game.ko_collapse, game.fight.ko_collapse) = (false, false);
     }
-    let mut b = Bout::new(game, kumite_game::ai_data(a).unwrap(), 2, true);
+    let mut b = Bout::new(game, tekken::ai_data(a).unwrap(), 2, true);
     b.set_cpu(0, cpu[0]);
     b.set_cpu(1, cpu[1]);
     let scripts = scripts.map(|s| parse_script(s).unwrap());
@@ -87,9 +88,9 @@ fn force(a: &Assets, index: usize, p: usize, steps: usize, c: &mut Chain) {
     let soldier = |k: usize| 259 + 4 * data.soldier_costumes[index][k].min(3);
     let soldiers = [0, 1].map(|k| Actor::load(a, soldier(k)).unwrap());
     let mut game = Game::load(a, [model(p, 0), soldier(0)]).unwrap();
-    game.round_frames = kumite_game::force::CLOCK;
+    game.round_frames = tekken::force::CLOCK;
     (game.ko_collapse, game.fight.ko_collapse) = (false, false);
-    let mut bout = Bout::new(game, kumite_game::ai_data(a).unwrap(), 1, false);
+    let mut bout = Bout::new(game, tekken::ai_data(a).unwrap(), 1, false);
     bout.force = true;
     let (d, l) = (1, data.ai_level(index));
     bout.set_cpu(0, Some((2, 9)));
@@ -119,7 +120,7 @@ fn force(a: &Assets, index: usize, p: usize, steps: usize, c: &mut Chain) {
 /// The tag brawl of four CPUs in `teams`.
 fn tag(a: &Assets, records: [usize; 4], teams: [usize; 4], steps: usize, c: &mut Chain) {
     let slots = records.map(|record| Slot { record, cpu: Some((2, 9)) });
-    let mut g = TagGame::load(a, slots, teams.to_vec(), kumite_game::ai_data(a).unwrap(), 2).unwrap();
+    let mut g = TagGame::load(a, slots, teams.to_vec(), tekken::ai_data(a).unwrap(), 2).unwrap();
     for _ in 0..steps {
         g.step([Pad::default(); 4]);
         c.eat(g.state_hash());

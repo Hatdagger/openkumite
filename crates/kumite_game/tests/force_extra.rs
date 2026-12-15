@@ -4,9 +4,10 @@
 
 use glam::Vec3;
 use kumite_assets::Assets;
-use kumite_game::bout::Bout;
-use kumite_game::force::{ForceData, ForceEvent, ForceStage};
-use kumite_game::{Actor, Game};
+use kumite_game::tekken;
+use kumite_game::tekken::bout::Bout;
+use kumite_game::tekken::force::{ForceData, ForceEvent, ForceStage};
+use kumite_game::tekken::{Actor, Game};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -52,8 +53,8 @@ fn two_bosses_come_in_together_and_both_must_fall() {
     let costumes = d.soldier_costumes[3];
     let soldiers = [0, 1].map(|k| Actor::load(&a, 259 + 4 * costumes[k].min(3)).unwrap());
     let mut game = Game::load(&a, [MODEL_131, 259 + 4 * costumes[0].min(3)]).unwrap();
-    game.round_frames = kumite_game::force::CLOCK;
-    let mut bout = Bout::new(game, kumite_game::ai_data(&a).unwrap(), 1, false);
+    game.round_frames = tekken::force::CLOCK;
+    let mut bout = Bout::new(game, tekken::ai_data(&a).unwrap(), 1, false);
     bout.force = true;
     let mut st = ForceStage::new(d.clone(), 3, soldiers, 7 * 4, 7, 0, 0, 0, 0).extra_stage(0);
     assert_eq!((st.index, st.extra), (3, Some(0)));

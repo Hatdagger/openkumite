@@ -627,17 +627,6 @@ name = "kumite_catalog"
 version = "0.9.2"
 
 [[package]]
-name = "kumite_doa2"
-version = "0.9.2"
-dependencies = [
- "anyhow",
- "glam",
- "kumite_fs",
- "kumite_sim",
- "serde_json",
-]
-
-[[package]]
 name = "kumite_fs"
 version = "0.9.2"
 dependencies = [
@@ -653,12 +642,12 @@ dependencies = [
  "anyhow",
  "glam",
  "kumite_assets",
- "kumite_doa2",
+ "kumite_catalog",
  "kumite_fs",
  "kumite_sim",
- "kumite_vf4",
  "libm",
  "log",
+ "ok_vf4_converter",
  "serde",
  "serde_json",
 ]
@@ -683,20 +672,6 @@ dependencies = [
  "kumite_fs",
  "libm",
  "log",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "kumite_vf4"
-version = "0.9.2"
-dependencies = [
- "anyhow",
- "glam",
- "kumite_fs",
- "kumite_sim",
- "libm",
- "ok_vf4_converter",
  "serde",
  "serde_json",
 ]

@@ -3,7 +3,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // tests and tools: a failure stops them
 
 use kumite_assets::Assets;
-use kumite_game::{parse_script, Game};
+use kumite_game::tekken;
+use kumite_game::tekken::{parse_script, Game};
 use kumite_sim::data::{Bank, Moveset, MovesetIndex};
 use kumite_sim::input::Pad;
 use kumite_sim::{RoundState, ONE};
@@ -416,8 +417,8 @@ fn a_jab_connects_on_a_turned_axis() {
 fn recorded_scripts_read_back_to_the_same_pads() {
     let script = "n*5,f*30,d/f+1,u/b*3,1+2+3+4,b+4,d*2,n";
     let pads = parse_script(script).unwrap();
-    assert_eq!(kumite_game::format_script(&pads), script);
-    assert_eq!(parse_script(&kumite_game::format_script(&pads)).unwrap(), pads);
+    assert_eq!(tekken::format_script(&pads), script);
+    assert_eq!(parse_script(&tekken::format_script(&pads)).unwrap(), pads);
 }
 
 #[test]
@@ -550,10 +551,10 @@ fn a_block_pushes_the_defender_back() {
 
 // ---------------------------------------------------------------- matches and the CPU
 
-use kumite_game::bout::{Announcement, Bout, Phase};
+use kumite_game::tekken::bout::{Announcement, Bout, Phase};
 
 fn bout(a: &Assets, models: [usize; 2], cpu: [Option<(usize, usize)>; 2], intros: bool) -> Bout {
-    let mut b = Bout::new(Game::load(a, models).unwrap(), kumite_game::ai_data(a).unwrap(), 2, intros);
+    let mut b = Bout::new(Game::load(a, models).unwrap(), tekken::ai_data(a).unwrap(), 2, intros);
     b.set_cpu(0, cpu[0]);
     b.set_cpu(1, cpu[1]);
     b
@@ -604,7 +605,7 @@ fn a_round_starts_with_the_fly_in_and_the_call_and_holds_the_fighters() {
     }
     assert!(events.contains(&Announcement::Fight), "{events:?}");
     let f = fight_at.expect("the fight should start");
-    assert_eq!(f, kumite_game::bout::CALL_FIRST[2] as usize - 1, "the first round's call is 150 frames");
+    assert_eq!(f, tekken::bout::CALL_FIRST[2] as usize - 1, "the first round's call is 150 frames");
     assert!(!b.game.camera.in_intro(), "the 120-frame fly-in is over by then");
     assert!(b.game.fight.fighters[0].root().x > START_X + 300.0, "P1 should walk once the fight is on");
 }
@@ -663,7 +664,7 @@ fn the_cpu_beats_an_idle_player_and_poses() {
     let Some(a) = assets() else { return };
     let mut b = bout(&a, [MODEL_71, MODEL_79], [None, Some((2, 9))], false);
     let ms = moveset(&a, "moveset_01.json");
-    let poses: Vec<_> = kumite_game::bout::WIN_POSES.iter().map(|&p| ms.aliases.as_ref().unwrap()[p]).collect();
+    let poses: Vec<_> = tekken::bout::WIN_POSES.iter().map(|&p| ms.aliases.as_ref().unwrap()[p]).collect();
     let (mut posed, mut down_after_ko, mut knockouts) = (false, true, 0);
     for _ in 0..60 * 60 * 4 {
         b.step([Pad::default(); 2]);
@@ -700,7 +701,7 @@ fn every_win_pose_holds_to_its_last_frame_and_ends_the_result() {
     for m in index.models.iter().filter(|m| files.insert(m.moveset_file.clone())) {
         for pick in 0..4 {
             let other = if m.model_record == MODEL_71 { MODEL_79 } else { MODEL_71 };
-            let mut b = Bout::new(Game::load(&a, [other, m.model_record]).unwrap(), kumite_game::ai_data(&a).unwrap(), 2, false);
+            let mut b = Bout::new(Game::load(&a, [other, m.model_record]).unwrap(), tekken::ai_data(&a).unwrap(), 2, false);
             let pad = Pad { buttons: 1 << pick, ..Pad::default() };
             let (mut pose, mut posed, mut left) = (None, 0, 0);
             for _ in 0..60 * 60 * 6 {
@@ -751,7 +752,7 @@ fn start_ends_every_win_pose_at_once() {
     for m in index.models.iter().filter(|m| files.insert(m.moveset_file.clone())) {
         for pick in 0..4 {
             let other = if m.model_record == MODEL_71 { MODEL_79 } else { MODEL_71 };
-            let mut b = Bout::new(Game::load(&a, [m.model_record, other]).unwrap(), kumite_game::ai_data(&a).unwrap(), 1, false);
+            let mut b = Bout::new(Game::load(&a, [m.model_record, other]).unwrap(), tekken::ai_data(&a).unwrap(), 1, false);
             let pad = Pad { buttons: 1 << pick, ..Pad::default() };
             for _ in 0..60 * 60 {
                 if b.phase == Phase::Fight {
@@ -781,11 +782,11 @@ fn start_ends_every_win_pose_at_once() {
 fn xiaoyus_uniform_never_does_the_handstand() {
     let Some(a) = assets() else { return };
     let ms = moveset(&a, "moveset_07.json");
-    let poses: Vec<_> = kumite_game::bout::WIN_POSES.iter().map(|&p| ms.aliases.as_ref().unwrap()[p]).collect();
+    let poses: Vec<_> = tekken::bout::WIN_POSES.iter().map(|&p| ms.aliases.as_ref().unwrap()[p]).collect();
     let square = Pad { buttons: 1, ..Pad::default() };
     let mut seen = std::collections::BTreeSet::new();
     for (model, lead) in [(223, 0), (223, 1), (223, 2), (127, 0)] {
-        let mut b = Bout::new(Game::load(&a, [model, MODEL_71]).unwrap(), kumite_game::ai_data(&a).unwrap(), 1, false);
+        let mut b = Bout::new(Game::load(&a, [model, MODEL_71]).unwrap(), tekken::ai_data(&a).unwrap(), 1, false);
         // (the frame counter moved on: each run another pick)
         b.frames += lead;
         for _ in 0..60 * 60 {
@@ -811,7 +812,7 @@ fn xiaoyus_uniform_never_does_the_handstand() {
 fn a_cpu_winner_poses_in_team_battle_and_survival() {
     let Some(a) = assets() else { return };
     for cpu_poses in [false, true] {
-        let mut b = Bout::new(Game::load(&a, [MODEL_71, MODEL_79]).unwrap(), kumite_game::ai_data(&a).unwrap(), 1, false);
+        let mut b = Bout::new(Game::load(&a, [MODEL_71, MODEL_79]).unwrap(), tekken::ai_data(&a).unwrap(), 1, false);
         b.set_cpu(1, Some((2, 9)));
         b.cpu_poses = cpu_poses;
         let mut shown = None;
@@ -833,9 +834,9 @@ fn a_cpu_winner_poses_in_team_battle_and_survival() {
 /// it); in VS between two humans the winner calls its own name (0xC640 of its bank: Xiaoyu's after her time-up win).
 #[test]
 fn the_match_call_comes_as_the_result_shows() {
-    use kumite_game::bout::Announcement;
+    use kumite_game::tekken::bout::Announcement;
     let Some(a) = assets() else { return };
-    let mut b = Bout::new(Game::load(&a, [MODEL_71, MODEL_79]).unwrap(), kumite_game::ai_data(&a).unwrap(), 1, false);
+    let mut b = Bout::new(Game::load(&a, [MODEL_71, MODEL_79]).unwrap(), tekken::ai_data(&a).unwrap(), 1, false);
     let mut called = None;
     for _ in 0..60 * 60 {
         if b.phase == Phase::Fight {
@@ -848,7 +849,7 @@ fn the_match_call_comes_as_the_result_shows() {
         }
     }
     assert_eq!(called, Some(Phase::Result { winner: Some(0) }));
-    let s = kumite_game::sound::SoundData::load(&a).unwrap();
+    let s = tekken::sound::SoundData::load(&a).unwrap();
     let file = s.winner_voice("m127", 7).map(|v| v.file);
     assert_eq!(file.as_deref(), s.file(0xC640, "m127"));
     assert!(file.is_some());
@@ -859,7 +860,7 @@ fn the_match_call_comes_as_the_result_shows() {
 #[test]
 fn wins_follows_the_winners_name_as_on_the_ps1() {
     let Some(a) = assets() else { return };
-    let s = kumite_game::sound::SoundData::load(&a).unwrap();
+    let s = tekken::sound::SoundData::load(&a).unwrap();
     for (bank, steps) in [("m127", 73), ("m143", 72), ("m239", 48)] {
         let (after, wins) = s.winner_voice(bank, 0).and_then(|n| s.wins_after(&n)).unwrap();
         assert_eq!(after, steps, "{bank}");
@@ -871,7 +872,7 @@ fn wins_follows_the_winners_name_as_on_the_ps1() {
 /// at 1-1, XIAOYU WINS!, each in its own voice; ARCADE's YOU WIN after round 1; 0x8003D7EC); START's skip mutes it.
 #[test]
 fn the_round_winner_is_called_after_every_round() {
-    use kumite_game::bout::Announcement;
+    use kumite_game::tekken::bout::Announcement;
     let Some(a) = assets() else { return };
     for (cpu, skip) in [(None, false), (Some((1, 6)), false), (None, true)] {
         let mut b = bout(&a, [MODEL_71, MODEL_79], [None, cpu], false);
@@ -913,7 +914,7 @@ fn cpu_matches_are_deterministic() {
 #[test]
 fn every_sound_code_in_the_table_has_a_sample() {
     let Some(a) = assets() else { return };
-    let s = kumite_game::sound::SoundData::load(&a).unwrap();
+    let s = tekken::sound::SoundData::load(&a).unwrap();
     let table: serde_json::Value = kumite_sim::data::load(&a.root.join("gamedata/sound.json")).unwrap();
     let mut missing = Vec::new();
     for (i, c) in table["sfx_table"]["codes"].as_array().unwrap().iter().enumerate() {
@@ -931,10 +932,10 @@ fn every_sound_code_in_the_table_has_a_sample() {
 }
 
 fn sounds_of(a: &Assets, p1: &str, p2_human: bool) -> Vec<String> {
-    let s = kumite_game::sound::SoundData::load(a).unwrap();
-    let mut b = Bout::new(Game::load(a, [MODEL_71, MODEL_71]).unwrap(), kumite_game::ai_data(a).unwrap(), 2, false).free_fight();
+    let s = tekken::sound::SoundData::load(a).unwrap();
+    let mut b = Bout::new(Game::load(a, [MODEL_71, MODEL_71]).unwrap(), tekken::ai_data(a).unwrap(), 2, false).free_fight();
     b.game.fight.fighters[1].guard_input = p2_human;
-    let mut last = kumite_game::sound::SoundState::default();
+    let mut last = tekken::sound::SoundState::default();
     let mut out = Vec::new();
     for pad in parse_script(p1).unwrap() {
         b.step([pad, Pad::default()]);
@@ -962,7 +963,7 @@ fn hits_and_blocks_make_their_sounds() {
 #[test]
 fn character_voices_come_from_the_characters_own_bank() {
     let Some(a) = assets() else { return };
-    let s = kumite_game::sound::SoundData::load(&a).unwrap();
+    let s = tekken::sound::SoundData::load(&a).unwrap();
     let table: serde_json::Value = kumite_sim::data::load(&a.root.join("gamedata/sound.json")).unwrap();
     // each model's voice row is its actor +0x1A (0x8004F2C0: the descriptor's byte 8, `player_1A`), not the
     // Character id: every voice code of that row resolves in the model's own bank (character 14, character 20, character 17, character 18 too)
@@ -1000,7 +1001,7 @@ fn attacks_swing_before_they_strike() {
 #[test]
 fn the_announcer_calls_rounds_on_the_games_frames_with_the_traced_clips() {
     let Some(a) = assets() else { return };
-    let s = kumite_game::sound::SoundData::load(&a).unwrap();
+    let s = tekken::sound::SoundData::load(&a).unwrap();
     let clip = |e: Announcement| s.announce(e, [true, false]).map(|x| x.file.file_name().unwrap().to_string_lossy().to_string());
     assert_eq!(clip(Announcement::Round(1)).as_deref(), Some("14.wav"));
     assert_eq!(clip(Announcement::RoundNumber(1)).as_deref(), Some("15.wav"));
@@ -1013,7 +1014,7 @@ fn the_announcer_calls_rounds_on_the_games_frames_with_the_traced_clips() {
     for e in [Announcement::TimeUp, Announcement::Perfect, Announcement::DoubleKo, Announcement::Great, Announcement::Draw] {
         assert!(clip(e).is_some(), "{e:?}");
     }
-    for c in [kumite_game::sound::Call::ContinueStart, kumite_game::sound::Call::Count(8), kumite_game::sound::Call::Count(1), kumite_game::sound::Call::ContinueZero] {
+    for c in [tekken::sound::Call::ContinueStart, tekken::sound::Call::Count(8), tekken::sound::Call::Count(1), tekken::sound::Call::ContinueZero] {
         assert!(s.call(c).is_some_and(|x| x.file.exists()), "{c:?}");
     }
     // the calls' frames in the round-call phase
@@ -1168,7 +1169,7 @@ fn throws_whiff_on_a_crouching_opponent() {
 
 // ---------------------------------------------------------------- effects
 
-use kumite_game::vfx::{Blend, Vfx};
+use kumite_game::tekken::vfx::{Blend, Vfx};
 
 /// Run both scripts with effects; `each` sees the game and the effects after each step.
 fn with_vfx(a: &Assets, models: [usize; 2], p1: &str, p2: &str, mut each: impl FnMut(usize, &Game, &Vfx)) {
@@ -1192,7 +1193,7 @@ fn a_hit_throws_the_red_spark_and_a_block_shows_the_blue_one() {
         with_vfx(&a, [MODEL_71, MODEL_71], p1, p2, |_, g, v| {
             if out.is_none() && !g.fight.hits.is_empty() {
                 let fx = v.slots.iter().flatten().last().cloned().expect("a hit-spark slot");
-                assert!(fx.pos.distance(g.fight.hits[0].point / kumite_game::UNITS).max(0.0) < 0.3, "at the contact point");
+                assert!(fx.pos.distance(g.fight.hits[0].point / tekken::UNITS).max(0.0) < 0.3, "at the contact point");
                 out = Some((fx, g.fight.hits[0].clone()));
             }
         });
@@ -1396,12 +1397,12 @@ fn a_knockout_is_replayed_and_the_winner_poses_alone() {
             Phase::Replay { .. } => {
                 replay_frames += 1;
                 assert!(b.game.display.is_some(), "the replay shows recorded frames");
-                assert!(matches!(b.game.camera_mode, kumite_game::CameraMode::Replay));
+                assert!(matches!(b.game.camera_mode, tekken::CameraMode::Replay));
             }
             Phase::Result { winner: Some(w) } => {
                 result_frames += 1;
                 assert_eq!(b.game.visible, [w == 0, w == 1], "only the winner is drawn");
-                assert!(matches!(b.game.camera_mode, kumite_game::CameraMode::End { who, .. } if who == w));
+                assert!(matches!(b.game.camera_mode, tekken::CameraMode::End { who, .. } if who == w));
                 views.push(b.game.camera.view);
             }
             Phase::Call if ko_frames > 0 => break,
@@ -1478,8 +1479,8 @@ fn end_cameras_aim_at_the_fighter() {
     for b_variant in [false, true] {
         let mut cam = kumite_sim::camera::EndCam::winner(&data, &p, b_variant, 0, &mut random);
         let v = cam.step(&data, &p);
-        let (eye, fwd, _) = kumite_game::view_camera(&v);
-        let root = glam::Vec3::new(p.root[0] as f32, -p.root[1] as f32, -p.root[2] as f32) / kumite_game::UNITS;
+        let (eye, fwd, _) = tekken::view_camera(&v);
+        let root = glam::Vec3::new(p.root[0] as f32, -p.root[1] as f32, -p.root[2] as f32) / tekken::UNITS;
         let to = (root - eye).normalize();
         assert!(fwd.dot(to) > 0.9, "winner camera {b_variant}: looks at the fighter ({fwd:?} vs {to:?})");
         let d = ((v.eye[0] - p.root[0]).pow(2) + (v.eye[2] - p.root[2]).pow(2)) as f64;
@@ -1495,11 +1496,11 @@ fn end_cameras_aim_at_the_fighter() {
 #[test]
 fn render_camera_pitch_wraps() {
     use kumite_sim::camera::View;
-    let up = kumite_game::view_camera(&View { eye: [0, -737, -11517], pitch: 4075, yaw: 0, h: 500, roll: 0 }).1;
+    let up = tekken::view_camera(&View { eye: [0, -737, -11517], pitch: 4075, yaw: 0, h: 500, roll: 0 }).1;
     assert!(up.y > 0.0 && up.y < 0.1 && up.z < -0.99, "looks ahead and a little up: {up:?}");
-    let down = kumite_game::view_camera(&View { eye: [0, -7853, 0], pitch: 0x400, yaw: 0, h: 500, roll: 0 }).1;
+    let down = tekken::view_camera(&View { eye: [0, -7853, 0], pitch: 0x400, yaw: 0, h: 500, roll: 0 }).1;
     assert!(down.y < -0.99 && down.is_finite(), "straight down: {down:?}");
-    let level = kumite_game::view_camera(&View { eye: [0, -1000, -5000], pitch: 0, yaw: 0, h: 500, roll: 0 }).1;
+    let level = tekken::view_camera(&View { eye: [0, -1000, -5000], pitch: 0, yaw: 0, h: 500, roll: 0 }).1;
     assert!(level.y.abs() < 1e-6);
 }
 
@@ -1521,13 +1522,13 @@ fn the_backdrop_drum_has_the_games_scale() {
 #[test]
 fn win_poses_play_their_sound_scripts() {
     let Some(a) = assets() else { return };
-    let sound = kumite_game::sound::SoundData::load(&a).unwrap();
+    let sound = tekken::sound::SoundData::load(&a).unwrap();
     let mut b = bout(&a, [MODEL_71, MODEL_79], [None, None], false).free_fight();
     for _ in 0..5 {
         b.step([Pad::default(); 2]);
     }
     assert!(b.game.fight.fighters[0].play_alias(0xD68));
-    let mut last = kumite_game::sound::SoundState::default();
+    let mut last = tekken::sound::SoundState::default();
     let mut heard = Vec::new();
     for f in 0..130 {
         b.step([Pad::default(); 2]);
@@ -1545,9 +1546,9 @@ fn win_poses_play_their_sound_scripts() {
 #[test]
 fn gun_jacks_intro_hum_loops_until_keyed_off() {
     let Some(a) = assets() else { return };
-    let sound = kumite_game::sound::SoundData::load(&a).unwrap();
+    let sound = tekken::sound::SoundData::load(&a).unwrap();
     let mut b = bout(&a, [207, MODEL_71], [None, None], true);
-    let mut last = kumite_game::sound::SoundState::default();
+    let mut last = tekken::sound::SoundState::default();
     let mut heard = Vec::new();
     for f in 0..200 {
         b.step([Pad::default(); 2]);
@@ -1569,12 +1570,12 @@ fn gun_jack_rings_as_metal_under_a_tekken_2_fighters_hit() {
     if a.character(900).is_err() {
         return eprintln!("the Tekken 2 pack is not there: skipped");
     }
-    let sound = kumite_game::sound::SoundData::load(&a).unwrap();
+    let sound = tekken::sound::SoundData::load(&a).unwrap();
     // (the system sounds the hit plays: the impact)
     let impact = |attacker: usize, bank: &str, row: usize| {
         let mut b = bout(&a, [attacker, 207], [None, None], false);
         b.game.fight.fighters[1].guard_input = false;
-        let mut last = kumite_game::sound::SoundState::default();
+        let mut last = tekken::sound::SoundState::default();
         let mut heard = Vec::new();
         for pad in parse_script("n*300,f*25,d/f+2,n*60").unwrap() {
             b.step([pad, Pad::default()]);
@@ -1677,7 +1678,7 @@ fn winning_a_round_against_the_final_boss_stops_the_match_for_the_scene_and_it_g
 
 #[test]
 fn the_boss_change_scene_runs_its_script_and_camera() {
-    use kumite_game::scene::{BossChangeData, BossChangeScene, SceneEvent};
+    use kumite_game::tekken::scene::{BossChangeData, BossChangeScene, SceneEvent};
     let Some(a) = assets() else { return };
     let data = BossChangeData::load(&a).unwrap();
     // Character 0's player sees character 13's body (costume 0: model 175); a character 13 player sees character 9's (143)
@@ -1838,7 +1839,7 @@ fn a_close_range_sweet_spot_is_a_clean_hit() {
 
 #[test]
 fn the_attract_embu_follows_its_script() {
-    use kumite_game::embu::{EmbuData, EmbuEvent, EmbuScene};
+    use kumite_game::tekken::embu::{EmbuData, EmbuEvent, EmbuScene};
     let Some(a) = assets() else { return };
     let data = std::sync::Arc::new(EmbuData::load(&a).unwrap());
     if !a.root.join("characters").join(&data.variants[0].models["12"]).exists() {
@@ -2084,10 +2085,10 @@ fn juggle_flight_reaches_the_hold_frame() {
 #[test]
 fn jump_and_landing_sounds() {
     let Some(a) = assets() else { return };
-    let s = kumite_game::sound::SoundData::load(&a).unwrap();
-    let mut b = Bout::new(Game::load(&a, [MODEL_71, MODEL_79]).unwrap(), kumite_game::ai_data(&a).unwrap(), 2, false).free_fight();
+    let s = tekken::sound::SoundData::load(&a).unwrap();
+    let mut b = Bout::new(Game::load(&a, [MODEL_71, MODEL_79]).unwrap(), tekken::ai_data(&a).unwrap(), 2, false).free_fight();
     b.game.fight.fighters[1].guard_input = false;
-    let mut last = kumite_game::sound::SoundState::default();
+    let mut last = tekken::sound::SoundState::default();
     let (p1, p2) = (parse_script("n*60,f*25,n*12,d/f+1,n*100").unwrap(), parse_script("n*80,u*40,n*100").unwrap());
     let mut out = Vec::new();
     for (k, pad) in p1.into_iter().enumerate() {
@@ -2106,13 +2107,13 @@ fn jump_and_landing_sounds() {
 #[test]
 fn impact_sounds_by_limb_and_damage() {
     let Some(a) = assets() else { return };
-    let s = kumite_game::sound::SoundData::load(&a).unwrap();
+    let s = tekken::sound::SoundData::load(&a).unwrap();
     let table: serde_json::Value = kumite_sim::data::load(&a.root.join("gamedata/sound.json")).unwrap();
     let file = |i: usize| s.file(table["sfx_table"]["codes"][i].as_u64().unwrap() as u16, "m071").unwrap().to_path_buf();
     let impact = |script: &str| {
-        let mut b = Bout::new(Game::load(&a, [MODEL_71, MODEL_71]).unwrap(), kumite_game::ai_data(&a).unwrap(), 2, false).free_fight();
+        let mut b = Bout::new(Game::load(&a, [MODEL_71, MODEL_71]).unwrap(), tekken::ai_data(&a).unwrap(), 2, false).free_fight();
         b.game.fight.fighters[1].guard_input = false;
-        let mut last = kumite_game::sound::SoundState::default();
+        let mut last = tekken::sound::SoundState::default();
         let mut out = Vec::new();
         for pad in parse_script(script).unwrap() {
             b.step([pad, Pad::default()]);
@@ -2131,7 +2132,7 @@ fn impact_sounds_by_limb_and_damage() {
 #[test]
 fn extra_fighters_speak_with_their_own_voices() {
     let Some(a) = assets() else { return };
-    let s = kumite_game::sound::SoundData::load(&a).unwrap();
+    let s = tekken::sound::SoundData::load(&a).unwrap();
     let table: serde_json::Value = kumite_sim::data::load(&a.root.join("gamedata/sound.json")).unwrap();
     for (ch, model) in [(23usize, 900usize), (24, 938)] {
         let Some(row) = table["voice_rows"]["rows"].get(ch).filter(|r| r["character"].as_u64() == Some(ch as u64)) else { continue };
@@ -2157,13 +2158,13 @@ fn extra_fighters_speak_with_their_own_voices() {
 #[test]
 fn extra_fighters_attacks_cry_random_voices_and_throws_play_their_scripts() {
     let Some(a) = assets() else { return };
-    let s = kumite_game::sound::SoundData::load(&a).unwrap();
+    let s = tekken::sound::SoundData::load(&a).unwrap();
     if !a.root.join("audio/sfx/m900").exists() {
         return;
     }
     let run = |script: &str| {
-        let mut b = Bout::new(Game::load(&a, [900, MODEL_71]).unwrap(), kumite_game::ai_data(&a).unwrap(), 2, false).free_fight();
-        let mut state = kumite_game::sound::SoundState::default();
+        let mut b = Bout::new(Game::load(&a, [900, MODEL_71]).unwrap(), tekken::ai_data(&a).unwrap(), 2, false).free_fight();
+        let mut state = tekken::sound::SoundState::default();
         let mut out = Vec::new();
         for pad in parse_script(script).unwrap() {
             b.step([pad, Pad::default()]);
@@ -2250,7 +2251,7 @@ fn extra_fighters_win_with_their_own_poses_and_start_in_the_stance() {
         for alias in [0, 1, 2] {
             assert_eq!(anim(alias), stance, "model {model}: intro alias {alias}");
         }
-        for alias in kumite_game::bout::WIN_POSES {
+        for alias in tekken::bout::WIN_POSES {
             assert!(anim(alias).starts_with("t2m_"), "model {model}: win pose {alias:#x} is Tekken 2's");
         }
     }
@@ -2391,18 +2392,18 @@ fn tekken_2_floors_lit_per_vertex_as_tekken_2() {
     let Ok(stage) = a.stage(67) else { return eprintln!("skipping: no Tekken 2 pack") };
     let l = stage.floor_shading.expect("Yoshimitsu's floor light");
     let roots = [[-1000, 300], [1000, -300]];
-    let (centre, s) = kumite_game::floor::shades(&l, roots, [0, -5000], |_, _| 0, false, false, None);
+    let (centre, s) = tekken::floor::shades(&l, roots, [0, -5000], |_, _| 0, false, false, None);
     assert_eq!((l.mode, l.tile, centre), (2, 2000, [0, 0]));
     // (x, z, colour): the midpoint (0, 0); 2000² → 512 → 192; (4000, 2000): 0x7A120000 / 2e7 = 102
     for (x, z, c) in [(0, 0, 192), (4000, 2000, 102), (-6000, 0, 56), (10000, 10000, 10)] {
         assert_eq!(s[((z / 2000 + 5) * 11 + x / 2000 + 5) as usize], c, "at {x}, {z}");
     }
     let l = a.stage(66).unwrap().floor_shading.expect("Heihachi's floor light");
-    let (_, s) = kumite_game::floor::shades(&l, roots, [0, -5000], |_, _| 0, false, false, None);
+    let (_, s) = tekken::floor::shades(&l, roots, [0, -5000], |_, _| 0, false, false, None);
     // (2000, 0): 0x8000000 / (1000² + 300²) + 0x8000000 / (3000² + 300²) = 123 + 14
     assert_eq!((l.mode, s[5 * 11 + 6]), (1, 137));
     let l = a.stage(65).unwrap().floor_shading.expect("Lei's floor light");
-    let (_, s) = kumite_game::floor::shades(&l, roots, [0, -5000], |_, _| 0xFFFF, false, false, None);
+    let (_, s) = tekken::floor::shades(&l, roots, [0, -5000], |_, _| 0xFFFF, false, false, None);
     // (the far fade's last entry 127 x -64 / 128 = -63.5: -63)
     assert_eq!((l.mode, l.shade, l.fade_near, s[0]), (0, -64, Some(10000), 65));
 }
@@ -2600,11 +2601,11 @@ fn forward_follows_the_opponent_on_the_screen() {
 #[test]
 fn hits_and_the_ko_rumble_both_pads() {
     let Some(a) = assets() else { return };
-    let data = kumite_game::rumble::RumbleData::load(&a);
+    let data = tekken::rumble::RumbleData::load(&a);
     assert!(data.is_some(), "rumble.json");
-    let mut r = kumite_game::rumble::Rumble::new(data);
+    let mut r = tekken::rumble::Rumble::new(data);
     let mut g = load_vs_dummy(&a, [MODEL_71, MODEL_71]);
-    let step = |g: &mut Game, r: &mut kumite_game::rumble::Rumble, pad: Pad| {
+    let step = |g: &mut Game, r: &mut tekken::rumble::Rumble, pad: Pad| {
         g.step([pad, Pad::default()]);
         let f = &g.fight;
         r.fight(f, &f.data, &[(&f.fighters[0], 0, 1), (&f.fighters[1], 1, 0)]);
@@ -2670,10 +2671,10 @@ fn fighters_groan_shout_and_scream() {
     for _ in 0..12 {
         script.push_str(",f*20,n*4,1,n*30");
     }
-    let s = kumite_game::sound::SoundData::load(&a).unwrap();
-    let mut b = Bout::new(Game::load(&a, [MODEL_71, MODEL_71]).unwrap(), kumite_game::ai_data(&a).unwrap(), 2, false).free_fight();
+    let s = tekken::sound::SoundData::load(&a).unwrap();
+    let mut b = Bout::new(Game::load(&a, [MODEL_71, MODEL_71]).unwrap(), tekken::ai_data(&a).unwrap(), 2, false).free_fight();
     b.game.fight.fighters[1].guard_input = false;
-    let mut state = kumite_game::sound::SoundState::default();
+    let mut state = tekken::sound::SoundState::default();
     let mut voices = 0;
     let mut ko = false;
     for pad in parse_script(&script).unwrap() {
@@ -2696,7 +2697,7 @@ fn fighters_groan_shout_and_scream() {
 #[test]
 fn an_extra_fighter_swings_and_lands_with_its_own_sounds() {
     let Some(a) = assets() else { return };
-    let s = kumite_game::sound::SoundData::load(&a).unwrap();
+    let s = tekken::sound::SoundData::load(&a).unwrap();
     // (the extra fighters only when converted)
     if !a.root.join("audio/sfx/m935").exists() {
         return;
@@ -2704,9 +2705,9 @@ fn an_extra_fighter_swings_and_lands_with_its_own_sounds() {
     // (its voice row: roster.json's)
     let roster: serde_json::Value = serde_json::from_slice(&std::fs::read(a.root.join("gamedata/roster.json")).unwrap()).unwrap();
     let row = roster["selections"]["entries"].as_array().unwrap().iter().find(|e| e["model_record"] == 935).unwrap()["voice_row"].as_u64().unwrap() as usize;
-    let mut b = Bout::new(Game::load(&a, [935, MODEL_71]).unwrap(), kumite_game::ai_data(&a).unwrap(), 2, false).free_fight();
+    let mut b = Bout::new(Game::load(&a, [935, MODEL_71]).unwrap(), tekken::ai_data(&a).unwrap(), 2, false).free_fight();
     b.game.fight.fighters[1].guard_input = false;
-    let mut state = kumite_game::sound::SoundState::default();
+    let mut state = tekken::sound::SoundState::default();
     let mut heard = Vec::new();
     for pad in parse_script("f*40,n*4,f+2,n*40").unwrap() {
         b.step([pad, Pad::default()]);
@@ -2723,7 +2724,7 @@ fn an_extra_fighter_swings_and_lands_with_its_own_sounds() {
 #[test]
 fn sounds_pick_the_programs_tone_by_index() {
     let Some(a) = assets() else { return };
-    let s = kumite_game::sound::SoundData::load(&a).unwrap();
+    let s = tekken::sound::SoundData::load(&a).unwrap();
     let f = s.file(0x6198, "").expect("a sample");
     assert!(f.ends_with("sys/24.wav"), "{}", f.display());
 }
@@ -2733,14 +2734,14 @@ fn sounds_pick_the_programs_tone_by_index() {
 #[test]
 fn a_throws_ko_has_its_ko_sound() {
     let Some(a) = assets() else { return };
-    let s = kumite_game::sound::SoundData::load(&a).unwrap();
+    let s = tekken::sound::SoundData::load(&a).unwrap();
     let table: serde_json::Value = kumite_sim::data::load(&a.root.join("gamedata/sound.json")).unwrap();
     let code = |i: usize| table["sfx_table"]["codes"][i].as_u64().unwrap() as u16;
     let ko: Vec<std::path::PathBuf> = [0x44, 0x48].iter().filter_map(|&i| s.file(code(i), "m071").map(|p| p.to_path_buf())).collect();
-    let mut b = Bout::new(Game::load(&a, [MODEL_71, MODEL_79]).unwrap(), kumite_game::ai_data(&a).unwrap(), 2, false).free_fight();
+    let mut b = Bout::new(Game::load(&a, [MODEL_71, MODEL_79]).unwrap(), tekken::ai_data(&a).unwrap(), 2, false).free_fight();
     b.game.fight.fighters[1].guard_input = false;
     b.game.fight.fighters[1].health = ONE;
-    let mut state = kumite_game::sound::SoundState::default();
+    let mut state = tekken::sound::SoundState::default();
     let mut heard = false;
     for pad in parse_script("f*45,n*2,1+3,n*150").unwrap() {
         b.step([pad, Pad::default()]);
@@ -2756,15 +2757,15 @@ fn a_throws_ko_has_its_ko_sound() {
 #[test]
 fn a_wooden_fighter_knocks_as_wood() {
     let Some(a) = assets() else { return };
-    let s = kumite_game::sound::SoundData::load(&a).unwrap();
+    let s = tekken::sound::SoundData::load(&a).unwrap();
     let table: serde_json::Value = kumite_sim::data::load(&a.root.join("gamedata/sound.json")).unwrap();
     const MODEL_191: usize = 191;
     let bank = format!("m{MODEL_191:03}");
     let wood: Vec<std::path::PathBuf> = (0x9A..=0x9E).filter_map(|i| s.file(table["sfx_table"]["codes"][i].as_u64().unwrap() as u16, &bank).map(|p| p.to_path_buf())).collect();
     assert!(!wood.is_empty());
-    let mut b = Bout::new(Game::load(&a, [MODEL_71, MODEL_191]).unwrap(), kumite_game::ai_data(&a).unwrap(), 2, false).free_fight();
+    let mut b = Bout::new(Game::load(&a, [MODEL_71, MODEL_191]).unwrap(), tekken::ai_data(&a).unwrap(), 2, false).free_fight();
     b.game.fight.fighters[1].guard_input = false;
-    let mut state = kumite_game::sound::SoundState { wooden: vec![false, true], ..Default::default() };
+    let mut state = tekken::sound::SoundState { wooden: vec![false, true], ..Default::default() };
     let mut heard = false;
     for pad in parse_script("f*40,n*4,1,n*30").unwrap() {
         b.step([pad, Pad::default()]);
@@ -2802,7 +2803,7 @@ fn the_copying_character_takes_a_fighter_each_round() {
     }
     // a bout draws for every round, the same from the same start
     let picks = || {
-        let mut b = Bout::new(Game::load(&a, [MODEL_191, MODEL_191]).unwrap(), kumite_game::ai_data(&a).unwrap(), 2, false);
+        let mut b = Bout::new(Game::load(&a, [MODEL_191, MODEL_191]).unwrap(), tekken::ai_data(&a).unwrap(), 2, false);
         b.step([Pad::default(); 2]);
         [0, 1].map(|i| b.game.fight.fighters[i].moveset.moveset_id)
     };
@@ -2815,8 +2816,8 @@ fn the_copying_character_takes_a_fighter_each_round() {
 #[test]
 fn a_script_too_long_is_an_error() {
     assert!(parse_script("f*99999999999").is_err());
-    assert!(parse_script(&format!("n*{},f", kumite_game::MAX_SCRIPT_FRAMES)).is_err());
-    assert_eq!(parse_script(&format!("n*{}", kumite_game::MAX_SCRIPT_FRAMES)).map(|p| p.len()).ok(), Some(kumite_game::MAX_SCRIPT_FRAMES));
+    assert!(parse_script(&format!("n*{},f", tekken::MAX_SCRIPT_FRAMES)).is_err());
+    assert_eq!(parse_script(&format!("n*{}", tekken::MAX_SCRIPT_FRAMES)).map(|p| p.len()).ok(), Some(tekken::MAX_SCRIPT_FRAMES));
 }
 
 #[test]
@@ -2880,9 +2881,9 @@ fn a_tekken_2_tail_stays_on_the_hips_over_a_clip_change() {
     let moved = |clip: usize| at(clip, 0)[pelvis].w_axis.distance(end[pelvis].w_axis);
     let b = (1..c.clips.len()).max_by(|&x, &y| moved(x).total_cmp(&moved(y))).unwrap();
     assert!(moved(b) > 0.3, "the hips move between the clips");
-    let mut blend = kumite_game::SecondaryBlend::default();
+    let mut blend = tekken::SecondaryBlend::default();
     blend.apply(c, Some((0, false)), 1, &mut end.clone());
-    for f in 0..kumite_game::SECONDARY_BLEND as usize {
+    for f in 0..tekken::SECONDARY_BLEND as usize {
         let mut p = at(b, f);
         blend.apply(c, Some((b, false)), 2 + f as u64, &mut p);
         let off = p[tail].w_axis.distance(at(b, f)[tail].w_axis);
@@ -2900,7 +2901,7 @@ fn a_tekken_2_tail_swings_through_the_ko_replay() {
     let tail = g.bodies[0].character.nodes.iter().position(|n| n.name == "chain0_0").unwrap();
     let mut b = bout(&a, [944, MODEL_71], [Some((2, 9)), Some((2, 9))], false);
     // (each clock's blend: the bout's frames, the fight's; the frames past a go-over the tail is held off its clip)
-    let mut blends = [kumite_game::SecondaryBlend::default(), kumite_game::SecondaryBlend::default()];
+    let mut blends = [tekken::SecondaryBlend::default(), tekken::SecondaryBlend::default()];
     let (mut held, mut replayed, mut since) = ([0; 2], 0, 0);
     let mut clip = None;
     for _ in 0..60 * 60 * 20 {
@@ -2912,7 +2913,7 @@ fn a_tekken_2_tail_swings_through_the_ko_replay() {
         for (k, clock) in [b.frames, b.game.fight.frame].into_iter().enumerate() {
             let mut p = raw.clone();
             blends[k].apply(&b.game.bodies[0].character, shown, clock, &mut p);
-            if matches!(b.phase, Phase::Replay { .. }) && since > kumite_game::SECONDARY_BLEND {
+            if matches!(b.phase, Phase::Replay { .. }) && since > tekken::SECONDARY_BLEND {
                 held[k] += usize::from(p[tail].w_axis.distance(raw[tail].w_axis) > 0.01);
             }
         }
@@ -2934,7 +2935,7 @@ fn p_jacks_flight_win_pose_raises_dust_at_his_feet() {
     let Ok(mut g) = Game::load(&a, [922, MODEL_71]) else { return eprintln!("the Tekken 2 pack is not there: skipped") };
     let data = Vfx::new(&a).data.expect("effects.json");
     let mut v = Vfx::new(&a);
-    assert!(g.fight.fighters[0].play_alias(kumite_game::bout::WIN_POSES[0]));
+    assert!(g.fight.fighters[0].play_alias(tekken::bout::WIN_POSES[0]));
     let mut puffs = Vec::new();
     for f in 1..=240 {
         g.step([Pad::default(); 2]);
@@ -2954,7 +2955,7 @@ fn devils_win_pose_fires_the_beam_from_his_head() {
     let Some(a) = assets() else { return };
     let Ok(mut g) = Game::load(&a, [934, MODEL_71]) else { return eprintln!("the Tekken 2 pack is not there: skipped") };
     let mut v = Vfx::new(&a);
-    assert!(g.fight.fighters[0].play_alias(kumite_game::bout::WIN_POSES[0]));
+    assert!(g.fight.fighters[0].play_alias(tekken::bout::WIN_POSES[0]));
     let mut beams = Vec::new();
     for _ in 0..260 {
         g.step([Pad::default(); 2]);
