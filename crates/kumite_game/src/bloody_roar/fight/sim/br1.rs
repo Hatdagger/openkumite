@@ -264,7 +264,7 @@ impl Match {
     /// finds the other unthrowable), each fighter's decision and script, the moves, the skeletons, the effect
     /// commands, the hits across the engines (`hits_mixed`), the main game's push-apart with both fighters' spheres,
     /// each fighter's walls, the stage, the angles.
-    pub(super) fn br1_mixed_steps(&mut self, data: &Loaded, freeze: bool) {
+    pub(super) fn br1_mixed_steps(&mut self, data: &Loaded, freeze: bool, guest: bool) {
         let rings = self.br1_rings(data);
         let k = if self.is_br1(0) { 0 } else { 1 };
         let Some(res) = data.br1_res(k) else { return };
@@ -295,7 +295,7 @@ impl Match {
         }
         // throws: each engine's resolution, the other fighter its face / its view; a grab
         // across the engines starts a `CrossThrow` (imported throws unescapable: no escape across the engines)
-        {
+        if !guest {
             let f6c = self.fighters[k].flags[crate::bloody_roar::fight::fighter::F6C];
             crate::bloody_roar::fight::throw::resolve(&mut self.fighters);
             let br2_grab = self.fighters[k].flags[crate::bloody_roar::fight::fighter::F6C] & !f6c & 0x80_0000 != 0;
@@ -305,7 +305,7 @@ impl Match {
                 self.cross_start_br2(data, k);
             }
         }
-        if self.br1.as_ref().is_some_and(|b| b.throw.is_none()) {
+        if !guest && self.br1.as_ref().is_some_and(|b| b.throw.is_none()) {
             let b = self.br1.as_deref_mut().expect("the imported side");
             // what the main game's resolution wrote on the face (its whiff's flip)
             bridge::absorb(&mut b.fs[k], &self.fighters[k]);
@@ -363,13 +363,14 @@ impl Match {
         for (i, e) in effect_reqs {
             crate::bloody_roar::fight::fx::script_link::effect_op(&mut self.fx_host(), data, i, e);
         }
-        self.hits_mixed(data, &nodes, k, &mut out);
+        if !guest {
+            self.hits_mixed(data, &nodes, k, &mut out);
+        }
         self.combo_flags();
         if let Some(b) = self.br1.as_deref_mut() {
             bridge::absorb(&mut b.fs[k], &self.fighters[k]);
         }
-        let th = self.push_apart_step(data, &nodes);
-        self.stage_step(data);
+        let th = self.resolve_space(data, &nodes, guest);
         crate::bloody_roar::fight::physics::opponent_angles(&mut self.fighters, &data.trig, th);
         for sw in self.fighters[1 - k].swing.iter_mut() {
             sw.step();

@@ -1403,6 +1403,12 @@ mod tests {
         let args = run(&mut s, &st);
         let [Command::PlayCross(args)] = args.as_slice() else { panic!("{args:?}") };
         assert_eq!(args.join(" "), "openkumite --mode crossover --player br3:0:1 --opponent t4:11:2 --stage doa2:stage36 --ai 2");
+        let menu = s.take_cross();
+        let mut s = Screen::new();
+        s.open_cross(menu, &st);
+        assert_eq!(s.page, Page::Cross);
+        s.select_cross(Start, &st);
+        assert_eq!(run(&mut s, &st), vec![Command::PlayCross(args.clone())]);
         for a in [Control(1), Swap, Start] {
             s.select_cross(a, &st);
         }

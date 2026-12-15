@@ -348,13 +348,42 @@ pub trait Snapshot<G>: Clone {
 /// Returns how many frames advanced and whether the last one is a frame never simulated before (its sounds and
 /// effects play; frames run again after a rollback stay silent).
 pub fn apply<G, T: Snapshot<G> + 'static>(net: &mut NetPlay<T>, game: &mut G, requests: Requests<T>, step: &mut dyn FnMut(&mut G, &[Pad])) -> (usize, bool) {
+    apply_with(
+        net,
+        game,
+        requests,
+        |g| (T::save(g), T::checksum(g)),
+        |target, s| {
+            if let Some(g) = T::restore(s) {
+                *target = g;
+                true
+            } else {
+                false
+            }
+        },
+        step,
+    )
+}
+
+/// The same request loop for a simulation that restores a checkpoint into
+/// existing controllers instead of rebuilding a game from its saved state.
+pub fn apply_with<G, T: Clone + 'static>(
+    net: &mut NetPlay<T>,
+    game: &mut G,
+    requests: Requests<T>,
+    save: impl Fn(&G) -> (T, u64),
+    restore: impl Fn(&mut G, T) -> bool,
+    step: &mut dyn FnMut(&mut G, &[Pad]),
+) -> (usize, bool) {
     let (mut advanced, mut fresh) = (0, false);
     for r in requests {
         match r {
-            GgrsRequest::SaveGameState { cell, frame } => cell.save(frame, Some(T::save(game)), Some(T::checksum(game) as u128)),
+            GgrsRequest::SaveGameState { cell, frame } => {
+                let (state, checksum) = save(game);
+                cell.save(frame, Some(state), Some(checksum as u128));
+            }
             GgrsRequest::LoadGameState { cell, frame } => {
-                if let Some(g) = cell.load().and_then(T::restore) {
-                    *game = g;
+                if cell.load().is_some_and(|s| restore(game, s)) {
                     net.frame = frame;
                 }
             }
@@ -389,6 +418,36 @@ mod tests {
         fn checksum(game: &Self) -> u64 {
             game.0.iter().fold(0u64, |hash, &n| hash.wrapping_mul(31).wrapping_add(n))
         }
+    }
+
+    #[test]
+    fn in_place_rollback_preserves_the_loaded_resources() -> Result<()> {
+        let mut net = NetPlay::<u64>::synctest(3)?;
+        let mut game = (Box::new(8_u64), 0_u64);
+        let loaded = std::ptr::from_ref(&*game.0);
+        let mut replayed = 0;
+        for frame in 0..32 {
+            let requests = net.tick(&[Pad { buttons: 8, ..Default::default() }, Pad { buttons: 1, ..Default::default() }]);
+            let (steps, fresh) = apply_with(
+                &mut net,
+                &mut game,
+                requests,
+                |g| (g.1, g.1),
+                |g, s| {
+                    g.1 = s;
+                    true
+                },
+                &mut |g, pads| {
+                    assert_eq!(std::ptr::from_ref(&*g.0), loaded);
+                    g.1 += *g.0 * u64::from(pads[0].buttons) + u64::from(pads[1].buttons);
+                },
+            );
+            assert!(fresh, "frame {frame} {}", net.status);
+            replayed += steps - 1;
+        }
+        assert!(replayed > 0);
+        assert_eq!(game.1, (32 - INPUT_DELAY) as u64 * 65);
+        Ok(())
     }
 
     #[test]

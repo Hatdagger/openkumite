@@ -4,6 +4,8 @@ use kumite_game::tekken;
 mod br3;
 mod cage;
 mod load;
+mod network;
+mod psx;
 mod selector;
 pub(crate) use selector::menu;
 mod overlay;
@@ -116,9 +118,11 @@ enum Body {
     Virtua(Box<vf4front::SoloBody>),
     Doa(Box<Doa2Body>),
     Beast(Box<br3::Body>),
+    Psx(Box<psx::Body>),
 }
 
 struct Runtime {
+    net: Option<network::Network>,
     scene: Option<Scene>,
     tag_sound: Option<tekken::sound::SoundData>,
     effect_sheets: HashMap<String, Option<Arc<kumite_render::Texture>>>,
@@ -157,21 +161,22 @@ struct Runtime {
 
 impl Runtime {
     fn pause(&mut self, paused: bool) {
+        if self.net.is_some() {
+            return;
+        }
         self.paused = paused;
         if let Some(a) = &self.audio {
             a.pause(paused);
         }
     }
 
-    fn step(&mut self, mut pads: [Pad; 2]) {
+    fn step(&mut self, mut pads: [Pad; 2]) -> Result<bool> {
         if self.paused {
-            return;
+            return Ok(false);
         }
         let frame = self.input_frame;
         let active = self.game.phase == CrossPhase::Fight;
-        if active {
-            self.input_frame += 1;
-        }
+
         let mut assisted = [false; 2];
         for (i, f) in self.game.fighters.iter_mut().enumerate() {
             let cpu = self.ai[i] && self.scripts[i].get(frame).is_none();
@@ -179,6 +184,7 @@ impl Runtime {
                 Fighter::Tekken4(t) => t.fight.cpu_control = cpu && active,
                 Fighter::Doa(d, _) => d.f.sides[0].b0 = u8::from(!cpu || !active),
                 Fighter::BloodyRoar(b) => b.set_cpu(cpu),
+                Fighter::Psx(b) => b.set_cpu(cpu),
                 _ => assisted[i] = cpu,
             }
         }
@@ -200,11 +206,19 @@ impl Runtime {
             })
             .unwrap_or_default();
         let phase = self.game.phase;
-        self.preparation_frames += u64::from(phase == CrossPhase::Ready);
+
         let vf = self.game.seat(Title::Vf4);
         let vf_was = vf.map(|i| (i, self.game.views[i].air, self.game.views[i].down));
         let gauge = self.game.beast().map(|(_, b)| (b.energy(), b.change_frame()));
-        self.game.step_pads(pads);
+        if let Some(net) = &mut self.net {
+            if !net.step(&mut self.game, pads)? {
+                return Ok(false);
+            }
+        } else {
+            self.game.step_pads(pads);
+        }
+        self.input_frame += usize::from(active);
+        self.preparation_frames += u64::from(phase == CrossPhase::Ready);
         if phase != CrossPhase::Replay && self.game.phase == CrossPhase::Replay {
             self.replay_start = Some(self.game.frame);
         }
@@ -227,6 +241,23 @@ impl Runtime {
             scene.frame += 1;
             let positions = self.game.views.each_ref().map(|v| v.position);
             scene.step_actors(true, &positions, &[]);
+        }
+        Ok(true)
+    }
+
+    fn capture_step(&mut self) -> Result<()> {
+        let peer = self.net.as_ref().is_some_and(|n| n.peer);
+        let start = Instant::now();
+        loop {
+            let now = Instant::now();
+            let advanced = self.step([Pad::default(); 2])?;
+            if peer {
+                std::thread::sleep(std::time::Duration::from_secs_f64(1. / 60.).saturating_sub(now.elapsed()));
+            }
+            if advanced {
+                return Ok(());
+            }
+            ensure!(start.elapsed().as_secs() < 45, "timed out waiting for peer input");
         }
     }
 
@@ -573,6 +604,7 @@ impl Runtime {
             let paired = game.pose_override[i].as_deref();
             match (body, f) {
                 (Body::Doa(b), Fighter::Doa(d, _)) => models.extend(b.draw(r, d, paired, cam.light.as_ref())),
+                (Body::Psx(b), Fighter::Psx(f)) => models.extend(b.draw(r, f, paired)),
                 (Body::Beast(b), Fighter::BloodyRoar(f)) => models.extend(b.draw(r, f, paired)),
                 (Body::Virtua(b), Fighter::Virtua(v)) => models.extend(b.draw(r, &v.setup, &v.fight, paired)?),
                 (Body::Tekken(model), f) => {
@@ -625,7 +657,12 @@ impl Runtime {
             models.extend(scene.people.iter().filter(|p| p.walker.now().is_some() && !p.hidden.get()).filter_map(|p| p.body().map(|b| &b.2)));
         }
         let size = r.size();
-        let mut ui = self.ui.run(None, size, |ctx| self.overlay.draw(ctx, game, &self.names, self.paused));
+        let mut ui = self.ui.run(None, size, |ctx| {
+            self.overlay.draw(ctx, game, &self.names, self.paused);
+            if let Some(net) = &self.net {
+                net.draw(ctx);
+            }
+        });
         let (mut alpha, mut add, mut soft, mut sheets) = (vec![], vec![], vec![], vec![]);
         let sprites = self.vfx.sprites();
         let atlas = sprites.iter().filter(|s| s.sheet == 0).copied().collect::<Vec<_>>();
@@ -691,6 +728,9 @@ impl Runtime {
             "positions":g.views.each_ref().map(|v|v.position.to_array()),
             "motions":g.fighters.each_ref().map(Fighter::motion)
         });
+        if let Some(net) = &self.net {
+            report["network"] = net.report(g);
+        }
         if let Some(i) = g.doa2_seat() {
             report["doa2"] = serde_json::json!({"seat":i+1,"native_cpu":self.ai[i]});
         }
@@ -714,13 +754,14 @@ impl Runtime {
     }
 }
 
-fn vf_script(s: &str) -> Result<Vec<Buttons>> {
+fn action_script(s: &str, game: Title) -> Result<Vec<Pad>> {
     let mut out = vec![];
     for token in s.split(',').filter(|s| !s.is_empty()) {
         let (keys, n) = token.split_once('*').unwrap_or((token, "1"));
         let n = n.parse::<usize>()?;
         ensure!(n <= 36000 && out.len() + n <= 216000, "fighter script too long");
         let mut p = Buttons::default();
+        let mut beast = 0;
         for key in keys.split('+') {
             match key {
                 "n" => {}
@@ -731,10 +772,14 @@ fn vf_script(s: &str) -> Result<Vec<Buttons>> {
                 "g" => p.g = true,
                 "p" => p.p = true,
                 "k" => p.k = true,
+                "b" if matches!(game, Title::Br1 | Title::Br2) => beast = 8,
+                "b" if game == Title::Br3 => beast = 6,
                 _ => bail!("unknown fighter script input {key}"),
             }
         }
-        out.extend(std::iter::repeat_n(p, n));
+        let mut pad = action_pad(p);
+        pad.buttons |= beast;
+        out.extend(std::iter::repeat_n(pad, n));
     }
     Ok(out)
 }
@@ -750,7 +795,7 @@ pub fn run(root: PathBuf, args: Vec<String>) -> Result<()> {
         // `--frames` at most: the recording ends with the match (no still tail after its result)
         let (most, mut frames) = (number(&args, "--frames", 1800)?, 0);
         while frames < most && run.game.phase != CrossPhase::Over {
-            run.step([Pad::default(); 2]);
+            run.capture_step()?;
             run.draw()?;
             writer.frame(run.renderer.capture()?.rgba)?;
             frames += 1;
@@ -766,7 +811,7 @@ pub fn run(root: PathBuf, args: Vec<String>) -> Result<()> {
     if let Some(shot) = arg(&args, "--shot") {
         let mut run = Runtime::load(&root, &args, Renderer::headless(w, h)?)?;
         for _ in 0..number(&args, "--frames", 300)? {
-            run.step([Pad::default(); 2]);
+            run.capture_step()?;
         }
         run.draw()?;
         write_png(Path::new(&shot), &run.renderer.capture()?)?;
@@ -870,7 +915,9 @@ impl ApplicationHandler for Play {
                                     }
                                 }
                                 KeyCode::Enter => {
-                                    if let Some(r) = &mut self.run {
+                                    if let Some(r) = &mut self.run
+                                        && r.net.is_none()
+                                    {
                                         r.pause(false);
                                         r.game.rematch();
                                         if let Some(stage) = &mut r.doa_stage {
@@ -911,7 +958,10 @@ impl ApplicationHandler for Play {
                     }
                 });
                 while self.lag >= 1.0 / 60.0 {
-                    run.step(pads);
+                    if let Err(e) = run.step(pads) {
+                        self.fail(el, e);
+                        return;
+                    }
                     self.lag -= 1.0 / 60.0;
                 }
                 if let Err(e) = run.draw() {
@@ -940,6 +990,18 @@ impl ApplicationHandler for Play {
 #[cfg(test)]
 mod tests {
     /// #594: a Tekken 4 fighter by his whole name, first or last word; the whole name first; none for another game's.
+    #[test]
+    fn action_scripts_keep_native_beast_bindings() {
+        use super::{action_script, Title};
+        for title in [Title::Br1, Title::Br2] {
+            let pads = action_script("r+b*2,p+k", title).unwrap();
+            assert!(pads[0].right);
+            assert_eq!(pads.iter().map(|p| p.buttons).collect::<Vec<_>>(), [8, 8, 6]);
+        }
+        assert_eq!(action_script("b", Title::Br3).unwrap()[0].buttons, 6);
+        assert!(action_script("b", Title::Vf4).is_err());
+    }
+
     #[test]
     fn t4_fighters_by_name() {
         let fighters: Vec<(usize, String)> =

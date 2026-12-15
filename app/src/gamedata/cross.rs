@@ -152,6 +152,11 @@ impl Menu {
     }
 }
 impl Screen {
+    /// Keep a successful launch's choices across the renderer handoff.
+    /// No live window, input state or game data jobs belong to this menu.
+    pub(crate) fn take_cross(&mut self) -> Menu {
+        std::mem::take(&mut self.cross)
+    }
     pub(crate) fn open_cross(&mut self, menu: Menu, status: &Status) {
         self.cross = menu;
         self.go(Page::Cross, None, status);

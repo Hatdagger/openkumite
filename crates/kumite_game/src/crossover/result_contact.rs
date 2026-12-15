@@ -91,6 +91,7 @@ impl Surface {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct ContactPose {
     vertices: Vec<SkinVertex>,
     triangles: Vec<[usize; 3]>,

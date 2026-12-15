@@ -452,6 +452,22 @@ impl Fighter {
     }
 }
 
+pub(super) struct Checkpoint {
+    state: State,
+    live: Option<native::Checkpoint>,
+}
+impl Fighter {
+    pub(super) fn checkpoint(&self) -> Checkpoint {
+        Checkpoint { state: self.state.clone(), live: self.runtime.as_ref().map(native::Runtime::checkpoint) }
+    }
+    pub(super) fn rewind(&mut self, s: &Checkpoint) {
+        self.state.clone_from(&s.state);
+        if let (Some(rt), Some(saved)) = (&mut self.runtime, &s.live) {
+            rt.rewind(saved);
+        }
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {

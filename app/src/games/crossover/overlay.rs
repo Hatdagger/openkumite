@@ -40,6 +40,30 @@ impl Overlay {
         }
     }
     pub fn draw(&self, ctx: &egui::Context, g: &Match, names: &[String; 2], paused: bool) {
+        if matches!(g.phase, CrossPhase::Fight | CrossPhase::Ready | CrossPhase::Ko) {
+            let area = ctx.content_rect();
+            let scale = (area.width() / 640.).min(area.height() / 360.);
+            let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("psx_gauge")));
+            for (i, fighter) in g.fighters.iter().enumerate() {
+                let Fighter::Psx(b) = fighter else { continue };
+                let sign = if i == 0 { 1. } else { -1. };
+                let edge = pos2(if i == 0 { area.left() } else { area.right() } + sign * 32. * scale, area.bottom() - 32. * scale);
+                let rect = |part: f32| Rect::from_two_pos(edge, edge + vec2(sign * 146. * part, 8.) * scale);
+                p.rect_filled(rect(1.).expand(scale), 1., Color32::from_black_alpha(210));
+                let charge = (f32::from(b.gauge()) / 15360.).clamp(0., 1.);
+                let color = if b.form() == 1 {
+                    Color32::from_rgb(252, 147, 46)
+                } else if charge >= 0.5 {
+                    Color32::from_rgb(255, 214, 41)
+                } else {
+                    Color32::from_rgb(32, 188, 226)
+                };
+                p.rect_filled(rect(charge), 1., color);
+                let mark = edge + vec2(sign * 73., 0.) * scale;
+                p.line_segment([mark, mark + vec2(0., 8.) * scale], (scale, Color32::BLACK));
+                p.text(edge - vec2(0., 2.) * scale, if i == 0 { Align2::LEFT_BOTTOM } else { Align2::RIGHT_BOTTOM }, "BEAST", FontId::proportional(11. * scale), Color32::WHITE);
+            }
+        }
         let gauge = match self {
             Self::Classic(c) => return c.0.crossover_draw(ctx, &c.1, g, &c.2, paused),
             Self::Standard(gauge) => gauge,

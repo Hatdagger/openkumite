@@ -34,7 +34,7 @@ pub struct Root {
 
 enum Now {
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-    Cross(Box<crate::crossover::Play>),
+    Cross(Box<crate::crossover::Play>, crate::gamedata::cross::Menu),
     Data(Box<Data>),
     Game(Session),
 }
@@ -74,9 +74,10 @@ impl Root {
                 }
             }
             #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-            Now::Cross(game) if game.leaving() => {
+            Now::Cross(game, menu) if game.leaving() => {
                 let (window, renderer, message) = game.leave();
                 let mut d = Data::new(&self.root, window, renderer);
+                d.screen.open_cross(std::mem::take(menu), &Status::default());
                 d.message = message;
                 self.now = Now::Data(Box::new(d));
             }
@@ -84,7 +85,7 @@ impl Root {
             Now::Data(d) if d.cross.is_some() => {
                 let (Some(args), Some(window), Some(renderer)) = (d.cross.take(), d.window.clone(), d.renderer.take()) else { return };
                 match crate::crossover::Play::launch(self.root.clone(), args, window, renderer) {
-                    Ok(game) => self.now = Now::Cross(Box::new(game)),
+                    Ok(game) => self.now = Now::Cross(Box::new(game), d.screen.take_cross()),
                     Err(e) => {
                         d.message = Some(format!("Cross-fight could not start. {e:#}"));
                         d.resumed(event_loop);
@@ -127,7 +128,7 @@ impl ApplicationHandler for Root {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         match &mut self.now {
             #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-            Now::Cross(game) => game.resumed(event_loop),
+            Now::Cross(game, _) => game.resumed(event_loop),
             Now::Game(app) => app.resumed(event_loop),
             Now::Data(d) => d.resumed(event_loop),
         }
@@ -136,7 +137,7 @@ impl ApplicationHandler for Root {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         match &mut self.now {
             #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-            Now::Cross(game) => game.window_event(event_loop, id, event),
+            Now::Cross(game, _) => game.window_event(event_loop, id, event),
             Now::Game(app) => app.window_event(event_loop, id, event),
             Now::Data(d) => d.window_event(event_loop, event),
         }
@@ -146,7 +147,7 @@ impl ApplicationHandler for Root {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         match &mut self.now {
             #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-            Now::Cross(game) => game.about_to_wait(event_loop),
+            Now::Cross(game, _) => game.about_to_wait(event_loop),
             Now::Game(app) => app.about_to_wait(event_loop),
             Now::Data(d) => {
                 d.arrived();

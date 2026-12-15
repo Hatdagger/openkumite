@@ -19,6 +19,7 @@ pub(super) struct Runtime {
 
 // PAL updates five times per six match frames. Preserve short presses across
 // a repeated frame, including the final press before handing control to CPU.
+#[derive(Clone, Copy)]
 struct Clock {
     hz: u32,
     phase: u32,
@@ -422,3 +423,36 @@ impl Runtime {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests;
+
+// The guest program runs against an immutable, post-boot memory image.
+// Capture only modified pages, including changes made by bulk writes.
+const PAGE: usize = 4096;
+pub(in crate::crossover) struct Checkpoint {
+    pages: Vec<(usize, Box<[u8]>)>,
+    clock: Clock,
+    previous_pad: u16,
+    cpu: bool,
+    decisions: super::super::sparring::Decisions,
+    entropy: u64,
+    event: Option<u32>,
+}
+impl Runtime {
+    pub(super) fn checkpoint(&self) -> Checkpoint {
+        let pages = self.vm.ram.bytes.chunks(PAGE).zip(self.initial.chunks(PAGE)).enumerate().filter(|(_, (page, base))| page != base).map(|(i, (page, _))| (i * PAGE, page.into())).collect();
+        Checkpoint { pages, clock: self.clock, previous_pad: self.previous_pad, cpu: self.cpu, decisions: self.decisions, entropy: self.vm.cpu_entropy, event: self.vm.flow_event }
+    }
+    pub(super) fn rewind(&mut self, s: &Checkpoint) {
+        let ram = &mut self.vm.ram.bytes;
+        ram.copy_from_slice(&self.initial);
+        for (offset, page) in &s.pages {
+            ram[*offset..*offset + page.len()].copy_from_slice(page);
+        }
+        self.vm.cpu_entropy = s.entropy;
+        self.vm.flow_event = s.event;
+        self.vm.sound_cmds.clear();
+        self.clock = s.clock;
+        self.previous_pad = s.previous_pad;
+        self.cpu = s.cpu;
+        self.decisions = s.decisions;
+    }
+}

@@ -342,7 +342,7 @@ fn kasumi_can_strike_and_throw_from_the_first_seat() -> Result<()> {
 #[test]
 #[ignore = "requires original converted packs and a GPU"]
 fn every_mixed_match_accepts_both_orders() -> Result<()> {
-    let roster = ["ttt:yoshimitsu", "t4:hwoarang", "vf4:JDK", "doa2:kasumi", "br3:jenny", "t3:paul"];
+    let roster = ["ttt:yoshimitsu", "t4:hwoarang", "vf4:JDK", "doa2:kasumi", "br3:jenny", "t3:paul", "br1:fox", "br2:yugo"];
     for first in roster {
         for second in roster {
             if first == second {
@@ -358,6 +358,27 @@ fn every_mixed_match_accepts_both_orders() -> Result<()> {
                 ensure!(report["motions"][i].as_str().is_some_and(|v| !v.is_empty()), "missing motion for {first} vs {second}");
             }
         }
+    }
+    Ok(())
+}
+
+/// Each pairing spans a different arena. Both native roles need to produce
+/// the same state after a rewind, including the form-change button chord.
+#[test]
+#[ignore = "requires eight converted packs and a GPU"]
+fn all_guest_controllers_resimulate_inputs() -> Result<()> {
+    for (first, second, stage, p1, p2) in [
+        ("br2:yugo", "br1:fox", "doa2:stage36", "n*4,b,n*60,k,n*60", "n*8,p,n*10,k,n*40"),
+        ("t4:hwoarang", "vf4:JDK", "vf4:ARE", "n*4,1,n*12,2,n*60", "n*8,p,n*10,k,n*40"),
+        ("ttt:yoshimitsu", "t3:paul", "ttt:yoshimitsu-a", "n*3,1+3*3,n*220", "n*8,2,n*60"),
+        ("doa2:kasumi", "br3:jenny", "t4:statue", "n*8,p,n*10,k,n*40", "p+k,n*60,p,n*60"),
+    ] {
+        let args = ["--net-synctest", "3", "--p1", p1, "--p2", p2, "--no-intros", "--stage", stage, "--positions", "-0.46,0,0.46,0", "--frames", "223", "--size", "640x360"];
+        let result = capture_pair("rollback", first, second, &args, |_| Ok(()))?;
+        let net = &result["network"];
+        assert_eq!(net["frame"], 223);
+        ensure!(net["resimulated"].as_u64().unwrap_or_default() > 223, "missing rollback {first} vs {second}");
+        assert!(net["checksum"].as_str().is_some_and(|s| s.len() == 16));
     }
     Ok(())
 }

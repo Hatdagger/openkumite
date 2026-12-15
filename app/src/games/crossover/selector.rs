@@ -96,7 +96,17 @@ pub(crate) fn menu(root: &Path) -> Menu {
                     }
                 }
             }
-            _ => {}
+            Title::Br1 | Title::Br2 => {
+                if !assets(root, Title::Br2).join("engine/tables.okt").is_file() {
+                    continue;
+                }
+                let list = if title == Title::Br1 { "fighters" } else { "characters" };
+                for f in manifest[list].as_array().into_iter().flatten() {
+                    if let Some(code) = f["code"].as_str() {
+                        add(f["name"].as_str().unwrap_or(code), (1..=f["costumes"].as_array().map_or(0, Vec::len)).map(|n| format!("{id}:{code}:{n}")).collect());
+                    }
+                }
+            }
         }
         if !fighters.is_empty() {
             games.push(Selection { game: title, fighters });
@@ -119,7 +129,7 @@ fn crossover_picker_installed_packs() {
         }
     }
     println!("{} arenas", menu.stages.len());
-    assert!(menu.games.len() >= 6);
+    assert_eq!(menu.games.len(), Title::ALL.len());
     for game in [Title::T4, Title::Ttt, Title::Vf4, Title::Doa2] {
         assert!(menu.stages.iter().any(|s| Choice::parse(&s.1).unwrap().title == game), "{game:?}");
     }

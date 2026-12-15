@@ -2,7 +2,7 @@
 
 Play a mixed match on desktop. Pick fighters from two different games in either order.
 Both slots accept Tekken 3, Tekken Tag Tournament, Tekken 4, Virtua Fighter 4 Evolution,
-Dead or Alive 2 Hardcore and Bloody Roar 3. Share a keyboard or assign either side to the CPU.
+Dead or Alive 2 Hardcore, Bloody Roar, Bloody Roar 2 and Bloody Roar 3. Share a keyboard or assign either side to the CPU.
 
 Open [Game data](../README.md#assets) in OpenKumite, or run `openkumite --game-data`.
 Convert your chosen games and arena into the same asset root. For example, a DOA2 fighter
@@ -22,6 +22,8 @@ ROOT/packs/ttt/assets/
 ROOT/packs/vf4/assets/
 ROOT/packs/t4/assets/
 ROOT/packs/doa2/assets/
+ROOT/packs/br1/             (also needs BR2)
+ROOT/packs/br2/             (with engine/tables.okt)
 ROOT/packs/br3/             (with manifest.json, models/, game/ and audio/)
 ```
 
@@ -34,6 +36,58 @@ T4 voice fixes require converter pack format 13 (or the
 converter’s `refresh_voices` example for an existing pack). VF4 entrance cameras require
 VF4 converter pack format 10 (or its `export_cameras ELF OUTPUT` example to refresh
 `assets/gameplay/cameras.json`).
+
+## Two-player netplay
+
+The desktop CLI supports experimental direct UDP sessions between two players.
+Use matching builds, disc conversions, player order, costume selections, stage,
+starting positions, round count, timer and intro options. Copy the same match
+arguments on both machines, including the spelling of names. Only the networking
+flags and local paths need to differ. Each player supplies their own converted data.
+
+For a test on one computer, start these in separate terminals.
+
+```sh
+openkumite --assets ROOT --mode crossover --player doa2:kasumi --opponent br3:jenny \
+  --stage doa2:stage36 --net-player 0 --net-local 7010 --net-peer 127.0.0.1:7011
+```
+
+```sh
+openkumite --assets ROOT --mode crossover --player doa2:kasumi --opponent br3:jenny \
+  --stage doa2:stage36 --net-player 1 --net-local 7011 --net-peer 127.0.0.1:7010
+```
+
+For two computers, replace each loopback address with the other computer’s reachable
+IPv4 address. The peer port is the other player's local port. The first peer
+uses the P1 controls and the second uses P2. The session displays connection
+status and ping. It has no matchmaking, relay or automatic port forwarding.
+Both players must be human. Pause and unilateral rematches are disabled during
+the session. Close both windows to change the lineup.
+
+The engine exchanges inputs through GGRS and compares checksums periodically.
+A detected mismatch stops the session. There is no pre-match transfer of files.
+To check rollback locally, omit the three peer options and pass
+`--net-synctest 3`. A capture with `--report result.json` includes the network
+frame, checksum, number of resimulated frames and status.
+
+## PlayStation Bloody Roar
+
+Choose the four imported fighters with `br1:fox`, `br1:mit`, `br1:gre` and `br1:uri`,
+or a BR2 character such as `br2:yugo`. Add a one-based costume number if needed.
+BR1 uses the existing BR1 import inside the BR2 controller and requires both conversions.
+A BR2 selection only needs BR2. Pick a supported arena separately.
+
+```sh
+openkumite --assets ROOT --mode crossover --player br1:fox --opponent br2:yugo:2 --stage doa2:stage36 --ai 2
+```
+
+Both use guard, punch, kick and Beast in that order (U I O P or J K L H).
+Use `b` in `--p1` or `--p2` scripts for Beast. BR3 also accepts `b` for its `p+k` chord.
+The gauge at each player's lower corner marks the transformation threshold at halfway.
+The controllers run their own input, CPU, forms, animation and hit spheres. The match
+handles displacement, collisions, health, ring-outs and replay. Incoming strikes
+map into native hit reactions. PS1-initiated paired throws, dedicated PS1 arenas
+and the original PS1 sound banks are outside this mode.
 
 ## Bakuryu against Yoshimitsu
 
@@ -628,3 +682,38 @@ Native hit, recovery and throw rules still decide whether they connect; delayed
 observations, defense and repetition penalties remain in effect. Owned-pack
 tests verify the complete kick sequences, distinct linked throws, and actual
 CPU match outcomes rather than counting only requested commands.
+
+## Adding a fighter controller
+
+1. Register the game and its converted packs in the catalog. Add any secondary pack dependency to
+   [Lineup](../crates/kumite_game/src/crossover/registry.rs). Check that the game works on both sides
+   with only those packs and the arena installed.
+2. Implement the native calls in [Fighter](../crates/kumite_game/src/crossover/participants.rs).
+   Each tick starts from the other player's last completed view. Publish the native hurt,
+   body and strike volumes in metres, plus facing, health, guarding and grounded state.
+   Return external contact to the native reaction code. Run collision resolution once per match.
+3. Supply the named rig joints in [retarget](../crates/kumite_game/src/crossover/retarget.rs).
+   Exercise both human and transformed poses when supported. A controller that can initiate
+   paired moves also supplies its authored partner pose. Check the victim's release position.
+4. Add the display state to [replay](../crates/kumite_game/src/crossover/replay.rs) and all mutable
+   simulation state to [rollback](../crates/kumite_game/src/crossover/rollback.rs).
+   A replay needs the pose being shown. A rollback needs enough state to reproduce subsequent
+   inputs, including partial ticks, pending commands, RNG state and script memory.
+5. Register selection in the [picker](../app/src/games/crossover/selector.rs) and loading in
+   [the desktop adapter](../app/src/games/crossover/load.rs). Load meshes and sounds before
+   simulating. Add a representative fighter to the two integration matrices below.
+
+With all eight conversions and a GPU, set `OPENKUMITE_ASSETS` to the root above.
+The mixed-match suite also reads `OK_CROSSOVER_ROOT`. Run these at the repository root.
+
+```sh
+export OK_CROSSOVER_ROOT="$OPENKUMITE_ASSETS"
+cargo test --release -p kumite_game --test mixed_match -- --ignored
+cargo test --release -p kumite_game --lib psx_guest_moves -- --ignored
+cargo test --release -p openkumite --lib crossover_picker -- --include-ignored
+cargo test --release -p openkumite --test br3_crossover -- --ignored --test-threads=1
+```
+
+The ordered matrix checks a representative from each game in both seats. The rollback
+test forces corrections during scripted actions. These tests complement the data-free
+selection and driver tests in CI. They cannot establish full move or visual parity.

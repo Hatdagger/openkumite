@@ -230,6 +230,38 @@ impl Rig {
     pub fn doa2(c: &Character) -> Self {
         Self { kind: c.nodes.iter().map(|n| doa2(&n.name)).collect(), ..Self::character(c, None) }
     }
+    pub fn psx(m: &crate::bloody_roar::formats::gltf_model::ModelData) -> Self {
+        use Joint::*;
+        let parent: Vec<_> = m.joints.iter().map(|&i| m.nodes[i].parent.and_then(|p| m.joints.iter().position(|&n| n == p))).collect();
+        let slots = [
+            None,
+            None,
+            Some(Head),
+            Some(Chest),
+            Some(Hips),
+            Some(ThighL),
+            Some(KneeL),
+            Some(FootL),
+            Some(ThighR),
+            Some(KneeR),
+            Some(FootR),
+            Some(ArmL),
+            Some(ElbowL),
+            Some(HandL),
+            Some(ArmR),
+            Some(ElbowR),
+            Some(HandR),
+        ];
+        Self {
+            slots: Default::default(),
+            order: order(&parent),
+            parent,
+            units: 1.,
+            bind: m.inverse_bind.iter().map(|b| b.inverse()).collect(),
+            kind: (0..m.joints.len()).map(|i| slots.get(i).copied().flatten()).collect(),
+            torso_driver: None,
+        }
+    }
     pub fn br3(bones: &[super::br3::Bone]) -> Self {
         // The arm and leg chains are adjacent slots in the original BR3 rig.
         let parent: Vec<_> = bones.iter().map(|b| b.parent).collect();

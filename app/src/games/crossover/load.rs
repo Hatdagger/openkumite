@@ -104,7 +104,10 @@ impl Loader<'_> {
                 let body = Doa2Body { ch, bodies, faces, cloths, chains, chains_on: false, sounds };
                 Ok((controller, Body::Doa(Box::new(body)), display.into()))
             }
-            _ => bail!("missing crossover adapter for {:?}", choice.title),
+            Title::Br1 | Title::Br2 => {
+                let (body, controller, name) = psx::Body::load(renderer, root, title, name)?;
+                Ok((Fighter::Psx(Box::new(controller)), Body::Psx(Box::new(body)), name))
+            }
         }
     }
 }
@@ -122,7 +125,7 @@ pub(super) fn assets(root: &Path, title: Title) -> PathBuf {
 impl Runtime {
     pub(super) fn load(root: &Path, args: &[String], mut renderer: Renderer) -> Result<Self> {
         ensure!(arg(args, "--rules").is_none_or(|s| s == "crossover-v1"), "only --rules crossover-v1 is supported");
-        ensure!(!args.iter().any(|s| ["--online", "--host", "--join"].contains(&s.as_str())), "crossover-v1 is offline only");
+        ensure!(!args.iter().any(|s| ["--online", "--host", "--join"].contains(&s.as_str())), "use --net-local PORT --net-peer ADDRESS:PORT --net-player 0|1");
         let player = arg(args, "--player").unwrap_or_else(|| "ttt:paul".into());
         let opponent = arg(args, "--opponent").unwrap_or_else(|| "vf4:AKI".into());
         let br3 = [&player, &opponent].iter().any(|s| s.starts_with("br3:"));
@@ -319,7 +322,7 @@ impl Runtime {
             if game.fighters[i].tekken_buttons() {
                 tekken::parse_script(&value)
             } else {
-                Ok(vf_script(&value)?.into_iter().map(action_pad).collect())
+                action_script(&value, game.fighters[i].title())
             }
         };
         let scripts = [script(0)?, script(1)?];
@@ -341,7 +344,9 @@ impl Runtime {
             let table = |name: &str| std::fs::read(vf4_root.join(name)).with_context(|| format!("missing VF4 {name}, reconvert the VF4 pack"));
             (serde_json::from_slice(&table("audio/se.json")?)?, serde_json::from_slice(&table("gameplay/sounds.json")?)?)
         };
+        let net = network::Network::load(args, root, &lineup, &game, ai)?;
         Ok(Self {
+            net,
             scene,
             tag_sound: sound,
             effect_sheets: HashMap::new(),

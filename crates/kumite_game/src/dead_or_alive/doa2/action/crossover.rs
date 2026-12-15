@@ -12,20 +12,21 @@ use crate::dead_or_alive::doa2::vmath::atan2;
 use anyhow::{Context, Result};
 use glam::Vec3;
 use kumite_sim::crossover::{Attack, Contact, Grab, Level, Sweep, View};
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
 /// Full health in the game's units (0x274D20's 240).
 pub const HEALTH: i32 = 240;
 /// A stage number none of the stage-specific code reads (its rows default as stage 6's).
 const STAGE: u8 = 6;
 
+#[derive(Clone)]
 pub struct Cross {
     pub f: Fight,
-    pub d: [Fighter; 2],
-    pub c: Common,
+    pub d: Arc<[Fighter; 2]>,
+    pub c: Arc<Common>,
     /// The fight at its first fighting frame, both standing: a round's start.
     start: Fight,
-    tiers: Vec<Ground>,
+    tiers: Arc<Vec<Ground>>,
     floor: f32,
     /// Health in basis points of the full health (the external match's).
     pub health: i32,
@@ -162,9 +163,9 @@ impl Cross {
         let mut x = Self {
             start: f.clone(),
             f,
-            d,
-            c,
-            tiers,
+            d: Arc::new(d),
+            c: Arc::new(c),
+            tiers: Arc::new(tiers),
             floor,
             health: 10000,
             before: 0,
@@ -204,7 +205,7 @@ impl Cross {
             && let Ok(g) = flat(floor)
         {
             self.floor = floor;
-            self.tiers = vec![g];
+            self.tiers = Arc::new(vec![g]);
         }
     }
 

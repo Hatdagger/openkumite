@@ -36,6 +36,7 @@ pub enum Fighter {
     Virtua(Box<Virtua>),
     Doa(Box<doa2::action::crossover::Cross>, Arc<kumite_assets::Character>),
     BloodyRoar(Box<br3::Fighter>),
+    Psx(Box<psx::Guest>),
 }
 
 /// Four independent attack bits survive on either seat. Three-button games
@@ -59,6 +60,7 @@ impl Fighter {
             Self::Tekken4(_) => Title::T4,
             Self::Virtua(_) => Title::Vf4,
             Self::Doa(..) => Title::Doa2,
+            Self::Psx(b) => b.title,
             Self::BloodyRoar(_) => Title::Br3,
         }
     }
@@ -85,6 +87,7 @@ impl Fighter {
                 v.fight.crossover_place(&v.setup, spawn, other);
             }
             Self::Doa(d, _) => d.reset(spawn, other),
+            Self::Psx(b) => b.reset(spawn, other),
             Self::BloodyRoar(b) => {
                 if first {
                     b.reset(spawn, other)
@@ -104,6 +107,7 @@ impl Fighter {
             Self::Tekken4(g) => g.crossover_step(pad, other, axis),
             Self::Virtua(v) => v.fight.crossover_step(&v.setup, b, other, axis),
             Self::Doa(g, _) => g.step([b.g, b.p, b.k], [b.left, b.right, b.up, b.down], other, axis),
+            Self::Psx(g) => g.step(pad, other, axis, phase),
             Self::BloodyRoar(g) => g.step(b, other, axis, phase),
         }
     }
@@ -113,6 +117,7 @@ impl Fighter {
             Self::Tekken4(g) => g.crossover_view(0),
             Self::Virtua(v) => v.fight.crossover_view(&v.setup),
             Self::Doa(g, _) => g.view(),
+            Self::Psx(g) => g.view(),
             Self::BloodyRoar(g) => g.view(),
         }
     }
@@ -122,6 +127,7 @@ impl Fighter {
             Self::Tekken4(g) => g.crossover_body(),
             Self::Virtua(v) => v.fight.crossover_body(),
             Self::Doa(g, _) => g.body(),
+            Self::Psx(g) => g.body(),
             Self::BloodyRoar(g) => g.body(),
         }
     }
@@ -131,6 +137,7 @@ impl Fighter {
             Self::Tekken4(g) => g.crossover_position(),
             Self::Virtua(v) => v.fight.f[0].pos,
             Self::Doa(g, _) => g.position(),
+            Self::Psx(g) => g.place.position,
             Self::BloodyRoar(g) => g.state.position,
         }
     }
@@ -140,6 +147,7 @@ impl Fighter {
             Self::Tekken4(g) => g.crossover_shift(0, delta),
             Self::Virtua(v) => v.fight.crossover_shift(delta),
             Self::Doa(g, _) => g.shift(delta),
+            Self::Psx(g) => g.place.position += delta,
             Self::BloodyRoar(g) => g.state.position += delta,
         }
     }
@@ -158,6 +166,7 @@ impl Fighter {
                 }
             }
             Self::Doa(g, _) => g.set_floor(height),
+            Self::Psx(g) => g.place.position.y = height,
             Self::BloodyRoar(g) => g.state.position.y = height,
         }
     }
@@ -167,6 +176,7 @@ impl Fighter {
             Self::Tekken4(g) => g.fight.p[0].crossover_connected(h.blocked, h.counter),
             Self::Virtua(v) => v.fight.crossover_connected(&v.setup, h.blocked, h.counter),
             Self::Doa(g, _) => g.connected(),
+            Self::Psx(g) => g.connected(h),
             Self::BloodyRoar(g) => g.connected(h),
         }
     }
@@ -176,6 +186,7 @@ impl Fighter {
             Self::Tekken4(g) => g.crossover_hit(0, h),
             Self::Virtua(v) => v.fight.crossover_hit(&v.setup, h, source.position),
             Self::Doa(g, _) => g.hit(h, source),
+            Self::Psx(g) => g.hit(h),
             Self::BloodyRoar(g) => g.hit(h, source),
         }
     }
@@ -185,6 +196,7 @@ impl Fighter {
             Self::Tekken4(t) => format!("t4_{:04x}", t.lists[0].motion_of(t.fight.p[0].mv)),
             Self::Virtua(v) => v.fight.f[0].mot.name.clone(),
             Self::Doa(d, _) => format!("doa2_{:03x}", d.f.sides[0].action),
+            Self::Psx(b) => b.motion(),
             Self::BloodyRoar(b) => format!("br3_{}{:03}", if b.beast() { "beast_" } else { "" }, b.motion()),
         }
     }
@@ -194,9 +206,9 @@ impl Match {
     /// Replacing a fighter must keep an independently selected VF4 arena alive.
     /// Signatures for paired actions and the previous replay expire at a round reset.
     pub fn replace(&mut self, seat: usize, fighter: Fighter) {
-        self.water[seat] = Default::default();
+        self.state.water[seat] = Default::default();
         if let Fighter::Virtua(v) = std::mem::replace(&mut self.fighters[seat], fighter)
-            && self.vf4_walls
+            && self.state.vf4_walls
         {
             self.arena_vf = Some(v);
         }
@@ -224,18 +236,18 @@ impl Match {
         self.fighters[seat].shift(delta);
     }
     pub(super) fn refresh(&mut self) {
-        self.views = self.fighters.each_ref().map(Fighter::view);
+        self.state.views = self.fighters.each_ref().map(Fighter::view);
         self.pair_view();
     }
     pub(super) fn resolve(&mut self) {
-        for h in &mut self.hits {
+        for h in &mut self.state.hits {
             self.fighters[h.attacker].confirm(h);
         }
-        for h in &self.hits {
+        for h in &self.state.hits {
             if let Fighter::Tekken4(g) = &mut self.fighters[h.attacker] {
                 g.crossover_hit(1, h);
             }
-            self.fighters[1 - h.attacker].receive(h, &self.views[h.attacker]);
+            self.fighters[1 - h.attacker].receive(h, &self.state.views[h.attacker]);
         }
     }
 }

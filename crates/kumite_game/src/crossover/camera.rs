@@ -41,25 +41,25 @@ impl Match {
     pub(super) fn new_grapple_camera(&self, i: usize) -> Option<crate::virtua_fighter::vf4::camera::Camera> {
         let Fighter::Virtua(v) = &self.fighters[i] else { return None };
         let [a, b] = vf_subjects(&v.setup, &v.fight);
-        let [a, b] = if (b - a).dot(self.screen_right) >= 0.0 { [a, b] } else { [b, a] };
+        let [a, b] = if (b - a).dot(self.state.screen_right) >= 0.0 { [a, b] } else { [b, a] };
         Some(crate::virtua_fighter::vf4::camera::Camera::new(a, b, [a.y, b.y], v.setup.stage.floor_y))
     }
 
     pub(super) fn step_grapple_camera(&mut self) {
-        let Some(pair) = self.pair.as_ref() else {
+        let Some(pair) = self.state.pair.as_ref() else {
             // The source directors return to different normal fight views. Ease
             // the crossover's return, keeping the captured pose/camera in sync.
-            if let Some(camera) = &mut self.action_camera {
+            if let Some(camera) = &mut self.state.action_camera {
                 camera.weight -= 1.0 / 12.0;
                 if camera.weight <= 0.0 {
-                    self.action_camera = None;
+                    self.state.action_camera = None;
                 }
             }
             return;
         };
-        let floor = self.spawn[pair.attacker].y;
+        let floor = self.state.spawn[pair.attacker].y;
         let mut shot = match &self.fighters[pair.attacker] {
-            Fighter::Doa(..) | Fighter::BloodyRoar(_) => return,
+            Fighter::Doa(..) | Fighter::Psx(_) | Fighter::BloodyRoar(_) => return,
             Fighter::Tekken4(t) => {
                 let (eye, target, fov) = t.crossover_camera();
                 ActionCamera { eye, target, fov: fov.unwrap_or(40f32.to_radians()), roll: 0., weight: 1. }
@@ -71,7 +71,7 @@ impl Match {
             }
             Fighter::Virtua(v) => {
                 let subjects = vf_subjects(&v.setup, &v.fight);
-                let Some(pair) = &mut self.pair else { return };
+                let Some(pair) = &mut self.state.pair else { return };
                 let Some(native) = &mut pair.camera else { return };
                 native.step(subjects[0], subjects[1], subjects.map(|p| p.y), v.setup.stage.floor_y, 0.1);
                 let mut shot = ActionCamera { eye: native.eye, target: native.target, fov: native.fov.to_radians(), roll: 0.0, weight: 1.0 };
@@ -107,8 +107,8 @@ impl Match {
         };
         // A foreign floor must not put the source camera beneath the arena.
         shot.eye.y = shot.eye.y.max(floor + 0.2);
-        self.screen_right = (shot.target - shot.eye).cross(Vec3::Y).normalize_or(self.screen_right);
-        self.action_camera = Some(shot);
+        self.state.screen_right = (shot.target - shot.eye).cross(Vec3::Y).normalize_or(self.state.screen_right);
+        self.state.action_camera = Some(shot);
     }
 }
 

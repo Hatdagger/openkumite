@@ -17,11 +17,14 @@ use std::{path::Path, sync::Arc};
 
 pub mod br3;
 mod camera;
+pub mod psx;
 pub use camera::ActionCamera;
 mod grapple;
 mod intro;
 mod participants;
 pub mod registry;
+mod rollback;
+pub use rollback::Checkpoint;
 mod result;
 mod result_contact;
 pub(crate) mod retarget;
@@ -48,6 +51,25 @@ pub struct Match {
     pub fighters: [Fighter; 2],
     // A VF arena needs its own fence state when neither player is from VF4.
     arena_vf: Option<Box<Virtua>>,
+    state: RoundState,
+}
+
+impl std::ops::Deref for Match {
+    type Target = RoundState;
+    fn deref(&self) -> &RoundState {
+        &self.state
+    }
+}
+impl std::ops::DerefMut for Match {
+    fn deref_mut(&mut self) -> &mut RoundState {
+        &mut self.state
+    }
+}
+
+/// Mutable match state. Fighter data and arena resources have separate
+/// lifetimes and stay loaded while a peer rewinds and resimulates.
+#[derive(Clone)]
+pub struct RoundState {
     pub views: [View; 2],
     pub phase: Phase,
     pub frame: u64,
@@ -89,7 +111,7 @@ pub struct Match {
     out_speed: [f32; 2],
     pub spawn: [Vec3; 2],
     pub screen_right: Vec3,
-    replay: std::collections::VecDeque<ReplayFrame>,
+    replay: std::collections::VecDeque<Arc<ReplayFrame>>,
     replay_start: usize,
     ko_move_frames: u32,
     after_replay: Option<[Presentation; 2]>,
@@ -128,113 +150,115 @@ impl Match {
         let mut m = Self {
             fighters,
             arena_vf,
-            views: Default::default(),
-            phase: Phase::Ready,
-            frame: 0,
-            phase_frame: 0,
-            intro_seat: 0,
-            intro_frames: 0,
-            ready_frames: 100,
-            clock: 3600,
-            round_frames: 3600,
-            rounds: 2,
-            wins: [0; 2],
-            winner: None,
-            hits: vec![],
-            pair: None,
-            throws: [0; 2],
-            water: Default::default(),
-            pose_override: [None, None],
-            pose_fade: None,
-            hit_count: [0; 2],
-            blocked_count: [0; 2],
-            attacks_seen: Default::default(),
-            wall_contacts: [0; 2],
-            floor: None,
-            walls: None,
-            doa2_cage: None,
-            doa2_ground: None,
-            vf4_walls,
-            enclosed,
-            ring_out: None,
-            ring_outs: [0; 2],
-            fence_break_window: [0; 2],
-            fence_rebound: [false; 2],
-            after_fences: None,
-            out_drop: [0.0; 2],
-            out_speed: [0.0; 2],
-            screen_right: Vec3::X,
-            replay: Default::default(),
-            replay_start: 0,
-            ko_move_frames: 0,
-            after_replay: None,
+            state: RoundState {
+                views: Default::default(),
+                phase: Phase::Ready,
+                frame: 0,
+                phase_frame: 0,
+                intro_seat: 0,
+                intro_frames: 0,
+                ready_frames: 100,
+                clock: 3600,
+                round_frames: 3600,
+                rounds: 2,
+                wins: [0; 2],
+                winner: None,
+                hits: vec![],
+                pair: None,
+                throws: [0; 2],
+                water: Default::default(),
+                pose_override: [None, None],
+                pose_fade: None,
+                hit_count: [0; 2],
+                blocked_count: [0; 2],
+                attacks_seen: Default::default(),
+                wall_contacts: [0; 2],
+                floor: None,
+                walls: None,
+                doa2_cage: None,
+                doa2_ground: None,
+                vf4_walls,
+                enclosed,
+                ring_out: None,
+                ring_outs: [0; 2],
+                fence_break_window: [0; 2],
+                fence_rebound: [false; 2],
+                after_fences: None,
+                out_drop: [0.0; 2],
+                out_speed: [0.0; 2],
+                screen_right: Vec3::X,
+                replay: Default::default(),
+                replay_start: 0,
+                ko_move_frames: 0,
+                after_replay: None,
 
-            result_frames: 180,
-            result_pair: None,
-            result_contact: None,
-            timeout_loser_frames: 0,
-            loser_camera: None,
-            loser_data: None,
-            result_camera: None,
-            action_camera: None,
-            air_frames: [0; 2],
-            down_frames: [0; 2],
-            spawn: [Vec3::new(-0.8, floor, 0.0), Vec3::new(0.8, floor, 0.0)],
+                result_frames: 180,
+                result_pair: None,
+                result_contact: None,
+                timeout_loser_frames: 0,
+                loser_camera: None,
+                loser_data: None,
+                result_camera: None,
+                action_camera: None,
+                air_frames: [0; 2],
+                down_frames: [0; 2],
+                spawn: [Vec3::new(-0.8, floor, 0.0), Vec3::new(0.8, floor, 0.0)],
+            },
         };
         m.reset_round();
         m
     }
 
     pub fn reset_round(&mut self) {
-        self.result_pair = None;
-        self.result_contact = None;
-        self.replay.clear();
-        self.timeout_loser_frames = 0;
-        self.loser_camera = None;
-        self.result_camera = None;
-        self.action_camera = None;
-        self.after_replay = None;
+        self.state.result_pair = None;
+        self.state.result_contact = None;
+        self.state.replay.clear();
+        self.state.timeout_loser_frames = 0;
+        self.state.loser_camera = None;
+        self.state.result_camera = None;
+        self.state.action_camera = None;
+        self.state.after_replay = None;
 
-        self.pair = None;
-        self.pose_override = [None, None];
-        self.pose_fade = None;
+        self.state.pair = None;
+        self.state.pose_override = [None, None];
+        self.state.pose_fade = None;
 
-        self.phase = Phase::Ready;
-        self.phase_frame = 0;
-        self.clock = self.round_frames;
-        self.winner = None;
-        self.ring_out = None;
-        self.pair = None;
-        self.pose_override = [None, None];
-        self.pose_fade = None;
-        self.fence_break_window = [0; 2];
-        self.fence_rebound = [false; 2];
-        self.after_fences = None;
-        self.out_drop = [0.0; 2];
-        self.out_speed = [0.0; 2];
-        self.screen_right = (self.spawn[1] - self.spawn[0]).with_y(0.).normalize_or(Vec3::X);
+        self.state.phase = Phase::Ready;
+        self.state.phase_frame = 0;
+        self.state.clock = self.state.round_frames;
+        self.state.winner = None;
+        self.state.ring_out = None;
+        self.state.pair = None;
+        self.state.pose_override = [None, None];
+        self.state.pose_fade = None;
+        self.state.fence_break_window = [0; 2];
+        self.state.fence_rebound = [false; 2];
+        self.state.after_fences = None;
+        self.state.out_drop = [0.0; 2];
+        self.state.out_speed = [0.0; 2];
+        self.state.screen_right = (self.state.spawn[1] - self.state.spawn[0]).with_y(0.).normalize_or(Vec3::X);
         if let Some(v) = &mut self.arena_vf {
             v.fight = Fight::new(&v.setup);
         }
         for (i, f) in self.fighters.iter_mut().enumerate() {
-            f.reset(self.spawn[i], self.spawn[1 - i], self.wins == [0, 0]);
+            f.reset(self.state.spawn[i], self.state.spawn[1 - i], self.state.wins == [0, 0]);
         }
         self.refresh();
     }
 
     pub fn rematch(&mut self) {
-        self.wins = [0; 2];
+        self.state.wins = [0; 2];
         self.reset_round();
     }
 
     /// The same result call policy used by Tekken 3's round machine.
     pub fn announcement(&self) -> tekken::bout::Announcement {
         use crate::tekken::bout::Announcement as A;
-        match self.winner {
-            _ if self.clock == 0 => A::TimeUp,
+        match self.state.winner {
+            _ if self.state.clock == 0 => A::TimeUp,
             None => A::DoubleKo,
-            Some(w) if self.views[w].health == 10000 => A::Perfect,
-            Some(w) if self.views[w].health < 500 => A::Great,
+            Some(w) if self.state.views[w].health == 10000 => A::Perfect,
+            Some(w) if self.state.views[w].health < 500 => A::Great,
             Some(_) => A::Ko,
         }
     }
@@ -245,126 +269,127 @@ impl Match {
     fn impact_sounds(&mut self) {
         for (i, f) in self.fighters.iter_mut().enumerate() {
             if let Fighter::Tekken4(t) = f {
-                t.crossover_impacts_for(i, &self.hits);
+                t.crossover_impacts_for(i, &self.state.hits);
             }
         }
     }
     pub fn step_pads(&mut self, pads: [Pad; 2]) {
-        self.frame += 1;
-        self.phase_frame += 1;
-        self.hits.clear();
-        if self.phase == Phase::Intro {
+        self.state.frame += 1;
+        self.state.phase_frame += 1;
+        self.state.hits.clear();
+        if self.state.phase == Phase::Intro {
             self.step_intro();
             return;
         }
-        if self.phase == Phase::Ready {
+        if self.state.phase == Phase::Ready {
             self.step_preparation();
             return;
         }
-        if self.phase == Phase::Over {
+        if self.state.phase == Phase::Over {
             return;
         }
-        if self.phase == Phase::Replay {
+        if self.state.phase == Phase::Replay {
             let index = self.replay_index();
-            if index + 1 >= self.replay.len() {
+            if index + 1 >= self.state.replay.len() {
                 self.begin_result();
                 return;
             }
             self.display_frame(index);
             return;
         }
-        if self.phase == Phase::Result {
+        if self.state.phase == Phase::Result {
             self.step_result();
             return;
         }
-        let active = self.phase == Phase::Fight;
+        let active = self.state.phase == Phase::Fight;
         let pads = if active { pads } else { [Pad::default(); 2] };
-        let before = self.views.each_ref().map(|v| v.position);
-        let was_paired = self.pair.is_some();
+        let before = self.state.views.each_ref().map(|v| v.position);
+        let was_paired = self.state.pair.is_some();
         if was_paired {
             self.step_grapple(pads);
         } else {
             for (i, f) in self.fighters.iter_mut().enumerate() {
-                f.advance(pads[i], &self.views[1 - i], self.screen_right, self.phase);
+                f.advance(pads[i], &self.state.views[1 - i], self.state.screen_right, self.state.phase);
             }
         }
         // A VF4 stage may resample the poses several times while resolving
         // walls. Keep the last completed frame for the relative sweep.
         let previous = self.fighters.each_ref().map(Fighter::tekken_buttons);
-        let previous: [Vec<_>; 2] = std::array::from_fn(|i| if active && !was_paired && previous[i] { std::mem::take(&mut self.views[i].hurt) } else { Vec::new() });
+        let previous: [Vec<_>; 2] = std::array::from_fn(|i| if active && !was_paired && previous[i] { std::mem::take(&mut self.state.views[i].hurt) } else { Vec::new() });
         self.constrain(before);
         self.stage_boundaries(before);
         self.step_ringout_drop();
-        let axis = (self.fighters[1].position() - self.fighters[0].position()).with_y(0.0).normalize_or(self.screen_right);
+        let axis = (self.fighters[1].position() - self.fighters[0].position()).with_y(0.0).normalize_or(self.state.screen_right);
         // Crossing fighters exchange screen sides; the normal camera must
         // not orbit 180 degrees just to keep the same seat on the left.
-        let axis = if axis.dot(self.screen_right) < 0.0 { -axis } else { axis };
-        self.screen_right = self.screen_right.lerp(axis, 0.06).normalize_or(axis);
+        let axis = if axis.dot(self.state.screen_right) < 0.0 { -axis } else { axis };
+        self.state.screen_right = self.state.screen_right.lerp(axis, 0.06).normalize_or(axis);
         self.refresh();
         for i in 0..2 {
-            self.air_frames[i] += u64::from(self.views[i].air);
-            self.down_frames[i] += u64::from(self.views[i].down);
+            self.state.air_frames[i] += u64::from(self.state.views[i].air);
+            self.state.down_frames[i] += u64::from(self.state.views[i].down);
         }
-        if active && self.phase == Phase::Fight {
-            self.fence_break_window = self.fence_break_window.map(|v| v.saturating_sub(1));
-            for (seen, view) in self.attacks_seen.iter_mut().zip(&self.views) {
+        if active && self.state.phase == Phase::Fight {
+            self.state.fence_break_window = self.state.fence_break_window.map(|v| v.saturating_sub(1));
+            for (seen, view) in self.state.attacks_seen.iter_mut().zip(&self.state.views) {
                 if let Some(a) = &view.attack {
                     seen.insert(a.name.clone());
                 }
             }
             if !was_paired {
-                for (view, old) in self.views.iter_mut().zip(previous) {
+                for (view, old) in self.state.views.iter_mut().zip(previous) {
                     view.sweep_from(&old);
                 }
-                self.hits = contacts([&self.views[0], &self.views[1]]);
+                self.state.hits = contacts([&self.state.views[0], &self.state.views[1]]);
                 if let Some(i) = self.seat(Title::Ttt)
                     && self.seat(Title::Br3).is_some()
-                    && self.pose_fade.is_none()
-                    && self.hits.iter().any(|h| h.attacker != i)
+                    && self.state.pose_fade.is_none()
+                    && self.state.hits.iter().any(|h| h.attacker != i)
                 {
-                    self.pose_fade = Some(grapple::Fade { seat: i, frame: 0, pose: self.own_world_pose(i) });
+                    self.state.pose_fade = Some(grapple::Fade { seat: i, frame: 0, pose: self.own_world_pose(i) });
                 }
                 self.resolve();
-                for h in &self.hits {
+                for h in &self.state.hits {
                     if !h.blocked
                         && let Fighter::Virtua(v) = &self.fighters[h.attacker]
                     {
                         let breaks = v.setup.info(0, &h.attack.name).and_then(|m| m.attack).is_some_and(|a| a.flags & 0x2000_0000 != 0);
-                        self.fence_break_window[1 - h.attacker] = if h.attack.knockdown && breaks { 20 } else { 0 };
+                        self.state.fence_break_window[1 - h.attacker] = if h.attack.knockdown && breaks { 20 } else { 0 };
                     }
                     if h.blocked {
-                        self.blocked_count[h.attacker] += 1;
+                        self.state.blocked_count[h.attacker] += 1;
                     } else {
-                        self.hit_count[h.attacker] += 1;
+                        self.state.hit_count[h.attacker] += 1;
                     }
-                    log::info!("crossover frame {} P{} {} {}", self.frame, h.attacker + 1, h.attack.name, if h.blocked { "blocked" } else { "hit" });
+                    log::info!("crossover frame {} P{} {} {}", self.state.frame, h.attacker + 1, h.attack.name, if h.blocked { "blocked" } else { "hit" });
                 }
                 self.impact_sounds();
-                if !self.hits.is_empty() {
+                if !self.state.hits.is_empty() {
                     self.constrain(before);
                     self.refresh();
                 }
                 self.try_grab();
             }
-            self.clock = self.clock.saturating_sub(1);
-            if self.clock == 0 || self.views.iter().any(|v| v.health <= 0) {
-                self.winner = match self.views[0].health.cmp(&self.views[1].health) {
+            self.state.clock = self.state.clock.saturating_sub(1);
+            if self.state.clock == 0 || self.state.views.iter().any(|v| v.health <= 0) {
+                self.state.winner = match self.state.views[0].health.cmp(&self.state.views[1].health) {
                     std::cmp::Ordering::Greater => Some(0),
                     std::cmp::Ordering::Less => Some(1),
                     _ => None,
                 };
-                if let Some(w) = self.winner {
-                    self.wins[w] += 1;
+                if let Some(w) = self.state.winner {
+                    self.state.wins[w] += 1;
                 }
-                self.ko_move_frames = self.winner.map_or(0, |w| match &self.fighters[w] {
+                self.state.ko_move_frames = self.state.winner.map_or(0, |w| match &self.fighters[w] {
                     Fighter::Tekken(_, g) => g.fight.fighters[0].frame,
                     Fighter::Virtua(v) => v.fight.f[0].mot.f as u32,
+                    Fighter::Psx(b) => b.frame(),
                     Fighter::BloodyRoar(b) => b.frame(),
                     _ => 0,
                 });
-                self.phase = Phase::Ko;
-                self.phase_frame = 0;
-                log::info!("crossover round ends: winner {:?}, score {:?}, health {:?}", self.winner, self.wins, self.views.each_ref().map(|v| v.health));
+                self.state.phase = Phase::Ko;
+                self.state.phase_frame = 0;
+                log::info!("crossover round ends: winner {:?}, score {:?}, health {:?}", self.state.winner, self.state.wins, self.state.views.each_ref().map(|v| v.health));
             }
         }
         for f in &mut self.fighters {
@@ -376,16 +401,16 @@ impl Match {
         self.step_grapple_camera();
         self.record();
         // Tekken 3: 90 live KO frames, a half-speed replay, then the winner pose.
-        if self.phase == Phase::Ko && self.phase_frame >= 90 {
-            if self.clock == 0 || self.replay.len() < 2 {
+        if self.state.phase == Phase::Ko && self.state.phase_frame >= 90 {
+            if self.state.clock == 0 || self.state.replay.len() < 2 {
                 self.begin_result();
             } else {
-                self.after_replay = Some(self.fighters.each_ref().map(Presentation::capture));
-                self.after_fences = self.fences();
-                let frames = (self.ko_move_frames + 30 + 90).max(150) as usize;
-                self.replay_start = self.replay.len().saturating_sub(frames);
-                self.phase = Phase::Replay;
-                self.phase_frame = 0;
+                self.state.after_replay = Some(self.fighters.each_ref().map(Presentation::capture));
+                self.state.after_fences = self.fences();
+                let frames = (self.state.ko_move_frames + 30 + 90).max(150) as usize;
+                self.state.replay_start = self.state.replay.len().saturating_sub(frames);
+                self.state.phase = Phase::Replay;
+                self.state.phase_frame = 0;
             }
         }
     }
