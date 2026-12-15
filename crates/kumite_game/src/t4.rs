@@ -53,7 +53,7 @@ const FADE: u32 = 8;
 const ANNOUNCER: u8 = 40;
 /// Rounds to win the match.
 pub const ROUNDS_TO_WIN: u32 = 2;
-/// The legs' joints (file bones: thigh, shin, foot) and the pelvis, for the feet on the ground.
+/// The legs' joints (file bones: thigh, shin, foot) and the pelvis, for the feet on the ground (outside TEKKEN FORCE).
 const LEGS: [[&str; 3]; 2] = [["bone_017", "bone_018", "bone_019"], ["bone_013", "bone_014", "bone_015"]];
 const PELVIS: &str = "bone_012";
 
@@ -330,7 +330,7 @@ pub struct T4Fight {
 /// The floor under the fight camera's eye `p` over the lower one under `f`'s fighters (the camera's frame: its view is
 /// put back over that, [`T4Fight::camera`]; the PS2's are both the arena's), `was` kept where there is none.
 fn eye_floor<'a>(floor: Option<&'a kumite_sim::Floor>, f: &Fight) -> impl Fn([f32; 3], f32) -> f32 + 'a {
-    let g = f.p.iter().map(|p| floor.map_or(0.0, |fl| fl.under(Vec3::new(p.hips[0], 0.0, p.hips[2]), 0.0))).fold(f32::INFINITY, f32::min);
+    let g = f.p.iter().map(|p| floor.map_or(0.0, |fl| p.floor_at(fl, Vec3::new(p.hips[0], 0.0, p.hips[2])))).fold(f32::INFINITY, f32::min);
     move |p, was| floor.map_or(was, |fl| fl.eye(Vec3::new(p[0], 0.0, p[2]), was + g) - g)
 }
 
@@ -648,6 +648,7 @@ impl T4Fight {
         // (0x1989D8: the carried health, 0 or past full health full)
         for (p, h) in f.p.iter_mut().zip(self.start_health) {
             p.health = if (1..=self.max_health).contains(&h) { h } else { self.max_health };
+            p.max_health = self.max_health;
         }
         f
     }
@@ -781,7 +782,8 @@ impl T4Fight {
         }
     }
 
-    /// Side `k`'s node pose and placement this frame (its feet on the arena's ground), its attachments swung.
+    /// Side `k`'s node pose and placement this frame (its feet on the floor as the rules put them, 0x187808), its
+    /// attachments swung.
     pub fn pose(&self, k: usize) -> (Vec<Mat4>, Mat4) {
         if let Some(p) = self.paired_pose(k) {
             return (p, Mat4::IDENTITY);
@@ -839,8 +841,12 @@ impl T4Fight {
                 }
             }
         }
-        let place =
-            if self.ground.is_empty() { place } else { crate::feet::plant_cached(ch, &[], LEGS, PELVIS, &mut pose, place, self.ground.as_chunks::<3>().0, y / crate::UNITS, Some(&self.soles[k])) };
+        // Force has already placed the feet in the simulation (0x187808).
+        let place = if self.ground.is_empty() || f.force {
+            place
+        } else {
+            crate::feet::plant_cached(ch, &[], LEGS, PELVIS, &mut pose, place, self.ground.as_chunks::<3>().0, y / crate::UNITS, Some(&self.soles[k]))
+        };
         crate::t4rig::apply_helpers(&mut pose, &self.bones[k], &self.parents[k]);
         // the fingers by the hands' poses (file bones 54-68 the left, 69-83 the right mirrored per joint: 0x184028)
         if !self.lists[k].hands.is_empty() {
@@ -875,8 +881,10 @@ impl T4Fight {
 
     /// The fight's floor height (mm) under side `k`'s hips.
     fn floor_y(&self, k: usize) -> f32 {
-        let h = self.shown().p[k].hips;
-        self.floor.as_ref().map_or(self.crossover_floor, |fl| fl.under(Vec3::new(h[0], 0.0, h[2]) * self.crossover_scale, 0.0) / self.crossover_scale)
+        let p = &self.shown().p[k];
+        let h = p.hips;
+        // (the highest floor polygon under them in TEKKEN FORCE, 0x189D18: the sim's heights are over it)
+        self.floor.as_ref().map_or(self.crossover_floor, |fl| p.floor_at(fl, Vec3::new(h[0], 0.0, h[2]) * self.crossover_scale) / self.crossover_scale)
     }
 
     /// The floor (m) a camera's eye at `p` (m) stays 200 mm over on this arena ([`kumite_sim::t4::camera_floor`], in
@@ -1223,6 +1231,25 @@ impl T4Fight {
         self.said.iter().filter(|s| s.0 > 0).filter_map(|&(n, row)| Some((n, self.lists[0].rows.get(row)?.name.as_str())))
     }
 
+    /// Spark `s` of a body standing on `y` (its list's `scale`) into the effects; `by` the side whose own effect an
+    /// ATTACK spark shows (none: not shown).
+    fn spark(&mut self, s: &kumite_sim::t4::Spark, y: f32, scale: f32, by: Option<usize>) {
+        let at = Vec3::new(s.at[0] as f32, s.at[1] as f32 + y, s.at[2] as f32);
+        if s.kind == kumite_sim::t4::Spark::DUST {
+            self.effects.dust(at, self.stage);
+        } else if s.kind == kumite_sim::t4::Spark::WALL_HIT {
+            self.lines[2] = 120;
+        } else if s.kind == kumite_sim::t4::Spark::WALL {
+            self.effects.wall(at, s.dir[0] as u16, scale);
+        } else if s.kind == kumite_sim::t4::Spark::ATTACK {
+            if let Some(by) = by {
+                self.effects.attack(by, at, s.dir);
+            }
+        } else {
+            self.effects.spawn(usize::from(s.kind), at, s.dir, 0.0);
+        }
+    }
+
     /// The effects a frame: the shown frame's new ones (the replay's again as it shows them), then each particle.
     fn step_effects(&mut self) {
         // (a new mark shows its first look this frame)
@@ -1243,20 +1270,10 @@ impl T4Fight {
                     let at = Vec3::new(s.at[0] as f32, s.at[1] as f32 + y, s.at[2] as f32);
                     self.marks.push(Mark { kind: Mark::kind(self.shown().p[1 - k].level()), at, guarded: s.kind == 5, age: 0 });
                 }
+                let scale = self.lists[k].scale / 100.0;
                 for s in sparks {
-                    let at = Vec3::new(s.at[0] as f32, s.at[1] as f32 + y, s.at[2] as f32);
-                    if s.kind == kumite_sim::t4::Spark::DUST {
-                        self.effects.dust(at, self.stage);
-                    } else if s.kind == kumite_sim::t4::Spark::WALL_HIT {
-                        self.lines[2] = 120;
-                    } else if s.kind == kumite_sim::t4::Spark::WALL {
-                        self.effects.wall(at, s.dir[0] as u16, self.lists[k].scale / 100.0);
-                    } else if s.kind == kumite_sim::t4::Spark::ATTACK {
-                        // (the defender's sparks: the attacker's own effect is the other side's)
-                        self.effects.attack(1 - k, at, s.dir);
-                    } else {
-                        self.effects.spawn(usize::from(s.kind), at, s.dir, 0.0);
-                    }
+                    // (the defender's sparks: the attacker's own effect is the other side's)
+                    self.spark(&s, y, scale, Some(1 - k));
                 }
                 // the feet in the water and on the sand (0x2429C4): the toes (game bones 16, 20)
                 let f = &self.shown().p[k];
@@ -1450,7 +1467,7 @@ impl T4Fight {
         for (k, hit) in hits.into_iter().enumerate() {
             let Some((damage, guarded)) = hit else { continue };
             let mv = self.fight.p[k].mv;
-            let hand = matches!(self.list(k).word(mv, 11).unwrap_or(0) & 0xFF, 6..=8 | 10..=12 | 40 | 46 | 55..=84);
+            let hand = self.list(k).hand(mv);
             if self.fight.p[1 - k].health <= 0 && !guarded {
                 self.se_id(if hand { 0x10 } else { 0x13 });
                 continue;

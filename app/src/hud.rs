@@ -1106,6 +1106,9 @@ pub struct T4Force {
     pub chain: Option<(u32, i16, i16)>,
     pub bonuses: Vec<(u16, u16, u16)>,
     pub texts: Vec<(String, u8, [f32; 2])>,
+    /// 1P's target's health tick under its name (0x262978): the rectangle (640 x 448), the bar's part shown (its red end
+    /// at the name's side) and whether it runs right.
+    pub tick: Option<([f32; 4], f32, bool)>,
 }
 
 /// TAG BRAWL's second row of bars (two on two: each team's second member; each for themselves: 3P's and 4P's slots)
@@ -1301,8 +1304,8 @@ pub fn t4_force(painter: &egui::Painter, v: &View, art: &Art, root: &std::path::
         let size = e.get("size")?;
         Some((tex, [n(size.get(0)?), n(size.get(1)?)]))
     };
-    // (a picture's part `uv` (0..1) on the screen's rectangle x, y, w, h; `flip` mirrors it)
-    let put = |p: Option<(egui::TextureHandle, [f32; 2])>, [x, y, w, ht]: [f32; 4], uv: [f32; 4], flip: bool, tint: Color32| {
+    // (a picture's part `uv` (0..1) on screen `v`'s rectangle x, y, w, h; `flip` mirrors it)
+    let put_on = |v: &View, p: Option<(egui::TextureHandle, [f32; 2])>, [x, y, w, ht]: [f32; 4], uv: [f32; 4], flip: bool, tint: Color32| {
         let Some((tex, _)) = p else { return };
         let (u0, u1) = if flip { (uv[2], uv[0]) } else { (uv[0], uv[2]) };
         painter.image(
@@ -1312,6 +1315,9 @@ pub fn t4_force(painter: &egui::Painter, v: &View, art: &Art, root: &std::path::
             tint,
         );
     };
+    let put = |p, rect, uv, flip, tint| put_on(v, p, rect, uv, flip, tint);
+    // (the tick and the texts over the scene at their projected places, not moved out with the wide HUD)
+    let scene = crate::art::Screen { wide: 0.0, ..*v };
     let whole = |list: &str, k: usize, x: f32, y: f32, sx: f32, sy: f32, flip: bool, tint: Color32| {
         let p = pic(list, k);
         let [w, ht] = p.as_ref().map_or([0.0; 2], |p| p.1);
@@ -1332,6 +1338,9 @@ pub fn t4_force(painter: &egui::Painter, v: &View, art: &Art, root: &std::path::
             let rect = if side == 0 { [bar_x + 248.0 * (1.0 - f), 411.0, 248.0 * f, 8.0] } else { [bar_x, 411.0, 248.0 * f, 8.0] };
             put(pic("force", 1), rect, [1.0 - f, 0.0, 1.0, 1.0], side == 1, Color32::WHITE);
         }
+    }
+    if let Some((rect, cut, right)) = f.tick {
+        put_on(&scene, pic("force", 1), rect, [1.0 - cut, 0.0, 1.0, 1.0], right, Color32::WHITE);
     }
     // (co-op, OpenKumite's own: 2P..4P's frames and bars at half size up the left over SCORE, each named in its
     // colour)
@@ -1402,8 +1411,6 @@ pub fn t4_force(painter: &egui::Painter, v: &View, art: &Art, root: &std::path::
     if !f.bonuses.is_empty() {
         line("TIME BONUS", 468.0, 80.0, 7);
     }
-    // (the texts over the scene at their projected places, not moved out with the wide HUD)
-    let scene = crate::art::Screen { wide: 0.0, ..*v };
     for (text, colour, [x, y]) in &f.texts {
         crate::t4front::force_text(painter, &scene, art, root, doc, text, (*x, *y), *colour);
     }

@@ -33,12 +33,16 @@ pub struct Face {
     pub tracks: [[f32; 4]; 38],
     pub types: [u8; 38],
     blend: u16,
-    blink: i16,
+    /// The blink's wait (+0x2D2).
+    pub blink: i16,
     random: u32,
+    /// The game's rand() lent while TEKKEN FORCE steps this fighter (0x1B10F0 / 0x1B1138 / 0x1B12C0 draw the blink's
+    /// wait +0x2D2 from it); none: its own (VS, not ported yet).
+    pub rand: Option<super::cpu::Rand>,
 }
 impl Default for Face {
     fn default() -> Self {
-        Self { motion: 0, frame: 1.0, tracks: [[0.0, 0.0, 0.0, 1.0]; 38], types: [0; 38], blend: 0, blink: 30, random: 1 }
+        Self { motion: 0, frame: 1.0, tracks: [[0.0, 0.0, 0.0, 1.0]; 38], types: [0; 38], blend: 0, blink: 30, random: 1, rand: None }
     }
 }
 impl Face {
@@ -49,9 +53,18 @@ impl Face {
         face
     }
     fn interval(&mut self) -> i16 {
+        if let Some(r) = self.rand.as_mut() {
+            return (r.rand() % 60) as i16;
+        }
         // Independent visual RNG: blinking must not change CPU or move selection.
         self.random = self.random.wrapping_mul(1664525).wrapping_add(1013904223);
         (self.random % 60) as i16
+    }
+    /// The fighter's start as TEKKEN FORCE places one (0x19A3E0): the eyes open (0x1B10F0: the blink's wait from
+    /// rand()) and one draw unused (0x19A058).
+    pub(super) fn place(&mut self, rand: &mut super::cpu::Rand) {
+        (self.motion, self.frame, self.blend, self.blink) = (0, 1.0, 0, (rand.rand() % 60) as i16);
+        rand.rand();
     }
     pub(super) fn command(&mut self, command: u16, p: u16) {
         if command == 0xb7 {

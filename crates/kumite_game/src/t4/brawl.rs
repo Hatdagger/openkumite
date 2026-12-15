@@ -170,7 +170,7 @@ impl T4Fight {
     fn brawl_ground(&self, m: &Melee) -> f32 {
         let (x, y) = m.framed;
         let fl = self.floor.as_deref();
-        [x, y].iter().filter_map(|&a| m.actors.get(a)).map(|p| fl.map_or(0.0, |fl| fl.under(Vec3::new(p.hips[0], 0.0, p.hips[2]), 0.0))).fold(f32::INFINITY, f32::min)
+        [x, y].iter().filter_map(|&a| m.actors.get(a)).map(|p| fl.map_or(0.0, |fl| p.floor_at(fl, Vec3::new(p.hips[0], 0.0, p.hips[2])))).fold(f32::INFINITY, f32::min)
     }
 
     /// The floor under the fight camera's eye over [`Self::brawl_ground`] (as [`eye_floor`]'s).

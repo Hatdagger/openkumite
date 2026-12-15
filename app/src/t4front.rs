@@ -118,6 +118,8 @@ struct Assets {
     story: Value,
     /// The movies' subtitles (`t4/video/movies.json`).
     movies: Value,
+    /// TEKKEN FORCE's ending (`t4/force/ending.json`; empty in a pack without it).
+    ending: kumite_game::t4::force::Ending,
 }
 
 impl Layout {
@@ -369,6 +371,22 @@ const PLATE: [[f32; 3]; 4] = [[-92.0, -11.5, -15.0], [92.0, -11.5, -15.0], [-92.
 const SHADOW: [[f32; 3]; 4] = [[-228.0, 46.0, 22.5], [228.0, 46.0, 22.5], [-228.0, 46.0, -22.5], [228.0, 46.0, -22.5]];
 const GLOSS: [[f32; 3]; 4] = [[-152.0, 46.0, 22.5], [152.0, 46.0, 22.5], [-152.0, 46.0, -22.5], [152.0, 46.0, -22.5]];
 
+/// Select the other side of the target if its name would run off the picture.
+/// The projection uses the same 640 units at 4:3 on both standard and wide screens.
+pub(super) fn force_label_side(preferred: f32, anchor: f32, width: f32, aspect: f32) -> f32 {
+    let edge = 240.0 * aspect - 6.0;
+    if (anchor - 320.0) * preferred + width > edge {
+        -preferred
+    } else {
+        preferred
+    }
+}
+
+/// `line`'s width in help font `f`'s advances (a space 8).
+fn text_width(f: &Value, line: &str) -> f32 {
+    line.chars().map(|c| if c == ' ' { 8.0 } else { f["advance"][u32::from(c) as usize].as_f64().unwrap_or(0.0) as f32 }).sum()
+}
+
 fn fill(painter: &egui::Painter, v: &art::Screen, rgb: [u8; 3], alpha: f32) {
     if alpha > 0.0 {
         // (a wider window's sides too: they show the scene or the frame's smoke, else are black)
@@ -599,11 +617,11 @@ const ITEMS: [(&str, bool, usize, [i32; 4]); 12] = [
 /// ending's CAST): the first P2's pick at the select (0x1DF3A8: its RANDOM record, 0x1E33B0 drawing from [`FORCE_POOL`]
 /// for the CPU's side), then Kuma, Kazuya, Heihachi (the pack's fighters 11, 14, 13).
 pub const FORCE_STAGES: [(usize, Option<usize>); 4] = [(12, None), (13, Some(11)), (14, Some(14)), (15, Some(13))];
+/// The stages' bosses' costume masks (0x310240 through 0x358DE8: the drawn one, Kuma and Kazuya 0 or 1, Heihachi 1).
+const FORCE_MASKS: [u8; 4] = [3, 3, 3, 2];
 /// 0x1E33B0's list for the CPU's side (0x30FE10: all but Kuma, Heihachi and Kazuya).
 const FORCE_POOL: [usize; 15] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15, 16, 17];
 /// The run's clear (ALL STAGE CLEAR, about 12 s).
-/// shortcut: the "Get Ready for the Next Battle" card and the ending (the credits over Heihachi's dojo, 0x263F90) are
-/// left out; upgrade from their states
 const FORCE_ALL_FRAMES: u32 = 720;
 /// Their blue lines' tint (by eye on PCSX2 t4force1).
 const FORCE_BLUE: Color32 = Color32::from_rgb(170, 180, 255);
@@ -625,7 +643,8 @@ const FORCE_ROWS: usize = 4;
 const FORCE_PAGE: usize = 3;
 
 /// TEKKEN FORCE's run: P1's roster index, fighter and button, the stage (0..4), each cleared stage's total, the score
-/// carried into the stage, the first stage's boss (drawn at the start), the players in (OpenKumite's co-op).
+/// carried into the stage, the first stage's boss (drawn at the start), the players in (OpenKumite's co-op), each
+/// cleared stage's CAST (its boss's name and the move that felled it, each fallen soldier's name and move).
 #[derive(Clone, Debug)]
 pub struct ForceRun {
     pub player: usize,
@@ -635,7 +654,10 @@ pub struct ForceRun {
     pub totals: Vec<u32>,
     pub score: u32,
     boss: usize,
+    /// Each stage's boss's costume, drawn at the run's start ([`FORCE_MASKS`]).
+    costumes: [usize; 4],
     pub players: usize,
+    cast: Vec<(String, Option<String>, Vec<(String, Option<String>)>)>,
 }
 /// MODE SELECT's TIME ATTACK and THEATER in [`ITEMS`].
 const TIME_ATTACK_ITEM: usize = 10;
@@ -1201,6 +1223,21 @@ enum Screen {
     ForceAll {
         place: Option<usize>,
         frame: u32,
+    },
+    /// TEKKEN FORCE's ending over its scene (0x263F90, `place` the records' then): its state (+0x1D865A8) and count
+    /// (+0x1D865AC), the roll's lines ([`Front::force_roll`]) and the next one, the lines up (x, y, text) and the gap
+    /// left before the next (0x2656B0), the black layers' frames (0x252270's from state 6, 0x2517C8 / 0x251768's: its
+    /// frames, their count, to black).
+    ForceEnd {
+        place: Option<usize>,
+        state: u8,
+        count: i32,
+        roll: Vec<(u16, String, u16)>,
+        next: usize,
+        lines: Vec<(f32, f32, String)>,
+        gap: f32,
+        dim: u32,
+        black: (u32, u32, bool),
     },
     /// ARCADE lost: CONTINUE? counting down (START goes on), then GAME OVER (`over`: its frames).
     Continue {
@@ -1868,6 +1905,7 @@ impl Front {
             title: doc["title"].as_array().map(|t| t.iter().filter_map(|p| p["file"].as_str().map(str::to_string)).collect()).unwrap_or_default(),
             story: kumite_sim::data::load(&root.join("t4/story/story.json")).map_err(|e| log::warn!("Tekken 4's STORY BATTLE: {e:#}")).unwrap_or_default(),
             movies: kumite_sim::data::load(&root.join("t4/video/movies.json")).unwrap_or_default(),
+            ending: kumite_sim::data::load(&root.join("t4/force/ending.json")).map_err(|e| log::warn!("TEKKEN FORCE's ending: {e:#}")).unwrap_or_default(),
         };
         let mut f = Front {
             wide: true,
@@ -2202,7 +2240,11 @@ impl Front {
                     }
                     self.mode_select();
                 }
-                _ => self.screen = Screen::Continue { count: CONTINUE, over: None },
+                _ => {
+                    // (CONTINUE?'s song, 0x1E05A8)
+                    self.screen = Screen::Continue { count: CONTINUE, over: None };
+                    (self.music, self.music_new) = (self.song("continue"), true);
+                }
             }
             return;
         }
@@ -2222,7 +2264,27 @@ impl Front {
         self.boot = BOOT;
         let stage = stage.min(FORCE_STAGES.len() - 1);
         // (the stages skipped by `--force-stage` as 0 on ALL STAGE CLEAR)
-        let r = ForceRun { player, fighter, button, stage, totals: vec![0; stage], score: 0, boss, players: 1 };
+        // (each boss's costume at the mode's start, 0x1E7A48: a draw below its count (0x20E888), then the next ones
+        // round till its mask has it, at least once)
+        // shortcut: the counts as the pack's offered costumes plus Jin's two unoffered (0x1E32C0's not read); upgrade
+        // with its table
+        let mut costumes = [0; 4];
+        for (k, (s, mask)) in FORCE_STAGES.iter().zip(FORCE_MASKS).enumerate() {
+            let n = match s.1.unwrap_or(boss) {
+                7 | 9 | 15 => 4,
+                8 => 3,
+                _ => 2,
+            };
+            let mut c = self.rand(n);
+            loop {
+                c = (c + 1) % n;
+                if mask >> c & 1 != 0 {
+                    break;
+                }
+            }
+            costumes[k] = c;
+        }
+        let r = ForceRun { player, fighter, button, stage, totals: vec![0; stage], score: 0, boss, costumes, players: 1, cast: vec![] };
         let c = self.force_choice(&r);
         self.force = Some(r);
         c
@@ -2248,7 +2310,14 @@ impl Front {
     fn force_choice(&self, r: &ForceRun) -> Choice {
         let (arena, boss) = FORCE_STAGES.get(r.stage).copied().unwrap_or(FORCE_STAGES[0]);
         let boss = boss.unwrap_or(r.boss);
-        Choice { mode: Mode::Force, rosters: [r.player, self.roster(boss)], fighters: [r.fighter, boss], buttons: [r.button, 1], stage: 200 + arena, area: None }
+        // (the button [`kumite_game::t4::costume`] turns into the drawn costume: Violet's four turned by two)
+        let button = match (boss == 15, r.costumes.get(r.stage).copied().unwrap_or(0)) {
+            (false, 0) => 1,
+            (false, _) => 3,
+            (true, 0) => 2,
+            (true, _) => 4,
+        };
+        Choice { mode: Mode::Force, rosters: [r.player, self.roster(boss)], fighters: [r.fighter, boss], buttons: [r.button, button], stage: 200 + arena, area: None }
     }
 
     /// TEKKEN FORCE's stage over (the app's, after its K.O.), `score` its score: cleared, its bonuses onto it (the
@@ -2258,6 +2327,7 @@ impl Front {
         let Some(r) = self.force.as_mut() else { return };
         if !cleared {
             self.screen = Screen::Continue { count: CONTINUE, over: None };
+            (self.music, self.music_new) = (self.song("continue"), true);
             return;
         }
         let [a, b, c, d, e] = taken;
@@ -2267,6 +2337,66 @@ impl Front {
         r.totals.push(new.saturating_sub(r.score));
         r.score = new;
         self.screen = Screen::ForceClear { stage: r.stage, left, got: [0; 7], base: score, state: 1, frame: 0 };
+    }
+
+    /// TEKKEN FORCE's stage cleared: its CAST, the move that felled its boss (0x263B88) and its fallen soldiers (0x263938).
+    pub fn force_cast(&mut self, by: Option<String>, fallen: Vec<(String, Option<String>)>) {
+        let Some(r) = self.force.as_ref() else { return };
+        let boss = FORCE_STAGES.get(r.stage).and_then(|s| s.1).unwrap_or(r.boss);
+        let name = ROSTER.get(self.roster(boss)).map_or(String::new(), |n| n.to_string());
+        let Some(r) = self.force.as_mut() else { return };
+        r.cast.resize(r.stage + 1, Default::default());
+        if let Some(c) = r.cast.get_mut(r.stage) {
+            *c = (name, by, fallen);
+        }
+    }
+
+    /// The ending's roll (0x263F90's state 6): the table's lines, at its CAST (kind 5) each stage's heading, boss and the
+    /// move that felled it, then each stage's fallen with their moves (a blank line after each ten and between stages),
+    /// STARRING and 1P's name. (kind, text, gap)
+    fn force_roll(&self) -> Vec<(u16, String, u16)> {
+        let e = &self.a.ending;
+        let Some(r) = self.force.as_ref() else { return vec![] };
+        let line = |k: u16, t: &str, gap: u16| (k, t.to_string(), gap);
+        let by = |m: &Option<String>| m.clone().unwrap_or_else(|| e.no_move.clone());
+        let stage = |s: usize| e.stages.get(s).cloned().unwrap_or_default();
+        let mut roll = vec![];
+        for (kind, text, _, gap) in &e.credits {
+            match kind {
+                6 => break,
+                5 => {
+                    for s in 0..4 {
+                        let (boss, move_by) = r.cast.get(s).filter(|c| !c.0.is_empty()).map_or((e.not_fought.clone(), e.no_move.clone()), |c| (c.0.clone(), by(&c.1)));
+                        roll.extend([(4, stage(s), 32), (4, boss, 24), (4, move_by, 80)]);
+                    }
+                    for s in 0..4 {
+                        roll.push((4, stage(s), 32));
+                        let fallen = r.cast.get(s).map_or(&[][..], |c| &c.2[..]);
+                        if fallen.is_empty() {
+                            roll.push(line(0, &e.not_fought, 32));
+                            continue;
+                        }
+                        for (k, (name, m)) in fallen.iter().enumerate() {
+                            roll.extend([line(0, name, 20), (1, by(m), 20)]);
+                            if (k + 1) % 10 == 0 {
+                                roll.push(line(0, "", 48));
+                            }
+                        }
+                        if s < 3 {
+                            roll.push(line(0, "", 64));
+                        }
+                    }
+                    roll.extend([line(0, "", 288), line(4, &e.starring, 34), line(4, ROSTER.get(r.player).copied().unwrap_or_default(), 34)]);
+                }
+                &k => roll.push(line(k, text, *gap)),
+            }
+        }
+        roll
+    }
+
+    /// The ending's scene wanted (0x263E38 at its start: 0x260970).
+    pub fn force_ending(&self) -> Option<&kumite_game::t4::force::Ending> {
+        matches!(self.screen, Screen::ForceEnd { .. }).then_some(&self.a.ending)
     }
 
     /// The row of `roster`'s best on TEKKEN FORCE's records page.
@@ -2290,14 +2420,22 @@ impl Front {
         Some(((base + got.iter().zip(FORCE_POINTS).map(|(n, p)| n * p).sum::<u32>()).min(999_999), left[0] * 60))
     }
 
-    /// TEKKEN FORCE's name line (0x262850): `name` in the help font from the pen at `at` (640 x 448).
-    pub fn draw_force_name(&self, painter: &egui::Painter, v: &art::Screen, art: &Art, name: &str, at: [f32; 2]) {
-        font_text(painter, v, art, &self.a.root, &self.a.font, name, (at[0], at[1]), 1.0, |_, _, _| 0.0);
+    fn force_records(&mut self, place: Option<usize>) {
+        let player = self.force.take().map_or(0, |r| r.player);
+        let entry = place.map(|_| Entry { letters: vec![0], left: SURVIVORS_ENTRY_FRAMES });
+        self.screen = Screen::Records { player, place, entry, page: FORCE_PAGE, t: 0, frame: 0 };
     }
 
-    /// Fighter `fighter`'s name (the roster's), if one of the roster's.
+    /// TEKKEN FORCE's name line (0x262850): `name` in the help font from the pen at `at` (640 x 448).
+    /// `end`: the name ends at `at` (0x261D40's mode 1: 1P on the right, its +0x19D set), else starts there.
+    pub fn draw_force_name(&self, painter: &egui::Painter, v: &art::Screen, art: &Art, name: &str, at: [f32; 2], end: bool) {
+        let x = if end { at[0] - self.text_width(name) } else { at[0] };
+        font_text(painter, v, art, &self.a.root, &self.a.font, name, (x, at[1]), 1.0, |_, _, _| 0.0);
+    }
+
+    /// The short, uppercase boss label shown over the opponent in Force.
     pub fn fighter_name(&self, fighter: usize) -> Option<&'static str> {
-        ROSTER.get(self.fighters.iter().position(|&f| f == Some(fighter))?).copied()
+        RECORD_FACES.get(*BLOCK_FACE.get(fighter)?).copied()
     }
 
     /// The score TEKKEN FORCE's stage starts from and the players in (co-op).
@@ -2738,7 +2876,7 @@ impl Front {
 
     /// Is this screen drawn over the lost match (CONTINUE?, GAME OVER: PCSX2, the loser in its lose move)?
     pub fn over_fight(&self) -> bool {
-        matches!(self.screen, Screen::Continue { .. } | Screen::TrainingResults { .. } | Screen::Challenger { .. } | Screen::ForceClear { .. } | Screen::ForceAll { .. })
+        matches!(self.screen, Screen::Continue { .. } | Screen::TrainingResults { .. } | Screen::Challenger { .. } | Screen::ForceClear { .. } | Screen::ForceAll { .. } | Screen::ForceEnd { .. })
     }
 
     /// A won ladder match's fought frames to its total; the health (of `full`) carried over: SURVIVAL's P1's, TEAM
@@ -3184,6 +3322,13 @@ impl Front {
     fn select_music(&mut self) {
         self.music = self.a.music["select_1p"]["file"].as_str().map(|f| Track::plain(&self.a.root.join(f), true));
         self.music_new = true;
+    }
+
+    /// Song `key` of the pack's music (front.json): its file, back to its loop point at its end where it has one.
+    pub fn song(&self, key: &str) -> Option<Track> {
+        let m = &self.a.music[key];
+        let at = m["loop_start"].as_f64();
+        m["file"].as_str().map(|f| Track { looped: at.is_some(), loop_at: at.unwrap_or(0.0), ..Track::plain(&self.a.root.join(f), false) })
     }
 
     /// The select's cursors as it opens (0x1E5278): the last picks with CHARACTER SELECT CURSOR's HOLD, else cells 9 / 10.
@@ -3891,7 +4036,14 @@ impl Front {
                         r.stage += 1;
                     }
                     match self.force.as_ref() {
-                        Some(r) if r.stage < FORCE_STAGES.len() => self.done = Some(self.force_choice(r)),
+                        // (the next stage's card: the VS screen in mode 9, 0x1FA498)
+                        Some(r) if r.stage < FORCE_STAGES.len() => {
+                            let c = self.force_choice(r);
+                            (self.music, self.music_new) = (None, true);
+                            self.screen = Screen::Vs { rosters: c.rosters, frame: 0, leave: None };
+                            self.picked = Some(c);
+                            se.extend([0xD4, 0xD5]);
+                        }
                         Some(r) => {
                             let (player, score) = (r.player, r.score);
                             let place = self.progress.force_record(player, score).then(|| self.force_place(player)).flatten();
@@ -3907,9 +4059,74 @@ impl Front {
             Screen::ForceAll { place, frame } => {
                 *frame += 1;
                 if *frame >= FORCE_ALL_FRAMES {
-                    let (place, player) = (*place, self.force.take().map_or(0, |r| r.player));
-                    let entry = place.map(|_| Entry { letters: vec![0], left: SURVIVORS_ENTRY_FRAMES });
-                    self.screen = Screen::Records { player, place, entry, page: FORCE_PAGE, t: 0, frame: 0 };
+                    // (0x263E38: the ending, its song STAFF ROLL, 0x223838(0x12))
+                    let place = *place;
+                    // The US pack and older packs have no ending scene. Preserve the
+                    // score and go straight to records instead of playing empty credits.
+                    if self.a.ending.credits.is_empty() || self.a.ending.soldiers.len() != 6 || self.a.ending.speed <= 0.0 {
+                        self.force_records(place);
+                        return;
+                    }
+                    self.screen = Screen::ForceEnd { place, state: 1, count: 0, roll: self.force_roll(), next: 0, lines: vec![], gap: 0.0, dim: 0, black: (0, 0, false) };
+                    self.music = self.a.music["staff_roll"]["file"].as_str().map(|f| Track::plain(&self.a.root.join(f), false));
+                    self.music_new = true;
+                }
+            }
+            // (0x263F90's states: 1 a frame, the black up over 61; 2 / 3 the dedication 61 and 181 frames, then black over
+            // 62; 4 61 frames, 5 56; 6 the scene's black away over 900 frames, the roll's lines rising till the table's
+            // end; 7 up to 7200 frames; START in 6 / 7 or 7200 frames: black over 63 and the music out, 8 60 frames)
+            Screen::ForceEnd { place, state, count, roll, next, lines, gap, dim, black } => {
+                // (0x2659C0: the lines up `speed` a frame, still once the table's done and its last gap run out; freed
+                // past y -24)
+                let speed = self.a.ending.speed;
+                if *state >= 6 && !(*state >= 7 && *gap <= 0.0) {
+                    lines.iter_mut().for_each(|l| l.1 -= speed);
+                    *gap -= speed;
+                }
+                lines.retain(|l| l.1 >= -24.0);
+                *dim += u32::from(*state >= 6);
+                black.0 += 1;
+                match *state {
+                    1 => (*state, *count, *black) = (2, 60, (0, 61, false)),
+                    2 if *count > 0 => *count -= 1,
+                    2 => (*state, *count) = (3, 180),
+                    3..=5 => {
+                        *count -= 1;
+                        if *count < 0 {
+                            match *state {
+                                3 => (*state, *count, *black) = (4, 60, (0, 62, true)),
+                                4 => (*state, *count) = (5, 55),
+                                _ => (*state, *count, *dim) = (6, 0, 0),
+                            }
+                        }
+                    }
+                    6 if *gap <= 0.0 => match roll.get(*next) {
+                        Some((kind, text, g)) => {
+                            // (0x263F08: x by kind)
+                            let w = text_width(&self.a.font, text);
+                            let x = match kind {
+                                1 => 64.0,
+                                2 => 304.0,
+                                3 => 608.0 - w,
+                                4 => ((640.0 - w) / 2.0).floor(),
+                                _ => 48.0,
+                            };
+                            lines.push((x, 472.0, text.clone()));
+                            (*next, *gap) = (*next + 1, f32::from(*g));
+                        }
+                        None => (*state, *count) = (7, 0),
+                    },
+                    7 => *count += 1,
+                    8 if *count > 1 => *count -= 1,
+                    8 => {
+                        let place = *place;
+                        self.force_records(place);
+                        return;
+                    }
+                    _ => {}
+                }
+                if (6..=7).contains(state) && (start || *count > 7200) {
+                    (*state, *count, *black) = (8, 60, (0, 63, true));
                 }
             }
             Screen::Continue { count, over } => match over {
@@ -3942,6 +4159,8 @@ impl Front {
                     *count = count.saturating_sub(1);
                     if *count == 0 {
                         *over = Some(0);
+                        // (GAME OVER's song, 0x1E0460)
+                        (self.music, self.music_new) = (self.song("game_over"), true);
                     }
                 }
             },
@@ -3962,9 +4181,17 @@ impl Front {
         se.into_iter().for_each(|id| self.se(id));
     }
 
-    /// Is the music fading out (the select's over its VS screen, 0x1E509C: the select's end fades it over 120 frames)?
-    pub fn music_out(&self) -> bool {
-        matches!(self.screen, Screen::Vs { .. }) && self.music.is_some()
+    /// The frames the music fades out over, while it does (0x2238C8): the select's over its VS screen (0x1E509C, 120);
+    /// TEKKEN FORCE's stage song at STAGE n CLEAR's fade (0x2649E8's state 13, 10), ALL STAGE CLEAR's last 30 frames
+    /// (state 0x16) and the ending's from its state 8 (60).
+    pub fn music_out(&self) -> Option<u32> {
+        match self.screen {
+            Screen::Vs { .. } if self.music.is_some() => Some(120),
+            Screen::ForceClear { state: 13, .. } => Some(10),
+            Screen::ForceAll { frame, .. } if frame + 30 >= FORCE_ALL_FRAMES => Some(30),
+            Screen::ForceEnd { state: 8, .. } => Some(60),
+            _ => None,
+        }
     }
 
     /// Is a fight wanted (the VS screen's end)?
@@ -3998,6 +4225,7 @@ impl Front {
             Screen::Continue { .. } | Screen::StoryStep | Screen::Challenger { .. } => {}
             Screen::ForceClear { stage, left, got, state, frame, .. } => self.draw_force_clear(painter, v, art, *stage, (*left, *got), (*state, *frame)),
             Screen::ForceAll { place, frame } => self.draw_force_all(painter, v, art, *place, *frame),
+            Screen::ForceEnd { state, lines, dim, black, .. } => self.draw_force_end(painter, v, art, *state, lines, *dim, *black),
             Screen::Results { player, wins, time, place, frame } => self.draw_results(painter, v, art, *player, (*wins, *time), *place, *frame),
             Screen::TeamResults { teams, battles, .. } => self.draw_team_results(painter, v, art, teams, battles),
             Screen::TrainingResults { player, time, place, entry, frame } => self.draw_training_results(painter, v, art, (*player, *time), *place, entry.as_ref(), *frame),
@@ -4521,9 +4749,8 @@ impl Front {
     }
 
     /// The width of a line of the help font's text (its glyphs' advances, a space 8).
-    fn text_width(&self, line: &str) -> f32 {
-        let f = &self.a.font;
-        line.chars().map(|c| if c == ' ' { 8.0 } else { f["advance"][u32::from(c) as usize].as_f64().unwrap_or(0.0) as f32 }).sum()
+    pub(super) fn text_width(&self, line: &str) -> f32 {
+        text_width(&self.a.font, line)
     }
 
     /// [`Self::text`] at `alpha`.
@@ -4939,6 +5166,26 @@ impl Front {
             if place.is_some() && (frame / 30).is_multiple_of(2) {
                 self.force_line(painter, v, art, "NEW RECORD!", (322.6, 344.4), Color32::from_rgb(90, 230, 220));
             }
+        }
+    }
+
+    /// TEKKEN FORCE's ending (0x263F90): the black under the text (0x252338 128 till state 6, then 0x252270's 900 frames
+    /// away), the dedication (0x263E78: help font, colour 7, centred at y 190 and 210) in states 2-4, the roll's lines
+    /// ("%F%H%V%C%s": font 6, colour 7), the black over all (0x2517C8 / 0x251768, gone at its count's end).
+    #[allow(clippy::too_many_arguments)]
+    fn draw_force_end(&self, painter: &egui::Painter, v: &art::Screen, art: &Art, state: u8, lines: &[(f32, f32, String)], dim: u32, (k, n, to_black): (u32, u32, bool)) {
+        fill(painter, v, [0, 0, 0], if state < 6 { 1.0 } else { 1.0 - (dim as f32 / 900.0).min(1.0) });
+        if (2..=4).contains(&state) {
+            for (line, y) in self.a.ending.dedication.iter().zip([190.0, 210.0]) {
+                self.text_at(painter, v, art, line, ((640.0 - self.text_width(line)) / 2.0).floor(), y, 1.0);
+            }
+        }
+        for (x, y, text) in lines {
+            self.text_at(painter, v, art, text, *x, *y, 1.0);
+        }
+        let t = (k as f32 / n.max(1) as f32).min(1.0);
+        if k < n {
+            fill(painter, v, [0, 0, 0], if to_black { t } else { 1.0 - t });
         }
     }
 
@@ -5574,12 +5821,31 @@ impl Front {
         let kc = ease(0.0, 40.0);
         spr(1, 320.0, -80.0 + 160.0 * kc, 1.0, kc, "alpha", false);
         spr(2, 320.0, 525.0 - 160.0 * kc, 1.0, kc, "alpha", false);
-        if f >= 70.0 {
+        let card = self.force.as_ref().filter(|_| self.picked.as_ref().is_some_and(|c| c.mode == Mode::Force));
+        // (no glow band behind TEKKEN FORCE's card: PCSX2 t4force1 clear1)
+        if f >= 70.0 && card.is_none() {
             let a = if f < 86.0 { lin(70.0, 16.0) } else { 0.75 + 0.25 * (std::f32::consts::TAU * (f - 86.0) / 128.0).cos() };
             spr(11, 320.0, 247.0, 1.0, a, "additive", false);
         }
+        // TEKKEN FORCE's card (0x1F8E30) where the portraits are: from frame 31 the frame in from the right, X = (cos t + 1)
+        // / 2 x 1000 (t pi / 30 a frame); from 57 the stage's picture in over 20 frames as Z 783 to 683 (0x1F8148: 424 x
+        // 240 about Y -8; PCSX2 t4force1 clear1: 421 x 241 at 110, 96, so 686.24 both ways), the frame additive; from 77
+        // the frame's pulse (cos(pi / 2 + k pi / 64) + 1) / 2 + 0.5
+        if let (Some(r), true) = (card, f >= 31.0) {
+            let x = (((f - 31.0).min(30.0) * std::f32::consts::PI / 30.0).cos() + 1.0) / 2.0 * 1000.0;
+            let k2 = ease(57.0, 20.0);
+            let z = 783.0 - 100.0 * k2;
+            let q = [[-212.0f32, -120.0f32], [212.0, -120.0], [-212.0, 120.0], [212.0, 120.0]].map(|[lx, ly]| [320.0 + 686.24 * (x + lx) / z, 224.0 + 686.24 * (ly - 8.0) / z]);
+            let pulse = if f >= 77.0 { (((std::f32::consts::FRAC_PI_2 + (f - 77.0) * std::f32::consts::PI / 64.0).cos() + 1.0) / 2.0 + 0.5).min(1.0) } else { 1.0 };
+            for (k, a, blend) in [(r.stage.min(3), k2, "alpha"), (4, pulse, "additive")] {
+                let p = &d["force"][k];
+                if let (Some(file), Some(w), Some(h)) = (p["file"].as_str(), p["size"][0].as_f64(), p["size"][1].as_f64()) {
+                    quad(painter, v, art, &self.a.root, Some((file, [w as f32, h as f32])), q, [0.0, 0.0, w as f32, h as f32], [128.0; 3], a, blend);
+                }
+            }
+        }
         // the portraits (the select's projection: sx = 320 + 686.24 X / Z, sy = 224 + 640.49 Y / Z), turned and faded in
-        for (i, &r) in rosters.iter().enumerate() {
+        for (i, &r) in rosters.iter().enumerate().filter(|_| card.is_none()) {
             let p = d["pic_of_roster"][r].as_i64().unwrap_or(0).max(0) as usize;
             let alt = (i == 1).then(|| [(14, 24), (18, 25), (12, 26)].iter().find(|x| x.0 == p).map(|x| x.1)).flatten();
             // (EXTRA FIGHTERS: its own portrait, whole)
@@ -5623,10 +5889,13 @@ impl Front {
         }
         let kv = lin(61.0, 25.0);
         if kv > 0.0 {
-            spr(9, 277.0, 224.0, 1.0, kv, "additive", false);
-            spr(10, 277.0, 224.0, 1.0, kv, "alpha", false);
-            spr(7, 380.0, 224.0, 1.0, kv, "additive", false);
-            spr(8, 380.0, 224.0, 1.0, kv, "alpha", false);
+            // (TEKKEN FORCE: no V / S, 0x1F9CE8 skipped)
+            if card.is_none() {
+                spr(9, 277.0, 224.0, 1.0, kv, "additive", false);
+                spr(10, 277.0, 224.0, 1.0, kv, "alpha", false);
+                spr(7, 380.0, 224.0, 1.0, kv, "additive", false);
+                spr(8, 380.0, 224.0, 1.0, kv, "alpha", false);
+            }
             spr(4, 545.0, 406.0, 1.0, kv, "alpha", false);
         }
         // TEAM BATTLE: each team's members small at the bottom with the VS (PCSX2 t4eng28: P1's from x 37, the CPU's from
@@ -5665,6 +5934,8 @@ impl Front {
         let line = |text: String, palette: usize, kind: u32, y: f32| kumite_game::t4::Banner { text, palette, kind, x: None, y, s0: 1.0, hold: 1000, age: 8 };
         match self.screen {
             Screen::Vs { .. } => match (self.picked.as_ref().map(|c| c.mode), self.ladder.as_ref()) {
+                // (TEKKEN FORCE's card: no title, 0x1DF688)
+                (Some(Mode::Force), _) => Vec::new(),
                 // (PCSX2: SURVIVAL's FIGHT n where ARCADE has its stage; TEAM BATTLE's BATTLE and its number as VS BATTLE's)
                 (Some(Mode::Survival), Some(l)) => vec![line(format!("FIGHT {}", l.at + 1), 6, 2, 44.0)],
                 // (PCSX2 t4eng28: TRAINING)
@@ -5770,6 +6041,28 @@ mod tests {
     }
 
     #[test]
+    fn force_labels_fit_the_current_aspect() {
+        assert_eq!(force_label_side(1.0, 520.0, 155.0, 4.0 / 3.0), -1.0);
+        assert_eq!(force_label_side(-1.0, 120.0, 155.0, 4.0 / 3.0), 1.0);
+        assert_eq!(force_label_side(1.0, 520.0, 155.0, 16.0 / 9.0), 1.0);
+        assert_eq!(force_label_side(-1.0, 120.0, 155.0, 16.0 / 9.0), -1.0);
+    }
+
+    #[test]
+    fn force_without_credits_returns_to_records() {
+        let Some(pack) = std::env::var_os("OK_T4_PACK") else { return };
+        let mut f = Front::load(&Path::new(&pack).join("assets"), Some(&Progress::default())).expect("the pack's front end");
+        f.force_begin(14, 1, 3);
+        assert_eq!(f.fighter_name(13), Some("HEIHACHI"));
+        let expected = f.force.as_ref().unwrap().player;
+        f.a.ending = Default::default();
+        f.screen = Screen::ForceAll { place: Some(0), frame: FORCE_ALL_FRAMES - 1 };
+        f.step([Pad::default(); 2], true);
+        assert!(matches!(f.screen, Screen::Records { player, place: Some(0), entry: Some(_), page: FORCE_PAGE, .. } if player == expected));
+        assert!(f.force.is_none());
+    }
+
+    #[test]
     fn force_runs_four_stages_with_their_bosses_then_its_records() {
         // (PCSX2 t4force1: Kuma, Kazuya, Heihachi after the first stage's drawn boss; STAGE 1 CLEAR's 91 s and 231 of 264
         // as 9100 and 8700; a lost stage's CONTINUE? and START play it again from 0)
@@ -5777,6 +6070,8 @@ mod tests {
         let mut f = Front::load(&Path::new(&pack).join("assets"), Some(&Progress::default())).expect("the pack's front end");
         let c = f.force_begin(14, 1, 0);
         assert!(c.stage == 212 && FORCE_POOL.contains(&c.fighters[1]));
+        let first = ROSTER[f.roster(c.fighters[1])];
+        f.force_cast(Some("Left Jab".into()), vec![("Force Trainee".into(), None), ("Force Trainee".into(), Some("Right Jab".into()))]);
         f.force_over(true, 11541, (91 * 60 + 30, 231, 264, [30, 7, 4, 0, 0]));
         let Screen::ForceClear { left, .. } = f.screen else { panic!("STAGE 1 CLEAR") };
         assert_eq!(left, [91, 87, 30, 7, 4, 0, 0]);
@@ -5785,22 +6080,76 @@ mod tests {
         (0..500).for_each(|_| f.step([Pad::default(); 2], true));
         assert_eq!(f.force_clear_hud(), Some((30051, 0)));
         // (the next stage's fight: the HUD its own again)
-        (0..600).for_each(|_| f.step([Pad::default(); 2], true));
+        let mut next = None;
+        for _ in 0..600 {
+            f.step([Pad::default(); 2], true);
+            next = next.or(f.take());
+        }
         assert_eq!((f.force_clear_hud(), f.force_icons().len()), (None, 0));
         let mut bosses = vec![];
         for stage in 1..4 {
-            (0..1000).for_each(|_| f.step([Pad::default(); 2], true));
-            let c = f.take().expect("the next stage");
+            // (STAGE n CLEAR, then the next stage's card for the VS screen's 212 frames: PCSX2 t4force1 clear1, 3 s)
+            let mut card = 0;
+            let mut c = next.take();
+            for _ in 0..2000 {
+                if c.is_some() {
+                    break;
+                }
+                f.step([Pad::default(); 2], true);
+                card += usize::from(matches!(f.screen, Screen::Vs { .. }));
+                c = f.take();
+            }
+            let c = c.expect("the next stage");
+            assert!(stage == 1 || card == 212, "the card {card} frames");
             bosses.push((c.stage, c.fighters[1]));
+            // (Heihachi in his second costume, the black gi: 0x310240's mask 2, PCSX2 t4force3 +0x48 = 53)
+            assert!(c.fighters[1] != 13 || c.buttons[1] == 3, "Heihachi's costume button {}", c.buttons[1]);
             if stage == 2 {
                 f.force_over(false, 0, (0, 0, 264, [0; 5]));
                 f.step([Pad { start: true, ..Pad::default() }; 2], true);
                 assert_eq!((f.take().map(|c| c.stage), f.force_carry().0), (Some(214), 0));
             }
+            f.force_cast(None, vec![]);
             f.force_over(true, 40000, (0, 264, 264, [0; 5]));
         }
         assert_eq!(bosses, [(213, 11), (214, 14), (215, 13)]);
-        (0..1000 + FORCE_ALL_FRAMES).for_each(|_| f.step([Pad::default(); 2], true));
+        // (then the ending: its roll's first line 360 frames in, 0x263F90's states 1-5)
+        for _ in 0..1000 + FORCE_ALL_FRAMES {
+            if f.force_ending().is_some() {
+                break;
+            }
+            f.step([Pad::default(); 2], true);
+        }
+        let mut n = 0;
+        while n < 1000 && !matches!(f.screen, Screen::ForceEnd { state: 6, .. }) {
+            f.step([Pad::default(); 2], true);
+            n += 1;
+        }
+        assert_eq!(n, 360);
+        f.step([Pad::default(); 2], true);
+        let Screen::ForceEnd { roll, lines, .. } = &f.screen else { panic!("the ending's roll") };
+        let line = |k: u16, t: &str, g: u16| (k, t.to_string(), g);
+        assert_eq!(lines.iter().map(|l| (l.1, l.2.as_str())).collect::<Vec<_>>(), [(472.0, "CAST")]);
+        assert_eq!(roll[..6], [line(4, "CAST", 24), line(3, "", 72), line(4, "STAGE 1", 32), line(4, first, 24), line(4, "Left Jab", 80), line(4, "STAGE 2", 32)]);
+        assert_eq!(roll[7], line(4, "---", 80));
+        let k = roll.iter().position(|l| l.1 == "STAGE 1" && l.2 == 32 && l.0 == 4).map(|k| k + 12).unwrap_or(0);
+        assert_eq!(roll[k..k + 6], [line(4, "STAGE 1", 32), line(0, "Force Trainee", 20), line(1, "---", 20), line(0, "Force Trainee", 20), line(1, "Right Jab", 20), line(0, "", 64)]);
+        assert_eq!(roll[k + 6..k + 8], [line(4, "STAGE 2", 32), line(0, "(You did not fight)", 32)]);
+        assert_eq!(
+            roll[roll.len() - 7..],
+            [
+                line(0, "", 288),
+                line(4, "STARRING", 34),
+                line(4, "Kazuya Mishima", 34),
+                line(3, "", 336),
+                line(4, "TEKKEN FORCE", 24),
+                line(4, "Produced by NAMCO", 24),
+                line(4, "Thanks for playing", 260)
+            ]
+        );
+        // (START: black over 63 frames, its records 60 frames later)
+        f.step([Pad { start: true, ..Pad::default() }; 2], true);
+        (0..60).for_each(|_| f.step([Pad::default(); 2], true));
         let Screen::Records { page, place: Some(0), .. } = f.screen else { panic!("the records' name entry") };
         assert_eq!((page, f.progress.force.len()), (FORCE_PAGE, 1));
     }

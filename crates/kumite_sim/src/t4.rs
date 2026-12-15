@@ -355,10 +355,30 @@ impl MoveList {
         self.moves.moves.get(m as usize)?.get(k).copied()
     }
 
+    /// TEKKEN FORCE's flying bodies (0x19FBA0 at the list's load while 0x25CB18): each airborne move (+4 >> 11 & 0x1F
+    /// 0xE / 0xF) with no hit level (+8) and +0x28 & 0x10020 = 0x20 hits as shortcut 0x20's move does (its +8, hit
+    /// records +0x18, bones +0x2C), active from frame 1 to half its motion's frames (+0x1C).
+    pub fn force_bodies(&mut self) {
+        let t = self.dest(0x8020);
+        let Some(&tm) = self.moves.moves.get(t as usize).filter(|w| w[6] != 0) else { return };
+        for m in 0..self.moves.moves.len() as u32 {
+            let half = (self.len(m) & 0xFF) >> 1;
+            let Some(w) = self.moves.moves.get_mut(m as usize) else { continue };
+            if w[2] == 0 && matches!(w[1] >> 11 & 0x1F, 0xE | 0xF) && w[10] & 0x10020 == 0x20 {
+                (w[2], w[6], w[11], w[12]) = (tm[2], tm[6], tm[11], 1 | half << 8);
+            }
+        }
+    }
+
     /// Move `m`'s sound list (+0x20 into block 9, up to its 0xFFFF; 0x226318).
     pub fn sound_list(&self, m: u32) -> &[u16] {
         let l = self.word(m, 8).and_then(|i| self.moves.sound_lists.get(i as usize..)).unwrap_or_default();
         &l[..l.iter().position(|&v| v == 0xFFFF).unwrap_or(l.len())]
+    }
+
+    /// Does move `m` hit by a hand: its attack's end bone (+0x2C) 0 in table 0x2C16C8 (0x2009F0)?
+    pub fn hand(&self, m: u32) -> bool {
+        matches!(self.word(m, 11).unwrap_or(0) & 0xFF, 6..=8 | 10..=12 | 40 | 46 | 55..=84)
     }
 
     /// Move `m`'s motion word (its clip's name).
@@ -376,7 +396,7 @@ impl MoveList {
     }
 
     /// Move `m`'s timed commands (block 7 from +0x24 up to a frame 0).
-    fn commands(&self, m: u32) -> &[[u16; 3]] {
+    pub fn commands(&self, m: u32) -> &[[u16; 3]] {
         let l = self.word(m, 9).filter(|&j| j != u32::MAX).and_then(|j| self.moves.commands.get(j as usize..)).unwrap_or_default();
         &l[..l.iter().position(|c| c[0] == 0).unwrap_or(l.len())]
     }
@@ -552,10 +572,11 @@ struct Blend {
 const HURT_BONES: [usize; 14] = [20, 16, 12, 8, 19, 15, 11, 7, 3, 10, 6, 0, 18, 14];
 /// Their radii (0x2B0A70[+0x42]).
 /// Kuma (11) and Marduk (17) have their own (t4core16).
-const HURT_RADII: [[i32; 14]; 3] = [
+const HURT_RADII: [[i32; 14]; 4] = [
     [200, 200, 120, 120, 300, 300, 100, 100, 250, 300, 300, 200, 400, 400],
     [200, 200, 150, 150, 300, 300, 150, 150, 350, 300, 300, 500, 400, 400],
     [200, 200, 150, 150, 300, 300, 100, 100, 250, 300, 300, 400, 400, 400],
+    [500; 14],
 ];
 /// Bones of the 8 push-out spheres +0x4B4 (table 0x2B0990): head, arms, hips, knees, feet.
 const PUSH_BONES: [usize; 8] = [3, 11, 7, 0, 19, 15, 20, 16];
@@ -563,11 +584,13 @@ const PUSH_BONES: [usize; 8] = [3, 11, 7, 0, 19, 15, 20, 16];
 const PUSH_RADII: [[f32; 8]; 3] =
     [[240.0, 96.0, 96.0, 300.0, 120.0, 120.0, 120.0, 120.0], [400.0, 96.0, 96.0, 375.0, 120.0, 120.0, 120.0, 120.0], [300.0, 96.0, 96.0, 375.0, 120.0, 120.0, 120.0, 120.0]];
 
-/// Which of the radii tables character `c` (+0x42) takes.
+/// Which of the radii tables character `c` (+0x42) takes; 3: TEKKEN FORCE's soldier (character 20, +0x4C 6: hurt
+/// radii all 500, 0x1AEDB0; push-out radii all 300, 0x1AED2C).
 fn body_type(c: u16) -> usize {
     match c {
         11 => 1,
         17 => 2,
+        20 => 3,
         _ => 0,
     }
 }
@@ -662,9 +685,9 @@ pub struct Fighter {
     early: Option<(u32, u32)>,
     /// The variables +0x2D6, +0x2D8, +0x2DA, +0x2DC, +0x2DE, +0x16A, +0x2E0 the effects set.
     var: [u16; 7],
-    /// My attack hit this frame (+0x258), and this move already hit (0x1A4E50: +0x104).
+    /// My attack hit this frame (+0x258), and whom this move already hit (+0x104: three kept, 0x1A4E08 / 0x1A4E50).
     hit: bool,
-    done: bool,
+    done: [Option<u8>; 3],
     ring: VecDeque<Input>,
     prev: u16,
     /// The distance to the opponent (+0x20C: hips to hips in x / z, mm).
@@ -741,6 +764,10 @@ pub struct Fighter {
     vel: [i32; 2],
     /// Health +0x6BC (points; 16.16 on the PS2).
     pub health: i32,
+    /// A Force soldier's spawn +0x16 (its entrance's number, requirement 0x84 by 0x25D010; u16::MAX none: -1).
+    pub spawn: u16,
+    /// Full health +0x6C0 (0x1972D8: [`HEALTH`] x the mode's percent; a Force soldier's its spawn's, 0x25F638).
+    pub max_health: i32,
     /// The posture +0xC8 (the move's +0x04 at a switch, 0x1A2740) and the guard +0x156 it gives (bits 0x10 standing,
     /// 0x08 crouching: the attack's +0x154 bits it takes).
     c8: u32,
@@ -882,7 +909,7 @@ pub struct Fighter {
     blend: Blend,
     /// What the CPU reads besides (0x1C3D90): my move was entered on a hit (+0x176, = +0x257 at the switch, 0x1A2C94), a
     /// move's guard window (+0x17F: effect 0x47, a switch clears it, a class 0x1400 entry sets 1; while not 0 the update
-    /// takes my state from the held direction, 0x1B0AD4), my hit landed on my attack's last active frame
+    /// takes my state from the held direction, 0x1B0AD4), my attack at its last active frame without its hit
     /// (+0x259, 0x1A5EA8) and my attack's last frames before it is active (+0x267, 0x1B0A90).
     /// shortcut: +0x267's set by +0x18A is left out; upgrade with it
     reacting: bool,
@@ -928,6 +955,21 @@ pub struct Fighter {
     floor: Option<std::sync::Arc<crate::Floor>>,
     springs: [Spring; 4],
     ground: Option<[f32; 2]>,
+    /// The drop as the stage's height (0x1CE93D0 + 0x14 p +0), for the opponent's attack aim (TEKKEN FORCE only).
+    pub drop: f32,
+    /// In TEKKEN FORCE (0x25CB18: mode 9 and 0x1979A0 4).
+    pub force: bool,
+    /// +0x19D: the game plays it (TEKKEN FORCE's soldiers, its boss, a CPU's seat), as TEKKEN FORCE's requirements read it.
+    pub cpu: bool,
+    /// +0x27E: the frames ended with no health (0x1A6234, after the hits; 0 at placing, 0x19A2C0).
+    pub lain: u16,
+    /// The floor under my hips at my last pose (0x189D18): my bones, volumes and hurt spheres stand over it.
+    base: f32,
+    /// [`Self::base`] when the hips' copy `before` was taken (+0x538 holds the stage's height).
+    before_base: f32,
+    /// TEKKEN FORCE: 1P's pending foe's place, taken at a switch to a move without +0x28's 0x80000 (0x1A2E7C ->
+    /// 0x1B3F90, before 0x1A5660 and the facing).
+    pub foe_switch: Option<([f32; 3], OppPlace)>,
 }
 
 /// A limb's record of 0x187808 (0x1CE8DB0 + 0x310 p + 0x70 k): the spring offset +0x00 and its step +0x10, where its end
@@ -1122,6 +1164,8 @@ impl Fighter {
             yaw: facing,
             seen: facing,
             health: HEALTH,
+            max_health: HEALTH,
+            spawn: u16::MAX,
             c8,
             auto_guard,
             time: (0, 1),
@@ -1133,6 +1177,8 @@ impl Fighter {
             body: body_type(l.character),
             with_pair: (true, false),
             row: -1,
+            // (in the stance as entered by its own end, +0x15C = its +0x10 [V PCSX2 s1_start: 1P's 0x8001])
+            came: l.word(l.stance(), 4).unwrap_or(0) & 0xFFFF,
             ..Default::default()
         };
         f.pose(l);
@@ -1196,7 +1242,18 @@ impl Fighter {
         bones.world
     }
 
-    fn bone(&self, g: usize) -> [f32; 3] {
+    /// The floor's height under `p` (x, z) on `fl`: TEKKEN FORCE's the highest polygon there (0x189D18); VS and TAG
+    /// BRAWL keep main's pick by height (unproven against PCSX2's VS; upgrade with a VS measurement on a floor's step).
+    pub fn floor_at(&self, fl: &crate::Floor, p: crate::Vec3) -> f32 {
+        if self.force {
+            fl.top(p).unwrap_or(0.0)
+        } else {
+            fl.under(p, 0.0)
+        }
+    }
+
+    /// Game bone `g`'s place (the hips if none).
+    pub fn bone(&self, g: usize) -> [f32; 3] {
         self.bones.get(g).copied().unwrap_or(self.hips)
     }
 
@@ -1245,10 +1302,10 @@ impl Fighter {
             pelvis.iter_mut().zip(b.pelvis).for_each(|(p, o)| *p += o * w);
         }
         b.shown_pelvis = pelvis;
-        let mut locals = locals_of(&l.skeleton, &turns, fr[6], flags & 0x8000_0000 != 0);
+        let mut locals = locals_of(l, &turns, fr[6], flags & 0x8000_0000 != 0);
         if b.mode != 0 {
             for (r, d) in locals.iter_mut().zip(&b.delta).skip(1) {
-                *r = blend_turn(*r, *d, w);
+                *r = if l.character == 20 { slerp3(r, d, w) } else { blend_turn(*r, *d, w) };
             }
         }
         // (0x183840) the root's matrix: the root, track 0 turned by the facing, the body by its turn +0x7E
@@ -1270,8 +1327,11 @@ impl Fighter {
         self.anchor = if self.rooted != 0 { self.root } else { [p(self.root[0], p(m(t[0], cf), m(-t[1], sf))), p(self.root[1], d(m(t[0], sf), m(-t[1], cf)))] };
         let mut bones = game_bones(&l.skeleton, &locals, [0.0, up, 0.0], base(place, y, self.yaw));
         b.shown = locals;
-        self.look_body(l, &mut bones, flags);
-        self.aim_step(l, y);
+        // (TEKKEN FORCE's soldier's pose 0x25B0xx has no look-at 0x18B5E8 and no limbs' aim)
+        if l.character != 20 {
+            self.look_body(l, &mut bones, flags);
+            self.aim_step(l, y);
+        }
         self.wall_off = self.hold_off(l, &bones);
         self.on_floor(l, &mut bones);
         self.bones = bones.world.iter().take(22).map(|m| [m[3][0], m[3][1], m[3][2]]).collect();
@@ -1283,8 +1343,8 @@ impl Fighter {
     /// `bones` one by one against the walls ([`wall_point`]), each one's correction moving all six, until none moves
     /// (100 passes at most); the contact bits by point, the wall, the places kept for the next frame and what the hips'
     /// point moved (x, z: 0x1B8F00 moves the root and the hips by it after the poses). The heading is the body's turn
-    /// while my move deals damage (+0x152, not a throw's partner), else the pushback's direction +0x2B4.
-    /// shortcut: +0x170 = 10 is left out; upgrade with throws at walls.
+    /// while my move deals damage (+0x152, not a throw's partner nor a flying body, +0x170 10), else the pushback's
+    /// direction +0x2B4.
     // (k < 6: the six points' arrays)
     #[allow(clippy::indexing_slicing)]
     fn hold_off(&mut self, l: &MoveList, bones: &Bones) -> [f32; 2] {
@@ -1293,6 +1353,9 @@ impl Fighter {
             return [0.0; 2];
         }
         let at = |g: usize| bones.world.get(g).map_or([0.0; 3], |m| [m[3][0], m[3][1], m[3][2]]);
+        // (TEKKEN FORCE's soldier, +0x4C 6: 0x1B8C40 at its pose's end tests only points 0 and 5, the others moved along;
+        // its pool's bones by 0x1B5180 are ours' game bones)
+        let soldier = l.character == 20;
         let start = WALL_POINTS.map(at);
         // (the first pose: no path to test yet)
         let Ok(last) = <[[f32; 3]; 6]>::try_from(self.wall_last.as_slice()) else {
@@ -1300,13 +1363,15 @@ impl Fighter {
             return [0.0; 2];
         };
         let damage = l.hit_record(self.mv, |c, p| self.test(l, c, p)).is_some_and(|h| h.0 & 0x3FFF != 0);
-        let heading = if damage && !self.thrown { self.yaw } else { self.pushed_to };
+        // (+0x170 = 10, a flying body: the pushback's too)
+        let flying = l.word(self.mv, 2).is_some_and(|w| w >> 8 & 0xFF == 0x0A);
+        let heading = if damage && !self.thrown && !flying { self.yaw } else { self.pushed_to };
         let (walls, brk) = (std::sync::Arc::clone(&self.walls), std::sync::Arc::clone(&self.wall_brk));
         let (mut p, mut first) = (start, true);
         let mut touched = vec![];
         for _ in 0..100 {
             let mut moved = false;
-            for k in 0..6 {
+            for k in (0..6).filter(|&k| !soldier || k == 0 || k == 5) {
                 let h = wall_point(&walls, &brk, p[k], last[k], WALL_RADII[k], start[0], self.yaw, heading, &mut self.head_on, &mut touched);
                 for (o, head_on) in touched.drain(..) {
                     if let Some(f) = self.wall_break(l, o, head_on) {
@@ -1346,7 +1411,41 @@ impl Fighter {
         let v = |p: [f32; 4]| crate::Vec3::new(p[0], 0.0, p[2]);
         let place = |b: &Bones, k: usize| b.world(k)[3];
         let hips = place(bones, 0);
-        let base = floor.under(v(hips), 0.0);
+        // (the floor under the hips: the highest polygon there, 0x189D18)
+        let base = self.floor_at(&floor, v(hips));
+        self.base = base;
+        if l.character == 20 {
+            // (TEKKEN FORCE's soldier, 0x25AF88 in its pose 0x25B0xx in place of 0x187808: its height f0c+0x58 eased to
+            // the floor under the hips f0c+0x60 (at least 0); in a move of +0x28 bit 27 set to it and not added; rising,
+            // halfway a frame; falling, at 6.53 mm a frame faster (f0c+0x5C, gp-0x6D4C) to it at most)
+            // shortcut: 0x1A9130's frozen frame (the height kept) and 0x197EC8 (set at once) are not read, false in a
+            // stage's play as PCSX2 shows; upgrade when a frozen frame's soldier is traced.
+            let fl = base.max(0.0);
+            // (placed at its point's y + the floor there, 0x25AB28; the stages' points have y 0)
+            // shortcut: 0x25A980's placing at 0 (by f0c+0x4C) is not read, none of stage 1's soldiers (PCSX2); upgrade with it.
+            let g = self.ground.get_or_insert([fl, 0.0]);
+            let up = if l.word(self.mv, 10).unwrap_or(0) & 0x800_0000 != 0 {
+                g[0] = fl;
+                0.0
+            } else {
+                if fl < g[0] {
+                    g[1] -= 6.533_333_3;
+                    if g[0] + g[1] < fl {
+                        g[1] = fl - g[0];
+                    }
+                    g[0] += g[1];
+                } else {
+                    (g[0], g[1]) = (fl * 0.5 + g[0] * 0.5, 0.0);
+                }
+                g[0]
+            };
+            // (heights here are over the floor under the hips, which the drawing adds)
+            bones.base[3][1] += up - base;
+            for k in 0..bones.world.len() {
+                bones.update(k);
+            }
+            return;
+        }
         let under = |p: [f32; 4]| floor.top(v(p)).map_or(f32::MIN, |y| y - base);
         let len = |g: usize| l.skeleton.get(g - 1).map_or(0.0, |b| b.1[0]);
         let drop = if l.word(self.mv, 10).unwrap_or(0) & 0x800_0000 != 0 {
@@ -1379,7 +1478,8 @@ impl Fighter {
                 }
                 g[0] += g[1];
             } else {
-                (g[0], g[1]) = (g[0] * 0.2 + h * 0.8, 0.0);
+                // (TEKKEN FORCE eases it halfway, 0x1887A8)
+                (g[0], g[1]) = (if self.force { g[0] * 0.5 + h * 0.5 } else { g[0] * 0.2 + h * 0.8 }, 0.0);
             }
             let need = under(hips) - hips[1] + 140.0;
             if 0.0 < need && g[0] < need {
@@ -1387,6 +1487,7 @@ impl Fighter {
             }
             g[0]
         };
+        self.drop = if self.force { base + drop } else { 0.0 };
         bones.base[3][1] += drop;
         for k in 0..bones.world.len() {
             bones.update(k);
@@ -1540,9 +1641,10 @@ impl Fighter {
     /// first frames (+0x9C < 2) with active frames aim its volumes' end bones 8 / 12 / 16 / 20 (limbs 2 / 3 / 0 / 1, from
     /// bones 6 / 10 / 14 / 18) of a high level (+0x154 0x412 / 0x706 / 0x800) as the motion poses them at its last active
     /// frame - 1 (0x254918 / 0x254A28, on my anchor): turned about (v x up) by atan2(my height - the opponent's, 1200)
-    /// within 30 degrees (gp-0x5068, each plus its drop); the offset eased in to the first active frame (from 0 by a class
+    /// within 30 degrees (gp-0x5068, each plus its drop: in TEKKEN FORCE mine the floor under that pose's root, 0x189D18,
+    /// the opponent's [`Self::drop`]); the offset eased in to the first active frame (from 0 by a class
     /// 0x400 entry), held to the last, then 1 mm a frame out. `y`: the pose's height.
-    /// shortcut: the drops (the floor under each, 0x1CE93D0) are the rules' floor 0; upgrade with the body on the floor.
+    /// shortcut: the drops (the floor under each, 0x1CE93D0) are the rules' floor 0 outside TEKKEN FORCE; upgrade with a VS measurement.
     fn aim_step(&mut self, l: &MoveList, y: f32) {
         for a in &mut self.limb_aim {
             *a = scale4(*a, 0.9);
@@ -1562,10 +1664,12 @@ impl Fighter {
             let s = l.scale / 100.0;
             let pelvis = [fr[3], fr[4], fr[5]].map(|v| f32::from(v) * s);
             let flags = l.word(self.mv, 10).unwrap_or(0);
-            let pose = game_bones(&l.skeleton, &locals(&l.skeleton, &fr, flags & 0x8000_0000 != 0), pelvis, base(self.anchor, y, self.yaw));
+            let pose = game_bones(&l.skeleton, &locals(l, &fr, flags & 0x8000_0000 != 0), pelvis, base(self.anchor, y, self.yaw));
             let place = |k: usize| pose.world.get(k).map_or([0.0, 0.0, 0.0, 1.0], |m| m[3]);
             let vol = l.word(self.mv, 11).unwrap_or(0);
-            let a = (aim_height(l) - self.opp_height).datan2(1200.0).clamp(-std::f32::consts::FRAC_PI_6, std::f32::consts::FRAC_PI_6);
+            // shortcut: VS's drops stay 0 (unproven against PCSX2's VS); upgrade with a VS measurement on a slope.
+            let under = self.floor.as_ref().filter(|_| self.force).and_then(|f| f.top(crate::Vec3::new(place(0)[0], 0.0, place(0)[2]))).unwrap_or(0.0);
+            let a = (aim_height(l) + under - self.opp_height).datan2(1200.0).clamp(-std::f32::consts::FRAC_PI_6, std::f32::consts::FRAC_PI_6);
             for (aim, end) in self.aim.iter_mut().zip([vol & 0xFF, vol >> 16 & 0xFF]) {
                 let (from, limb) = match end {
                     12 => (10, 3),
@@ -1627,8 +1731,8 @@ impl Fighter {
     /// turn toward their points by a yaw and pitch each (+-40 degrees, -32.5 to 15), eased 1/8 (twice that while game
     /// bone 2's own step runs against it), the pitch held within 5 degrees while the head looks, and blended in by the
     /// weight / 6 (0x18B260 / 0x18B320).
-    /// shortcut: 0x1A9130 (a frozen frame keeps the turns), health +0x6BC > 0, gp-0x4FC8 and Tekken Force's lying
-    /// opponent (hips + 400, 0x25CB18) are left out; upgrade with knock-outs.
+    /// shortcut: 0x1A9130 (a frozen frame keeps the turns), health +0x6BC > 0 and gp-0x4FC8 are left out; upgrade with
+    /// knock-outs. (TEKKEN FORCE's point is the melee's, 0x18B6C4.)
     fn look_body(&mut self, l: &MoveList, bones: &mut Bones, flags: u32) {
         use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2};
         let me = angle(self.yaw);
@@ -1752,7 +1856,7 @@ impl Fighter {
     /// The blend's step in the pose (0x253F30): end the running one (mode 1 when its weight is out or I am hit, 2 / 3
     /// when it is in or the move may not blend), start one (0x254140 at a switch, 0x254218 toward the pending entry,
     /// 0x254330 near the motion's end) and take its differences (0x254390), else move the weight a frame (0x254840).
-    /// shortcut: +0x178 = 3, +0x25F, +0x257 and +0x15A (throws) are left out; upgrade with the throws.
+    /// shortcut: +0x25F, +0x257 and +0x15A (throws) are left out; upgrade with the throws.
     fn blend_step(&mut self, l: &MoveList) {
         let w = |m: u32, k: usize| {
             let (l, m) = resolve(l, m);
@@ -1786,9 +1890,11 @@ impl Fighter {
             set = Some((1, n.min(left))).filter(|s| s.1 >= 2);
         }
         if set.is_none() && b.mode != 1 && !s1 && b.mode != 2 {
-            if let Some((to, opt, pf)) = self.pend.filter(|p| f < p.2 as i32) {
-                // 0x254218: over the frames to the pending one, none while my attack is live or when the next move
-                // starts inside its own
+            // shortcut: outside TEKKEN FORCE an early end's pending move still blends (VS / brawl kept as main, unproven
+            // against PCSX2's VS); upgrade with a VS measurement.
+            if let Some((to, opt, pf)) = self.pend.filter(|p| f < p.2 as i32 && !(self.force && self.by_end == 3)) {
+                // 0x254218: over the frames to the pending one (not an early end's, +0x178 3 [V PCSX2 r3_walk 351]),
+                // none while my attack is live or when the next move starts inside its own
                 let pf = pf as i32;
                 let (dfirst, dlast) = ((w(to, 12) & 0xFF) as i32, (w(to, 12) >> 8 & 0xFF) as i32);
                 let st = start_frame(opt, pf) + 1;
@@ -1827,7 +1933,7 @@ impl Fighter {
             let (l, m) = resolve(l, m);
             let fr = l.sample(if m == mv { motion } else { m }, k.max(0) as u32);
             let keep = l.word(m, 10).unwrap_or(0) & 0x8000_0000 != 0;
-            (locals(&l.skeleton, &fr, keep), [fr[3], fr[4], fr[5]].map(|v| f32::from(v) * l.scale / 100.0))
+            (locals(l, &fr, keep), [fr[3], fr[4], fr[5]].map(|v| f32::from(v) * l.scale / 100.0))
         };
         let (old, new, w) = match (mode, self.pend) {
             (1, _) => {
@@ -1838,7 +1944,9 @@ impl Fighter {
                 let p = root_turned(old.0.first().copied().unwrap_or_default(), new.1);
                 // (out of a move of +0x28 bit 27 the root's height went to 0 at the switch: the hips ease down from it,
                 // Christie's 1014 -> 1015 as PCSX2)
-                self.blend.pelvis = [old.1[0] - p[0], old.1[1] - p[1] + self.blend.dropped, old.1[2] - p[2]];
+                // (TEKKEN FORCE's soldier drops at once [V PCSX2 mash 531: 936 -> 937, its hips 1625 -> 844])
+                let dropped = if l.character == 20 { 0.0 } else { self.blend.dropped };
+                self.blend.pelvis = [old.1[0] - p[0], old.1[1] - p[1] + dropped, old.1[2] - p[2]];
                 (old, new, (n << 12) - 4096)
             }
             (2, Some((to, opt, pf))) => (at(self.mv, pf as i32), at(to, start_frame(opt, pf as i32)), 0),
@@ -1854,7 +1962,14 @@ impl Fighter {
         };
         let sub = |a: &M3, b: &M3| -> M3 { [0, 1, 2].map(|i| [0, 1, 2].map(|j| a[i][j] - b[i][j])) };
         let b = &mut self.blend;
-        if mode == 1 {
+        if l.character == 20 {
+            // (TEKKEN FORCE's soldier, 0x256FB0 / 0x25B590: the other pose's turns themselves, slerped toward)
+            b.delta = if mode == 1 { old.0.clone() } else { new.0.clone() };
+            if mode != 1 {
+                let p = root_turned(old.0.first().copied().unwrap_or_default(), new.1);
+                b.pelvis = [p[0] - old.1[0], p[1] - old.1[1], p[2] - old.1[2]];
+            }
+        } else if mode == 1 {
             b.delta = old.0.iter().zip(&new.0).map(|(o, n)| sub(o, n)).collect();
         } else {
             let p = root_turned(old.0.first().copied().unwrap_or_default(), new.1);
@@ -1935,8 +2050,14 @@ impl Fighter {
                 }
             }
         }
-        self.hurt = HURT_BONES.map(|g| {
-            let p = self.bone(g).map(|v| v as i32);
+        // (TEKKEN FORCE: the hurt and push-out spheres on the bones as 0x187808 left them, the limbs at their aim: both
+        // read the model's pool +0xF08 -> +0x18C, 0x1B4A24 / 0x1B4AAC [V PCSX2 mash 304: 1P's kicking foot's +0x4B4 at
+        // the aimed place])
+        // shortcut: VS keeps the un-aimed bones (unproven against PCSX2's VS); upgrade with a VS measurement.
+        let drawn = if self.force { self.drawn_mats(l) } else { Vec::new() };
+        let at = |g: usize| drawn.get(g).map_or(self.bone(g), |m| [m[3][0], m[3][1], m[3][2]]);
+        let hurt = HURT_BONES.map(|g| {
+            let p = at(g).map(|v| v as i32);
             [
                 p[0],
                 p[1] + if g == 3 {
@@ -1951,16 +2072,19 @@ impl Fighter {
         });
         let mut spheres = [[0.0; 4]; 8];
         for ((s, g), r) in spheres.iter_mut().zip(PUSH_BONES).zip(self.radii(l)) {
-            let p = self.bone(g);
+            let p = at(g);
             *s = [p[0], p[1], p[2], r];
         }
-        self.spheres = spheres;
+        (self.hurt, self.spheres) = (hurt, spheres);
     }
 
     /// The push-out radii by the move's +0x32 (0x1AE870; body type 0), then (0x1AEC74) a move with active frames leaves
     /// out the arms' spheres (1, 2), else I leave out the feet's (6, 7) while hit (+0x173) or in my counter window
     /// (+0x261) with the hips not falling (+0x644), and the knees' and feet's (4-7) in a move of +0x28 bit 4.
     fn radii(&self, l: &MoveList) -> [f32; 8] {
+        if self.body == 3 {
+            return [300.0; 8];
+        }
         let mut r = self.move_radii(l);
         let out: &[usize] = if l.word(self.mv, 12).unwrap_or(0) & 0xFF != 0 {
             &[1, 2]
@@ -2015,7 +2139,10 @@ impl Fighter {
     /// live volumes (+0x26B) and the counter window (+0x261) of this frame, homing (+0x172), the move's own movement
     /// (+0x16), the pushback (+0x2BC), the juggle's height (0x1AFB20), then the hips' copy and the pose.
     fn update(&mut self, l: &MoveList, opp: [f32; 3]) {
-        self.face.step(&l.faces, self.speed as f32 / 4096.0);
+        // (0x1B1138 / 0x1B12C0: no face for TEKKEN FORCE's soldier, +0x4C)
+        if l.character != 20 {
+            self.face.step(&l.faces, self.speed as f32 / 4096.0);
+        }
         if self.mv == l.stance() && !self.air && self.pushback.is_empty() {
             (self.crossover_impact, self.crossover_turn) = (None, None);
         }
@@ -2165,7 +2292,7 @@ impl Fighter {
         if self.sides.1 == 0 {
             self.sides.0 = 0;
         }
-        self.before = self.hips;
+        (self.before, self.before_base) = (self.hips, self.base);
         self.pose(l);
     }
 
@@ -2324,6 +2451,16 @@ impl Fighter {
         Body { spheres: self.spheres, before: self.before, root: self.root, facing: self.facing }
     }
 
+    /// The way from my hips to `to` crosses a wall (0x1B9E78: the walls round the way, 0x1B9960).
+    pub fn blocked(&self, to: [f32; 3]) -> bool {
+        self.walls.iter().any(|w| cpu::crosses(w, self.hips, to))
+    }
+
+    /// My move entered by its own end destination (+0x15C = move +0x10).
+    pub fn settled(&self, l: &MoveList) -> bool {
+        self.came == l.word(self.mv, 4).unwrap_or(0) & 0xFFFF
+    }
+
     /// Hit this frame (its reaction still to come).
     pub fn struck_now(&self) -> bool {
         self.struck_now
@@ -2351,6 +2488,18 @@ impl Fighter {
         (self.pend, self.pend_end, self.by_end, self.react, self.borrowed) = (None, None, 0, None, false);
         self.enter(l, l, m, 0, 1);
         self.pose(l);
+    }
+
+    /// In shortcut 0 as TEKKEN FORCE places a soldier (0x25F298 -> 0x19A3E0): its eyes' draws, its frame-1 entries
+    /// walked at once (they pick the entrance by the spawn, requirement 0x84) and no blend from the pose before.
+    pub fn place_in(&mut self, l: &MoveList, rand: &mut cpu::Rand) {
+        self.face.place(rand);
+        let m = l.alias(0);
+        self.play(l, m);
+        if let Some((to, ..)) = self.walk(l, m, 1) {
+            self.play(l, to);
+        }
+        self.blend.mode = 0;
     }
 
     /// Moved by `d` (x, z, mm): its root, hips and bones.
@@ -2406,7 +2555,9 @@ impl Fighter {
         // (0x1A2E94: the move switched to, its +0x14)
         self.say(l, (l.word(to, 5).unwrap_or(0) & 0xFFFF) as u16);
         let (old, old_motion) = (self.mv, self.motion_move());
-        self.face.enter(l.word(to, 10).unwrap_or(0), l.word(to, 1).unwrap_or(0));
+        if l.character != 20 {
+            self.face.enter(l.word(to, 10).unwrap_or(0), l.word(to, 1).unwrap_or(0));
+        }
         self.motion = None;
         // (0x1A4288) a switch clears the pending entry +0x334, the motion's end's too: one waiting for a later frame of
         // the old move does not fire in the new one
@@ -2443,6 +2594,10 @@ impl Fighter {
             self.yaw = self.yaw.wrapping_sub(t);
             self.facing = self.yaw;
             self.turn20 = wrap_pi(self.turn20 - wrap_pi(f32::from(t as i16) * std::f32::consts::TAU / 65535.0));
+        }
+        // (0x1A2E7C: TEKKEN FORCE's 1P takes its pending foe first [V PCSX2 mash 284: the facing toward the new one])
+        if let Some(p) = self.foe_switch.take().filter(|_| self.pair == 0 && l.word(to, 10).unwrap_or(0) & 0x80000 == 0) {
+            (self.opp_hips, self.opp_place) = p;
         }
         // (0x1A2E88) where the opponent is, again (0x1A5660) from the body those turned: +0x8A behind me after a turn round
         self.look(l, self.opp_hips);
@@ -2511,7 +2666,7 @@ impl Fighter {
                 root
             };
         }
-        (self.mv, self.frame, self.done, self.opt, self.hold, self.came) = (to, frame, false, opt, -1, self.code);
+        (self.mv, self.frame, self.done, self.opt, self.hold, self.came) = (to, frame, [None; 3], opt, -1, self.code);
         (self.timed, self.time, self.ticks, self.switched, self.down) = (frame - 1, (0, 1), 1, true, false);
         self.level = l.word(to, 2).unwrap_or(0) as u16;
         (self.other, self.view, self.with_pair) = ((None, 1, 1), 0, (true, false));
@@ -2550,7 +2705,9 @@ impl Fighter {
         // the root's height (0x1A3198): into a move of +0x28 bit 27 (in the air) it is the hips', out of one 0
         let air = |m: u32| l.word(m, 10).unwrap_or(0) & 0x800_0000 != 0;
         if air(to) {
-            self.y = self.hips[1];
+            // (TEKKEN FORCE's soldier: in the air its pose adds no floor, 0x25AF88, so its root's height is the stage's
+            // [V PCSX2 mash 522: 936's root y 1889 = the hips' over stage 1's ramp])
+            self.y = self.hips[1] + if l.character == 20 { self.base } else { 0.0 };
         } else if air(old) {
             // shortcut: +0x4C (0: the floor's 0) taken as 0; with 1-5 the root goes onto the floor under the hips
             (self.blend.dropped, self.y) = (self.y, 0.0);
@@ -2872,7 +3029,11 @@ impl Fighter {
         }
         // (a move of volume end 0x73 tests its mist's segments instead, 0x1C1318)
         let segs = if l.word(self.mv, 11).unwrap_or(0) & 0xFF == 0x73 { &self.mist_segs[..] } else { self.attack.get(..self.live.min(2)).unwrap_or_default() };
-        segs.iter().copied().find(|&seg| o.hurt.iter().zip(HURT_RADII[o.body.min(2)]).any(|(&c, r)| hits(seg, c, r)))
+        // (TEKKEN FORCE: 0x1C1318 tests in the stage's space, each one over the floor under its hips [V PCSX2 walk 427:
+        // a soldier 140 mm up the ramp misses 1P by 47 mm, over the hips' floors both])
+        // shortcut: each floor is truncated apart from its point (1 mm at most); VS keeps one floor (unproven on PCSX2).
+        let (up, oup) = if self.force { (self.base as i32, o.base as i32) } else { (0, 0) };
+        segs.iter().copied().find(|&[a, b, c, d, e, f]| o.hurt.iter().zip(HURT_RADII[o.body.min(3)]).any(|(&[x, y, z], r)| hits([a, b + up, c, d, e + up, f], [x, y + oup, z], r)))
     }
 
     /// The mist of a move whose first volume end is 0x73: spawned at its first active frame +0x30 (0x2429C4 ->
@@ -3323,7 +3484,8 @@ impl Fighter {
     /// The input test 0x19DEA0 of command `cmd` (low half directions, high half buttons; 0x8001 / 0x8002 dashes,
     /// from 0x8005 the motion inputs of block 10).
     fn input(&self, l: &MoveList, cmd: u32) -> bool {
-        let Some(&now) = self.ring.back() else { return false };
+        // (no input yet, a placed soldier's first walk: none held)
+        let now = self.ring.back().copied().unwrap_or_default();
         let lo = cmd & 0xFFFF;
         if lo & 0x8000 == 0 {
             return command(cmd, now);
@@ -3390,6 +3552,8 @@ impl Fighter {
             0x40 => self.opp_level == 0x412 && self.opp_act[2] <= self.opp_act[1] && self.dist < 1792.0,
             // (0x1B7268) the opponent's move id; (0x1B7084) its +0x16A
             0x69 => self.opp_id == u32::from(p),
+            // (0x1B6728) my Force spawn's entrance (0x25D010)
+            0x84 => self.spawn == p,
             0xB0 => self.opp_16a == p,
             // (0x1B6FDC) my own +0x16A
             0x9D => v(5) == p,
@@ -3503,7 +3667,13 @@ impl Fighter {
             0x7A | 0x7E => self.opp_char != p,
             0x7B => me == p,
             0x7C => me != p,
-            0x7F => p == 0,
+            // (0x1B6698) my +0x19D == p, the game's mode (0x1979A0, 4 in TEKKEN FORCE) and the round's state (gp-0x5340,
+            // 18 while TEKKEN FORCE plays [V PCSX2 t4force3 #14]): the boss's intro 0x8000 picks its waiting move by them
+            // (Heihachi's 1017 -> 1019 [V PCSX2 boss.p2s: motion 0x9FFC at placing])
+            // shortcut: VS keeps main's: +0x19D, the mode and the state as none; upgrade when PCSX2's VS intros are traced
+            0x7F => p == u16::from(self.force && self.cpu),
+            0xC4 => self.force && p == 4,
+            0xC5 => self.force && p == 18,
             0xC6 | 0xC7 => p == 0,
             0x8A..=0x90 => v(c - 0x8A) >= p,
             0x91..=0x97 => v(c - 0x91) <= p,
@@ -4061,7 +4231,7 @@ impl Fight {
         for i in [0, 1] {
             let [a, b] = &mut self.p;
             let (s, o, ls, lo) = if i == 0 { (a, b, l[0], l[1]) } else { (b, a, l[1], l[0]) };
-            if let Some((d, guarded, raw)) = strike(s, o, ls, lo, self.guard_damage) {
+            if let Some((d, guarded, raw)) = strike(s, o, 1 - i, ls, lo, self.guard_damage) {
                 dealt[i] = Some((d, guarded));
                 self.taken[1 - i][0] += d as i32;
                 self.taken[1 - i][1] += raw as i32;
@@ -4234,7 +4404,7 @@ impl Camera {
     /// Both players' [`Camera::point`]s, each over its own floor (0x21E0C8: 0x187808's floor under the hips +0x4C,
     /// 0x1CE9520 + 0x54 p) less the lower one (the fight's floor at 0, as the camera's frame).
     pub fn points(a: (&Fighter, &MoveList), b: (&Fighter, &MoveList)) -> [[f32; 3]; 2] {
-        let h = [a.0, b.0].map(|f| f.floor.as_ref().map_or(0.0, |fl| fl.under(crate::Vec3::new(f.hips[0], 0.0, f.hips[2]), 0.0)));
+        let h = [a.0, b.0].map(|f| f.floor.as_ref().map_or(0.0, |fl| f.floor_at(fl, crate::Vec3::new(f.hips[0], 0.0, f.hips[2]))));
         let low = h[0].min(h[1]);
         let mut p = [Self::point(a.0, a.1), Self::point(b.0, b.1)];
         p[0][1] += h[0] - low;
@@ -5122,9 +5292,22 @@ fn walk(s: &mut Fighter, o: &mut Fighter, own: [&MoveList; 2], lent: [&MoveList;
 
 /// Attacker `s`'s hit test on `o` (0x1A6F80 -> 0x1A5C08), the hit record (0x1A4458), the damage (0x1A4A18) and the
 /// reaction (0x1A2368): the damage dealt, whether it was guarded and the undiluted damage (+0x24).
-fn strike(s: &mut Fighter, o: &mut Fighter, ls: &MoveList, lo: &MoveList, guard_damage: bool) -> Option<(u32, bool, u32)> {
-    let seg = (!s.done).then(|| s.touches(ls, o)).flatten()?;
-    (s.hit, s.done) = (true, true);
+fn strike(s: &mut Fighter, o: &mut Fighter, oi: usize, ls: &MoveList, lo: &MoveList, guard_damage: bool) -> Option<(u32, bool, u32)> {
+    let id = Some(oi as u8);
+    // (TEKKEN FORCE: up to three defenders a move; VS and TAG BRAWL keep main's one, unproven against PCSX2's VS)
+    let open = if s.force { !s.done.contains(&id) } else { s.done[0].is_none() };
+    let seg = open.then(|| s.touches(ls, o)).flatten();
+    if let Some(e) = s.done.iter_mut().find(|e| e.is_none()).filter(|_| seg.is_some()) {
+        *e = id;
+    }
+    // (0x1A5EA8, every test's end: my attack at its last active frame and this move's hit not landed (+0x174), +0x259)
+    // shortcut: VS keeps its landed-hit rule below (unproven against PCSX2's VS); upgrade with a VS measurement of a whiff.
+    let last = s.frame == ls.word(s.mv, 12).unwrap_or(0) >> 8 & 0xFF;
+    if s.force {
+        s.late |= s.done[0].is_none() && last;
+    }
+    let seg = seg?;
+    s.hit = true;
     let (counter, state) = (o.counter, o.state());
     let pass = |c: u16, p: u16| if matches!(c, 0xE8 | 0xE9) { counter || state & 0x400 != 0 } else { s.test(ls, c, p) };
     let (damage, rx, counter_record, clean) = ls.hit_record(s.mv, pass)?;
@@ -5154,7 +5337,9 @@ fn strike(s: &mut Fighter, o: &mut Fighter, ls: &MoveList, lo: &MoveList, guard_
         (o.pend, o.pend_end, s.hit) = (parry, None, false);
         return None;
     }
-    s.late = s.frame == ls.word(s.mv, 12).unwrap_or(0) >> 8 & 0xFF;
+    if !s.force {
+        s.late = last;
+    }
     s.blocked = guarded;
     // the damage 0x1A4A18 (slot flags 0x1A48F8): the defender inside its counter window (+0x261) or with +0xC8 &
     // 0x400 takes 80 % (+0x2E), 40 % after a class 0x2000 entry (+0x15A); the 1.5 of +0x2D is never set by
@@ -5215,6 +5400,16 @@ fn strike(s: &mut Fighter, o: &mut Fighter, ls: &MoveList, lo: &MoveList, guard_
     (o.strong, o.clean) = (strong, clean);
     // (each side's: the walk picks by its side then; the slot's damage +0x286, the attack's rise +0x690)
     let react = [0, 1, 2, 3].map(|side| reaction(&rec, guarded, strong, counter, state, side, counter_record).map(|(r, class)| (u32::from(r), u32::from(class))));
+    // (0x1A68A0: a hit leaving no health takes shortcut 25, class 0x40 (0x1A1A60), unless the reaction's record (0x1A03E8:
+    // a shortcut my list's, else the hitter's) has +0x28 & 0x800, or does not end in 0x8001 / 0x8002 and has +4 & 4 or a
+    // +0x1D) [V PCSX2 r3_mash 198 / 304]
+    // shortcut: TEKKEN FORCE only; VS keeps main's, unproven against PCSX2's VS.
+    let ko = |r: u32| {
+        let (rl, m) = if r & 0x8000 != 0 { (lo, lo.dest(r)) } else { (ls, r) };
+        let w = |k: usize| rl.word(m, k).unwrap_or(0);
+        w(10) & 0x800 == 0 && (matches!(w(4) & 0xFFFF, 0x8001 | 0x8002) || w(1) & 4 == 0 && w(7) >> 8 & 0xFF == 0)
+    };
+    let react = if s.force && o.health <= 0 && !guarded { react.map(|e| e.map(|(r, c)| if ko(r) { (0x8019, 0x40) } else { (r, c) })) } else { react };
     o.struck_by = d as i16;
     o.swing = s.attack[0][4] - s.attack[0][1];
     o.counter_rec = counter_record;
@@ -5448,6 +5643,35 @@ fn push_out(a: &Body, b: &Body, attacking: bool) -> ([f32; 2], [f32; 2]) {
     if depth <= 0.0 {
         return ([0.0; 2], [0.0; 2]);
     }
+    let (na, nb) = shove(a, b, depth);
+    // shortcut: the 16-frame +0x14C weighting (gp-0x5324) of throws is left out
+    let k = if whole { 1.0 } else { 0.5 };
+    (na.map(|v| v * k), nb.map(|v| v * k))
+}
+
+/// Two TEKKEN FORCE soldiers' push-out (0x1C06B0): their hips' spheres (3) as 800 together, each moved as by
+/// [`shove`], the one nearer the player `at` (0x25CB58, 3D 0x1D4B28) by 0.1 of it and the other by 0.9.
+/// shortcut: 0x25CB58's other choice (the boss' slot while 1P's +0x19D) is left out.
+fn crowd(a: &Body, b: &Body, at: [f32; 3]) -> ([f32; 2], [f32; 2]) {
+    let (s, t) = (a.spheres[3], b.spheres[3]);
+    if t.iter().zip(&s).take(3).any(|(t, s)| (t - s).abs() >= 800.0) {
+        return ([0.0; 2], [0.0; 2]);
+    }
+    let depth = 800.0 - dist3([s[0], s[1], s[2]], [t[0], t[1], t[2]]);
+    if depth <= 0.0 {
+        return ([0.0; 2], [0.0; 2]);
+    }
+    let (na, nb) = shove(a, b, depth);
+    let (ka, kb) = if dist3(b.hips(), at) < dist3(a.hips(), at) { (0.9, 0.1) } else { (0.1, 0.9) };
+    (na.map(|v| v * ka), nb.map(|v| v * kb))
+}
+
+/// Push-out `depth` parted by how far each one's hips moved since their copy (both still: halves), each along its
+/// facing, or its back when the other is more than 90 degrees off it (0x1BFF18, 0x1C06B0): x, z of each.
+fn shove(a: &Body, b: &Body, depth: f32) -> ([f32; 2], [f32; 2]) {
+    let (ha, hb) = (a.hips(), b.hips());
+    let turn = |f: u16| 0x400 - i32::from(f as i16) / 16;
+    let rad = |t: i32| t as f32 * std::f32::consts::TAU / 4096.0;
     let (ma, mb) = (dist3(ha, a.before), dist3(hb, b.before));
     let to = ((hb[0] - ha[0]).datan2(hb[2] - ha[2]) * (65536.0 / std::f32::consts::TAU)) as i32 & 0xFFFF;
     let to = 0x400 - (to >> 4);
@@ -5466,9 +5690,7 @@ fn push_out(a: &Body, b: &Body, attacking: bool) -> ([f32; 2], [f32; 2]) {
     let (fa, fb) = (depth * wa / s, depth * wb / s);
     let na = [sb.dcos() * mb - sa.dcos() * fa, sb.dsin() * mb - sa.dsin() * fa];
     let nb = [sa.dcos() * ma - sb.dcos() * fb, sa.dsin() * ma - sb.dsin() * fb];
-    // shortcut: the 16-frame +0x14C weighting (gp-0x5324) of throws is left out
-    let k = if whole { 1.0 } else { 0.5 };
-    (na.map(|v| v * k), nb.map(|v| v * k))
+    (na, nb)
 }
 
 /// `v` (x, z in the fighter's frame) turned to facing `f` (+0x0E, 65536 a turn) as the game turns motion tracks.
@@ -5770,16 +5992,18 @@ fn spine(x6: f32, [_, m4, m5]: [M3; 3], t0: [f32; 3], t12: [f32; 3]) -> (M3, M3)
 /// The local turns the FK 0x182D28 leaves in the bone matrices (+0x18C, the first 0x40 of each 0x90) for frame `fr`
 /// (ok_tekken4_converter's `export_motion::locals`): game bone 0 the global root, game bone g the file's g - 1 (its
 /// track, the spine's rebuild, or the bind); `keep` the move's +0x28 bit 31 ([`roots`]).
-fn locals(skel: &[(Option<usize>, [f32; 3], M3)], fr: &[i16; CHANNELS], keep: bool) -> Vec<M3> {
-    locals_of(skel, &turns(fr), f32::from(fr[18]), keep)
+fn locals(l: &MoveList, fr: &[i16; CHANNELS], keep: bool) -> Vec<M3> {
+    locals_of(l, &turns(fr), f32::from(fr[18]), keep)
 }
 
-/// [`locals`] of each track's turn `r` and track 6's x `x6`.
-fn locals_of(skel: &[(Option<usize>, [f32; 3], M3)], r: &[M3; 23], x6: f32, keep: bool) -> Vec<M3> {
+/// [`locals`] of each track's turn `r` and track 6's x `x6`. TEKKEN FORCE's soldier (0x25B5F4) has no spine rebuild: its
+/// upper body turns by track 4 itself (its 18 bones' turns are tracks 3, 4, 7 x 8, 9-16, 5, 17-22: table 0x2DCC78).
+fn locals_of(l: &MoveList, r: &[M3; 23], x6: f32, keep: bool) -> Vec<M3> {
+    let skel = &l.skeleton;
     let nb = skel.len().min(21);
     let turns = roots(r, keep);
     let sp = match (skel.first(), skel.get(12)) {
-        (Some(b0), Some(b12)) => Some(spine(x6, turns, b0.1, b12.1)),
+        (Some(b0), Some(b12)) if l.character != 20 => Some(spine(x6, turns, b0.1, b12.1)),
         _ => None,
     };
     let own = skel.iter().enumerate().take(nb).map(|(i, bone)| {
@@ -5825,6 +6049,13 @@ fn game_bones(skel: &[(Option<usize>, [f32; 3], M3)], locals: &[M3], pelvis: [f3
         bones.update(k);
     }
     bones
+}
+
+/// TEKKEN FORCE's soldier's blend (0x25B590 -> 0x253828): turn `a` slerped toward `b` by `w`.
+fn slerp3(a: &M3, b: &M3, w: f32) -> M3 {
+    let m4 = |m: &M3| [[m[0][0], m[0][1], m[0][2], 0.0], [m[1][0], m[1][1], m[1][2], 0.0], [m[2][0], m[2][1], m[2][2], 0.0], [0.0, 0.0, 0.0, 1.0]];
+    let m = quat_turn(slerp_q(quat(&m4(a)), quat(&m4(b)), w));
+    [0, 1, 2].map(|i| [m[i][0], m[i][1], m[i][2]])
 }
 
 /// A bone's local turn `m` plus `w` of the difference `d` (0x254840): its x and y columns moved and made a turn again.

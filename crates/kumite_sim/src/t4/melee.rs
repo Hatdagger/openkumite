@@ -13,6 +13,20 @@ const RETARGET_MARGIN: f32 = 500.0;
 /// Nobody strays further than this from the group's middle (mm): the fight camera keeps all four in view.
 pub const LEASH: f32 = 2200.0;
 
+/// Half of a co-op pair's remaining horizontal overlap, in millimetres.
+/// The actor order gives exact ties a stable direction.
+fn teammate_spacing(a: [f32; 3], b: [f32; 3]) -> [f32; 2] {
+    let d2 = flat_dist2(a, b);
+    if d2 >= 300.0 * 300.0 || (a[1] - b[1]).abs() >= 400.0 {
+        return [0.0; 2];
+    }
+    if d2 < 0.0001 {
+        return [150.0, 0.0];
+    }
+    let k = (300.0 / d2.sqrt() - 1.0) * 0.5;
+    [(b[0] - a[0]) * k, (b[2] - a[2]) * k]
+}
+
 /// The squared distance across the floor (mm²): products and sums only, as `sqrt`, the same bits on every platform
 /// (`powi` is not; online needs both sides' brawls to stay identical).
 fn flat_dist2(a: [f32; 3], b: [f32; 3]) -> f32 {
@@ -62,6 +76,17 @@ pub struct Melee {
     pub group: Option<([f32; 3], [f32; 3])>,
     /// No leash (TEKKEN FORCE: its stage is walked through, its records wait off it).
     pub free: bool,
+    /// Out of the push-out (+0x19B 0, 0x1C0BD8): TEKKEN FORCE's record 1 before the boss [V PCSX2 st1_mash: 0 throughout].
+    pub unpushed: Option<usize>,
+    /// TEKKEN FORCE: each of the game's fighters (1P, slot 1, the soldiers; past them OpenKumite's co-op players)
+    /// fallen 60 frames and more (+0x27E > 59), pushed by nobody.
+    pub down: Vec<bool>,
+    /// rand() draws the effects make between the faces' and the CPUs' this frame (0x23C3F0's two a particle; the
+    /// effects are drawn, not simulated: a PCSX2 trace's, tests).
+    pub fx_draws: usize,
+    /// TEKKEN FORCE: 1P's pending foe, taken (left None) at its switch to a move without +0x28's 0x80000 outside a
+    /// throw (0x1A2E7C -> 0x1B3F90).
+    pub foe_at_switch: Option<usize>,
 }
 
 impl Melee {
@@ -109,7 +134,8 @@ impl Melee {
         };
         for i in 0..n {
             let f = &self.actors[i];
-            if self.linked(i) || f.borrowed || f.pair != 0 {
+            // (TEKKEN FORCE's 1P: its foe is the stage's choice, 0x1B3938)
+            if self.linked(i) || f.borrowed || f.pair != 0 || self.free && i == 0 {
                 continue;
             }
             if let Some(&(by, _)) = struck.iter().find(|h| h.1 == i && self.team[h.0] != self.team[i]) {
@@ -230,6 +256,20 @@ impl Melee {
     }
 
     /// Two mutable fighters `i` != `j`.
+    /// `go` with the fight's rand() lent to actor `i`'s face in TEKKEN FORCE (`free`): its blinks draw it as the PS2's
+    /// fighter update does.
+    fn lend<R>(&mut self, i: usize, go: impl FnOnce(&mut Self) -> R) -> R {
+        if !self.free {
+            return go(self);
+        }
+        self.actors[i].face.rand = Some(std::mem::take(&mut self.fight.rand));
+        let r = go(self);
+        if let Some(rand) = self.actors[i].face.rand.take() {
+            self.fight.rand = rand;
+        }
+        r
+    }
+
     fn two(&mut self, i: usize, j: usize) -> (&mut Fighter, &mut Fighter) {
         if i < j {
             let (x, y) = self.actors.split_at_mut(j);
@@ -254,6 +294,10 @@ impl Melee {
             f.sparks.clear();
             f.named.clear();
             f.floor.clone_from(&self.fight.camera_events.floor);
+            f.force = self.free;
+        }
+        for (f, c) in self.actors.iter_mut().zip(&self.cpu) {
+            f.cpu = c.is_some();
         }
         let struck: Vec<(usize, usize)> = self.hits.iter().map(|h| (h.0, h.1)).collect();
         self.links.retain(|&(a, b)| [a, b].iter().any(|&k| self.actors[k].pair != 0 || self.actors[k].thrown));
@@ -319,25 +363,51 @@ impl Melee {
         // the move steps, a throw's partner before its thrower (as the pair's 0x1A6B50)
         let partners: Vec<usize> = throwing.iter().map(|t| t.1).collect();
         let order = partners.iter().copied().chain((0..n).filter(|i| !partners.contains(i)));
+        let next = self.foe_at_switch.filter(|&t| self.free && t != self.facing(0) && !self.linked(0)).and_then(|t| places.get(t).copied());
+        if let Some(f) = self.actors.first_mut() {
+            f.foe_switch = next;
+        }
         for i in order {
             let o = self.facing(i);
             let (li, lo) = (list(self, i), list(self, o));
             let throws = [throwing.contains(&(i, o)), throwing.contains(&(o, i))];
             let lent_i = lent(i, o);
-            let (f, of) = self.two(i, o);
-            move_step(f, of, [li, lo], own[i], lent_i, places[o], throws, due[o]);
+            self.lend(i, |m| {
+                let (f, of) = m.two(i, o);
+                move_step(f, of, [li, lo], own[i], lent_i, places[o], throws, due[o]);
+            });
+        }
+        if let Some(f) = self.actors.first_mut() {
+            f.foe_switch = None;
         }
         let l: Vec<&MoveList> = (0..n).map(|i| list(self, i)).collect();
+        if self.free && self.actors[0].switched && !self.linked(0) && l[0].word(self.actors[0].mv, 10).unwrap_or(0) & 0x80000 == 0 {
+            if let Some(t) = self.foe_at_switch.take() {
+                self.target[0] = t;
+            }
+        }
         // the updates in order, each reading its foe's hips as the foe's update left them (0x1B0E78)
         for k in 0..n {
             let o = self.facing(k);
             let p = &self.actors[o];
-            let (hips, head, evade) = (if o < k { p.before } else { p.hips }, p.bone(3), p.evade);
+            let (hips, mut head, evade) = (if o < k { p.before } else { p.hips }, p.bone(3), p.evade);
+            // (the look-at's point, 0x18B6C4: in TEKKEN FORCE a soldier foe's hips + 400, else the other of slots 0 / 1's
+            // head, 0x1827F8: 1P looks at record 1)
+            if self.free && self.actors[k].body != 3 {
+                if p.body == 3 {
+                    head = [hips[0], hips[1] + 400.0, hips[2]];
+                } else if k < 2 {
+                    head = self.actors[1 - k].bone(3);
+                }
+            }
+            // (the attack aim's opponent is the other of slots 0 / 1, 0x182818: TEKKEN FORCE's 1P aims against record 1)
+            let h = if self.free && k < 2 { 1 - k } else { o };
+            let height = aim_height(l[h]) + self.actors[h].drop;
             let f = &mut self.actors[k];
-            (f.opp_head, f.opp_evade, f.opp_height) = (head, evade, aim_height(l[o]));
+            (f.opp_head, f.opp_evade, f.opp_height) = (head, evade, height);
             f.no_push = false;
             f.timed_effects(l[k]);
-            f.update(l[k], hips);
+            self.lend(k, |m| m.actors[k].update(l[k], hips));
         }
         for (k, lk) in l.iter().enumerate() {
             let o = self.facing(k);
@@ -345,13 +415,17 @@ impl Melee {
             give(f, of, own[o], lk);
         }
         let hips: Vec<[f32; 3]> = (0..n).map(|k| self.actors[self.facing(k)].hips).collect();
-        for (k, f) in self.actors.iter_mut().enumerate().filter(|(_, f)| f.switched) {
-            if let Some((to, opt, _)) = f.walk_list(l[k], f.mv, f.frame, false, true) {
-                f.frame = 1;
-                f.take(l[k], to, opt, 1);
-                f.timed_effects(l[k]);
-                f.update(l[k], hips[k]);
-            }
+        let switched: Vec<usize> = (0..n).filter(|&k| self.actors[k].switched).collect();
+        for k in switched {
+            self.lend(k, |m| {
+                let f = &mut m.actors[k];
+                if let Some((to, opt, _)) = f.walk_list(l[k], f.mv, f.frame, false, true) {
+                    f.frame = 1;
+                    f.take(l[k], to, opt, 1);
+                    f.timed_effects(l[k]);
+                    f.update(l[k], hips[k]);
+                }
+            });
         }
         // the walls (0x1B8F00; a throw's pair by the larger correction), and the leash back toward the group's middle
         for &(a, b) in &self.links.clone() {
@@ -377,6 +451,11 @@ impl Melee {
             let o = std::mem::take(&mut f.wall_off);
             f.root = [f.root[0] + o[0], f.root[1] + o[1]];
             f.hips = [f.hips[0] + o[0], f.hips[1], f.hips[2] + o[1]];
+            // (TEKKEN FORCE's soldier: 0x1B9330 moves its root and hips only, its pool stays as posed [V PCSX2 pk4_mash
+            // 522: a4's push-out spheres 225 mm short of its hips])
+            if f.body == 3 {
+                continue;
+            }
             f.bones.iter_mut().for_each(|b| (b[0], b[2]) = (b[0] + o[0], b[2] + o[1]));
             f.mats.iter_mut().for_each(|m| (m[3][0], m[3][2]) = (m[3][0] + o[0], m[3][2] + o[1]));
         }
@@ -409,18 +488,38 @@ impl Melee {
         for f in &mut self.actors {
             f.pushed = false;
         }
+        if self.free {
+            self.force_push(&l);
+        }
         for a in 0..n {
             for b in a + 1..n {
+                // (TEKKEN FORCE's own fighters push in [`Self::force_push`]; a co-op player as in a fight)
+                if self.free && (b < self.down.len() || self.unpushed == Some(a) || self.down.get(a) == Some(&true)) {
+                    continue;
+                }
+                let partners = self.free && self.team[a] == self.team[b] && !self.linked(a) && !self.linked(b);
                 let attacking = [a, b].iter().all(|&k| l[k].word(self.actors[k].mv, 12).unwrap_or(0) & 0xFF != 0);
                 let (x, y) = self.two(a, b);
                 if [&*x, &*y].iter().any(|f| f.no_push || f.thrown) {
                     continue;
                 }
                 let push = push_out(&x.body(), &y.body(), attacking);
-                for (f, p) in [(x, push.0), (y, push.1)] {
+                for (f, p) in [(&mut *x, push.0), (&mut *y, push.1)] {
                     f.pushed |= p != [0.0; 2];
                     f.root = [f.root[0] + p[0], f.root[1] + p[1]];
                     f.hips = [f.hips[0] + p[0], f.hips[1], f.hips[2] + p[1]];
+                }
+                // Two co-op players can still overlap when a crouching pose moves
+                // the hip spheres vertically past one another. Keep space for the torso
+                // on the floor after the normal push, without separating throw partners.
+                if partners && x.health > 0 && y.health > 0 {
+                    let d = teammate_spacing(x.hips, y.hips);
+                    if d != [0.0; 2] {
+                        for (f, sign) in [(x, -1.0), (y, 1.0)] {
+                            f.pushed = true;
+                            f.shift(d.map(|v| v * sign));
+                        }
+                    }
                 }
             }
         }
@@ -434,15 +533,26 @@ impl Melee {
         self.hits.clear();
         self.taken = vec![0; n];
         let gd = self.fight.guard_damage;
-        for a in 0..n {
-            for b in a + 1..n {
+        // (TEKKEN FORCE's order, 0x1A6F80: the players, slot 1, then the records by slot, actor 2 being slot 14, the last)
+        let me = self.team.first().copied().unwrap_or(0);
+        let ord: Vec<usize> = if self.free {
+            (0..n).filter(|&k| self.team[k] == me).chain((1..n.min(2)).filter(|&k| self.team[k] != me)).chain((2..n).rev().filter(|&k| self.team[k] != me)).collect()
+        } else {
+            (0..n).collect()
+        };
+        for (i, &a) in ord.iter().enumerate() {
+            for &b in &ord[i + 1..] {
                 if self.team[a] == self.team[b] || self.linked(a) || self.linked(b) {
                     continue;
                 }
                 for (s, o) in [(a, b), (b, a)] {
                     let (ls, lo) = (l[s], l[o]);
+                    // (TEKKEN FORCE, 0x1A5CF8: a soldier in a move of kind 0x0A (+0x170: a flying body) hits no player)
+                    if self.free && self.actors[s].body == 3 && self.actors[o].body != 3 && ls.word(self.actors[s].mv, 2).is_some_and(|w| w >> 8 & 0xFF == 0x0A) {
+                        continue;
+                    }
                     let (sf, of) = self.two(s, o);
-                    if let Some((d, guarded, _)) = strike(sf, of, ls, lo, gd) {
+                    if let Some((d, guarded, _)) = strike(sf, of, o, ls, lo, gd) {
                         self.hits.push((s, o, d, guarded));
                         self.taken[o] += d as i32;
                         // (its reaction is a move of the hitter's list (0x1A6588), taken by this step's walk against
@@ -469,15 +579,58 @@ impl Melee {
             })
             .collect();
         for (k, d) in thrown.into_iter().enumerate() {
-            self.actors[k].health -= d;
+            let f = &mut self.actors[k];
+            f.health -= d;
+            // (TEKKEN FORCE: 0x1A5F68's end keeps it within 0 and full health [V PCSX2 mash 304])
+            // shortcut: VS keeps its own (unproven against PCSX2's VS); upgrade with a VS measurement of health below 0.
+            if self.free {
+                f.health = f.health.clamp(0, f.max_health);
+                // (+0x27E starts over at each hit taken, +0x254: 0x1A602C [V PCSX2 mash 352: a felled soldier hit again])
+                if f.struck_now {
+                    f.lain = 0;
+                }
+                if f.health <= 0 {
+                    f.lain = f.lain.saturating_add(1);
+                }
+            }
             self.taken[k] += d;
         }
-        // the CPU's pads (0x1C3D90, each against its foe)
-        for k in 0..n {
+        // the CPU's pads (0x1C3D90, each against its foe), in the fighter table's order (0x1C3800): TEKKEN FORCE's
+        // soldiers from the table's end (actor 2 + k in slot 14 - k), so the last placed thinks first
+        let order: Vec<usize> = if self.free { (0..2.min(n)).chain((2..n).rev()).collect() } else { (0..n).collect() };
+        // (TEKKEN FORCE: each player's shadow, effect 0x38 under its hips, before the CPUs: 0x261A14 / 0x261A28 ->
+        // 0x261F50 -> 0x23CAF8 -> 0x23C3F0, two rand() a spawn)
+        if self.free {
+            for _ in 0..2 * (1 + n.saturating_sub(self.down.len())) {
+                self.fight.rand.rand();
+            }
+        }
+        for _ in 0..std::mem::take(&mut self.fx_draws) {
+            self.fight.rand.rand();
+        }
+        for k in order {
             let o = self.facing(k);
             let Some(mut c) = self.cpu[k].take() else { continue };
+            // (TEKKEN FORCE: the CPU states lie by slot, 0x363760 + 0x480 slot, one's past its end the next slot's
+            // +0 / +4: actor 2 + k's in slot 14 - k, slot 2 actor 14's, slot 15 none)
+            let next = match k {
+                1 => Some(14),
+                3..=14 => Some(k - 1),
+                _ => None,
+            }
+            .filter(|_| self.free);
+            if let Some(nc) = next.and_then(|j| self.cpu.get(j)?.as_ref()) {
+                c.tail_from(nc);
+            }
+            // (TEKKEN FORCE: a soldier a player's foe +0x68 thinks each frame, 0x1B41F8, read as the CPUs run)
+            if let Some(g) = c.force.as_mut() {
+                g.targeted |= (0..n).any(|p| self.team[p] == self.team[0] && self.target[p] == k);
+            }
             let p = c.pad(&mut self.fight.rand, 0, [&self.actors[k], &self.actors[o]], [l[k], l[o]], self.fight.count, self.cpu_mode);
             bits[k] = if self.cpu_control { p } else { 0 };
+            if let Some(nc) = next.and_then(|j| self.cpu.get_mut(j)?.as_mut()) {
+                c.tail_to(nc);
+            }
             self.cpu[k] = Some(c);
         }
         // the walks (0x1A6970), in order on odd frames, the other way on even; a reaction by the hitter's list as it
@@ -487,8 +640,122 @@ impl Melee {
         for i in order {
             let o = self.facing(i);
             let (own2, lent2) = ([own[i], own[o]], [lent(i, o), lent(o, i)]);
-            let (s, of) = self.two(i, o);
-            walk(s, of, own2, lent2, bits[i], struck_by[o]);
+            self.lend(i, |m| {
+                let (s, of) = m.two(i, o);
+                walk(s, of, own2, lent2, bits[i], struck_by[o]);
+            });
         }
+        if self.free {
+            let l: Vec<&MoveList> = (0..n).map(|i| list(self, i)).collect();
+            self.sound_draws(&l);
+        }
+    }
+
+    /// TEKKEN FORCE's push-out (0x1C0BD8): every two in both orders, from where all stand; a pair's push replaces
+    /// both one's earlier ones (+0x6B0), then all are added. Two soldiers (+0x4C 6) push by their hips' spheres
+    /// ([`crowd`], 0x1C06B0), the others as in a fight ([`push_out`], 0x1BFF18); a soldier fallen 60 frames (+0x27E)
+    /// pushes nobody, nor do two in throws (+0x14C), and in one with a throw the first keeps none.
+    /// shortcut: 0x1C0D9C's throw marks (+0x250, +0x25D) are left out.
+    fn force_push(&mut self, l: &[&MoveList]) {
+        let n = self.down.len().min(self.actors.len());
+        let mut out = vec![[0.0f32; 2]; n];
+        // (the game's spheres are the stage's: each one's over the floor under its hips, as drawn; the hips' copy over the
+        // floor it had then [V PCSX2 mash 353: a felled soldier's flying body keeps the copy's height, its x / z moved])
+        let body = |f: &Fighter| {
+            let mut b = f.body();
+            let y = f.floor.as_ref().and_then(|fl| fl.top(crate::Vec3::new(f.hips[0], 0.0, f.hips[2]))).unwrap_or(0.0);
+            b.spheres.iter_mut().for_each(|s| s[1] += y);
+            b.before[1] += f.before_base;
+            b
+        };
+        // The push pass applies its corrections only after visiting all pairs.
+        // Sample each occupied actor's floor once, preserving the PS2 pair order.
+        let bodies: Vec<_> = (0..n).map(|_| std::cell::OnceCell::new()).collect();
+        let placed = |i: usize| bodies[i].get_or_init(|| body(&self.actors[i]));
+        let at = placed(0).hips();
+        // (in the fighter table's order, 0x2AA0D0: actor 2 + k in slot 14 - k; the last pair's push stands)
+        let ord: Vec<usize> = (0..n.min(2)).chain((2..n).rev()).collect();
+        for &a in &ord {
+            for &b in &ord {
+                let (x, y) = (&self.actors[a], &self.actors[b]);
+                let soldier = |f: &Fighter| f.body == 3;
+                let down = |k: usize| self.down.get(k).copied().unwrap_or(false);
+                if a == b || [a, b].contains(&self.unpushed.unwrap_or(usize::MAX)) || (down(a) || down(b)) && (soldier(x) || soldier(y)) || x.pair != 0 && y.pair != 0 {
+                    continue;
+                }
+                let (bx, by) = (placed(a), placed(b));
+                let push = if soldier(x) && soldier(y) {
+                    crowd(bx, by, at)
+                } else {
+                    let attacking = [a, b].iter().all(|&k| l[k].word(self.actors[k].mv, 12).unwrap_or(0) & 0xFF != 0);
+                    push_out(bx, by, attacking)
+                };
+                if push == ([0.0; 2], [0.0; 2]) {
+                    continue;
+                }
+                out[a] = if x.pair != 0 || y.pair != 0 { [0.0; 2] } else { push.0 };
+                out[b] = push.1;
+            }
+        }
+        for (f, p) in self.actors.iter_mut().zip(out) {
+            f.pushed |= p != [0.0; 2];
+            f.root = [f.root[0] + p[0], f.root[1] + p[1]];
+            f.hips = [f.hips[0] + p[0], f.hips[1], f.hips[2] + p[1]];
+        }
+    }
+
+    /// TEKKEN FORCE's sounds draw the fight's rand() after the walks (0x226CB8). 1P's own (0x226318, a2 0, mode 9):
+    /// each hit sound (kind 1 / 7) of its move's list (the first 3 entries) while its hit landed (+0x258) is queued
+    /// (0x1CCD0C8 by its side: +0 and +4 = 1, +8 the id). Then each soldier in the table's order: its own 0x226318
+    /// against 1P, a2 1: each hit sound while its hit landed 0x20E888(10), and on 1P unguarded a generic id (0x7000,
+    /// 0x700C, 0x700D, 0x700F) of a hand one rand() more; then 1P's queue: guarded this frame (+0x256) and +4 left,
+    /// one 0x20E888(10); else hit (+0x257) and +0 left, one 0x20E888(10) and a generic id of 1P's hand one rand() more.
+    /// shortcut: the +0xEF4 / +0xEFC cases, the swing (+0x266) and landing (+0x262) sounds, slot 1's queue and the
+    /// K.O. voices (+0x264) draw nothing yet.
+    fn sound_draws(&mut self, l: &[&MoveList]) {
+        let hit = |k: usize| self.hits.iter().filter(move |h| h.0 == k);
+        let sounds = |k: usize| l[k].sound_list(self.actors[k].mv).iter().take(3).copied().filter(|v| matches!(v >> 12, 1 | 7)).collect::<Vec<_>>();
+        let generic = |v: u16| matches!(v, 0x7000 | 0x700C | 0x700D | 0x700F);
+        let mut queue = if hit(0).next().is_some() { sounds(0).last().map(|&v| [1, 1, v]) } else { None }.unwrap_or_default();
+        for k in (2..self.actors.len()).rev() {
+            if hit(k).any(|h| h.1 == 0) {
+                let guarded = self.hits.iter().any(|h| h.1 == 0 && h.3);
+                for v in sounds(k) {
+                    self.fight.rand.below(10);
+                    if !guarded && generic(v) && l[k].hand(self.actors[k].mv) {
+                        self.fight.rand.rand();
+                    }
+                }
+            }
+            let by = |g: bool| self.hits.iter().any(|h| h.1 == k && h.3 == g);
+            if queue[1] > 0 && by(true) {
+                self.fight.rand.below(10);
+                queue[1] -= 1;
+            } else if queue[0] > 0 && by(false) {
+                self.fight.rand.below(10);
+                if generic(queue[2]) && l[0].hand(self.actors[0].mv) {
+                    self.fight.rand.rand();
+                }
+                queue[0] -= 1;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::teammate_spacing;
+
+    #[test]
+    fn coop_crouch_preserves_the_midpoint() {
+        let a = [29023.674, 628.58, 16856.094];
+        let b = [28940.32, 1020.0, 17026.164];
+        let [x, z] = teammate_spacing(a, b);
+        let (dx, dz) = (b[0] - a[0] + 2.0 * x, b[2] - a[2] + 2.0 * z);
+        assert!(((dx * dx + dz * dz).sqrt() - 300.0).abs() < 0.01);
+        assert_eq!(teammate_spacing(b, a), [-x, -z]);
+        assert_eq!(teammate_spacing(a, a), [150.0, 0.0]);
+        assert_eq!(teammate_spacing(a, [a[0], a[1] + 500.0, a[2]]), [0.0; 2]);
+        assert_eq!(teammate_spacing(a, [a[0] + 500.0, a[1], a[2]]), [0.0; 2]);
     }
 }

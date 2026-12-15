@@ -76,7 +76,7 @@ impl Fight {
         b.look(lists[1 - k], a.hips);
         (a.opp_side, a.opp_state) = (b.side, b.state());
         a.see(b, lists[1 - k]);
-        (a.hit, a.done) = (true, true);
+        (a.hit, a.done[0]) = (true, Some((1 - k) as u8));
         if a.pend.is_none() {
             a.pend = a.walk(lists[k], a.mv, a.frame);
         }
@@ -238,7 +238,7 @@ impl Fighter {
 
     pub fn crossover_grab(&self, l: &MoveList, floor: f32) -> Option<crate::crossover::Grab> {
         let (damage, ..) = l.hit_record(self.mv, |c, p| self.test(l, c, p))?;
-        if damage != 0x4000 || self.done || self.live == 0 {
+        if damage != 0x4000 || self.done[0].is_some() || self.live == 0 {
             return None;
         }
         let world = |p: [i32; 3]| Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32) / 1000.0 + Vec3::Y * floor;
@@ -307,7 +307,7 @@ impl Fighter {
     pub fn crossover_view(&self, l: &MoveList, floor: f32) -> View {
         let world = |p: [i32; 3]| Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32) / 1000.0 + Vec3::Y * floor;
         let hit = l.hit_record(self.mv, |c, p| self.test(l, c, p));
-        let blow = hit.filter(|h| !self.done && h.0 & 0x3fff != 0 && h.0 & 0x4000 == 0).map(|(damage, rx, cr, _)| {
+        let blow = hit.filter(|h| self.done[0].is_none() && h.0 & 0x3fff != 0 && h.0 & 0x4000 == 0).map(|(damage, rx, cr, _)| {
             let rec = l.moves.reactions.get(rx as usize).map(Vec::as_slice).unwrap_or_default();
             let down = |strong| reaction(rec, false, strong, false, self.opp_state, 0, cr).is_some_and(|(r, _)| falls(l, r));
             let rise = reaction(rec, false, false, false, self.opp_state, 0, cr).filter(|&(r, _)| falls(l, r)).and_then(|(r, _)| rise(l, r));
@@ -365,7 +365,7 @@ impl Fighter {
 
     pub fn crossover_connected(&mut self, blocked: bool, counter: bool) {
         self.hit = true;
-        self.done = true;
+        self.done[0] = Some(1);
         self.blocked = blocked;
         self.strong = counter;
     }

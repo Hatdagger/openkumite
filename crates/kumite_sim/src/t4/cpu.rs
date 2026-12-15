@@ -106,6 +106,8 @@ const ENTRY: i32 = 0x1000_0000;
 const GROUP: i32 = 0x0800_0000;
 const INPUT: i32 = 0x0100_0000;
 const DASHES: i32 = 0x0200_0000;
+/// A lent list's borrower's own list ([`super::OWN`]): its moves, entries and inputs.
+const HOME: i32 = 0x0400_0000;
 
 /// One candidate (0x3683E0: +0 its flag: 1 live, 0 out but restorable, -1 struck; +4 the move it leads to; +8 the
 /// cancel entry).
@@ -137,7 +139,7 @@ impl State {
     fn hu(&self, o: usize) -> u16 {
         self.h(o) as u16
     }
-    fn set(&mut self, o: usize, v: i32) {
+    pub fn set(&mut self, o: usize, v: i32) {
         if let Some(b) = self.0.get_mut(o..o + 4) {
             b.copy_from_slice(&v.to_le_bytes());
         }
@@ -230,7 +232,7 @@ impl Rec {
 /// A cancel entry's bytes (block 5 / 6, 20: +0 the command, +4 its requirements, +8 the destination, +0xC the option,
 /// +0x10 / +0x11 the window, +0x12 the frame (a group's count), +0x13 no input).
 #[derive(Clone, Copy, Default)]
-struct Ent([u32; 5]);
+struct Ent([u32; 5], i32);
 
 impl Ent {
     fn u8(&self, o: usize) -> u8 {
@@ -333,11 +335,21 @@ struct Run<'a> {
     force: Option<ForceSeat>,
 }
 
-impl Run<'_> {
+impl<'a> Run<'a> {
     /// A move's record by the CPU's tagged index.
     fn rec(&self, p: i32) -> Rec {
-        let l = if p & OPP_LIST != 0 { self.ol } else { self.ml };
-        Rec(l.moves.moves.get((p & 0xFFFF) as usize).copied().unwrap_or_default())
+        Rec(self.list(p).moves.moves.get((p & 0xFFFF) as usize).copied().unwrap_or_default())
+    }
+    /// The list a tag names: the opponent's, my own under a lent one ([`HOME`]), else mine.
+    fn list(&self, p: i32) -> &'a MoveList {
+        let ml: &'a MoveList = self.ml;
+        if p & OPP_LIST != 0 {
+            self.ol
+        } else if p & HOME != 0 {
+            ml.home.as_deref().unwrap_or(ml)
+        } else {
+            ml
+        }
     }
     /// My move (+0xC0) and the opponent's.
     fn my_move(&self) -> i32 {
@@ -354,32 +366,38 @@ impl Run<'_> {
             MOVE | OPP_LIST
         }
     }
-    /// A destination's move (0x1A03E8: 0x8000 | k my shortcut k; past my list's end the opponent's, a throw's moves).
-    fn dest(&self, d: u16) -> i32 {
-        let own = self.ml.moves.moves.len();
+    /// Entry `e`'s destination's move (0x1A03E8: 0x8000 | k shortcut k of its list, a lent one's my own list's; past
+    /// its list's end the opponent's, a throw's moves).
+    fn to(&self, e: Ent) -> i32 {
+        let (l, d) = (self.list(e.1), e.dest());
+        let own = l.moves.moves.len();
         if d & 0x8000 != 0 {
-            MOVE | self.ml.alias(u32::from(d & 0x7FFF)) as i32
+            let a = l.alias(u32::from(d & 0x7FFF));
+            // (TEKKEN FORCE [V PCSX2 walk 361]; VS keeps the lent list's, unproven against PCSX2's VS)
+            MOVE | (a & !super::OWN) as i32 | if a & super::OWN != 0 && self.force.is_some() { HOME } else { e.1 }
         } else if usize::from(d) < own || self.ol.moves.moves.len() < own {
-            MOVE | i32::from(d)
+            MOVE | e.1 | i32::from(d)
         } else {
             self.opp_list() | i32::from(d)
         }
     }
     /// A cancel entry by the CPU's tag.
     fn ent(&self, p: i32) -> Ent {
-        let t = if p & GROUP != 0 { &self.ml.moves.groups } else { &self.ml.moves.cancels };
-        Ent(t.get((p & 0xFFFF) as usize).copied().unwrap_or_default())
+        let l = self.list(p & HOME);
+        let t = if p & GROUP != 0 { &l.moves.groups } else { &l.moves.cancels };
+        Ent(t.get((p & 0xFFFF) as usize).copied().unwrap_or_default(), p & HOME)
     }
     /// The requirements of an entry pass for me (0x1A4620 through 0x1B5300; effects pass).
     fn passes(&mut self, e: Ent) -> bool {
         if let Some(v) = self.reqs.pop_front() {
             return v;
         }
-        e.0[1] == 0 || self.ml.reqs(e.0[1] as usize).iter().all(|&(c, p)| c & 0x8000 != 0 || self.me.test(self.ml, c, p))
+        let l = self.list(e.1);
+        e.0[1] == 0 || l.reqs(e.0[1] as usize).iter().all(|&(c, p)| c & 0x8000 != 0 || self.me.test(l, c, p))
     }
     /// An entry's requirements hold code `c` (0x1B5240).
     fn has_code(&self, e: Ent, c: u16) -> bool {
-        e.0[1] != 0 && self.ml.reqs(e.0[1] as usize).iter().any(|r| r.0 == c)
+        e.0[1] != 0 && self.list(e.1).reqs(e.0[1] as usize).iter().any(|r| r.0 == c)
     }
     /// The distance (gp-0x5318, the fighters' +0x20C) in whole mm (0x29FD50 truncates).
     fn dist(&self) -> i32 {
@@ -421,9 +439,10 @@ impl Cpu {
             for (i, v) in self.data.reach(l[k].body()).into_iter().chain(self.data.reach(l[1 - k].body())).enumerate() {
                 s.seth(0x3AC + 2 * i, i32::from(v));
             }
-            // (+0xAC / +0xB0: every character's hooks 0x1D4160 / 0x1D4168, set and returning -1)
+            // (+0xAC / +0xB0: the hooks 0x1D4160 / 0x1D4168 returning -1, from table 0x30D8D0 (characters 0..19) by
+            // 0x1D4170: +0xB0 by my own character (TEKKEN FORCE's soldiers, 20: none), +0xAC by one always there)
             s.set(0xAC, 1);
-            s.set(0xB0, 1);
+            s.set(0xB0, i32::from(l[k].character < 20));
             let r = (rand.rand() as u32).wrapping_add(rand.g2) & 0x7FFF;
             rand.g2 = rand.g2.wrapping_mul(5).wrapping_add(3);
             s.set(0x8C, i32::from(s.h(0x33E)) * ((r << 7) as i32 >> 15) / 256 + 0x3C);
@@ -486,6 +505,21 @@ impl Cpu {
         s.set(0x3C4, d as i32);
         s.set(0x3C8, l as i32);
         s.set(0x254, i32::from(s.h(0x36C).max(s.h(0x370))));
+    }
+
+    /// Side 0's 8 bytes past its end as the next slot's +0 / +4 (`next`'s), before this one thinks.
+    pub(super) fn tail_from(&mut self, next: &Cpu) {
+        if let (Some(t), Some(h)) = (self.side[0].0.get_mut(0x480..0x488), next.side[0].0.get(..8)) {
+            t.copy_from_slice(h);
+        }
+    }
+
+    /// The next slot's +0 / +4 as this one left them past its end (the picks' history shift 0x1C47BC writes one word
+    /// past +0x480).
+    pub(super) fn tail_to(&self, next: &mut Cpu) {
+        if let (Some(t), Some(h)) = (self.side[0].0.get(0x480..0x488), next.side[0].0.get_mut(..8)) {
+            h.copy_from_slice(t);
+        }
     }
 
     /// Side 0 as fighter `i`'s (0x1C3800's loop over TEKKEN FORCE's fighters: +0 not 1P's, +4 its index).
@@ -692,8 +726,9 @@ impl Run<'_> {
         if p & DASHES != 0 {
             return if p & 3 == 1 { self.d.inputs.dash.clone() } else { self.d.inputs.back_dash.clone() };
         }
-        let Some(&(_, n, first)) = self.ml.moves.inputs.get((p & 0xFFFF) as usize) else { return Vec::new() };
-        self.ml.moves.steps.iter().skip(first as usize).take(usize::from(n)).copied().collect()
+        let l = self.list(p & HOME);
+        let Some(&(_, n, first)) = l.moves.inputs.get((p & 0xFFFF) as usize) else { return Vec::new() };
+        l.moves.steps.iter().skip(first as usize).take(usize::from(n)).copied().collect()
     }
 
     /// Start playing a motion input (0x1C47E0): its first step now, the rest by [`Self::seq`].
@@ -713,7 +748,7 @@ impl Run<'_> {
                 0xFFFF
             }
             0x8005.. => {
-                self.play(INPUT | i32::from(cmd - 0x8005));
+                self.play(INPUT | m & HOME | i32::from(cmd - 0x8005));
                 0xFFFF
             }
             _ => {
@@ -752,7 +787,9 @@ impl Run<'_> {
         self.s.set(0xE4, self.s.w(0xE0));
         self.s.set(0xD8, 0);
         self.s.set(0xE0, 0);
-        if (super::HEALTH << 16) / 10 >= self.op.health << 16 {
+        // (TEKKEN FORCE reads its full health +0x6C0; VS and TAG BRAWL keep main's constant, unproven against PCSX2's VS)
+        let full = if self.force.is_some() { self.op.max_health } else { super::HEALTH };
+        if (full << 16) / 10 >= self.op.health << 16 {
             for o in [0x35C, 0x352, 0x354, 0x35A] {
                 self.s.seth(o, 0);
             }
@@ -846,7 +883,12 @@ impl Run<'_> {
         } else {
             self.s.add(0x2A0, 1);
         }
-        let coming = self.s.w(0x2A0) <= 0 && o.u8(0x30) != 0 && op_f <= i32::from(o.u8(0x31)) + 1;
+        // (0x1C6BD0: recovering counts as coming too [V PCSX2 Force walk]; VS keeps its rule, unproven against PCSX2's VS)
+        let coming = if self.force.is_some() {
+            self.s.w(0x2A0) > 0 || o.u8(0x30) != 0 && op_f <= i32::from(o.u8(0x31)) + 1
+        } else {
+            self.s.w(0x2A0) <= 0 && o.u8(0x30) != 0 && op_f <= i32::from(o.u8(0x31)) + 1
+        };
         self.s.set(0x29C, coming as i32);
         if coming && op_f < i32::from(o.u8(0x30)) - 3 {
             self.s.add(0xB8, 1);
@@ -993,7 +1035,7 @@ impl Run<'_> {
     /// The opponent's move's first cancel entry's window end (+0x0C -> +0x11).
     fn op_cancel0_end(&self, o: Rec) -> i32 {
         let first = o.u32(0xC) as usize;
-        i32::from(Ent(self.ol.moves.cancels.get(first).copied().unwrap_or_default()).u8(0x11))
+        i32::from(Ent(self.ol.moves.cancels.get(first).copied().unwrap_or_default(), 0).u8(0x11))
     }
 }
 
@@ -1141,7 +1183,7 @@ impl Run<'_> {
             Filter::F1cad90 => (m8 & 0x1_0000 != 0 || matches!(m8 & 0xFFFF, 0x51F | 0x10F)) && m8 & 0x40_0000 == 0,
             Filter::F1cadd8 => {
                 let first = self.ml.moves.cancels.get(m.u32(0xC) as usize).copied().unwrap_or_default();
-                self.has_code(Ent(first), 0x55) && m8 & 0x40_0000 == 0
+                self.has_code(Ent(first, 0), 0x55) && m8 & 0x40_0000 == 0
             }
             Filter::F1cae30 | Filter::F1caf00 => {
                 let first = i32::from(m.u8(0x30));
@@ -1207,15 +1249,16 @@ impl Run<'_> {
         let mut n = 0usize;
         let f = i32::from(self.me.frame as i16);
         let first = self.rec(self.s.w(0x80)).u32(0xC) as usize;
-        let mut full = self.scan(first, &mut n, &mut skip, |e| (i32::from(e.u8(0x10))..=i32::from(e.u8(0x11))).contains(&f));
+        let mut full = self.scan(first, 0, &mut n, &mut skip, |e| (i32::from(e.u8(0x10))..=i32::from(e.u8(0x11))).contains(&f));
         if next && !full {
             // (0x1C83D4) the end entry, open now, to another move: that move's entries open at its start
             let end = self.ml.moves.cancels.iter().skip(first).take(4000).position(|e| e[0] as u16 == 0x8000);
-            if let Some(end) = end.map(|k| Ent(self.ml.moves.cancels[first + k])) {
-                let to = self.dest(end.dest());
+            if let Some(end) = end.map(|k| Ent(self.ml.moves.cancels[first + k], 0)) {
+                // (a lent list's end leads to my own list's move: its entries are my own list's, 0x1A03E8 bit 15)
+                let to = self.to(end);
                 if (i32::from(end.u8(0x10))..=i32::from(end.u8(0x11))).contains(&f) && to != self.my_move() {
                     let list = self.rec(to).u32(0xC) as usize;
-                    full = self.scan(list, &mut n, &mut skip, |e| e.u8(0x10) < 2);
+                    full = self.scan(list, to & HOME, &mut n, &mut skip, |e| e.u8(0x10) < 2);
                 }
             }
         }
@@ -1231,20 +1274,21 @@ impl Run<'_> {
 
     /// One list's entries into the candidates (from `first` to its 0x8000; 0x8003 its group's +0x12 entries): true when
     /// the table is full.
-    fn scan(&mut self, first: usize, n: &mut usize, skip: &mut i32, open: impl Fn(Ent) -> bool) -> bool {
+    fn scan(&mut self, first: usize, home: i32, n: &mut usize, skip: &mut i32, open: impl Fn(Ent) -> bool) -> bool {
         let chr = i32::from(self.ml.character);
         let difficulty = self.s.w(0x3C4);
+        let l = self.list(home);
         for i in first..first + 4000 {
-            let Some(&e) = self.ml.moves.cancels.get(i) else { break };
-            let e = Ent(e);
+            let Some(&e) = l.moves.cancels.get(i) else { break };
+            let e = Ent(e, home);
             if e.cmd() == 0x8000 {
                 break;
             }
             let entries: Vec<(i32, Ent)> = if e.cmd() == 0x8003 {
                 let g = usize::from(e.dest());
-                (0..usize::from(e.u8(0x12))).filter_map(|k| self.ml.moves.groups.get(g + k).map(|&x| (ENTRY | GROUP | (g + k) as i32, Ent(x)))).collect()
+                (0..usize::from(e.u8(0x12))).filter_map(|k| l.moves.groups.get(g + k).map(|&x| (ENTRY | GROUP | home | (g + k) as i32, Ent(x, home)))).collect()
             } else {
-                vec![(ENTRY | i as i32, e)]
+                vec![(ENTRY | home | i as i32, e)]
             };
             for (tag, e) in entries {
                 if !open(e) {
@@ -1257,7 +1301,7 @@ impl Run<'_> {
                 if *n >= CANDIDATES {
                     return true;
                 }
-                let m = self.dest(e.dest());
+                let m = self.to(e);
                 self.cand[*n].mv = m;
                 if self.rec(m).u32(4) & 0x80_0000 != 0 {
                     continue;
@@ -1372,7 +1416,7 @@ impl Run<'_> {
         if lo != 1 || at >= hi || at == 1 || hi == 0xFF {
             return false;
         }
-        let m = self.rec(self.dest(e.dest()));
+        let m = self.rec(self.to(e));
         let (m4, m8) = (m.u32(4), m.u32(8));
         (m.u8(0x1D) == 0 || m4 & 0x8_0000 != 0 || m8 & 0x20_0000 != 0) && m.u8(0x30) != 0 && m8 & 0x40_0000 == 0 && m4 & 0x2_0000 == 0 && (self.reaches(m, self.s.w(0x18), 0) || m4 & 0x1_0000 != 0)
     }
@@ -1670,13 +1714,13 @@ impl Run<'_> {
         let mut out = Vec::new();
         for i in first..first + 4000 {
             let Some(&e) = self.ml.moves.cancels.get(i) else { break };
-            let e = Ent(e);
+            let e = Ent(e, 0);
             if e.cmd() == 0x8000 {
                 break;
             }
             if e.cmd() == 0x8003 {
                 let g = usize::from(e.dest());
-                out.extend((0..usize::from(e.u8(0x12))).filter_map(|k| self.ml.moves.groups.get(g + k).map(|&x| (ENTRY | GROUP | (g + k) as i32, Ent(x)))));
+                out.extend((0..usize::from(e.u8(0x12))).filter_map(|k| self.ml.moves.groups.get(g + k).map(|&x| (ENTRY | GROUP | (g + k) as i32, Ent(x, 0)))));
             } else {
                 out.push((ENTRY | i as i32, e));
             }
@@ -1726,7 +1770,7 @@ impl Run<'_> {
             2
         } else if self.has_code(e, 0x5D) {
             if e.cmd() > 0x8004 {
-                self.play(INPUT | i32::from(e.cmd() - 0x8005));
+                self.play(INPUT | e.1 | i32::from(e.cmd() - 0x8005));
                 0x8005
             } else {
                 i32::from(e.u16(2) & 0xF)
@@ -2050,7 +2094,7 @@ impl Run<'_> {
     fn list_12c(&mut self) -> i32 {
         let mut n = 0;
         for (tag, e) in self.entries(self.s.w(0x80)) {
-            if self.rec(self.dest(e.dest())).u32(0x28) & 0x7FF_FFFF & 0x10_0000 == 0 {
+            if self.rec(self.to(e)).u32(0x28) & 0x7FF_FFFF & 0x10_0000 == 0 {
                 continue;
             }
             self.s.set(0x12C + 4 * n, tag);
@@ -2070,7 +2114,7 @@ impl Run<'_> {
         let roll = self.r.rand() & 0xFFF;
         let mut n = 0;
         for (tag, e) in self.entries(self.s.w(0x80)) {
-            let m = self.rec(self.dest(e.dest()));
+            let m = self.rec(self.to(e));
             let (m4, m8) = (m.u32(4), m.u32(8));
             if self.s.w(0x294) != 0 && m8 & 0x40_0000 != 0 {
                 continue;
@@ -2108,7 +2152,7 @@ impl Run<'_> {
             if e.u8(0x10) != 1 || e.u8(0x11) != e.u8(0x12) {
                 continue;
             }
-            if self.rec(self.dest(e.dest())).u32(0x28) & 0x7FF_FFFF & 0x10_0000 != 0 && self.chance(0x380) {
+            if self.rec(self.to(e)).u32(0x28) & 0x7FF_FFFF & 0x10_0000 != 0 && self.chance(0x380) {
                 continue;
             }
             self.s.set(0x220 + 4 * n, tag);
@@ -2268,13 +2312,13 @@ impl Run<'_> {
             let mut out = Vec::new();
             for i in first..first + 4000 {
                 let Some(&e) = r.ml.moves.cancels.get(i) else { break };
-                let e = Ent(e);
+                let e = Ent(e, 0);
                 if e.cmd() == 0x8000 {
                     break;
                 }
                 out.push(if e.cmd() == 0x8003 {
                     let g = usize::from(e.dest());
-                    (0..usize::from(e.u8(0x12))).filter_map(|k| r.ml.moves.groups.get(g + k).map(|&x| Ent(x))).collect()
+                    (0..usize::from(e.u8(0x12))).filter_map(|k| r.ml.moves.groups.get(g + k).map(|&x| Ent(x, 0))).collect()
                 } else {
                     vec![e]
                 });
@@ -2283,7 +2327,7 @@ impl Run<'_> {
         };
         for g in groups(self, first) {
             for e in g {
-                if self.rec(self.dest(e.dest())).u16(0x14) != motion || !open(e) {
+                if self.rec(self.to(e)).u16(0x14) != motion || !open(e) {
                     continue;
                 }
                 if self.gate(e) && self.passes(e) {
@@ -2296,14 +2340,14 @@ impl Run<'_> {
             return true;
         }
         let Some(end) = self.ml.moves.cancels.iter().skip(first).take(4000).find(|e| e[0] as u16 == 0x8000) else { return false };
-        let end = Ent(*end);
-        let to = self.dest(end.dest());
+        let end = Ent(*end, 0);
+        let to = self.to(end);
         if to == self.my_move() || !open(end) {
             return false;
         }
         for g in groups(self, self.rec(to).u32(0xC) as usize) {
             for e in g {
-                if self.rec(self.dest(e.dest())).u16(0x14) != motion || e.u8(0x10) != 1 || !open(e) {
+                if self.rec(self.to(e)).u16(0x14) != motion || e.u8(0x10) != 1 || !open(e) {
                     continue;
                 }
                 if self.gate(e) && self.passes(e) {
@@ -3182,7 +3226,7 @@ impl Run<'_> {
     fn one_of(&mut self, list: &[i32]) -> (i32, i32) {
         let k = self.r.below(list.len() as i32).clamp(0, list.len() as i32 - 1) as usize;
         let tag = list[k];
-        (tag, self.dest(self.ent(tag).dest()))
+        (tag, self.to(self.ent(tag)))
     }
 
     /// Input entry `tag` to move `m` and commit to it.
@@ -3317,7 +3361,7 @@ impl Run<'_> {
         let e = self.ent(tag);
         let f = i32::from(self.me.frame as i16);
         let open = (i32::from(e.u8(0x10))..=i32::from(e.u8(0x11))).contains(&f) && self.gate(e) && self.passes(e);
-        let first = i32::from(self.rec(self.dest(e.dest())).u8(0x30));
+        let first = i32::from(self.rec(self.to(e)).u8(0x30));
         if !open || self.me.off_size() >= 0x2000 || first != 0 && self.s.w(0x298) < first {
             self.s.set(0x258, 0);
             return false;
@@ -3665,7 +3709,7 @@ pub fn walls_around(walls: &[super::Wall], h: [f32; 3], turn: f32) -> [bool; 16]
 
 /// The way from `a` to `b` crosses wall `w` (0x1B9960: the points on either side of its plane, the crossing within the
 /// quad, 0x1B7770).
-fn crosses((q, normal): &super::Wall, a: [f32; 3], b: [f32; 3]) -> bool {
+pub(super) fn crosses((q, normal): &super::Wall, a: [f32; 3], b: [f32; 3]) -> bool {
     let dot = |u: [f32; 3], v: [f32; 3]| u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
     let len = (normal[0] * normal[0] + normal[2] * normal[2]).sqrt();
     if len == 0.0 {
