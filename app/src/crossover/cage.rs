@@ -87,7 +87,7 @@ pub(super) fn frame_duel(cam: &mut Camera, aspect: f32, pair: [Vec3; 2], height:
 /// The Tag root stays close to the ground through some somersaults.
 /// Use the actual joints, also during replay, and allow extra space at
 /// the bottom for the winner banner when the fighter kneels.
-pub(super) fn frame_tekken(cam: &mut Camera, points: impl Iterator<Item = Vec3>, winner: bool) {
+pub(super) fn frame_fighter(cam: &mut Camera, points: impl Iterator<Item = Vec3>, winner: bool) {
     let view = cam.view();
     let half = (cam.fov_y * 0.5).tan();
     let (upper, lower) = if winner { (0.88, 0.51) } else { (0.66, 0.88) };
@@ -283,7 +283,7 @@ mod tests {
         let mut cam = Camera::new(eye, eye + (focus - eye).normalize(), 32f32.to_radians());
         let hair = Vec3::Y * 4.96;
         let feet = Vec3::Y * 2.79;
-        frame_tekken(&mut cam, [hair, feet].into_iter(), true);
+        frame_fighter(&mut cam, [hair, feet].into_iter(), true);
         clear_deck(&mut cam, focus, 3.25);
         let vp = cam.projection(16. / 9.) * cam.view();
         assert!(cam.eye.y >= 3.25);
@@ -296,7 +296,7 @@ mod tests {
         for winner in [false, true] {
             let mut cam = Camera::new(Vec3::new(0., 1.65, 3.2), Vec3::Y * 1.3, 40f32.to_radians());
             let top = Vec3::Y * if winner { 1.1 } else { 3.4 };
-            frame_tekken(&mut cam, [Vec3::ZERO, top].into_iter(), winner);
+            frame_fighter(&mut cam, [Vec3::ZERO, top].into_iter(), winner);
             let vp = cam.projection(16. / 9.) * cam.view();
             assert!(vp.project_point3(top).y < if winner { 0.88 } else { 0.66 });
             assert!(vp.project_point3(Vec3::ZERO).y > if winner { -0.51 } else { -0.88 });

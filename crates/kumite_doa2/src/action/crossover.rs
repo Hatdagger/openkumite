@@ -34,6 +34,8 @@ pub struct Cross {
     /// its frames to its first active frame (+0x39 1) and its hold kind (the attack record's +0x18: 0..5 a hold of its
     /// height catches it, even a punch, odd a kick; 0xFFEB.. a miss, 0x2C1A68) and its reaction's rise (Attack::rise).
     proxies: Vec<(u16, bool, u16, u8, u32, i16, f32)>,
+    /// Frames until control returns after a clean hit and after a guard, by action.
+    recovery: Vec<[u32; 2]>,
     down: u16,
     /// A hold or throw this side started against the stand-in: the stand-in is the partner until both recover.
     pub paired: bool,
@@ -64,6 +66,16 @@ impl Cross {
     /// Fighter `name` (the pack's gameplay name: `kasumi`), character id `chr` (5 Kasumi), costume `costume`, from the
     /// pack's game root, standing on a flat floor at `floor` metres; `cpu`: the game's own CPU plays it (crate::cpu).
     pub fn load(root: &Path, name: &str, chr: u8, costume: u8, floor: f32, cpu: bool) -> Result<Self> {
+        Self::load_inner(root, name, chr, costume, floor, cpu, false)
+    }
+
+    /// BR3 plays its own poses but needs DOA2's hit and guard durations. Tekken
+    /// chooses its own reaction records and needs only the original move proxies.
+    pub fn load_for_br3(root: &Path, name: &str, chr: u8, costume: u8, floor: f32, cpu: bool) -> Result<Self> {
+        Self::load_inner(root, name, chr, costume, floor, cpu, true)
+    }
+
+    fn load_inner(root: &Path, name: &str, chr: u8, costume: u8, floor: f32, cpu: bool, measure_stun: bool) -> Result<Self> {
         let index = json(root, "motion/index.json")?;
         let mot = |n: &str| -> Result<crate::mot::Mot> {
             let file = index[n].as_str().with_context(|| format!("motion/index.json: no {n}"))?;
@@ -90,30 +102,51 @@ impl Cross {
         }
         anyhow::ensure!(f.e4e1 == 1, "the Dead or Alive 2 fight did not start");
         let mut proxies = Vec::new();
+        let mut recovery = vec![[0; 2]; d[0].actions.len()];
         let down = (0..d[0].actions.len() as u16).find(|&a| d[0].actions[usize::from(a)][2] == 0xC).unwrap_or(0);
         for (k, r) in d[0].actions.iter().enumerate() {
             let Some(at) = d[0].attacks.get(usize::from(r[3])) else { continue };
             if !(2..=3).contains(&r[2]) || at.damage == 0 {
                 continue;
             }
-            // a knockdown: the game's own reaction to it landing (as Self::step lands a blow) lays her down (state 0xC)
-            // before she stands again; its rise: her hips' (bone 2) highest over their first height until then
-            let mut g = f.clone();
-            land(&mut Ac { f: &mut g, d: [&d[0], &d[1]], c: &c }, k as u16, false);
-            let ground = g.sides[0].pos[1];
-            let hips = |g: &crate::commands::Fight| g.sides[0].sk.bones[2].0[3][1] - ground;
-            let (first, mut top, mut struck) = (hips(&g), hips(&g), false);
-            // (a bound only: a reaction ends well within it)
-            for n in 0..240 {
-                (g.fdab, g.e5a6, g.fbba) = (1, 5, if n == 0 { 0 } else { 2 });
-                crate::frame(&mut g, [&d[0], &d[1]], &c, &tiers, [Pad::default(); 2], None);
-                top = top.max(hips(&g));
-                struck |= g.sides[0].state != 0;
-                if struck && matches!(g.sides[0].state, 0 | 0xC) {
-                    break;
+            // State 0xC before standing means a knockdown. The rise is the peak
+            // height of the hips (bone 2) relative to their initial height.
+            let probes = if measure_stun { 2 } else { 1 };
+            for (blocked, duration) in recovery[k].iter_mut().take(probes).enumerate() {
+                let mut g = f.clone();
+                if measure_stun {
+                    // Don't let a CPU move, evade or guard during a clean-hit probe.
+                    g.sides[0].b0 = 1;
+                }
+                // Settle into standing or low FREE before contact, then release the pad.
+                let free = if at.level & 3 == 3 { 0x4080 } else { 0x80 };
+                if blocked == 1 {
+                    for _ in 0..6 {
+                        (g.fdab, g.e5a6, g.fbba) = (1, 5, 2);
+                        crate::frame(&mut g, [&d[0], &d[1]], &c, &tiers, [Pad::from_pad(free, free), Pad::default()], None);
+                    }
+                }
+                land(&mut Ac { f: &mut g, d: [&d[0], &d[1]], c: &c }, k as u16, false);
+                let ground = g.sides[0].pos[1];
+                let hips = |g: &crate::commands::Fight| g.sides[0].sk.bones[2].0[3][1] - ground;
+                let (first, mut top, mut struck) = (hips(&g), hips(&g), false);
+                for n in 0..240 {
+                    (g.fdab, g.e5a6, g.fbba) = (1, 5, if n == 0 { 0 } else { 2 });
+                    let pad = if n == 0 && blocked == 1 { Pad::from_pad(free, free) } else { Pad::default() };
+                    crate::frame(&mut g, [&d[0], &d[1]], &c, &tiers, [pad, Pad::default()], None);
+                    top = top.max(hips(&g));
+                    struck |= g.sides[0].state != 0;
+                    if struck && matches!(g.sides[0].state, 0 | 0xC) {
+                        if measure_stun {
+                            *duration = n;
+                        }
+                        break;
+                    }
+                }
+                if blocked == 0 {
+                    proxies.push((u16::from(at.level & 3), g.sides[0].state == 0xC, k as u16, at.damage, 0, at.hold, top / first - 1.0));
                 }
             }
-            proxies.push((u16::from(at.level & 3), g.sides[0].state == 0xC, k as u16, at.damage, 0, at.hold, top / first - 1.0));
         }
         for p in &mut proxies {
             let mut g = f.clone();
@@ -136,6 +169,7 @@ impl Cross {
             before: 0,
             previous: None,
             proxies,
+            recovery,
             down,
             paired: false,
             partner_health: 10000,
@@ -237,7 +271,12 @@ impl Cross {
             Level::Mid | Level::Ground => 2,
             Level::Low | Level::SpecialLow => 3,
         };
-        let kick = attack.name.starts_with("t4_").then_some(attack.limb > 12);
+        let kick = if attack.name.starts_with("br3_") {
+            // BR3's hand slots are 10 and 14, its feet 17 and 20.
+            Some(matches!(attack.limb, 17 | 20))
+        } else {
+            attack.name.starts_with("t4_").then_some(attack.limb > 12)
+        };
         let best = |knock: Option<bool>| {
             self.proxies
                 .iter()
@@ -496,6 +535,8 @@ impl Cross {
         let attack = self.d[0].attacks.get(usize::from(self.d[0].actions.get(usize::from(s.action)).map_or(0xFF, |r| r[3]))).filter(|_| active && s.b32 == 0).map(|at| {
             let pair = |i: usize| if s.sc.e440 == -1 { usize::from(*crate::skeleton::PAIRS.get(i).unwrap_or(&(i as u8))) } else { i };
             let damage = i32::from(at.damage) * 10000 / HEALTH;
+            let [stun, guard_stun] = self.recovery.get(usize::from(s.action)).copied().unwrap_or_default();
+            let limbs = (0..15).filter(|&i| s.sc.hp19[pair(i)][0] == 1 && s.sk.hit_radius[i] >= 0.0);
             let knocks = self.proxies.iter().any(|x| x.2 == s.action && x.1);
             Attack {
                 name: format!("doa2_{:03x}", s.action),
@@ -508,17 +549,17 @@ impl Cross {
                 native_damage: i32::from(at.damage),
                 impulses: None,
                 turn: None,
-                limb: 0,
-                stun: 0,
+                limb: limbs.clone().next().unwrap_or_default() as u32,
+                stun,
                 knockdown: knocks,
                 counter_knockdown: knocks,
                 rise: None,
-                counter_stun: 0,
-                guard_stun: 0,
+                counter_stun: stun,
+                guard_stun,
                 // the counter blows' 1.25 (0x2CDBD0)
                 counter_percent: 125,
                 unblockable: false,
-                volumes: (0..15).filter(|&i| s.sc.hp19[pair(i)][0] == 1 && s.sk.hit_radius[i] >= 0.0).map(|i| self.sweep(p, i, Vec3::from_slice(&s.sk.hits[i][..3]), s.sk.hit_radius[i])).collect(),
+                volumes: limbs.map(|i| self.sweep(p, i, Vec3::from_slice(&s.sk.hits[i][..3]), s.sk.hit_radius[i])).collect(),
             }
         });
         let way = s.b1c as i32;

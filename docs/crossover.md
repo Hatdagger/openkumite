@@ -1,7 +1,8 @@
 # Experimental desktop crossover
 
 Play offline with one Tekken Tag Tournament or Tekken 4 fighter against a Virtua Fighter 4 Evolution,
-Dead or Alive 2 or Bloody Roar 3 opponent. The fighters share one arena and one round clock.
+Dead or Alive 2 or Bloody Roar 3 opponent. A Dead or Alive 2 fighter can also face a Bloody Roar 3 fighter.
+The fighters share one arena and one round clock.
 Share a keyboard or hand either side to the CPU.
 
 Open [Game data](../README.md#assets) in OpenKumite, or run `openkumite --game-data`.
@@ -119,8 +120,10 @@ strike’s active frames from forward reach and motion across the full clip for 
 includes late spinning kicks and punches that lead with the elbow. Body and attack volumes
 follow the same blended joints you see as the fighter crouches, stands or starts a strike.
 The slow-motion replay plays contact effects at half speed and hides the final health bars and clock.
-Crossover sets damage and stun. Beast strikes retain their 25% damage bonus. Tekken can throw a BR3 opponent and the pose
-uses that fighter's own skeleton. BR3 throws, full command strings, in-fight voice scripts
+Crossover sets damage and stun. Beast strikes retain their 25% damage bonus.
+Tekken and DOA2 can throw a BR3 opponent. The victim uses their own skeleton.
+DOA2 holds can also catch a BR3 strike. The adapter uses the striking hand or foot to pick the matching hold.
+BR3 throws, full command strings, in-fight voice scripts
 and Beast Drives remain outside this mode. Launch Bloody Roar 3 from the main menu for its
 original game rules.
 
@@ -199,12 +202,13 @@ does not force animations or damage. Manual controls already reach these moves.
 The report's `attacks_observed` lists the actual active motions, including
 whiffs, so a requested special that failed to come out is not counted.
 
-P1 uses WASD and U/I/O/P for directions and Tekken 1/2/3/4. P2 uses the arrows
-and J/K/L for VF4 guard/punch/kick. Space pauses; Enter restarts the match;
-Escape exits. Losing window focus pauses and releases held keys.
+P1 uses WASD to move. U/I/O/P are Tekken 1/2/3/4. In DOA2, U/I/O are FREE, punch and kick.
+P2 uses the arrows and J/K/L for guard, punch and kick. H requests Beast form in BR3.
+Space pauses, Enter restarts the match and Escape exits. Losing window focus pauses and releases held keys.
 
 The route is CLI-only and offline. It does not change the selected main game or
-write progression records. The first seat takes TTT or T4 and the second takes VF4, DOA2 or BR3.
+write progression records. The first seat takes TTT or T4 against VF4, DOA2 or BR3.
+It also takes DOA2 against BR3.
 Use `ttt:NAME[:COSTUME]` for Tag, `t4:NAME` for the first T4 costume and `vf4:CODE` for VF4.
 Arena names or IDs use `t4:NAME`, `t4:ID`, `ttt:NAME/ID`, `doa2:stage36`, `doa2:stage38`, `doa2:stage44` or `vf4:NAME/CODE`.
 
@@ -249,6 +253,29 @@ T4 fighters retain their native local simulation height while their models and
 contact volumes are placed on the VF4 stage floor, including raised platforms.
 
 ## Dead or Alive 2 fighters
+
+### Kasumi vs. Jenny
+
+Use the same packs as for Yoshimitsu vs. Bakuryu. Choose `--player doa2:NAME[:NN]` with
+`--opponent br3:NAME[:COSTUME]`. This example records a single CPU round at 360p on the sunset rig.
+
+```sh
+openkumite --assets ROOT --mode crossover --player doa2:kasumi --opponent br3:jenny \
+  --stage doa2:stage38 --positions -0.92,0,0.92,0 --ai 1,2 --rounds 1 \
+  --size 640x360 --frames 5500 --video Kasumi-vs-Jenny-360p.mp4
+```
+
+For a live match, omit `--frames` and `--video`. Choose `--ai 2` to play Kasumi, `--ai 1`
+to play Jenny or omit `--ai` to share a keyboard. Kasumi can guard with U, throw with U + I
+and hold with Back + U. A scripted DOA2 player uses `g`, `p` and `k` in `--p1` or `--p2`.
+The CPU resumes when the script ends if its seat is in `--ai`.
+
+DOA2 measures the time to recover from each strike in copies of its own fight. Jenny uses
+those timings for ordinary hits and blocks, with BR3's own poses, knockdowns and Beast gauge.
+The match report gives the DOA2 seat in `doa2.seat` and the CPU settings in `doa2.native_cpu`
+and `br3.native_cpu`.
+
+### Tekken vs. DOA2
 
 `--opponent doa2:NAME[:NN]` (for example `doa2:kasumi`, costume `NN`, default 00) puts a
 Dead or Alive 2 Hardcore fighter in the second seat. It needs `ROOT/packs/doa2/assets/`.
@@ -302,9 +329,9 @@ foreign fighter stands. Crossover decisions for DOA2 rules with no counterpart:
 - Her parts keep DOA2's own lighting formula but take the VF4 arena's lights; the arena's ambient
   counts by half, as VF4 materials take a share of it. Her drop shadow is the VF4 fighters' kind
   (her opaque triangles flattened on the floor). She raises no TTT landing dust.
-- Under `--ai 2` DOA2's own CPU plays her (`kumite_doa2::cpu`, 0x2040C8, VS at NORMAL as
+- With the DOA2 seat in `--ai`, DOA2's own CPU plays her (`kumite_doa2::cpu`, 0x2040C8, VS at NORMAL as
   `round::start` sets a CPU side): it picks her strings, follow-ups, guards and holds itself and
-  learns the opponent's habits from the stand-in's actions. Without `--ai 2` the pad drives her.
+  learns the opponent's habits from the stand-in's actions. Otherwise the pad drives her.
   A T4 opponent plays with Tekken 4's own CPU (above).
 - DOA2's own CPU: what it reads of its foe is the stand-in, kept in step with the foreign
   fighter each frame (crossover decisions):

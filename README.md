@@ -20,7 +20,7 @@ Conversion is built in. The repository contains no game data.
 | Bloody Roar 2 | **alpha** | PlayStation, USA (SCUS-94424) |
 | Bloody Roar 3 | **alpha** | PlayStation 2, USA (SLUS-20212) or Europe (SLES-50203) |
 
-You can also [play as Bakuryu against Yoshimitsu](#experimental-crossover) in an offline desktop match.
+You can also [play Kasumi vs. Jenny or Bakuryu vs. Yoshimitsu](#experimental-crossover) offline on desktop.
 
 Tekken 3 also supports optional fighters from Tekken 2 (PlayStation, USA v1.1), Counter-Strike
 levels from Half-Life and arcade stages from MAME’s `tekken3.zip`.
@@ -77,7 +77,7 @@ the conversion log or drop a disc image onto the corresponding game.
 | Tekken Tag Tournament (PlayStation 2, USA v2.00, SLUS-20001) | its disc image | Tekken Tag Tournament with its own menus, modes, HUD and OpenKumite's Tag Brawl. Also required for crossover matches. |
 | Tekken 4 (PlayStation 2, Europe, SCES-50878) | its disc image and the Tekken Tag Tournament pack | Tekken 4 and 12 optional arenas for Tag Tournament. Enable them in **Options → Game options → Tekken 4 arenas**. |
 | Virtua Fighter 4 Evolution (PlayStation 2, USA, SLUS-20616) | its disc image | a game of its own, in **alpha**. Also required for crossover matches. |
-| Dead or Alive 2 Hardcore (PlayStation 2, USA, SLUS-20071) | its disc image | a game of its own, in **alpha**, on the desktop. Adds DOA2 opponents to crossover matches. |
+| Dead or Alive 2 Hardcore (PlayStation 2, USA, SLUS-20071) | its disc image | a game of its own, in **alpha**, on the desktop. Adds DOA2 fighters and stages to crossover matches. |
 | Bloody Roar (PlayStation, USA, SCUS-94199) | its disc image and the Bloody Roar 2 pack | Four fighters and eleven stages in a dedicated versus mode. Also adds them to Bloody Roar 2. |
 | Bloody Roar 2 (PlayStation, USA, SCUS-94424) | its disc image | Bloody Roar 2 and the base pack for Bloody Roar. |
 | Bloody Roar 3 (PlayStation 2, USA, SLUS-20212 or Europe, SLES-50203) | either disc image | Bloody Roar 3 and its fighters for crossover matches. |
@@ -520,14 +520,26 @@ Each game uses its own collision rules and move data.
 ## Experimental crossover
 
 Play offline on desktop with a Tekken Tag Tournament or Tekken 4 fighter against a Virtua Fighter 4 Evolution,
-Dead or Alive 2 or Bloody Roar 3 opponent.
+Dead or Alive 2 or Bloody Roar 3 opponent. You can also play a Dead or Alive 2 fighter against Bloody Roar 3.
 
-**Play as Bakuryu against CPU Yoshimitsu on the DOA2 night rig.**
 Use [Game data](#assets) to convert Tekken Tag Tournament, Virtua Fighter 4 Evolution,
 Dead or Alive 2 Hardcore and Bloody Roar 3 into the same asset folder. Crossover requires the VF4 pack
 even on other games' stages. The HUD and announcer use Tekken 3 data from the Tag pack's extras or a separate
 Tekken 3 conversion. Replace `/path/to/assets` with the folder that contains `packs/` and run this from
 the repository root.
+
+**Play as Kasumi against CPU Jenny on the DOA2 sunset rig**
+
+```sh
+cargo run --release --bin openkumite -- \
+  --assets "/path/to/assets" --mode crossover \
+  --player doa2:kasumi --opponent br3:jenny --stage doa2:stage38 --ai 2
+```
+
+Move with WASD. Use U to guard, I to punch, O to kick and U + I to throw.
+Use `--ai 1` to play as Jenny with the player 2 controls below, or `--ai 1,2` to watch both CPUs.
+
+**Play as Bakuryu against CPU Yoshimitsu on the DOA2 night rig**
 
 ```sh
 cargo run --release --bin openkumite -- \
@@ -546,7 +558,7 @@ The cage’s front board shows the matchup. All three boards scroll the same wel
 They use the engine font because the current DOA2 export omits the original letter meshes.
 The other board messages and breakable cage sides are still missing.
 
-| Bakuryu (player 2) | Keyboard |
+| Bloody Roar 3 (player 2) | Keyboard |
 |---|---|
 | Walk | Left or Right |
 | Sidestep | Up |

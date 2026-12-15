@@ -12,6 +12,10 @@ fn capture(name: &str, opponent: &str, args: &[&str]) -> Result<Value> {
 }
 
 fn capture_checked(name: &str, opponent: &str, args: &[&str], check: impl FnOnce(&Path) -> Result<()>) -> Result<Value> {
+    capture_pair(name, "ttt:yoshimitsu", opponent, args, check)
+}
+
+fn capture_pair(name: &str, player: &str, opponent: &str, args: &[&str], check: impl FnOnce(&Path) -> Result<()>) -> Result<Value> {
     let root = PathBuf::from(std::env::var("OPENKUMITE_ASSETS")?);
     let work = std::env::temp_dir().join(format!("openkumite_br3_cross_{}_{name}", std::process::id()));
     fs::create_dir_all(&work)?;
@@ -22,7 +26,7 @@ fn capture_checked(name: &str, opponent: &str, args: &[&str], check: impl FnOnce
         .env("OPENKUMITE_SAVE_DIR", &work)
         .arg("--assets")
         .arg(&root)
-        .args(["--mode", "crossover", "--player", "ttt:yoshimitsu", "--opponent", opponent, "--mute"])
+        .args(["--mode", "crossover", "--player", player, "--opponent", opponent, "--mute"])
         .args(args)
         .arg("--shot")
         .arg(&shot)
@@ -251,5 +255,55 @@ fn br3_disc_cpus_obey_scripted_seats_and_fight_from_either_side() -> Result<()> 
         let blocks = result["blocks"][1].as_u64().unwrap();
         assert!(hits + blocks > 0, "no contact for {code}");
     }
+    Ok(())
+}
+
+fn kasumi_jenny(name: &str, args: &[&str]) -> Result<Value> {
+    let mut options = vec!["--stage", "doa2:stage38", "--size", "640x360"];
+    options.extend_from_slice(args);
+    capture_pair(name, "doa2:kasumi", "br3:jenny", &options, |_| Ok(()))
+}
+
+#[test]
+#[ignore = "needs DOA2 Hardcore, TTT, VF4, T3 HUD and BR3 exports plus a GPU"]
+fn kasumi_and_jenny_play_to_a_result_with_both_cpus() -> Result<()> {
+    let r = kasumi_jenny("kasumi_jenny", &["--ai", "1,2", "--rounds", "1", "--frames", "5500"])?;
+    assert_eq!(r["fighters"], serde_json::json!(["KASUMI", "JENNY"]));
+    assert_eq!(r["doa2"]["seat"], 1);
+    assert_eq!(r["doa2"]["native_cpu"], true);
+    assert_eq!(r["br3"]["native_cpu"], true);
+    assert_eq!(r["phase"], "Over");
+    assert!(r["wins"][0] == 1 || r["wins"][1] == 1);
+    for i in 0..2 {
+        assert!(r["hits"][i].as_u64().is_some_and(|n| n > 0));
+        for axis in 0..3 {
+            assert!(r["positions"][i][axis].as_f64().is_some_and(f64::is_finite));
+        }
+    }
+    let moves = &r["attacks_observed"];
+    assert!(moves[0].as_array().is_some_and(|a| !a.is_empty() && a.iter().all(|m| m.as_str().is_some_and(|s| s.starts_with("doa2_")))));
+    assert!(moves[1].as_array().is_some_and(|a| a.iter().any(|m| m.as_str().is_some_and(|s| s.starts_with("br3_beast_")))));
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs DOA2 Hardcore, TTT, VF4, T3 HUD and BR3 exports plus a GPU"]
+fn kasumi_can_strike_and_throw_from_the_first_seat() -> Result<()> {
+    let play = |name, frames, p1, p2| kasumi_jenny(name, &["--no-intros", "--positions", "-0.4,0,0.4,0", "--frames", frames, "--p1", p1, "--p2", p2]);
+    // First jab lands at frame 114. Three frames later Jenny must still be
+    // in the hit or guard reaction, even if she keeps holding her guard.
+    let hit = play("kasumi_hit", "117", "n*3,p,n*50", "n")?;
+    assert_eq!(hit["hits"], serde_json::json!([1, 0]));
+    assert_eq!(hit["motions"][1], "br3_064");
+    let block = play("kasumi_block", "117", "n*3,p,n*50", "g")?;
+    assert_eq!(block["blocks"], serde_json::json!([1, 0]));
+    assert_eq!(block["health"], serde_json::json!([10000, 10000]));
+    assert_eq!(block["motions"][1], "br3_032");
+    let grab = play("kasumi_throw", "270", "n*3,g+p,n*170", "n")?;
+    assert_eq!(grab["throws"], serde_json::json!([1, 0]));
+    assert_eq!(grab["hits"], serde_json::json!([1, 0]));
+    assert_eq!(grab["health"][0], 10000);
+    assert!(grab["health"][1].as_i64().is_some_and(|h| (1..10000).contains(&h)));
+    assert_eq!(grab["motions"], serde_json::json!(["doa2_000", "br3_000"]));
     Ok(())
 }

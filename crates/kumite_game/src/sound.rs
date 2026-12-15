@@ -625,6 +625,23 @@ impl SoundData {
         self.step_actors(&fighters, &opponents, &voiced, &m.hits, &m.fight.data, m.fight.frame, state, banks, characters)
     }
 
+    /// The shared Tag effect bank, without advancing a dummy fighter's move or voice scripts.
+    pub fn crossover_impact(&self, hit: &kumite_sim::HitEvent, kick: bool, arena: usize) -> Option<Sound> {
+        let tag = self.tag.as_ref()?;
+        let im = &tag.impacts;
+        let band = im.damage_bands.iter().filter(|&&b| hit.base_damage >= b).count();
+        let id = if hit.blocked {
+            im.blocked
+        } else if hit.health <= 0 {
+            im.ko[usize::from(kick)]
+        } else if kick {
+            im.legs[band]
+        } else {
+            im.arms.rows.get(band)?[0]
+        };
+        tag.sound(id, 0, arena, false)
+    }
+
     /// The TTT participant's sounds in a mixed match. The VF4 participant has its
     /// own sound player; no second Tekken voice bank is advanced.
     pub fn crossover(&self, game: &Game, hits: &[kumite_sim::HitEvent], state: &mut SoundState) -> Vec<Sound> {

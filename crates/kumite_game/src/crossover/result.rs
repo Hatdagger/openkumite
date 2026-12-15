@@ -70,7 +70,7 @@ impl Match {
                 self.timeout_loser_frames = if let (1, Some(b)) = (loser, &mut self.br3) {
                     b.stance();
                     180
-                } else if let (1, Some(_)) = (loser, &self.doa2) {
+                } else if self.doa2_seat() == Some(loser) {
                     // DOA2 has no time-up loser pose: it keeps standing
                     180
                 } else if loser == 1 {
@@ -90,7 +90,9 @@ impl Match {
             }
             // A time-up draw has no winner shot. Both native stances keep moving.
             let views = self.views.clone();
-            if let Some(t) = &mut self.t4 {
+            if let Some(d) = self.doa2.as_mut().filter(|_| self.br3.is_some()) {
+                d.release(views[0].position, views[0].forward, views[0].health, false);
+            } else if let Some(t) = &mut self.t4 {
                 t.crossover_release(views[0].position, views[0].forward, views[0].health, false);
             } else {
                 self.tekken.fight.crossover_release(views[0].position, views[0].forward, views[0].health, false);
@@ -113,8 +115,8 @@ impl Match {
         let origin = self.solo_origin();
         let frames = if let (1, Some(b)) = (w, &mut self.br3) {
             b.victory(origin, self.screen_right.cross(Vec3::Y), self.wins[1] >= self.rounds)
-        } else if let (1, Some(d)) = (w, &mut self.doa2) {
-            d.victory(self.wins[1] as usize).clamp(180, 600)
+        } else if let (true, Some(d)) = (self.doa2_seat() == Some(w), &mut self.doa2) {
+            d.victory(self.wins[w] as usize).clamp(180, 600)
         } else if w == 1 {
             self.virtua.crossover_victory(&self.setup, self.wins[1] as usize).clamp(180, 600)
         } else if let Some(t) = &mut self.t4 {
@@ -151,7 +153,7 @@ impl Match {
 
     fn result_subject(&self, seat: usize) -> Subject {
         let pose = self.own_world_pose(seat);
-        let (hip, chest) = if seat == 1 && self.doa2.is_some() {
+        let (hip, chest) = if self.doa2_seat() == Some(seat) {
             // the DOA2 costume's bones 2 (pelvis) and 0 (chest)
             (Some(2), Some(0))
         } else if seat == 1 {
@@ -188,8 +190,8 @@ impl Match {
     fn step_result_pose(&mut self, seat: usize) {
         if let (1, Some(b)) = (seat, &mut self.br3) {
             b.pose_step();
-        } else if let (1, Some(d)) = (seat, &mut self.doa2) {
-            d.pose_step(&self.views[0]);
+        } else if let (true, Some(d)) = (self.doa2_seat() == Some(seat), &mut self.doa2) {
+            d.pose_step(&self.views[1 - seat]);
         } else if seat == 1 {
             self.virtua.crossover_pose_step(&self.setup);
         } else if let Some(t) = &mut self.t4 {
@@ -220,14 +222,14 @@ impl Match {
         if let Some(focus) = self.result_focus() {
             self.step_result_pose(focus);
             // a knocked-out DOA2 fighter goes on with the game's K.O. scene: she ends her collapse and lies
-            if let (0, Some(d)) = (focus, &mut self.doa2) {
-                if self.views[1].health == 0 {
-                    d.pose_step(&self.views[0]);
+            if let (Some(i), Some(d)) = (self.doa2_seat(), &mut self.doa2) {
+                if i != focus && self.views[i].health == 0 {
+                    d.pose_step(&self.views[focus]);
                 }
             }
             if self.phase_frame < self.timeout_loser_frames {
                 self.update_loser_camera(focus);
-            } else if focus == 0 && self.t4.is_none() {
+            } else if focus == 0 && self.t4.is_none() && self.doa2_seat() != Some(0) {
                 self.tekken.step_camera_only();
             }
         } else {

@@ -29,7 +29,7 @@ impl Match {
         let position = self.solo_origin();
         self.intro_frames = if let (1, Some(b)) = (seat, &mut self.br3) {
             b.entrance(position, self.screen_right.cross(Vec3::Y))
-        } else if let (1, Some(d)) = (seat, &mut self.doa2) {
+        } else if let (true, Some(d)) = (self.doa2_seat() == Some(seat), &mut self.doa2) {
             d.intro(position, -self.screen_right.cross(Vec3::Y)).clamp(1, 900)
         } else if seat == 1 {
             self.virtua.crossover_intro(&self.setup, position, 0).clamp(1, 900)
@@ -75,7 +75,7 @@ impl Match {
             self.ready_frames = 100;
             if let Some(t) = &self.t4 {
                 self.ready_frames = self.ready_frames.max(t.crossover_preparation_frames());
-            } else {
+            } else if self.doa2_seat() != Some(0) {
                 let f = &mut self.tekken.fight.fighters[0];
                 let alias = f.moveset.fixed.round_start[2];
                 if f.play_alias(alias) {
@@ -84,7 +84,9 @@ impl Match {
                 }
             }
         }
-        if let Some(t) = &mut self.t4 {
+        if let Some(d) = self.doa2.as_mut().filter(|_| self.br3.is_some()) {
+            d.pose_step(&self.views[1]);
+        } else if let Some(t) = &mut self.t4 {
             t.crossover_step(Pad::default(), &self.views[1], self.screen_right);
             t.crossover_visual_step();
         } else {
@@ -110,13 +112,15 @@ impl Match {
         if let Some(t) = &mut self.t4 {
             t.sounds.clear();
         }
-        let finished = if self.intro_seat == 1 {
+        let seat = self.intro_seat;
+        let finished = if let (true, Some(d)) = (self.doa2_seat() == Some(seat), &mut self.doa2) {
+            let mut target = self.views[1 - seat].clone();
+            target.position = self.views[seat].position + Vec3::Z * 2.0;
+            d.pose_step(&target);
+            self.phase_frame >= self.intro_frames
+        } else if seat == 1 {
             if let Some(b) = &mut self.br3 {
                 b.pose_step();
-            } else if let Some(d) = &mut self.doa2 {
-                let mut target = self.views[0].clone();
-                target.position = self.views[1].position + Vec3::Z * 2.0;
-                d.pose_step(&target);
             } else {
                 self.virtua.crossover_pose_step(&self.setup);
             }
