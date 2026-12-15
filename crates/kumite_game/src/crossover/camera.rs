@@ -38,10 +38,11 @@ pub(super) fn vf_subjects(setup: &Setup, fight: &Fight) -> [Vec3; 2] {
 }
 
 impl Match {
-    pub(super) fn new_grapple_camera(&self) -> crate::virtua_fighter::vf4::camera::Camera {
-        let [a, b] = vf_subjects(&self.setup, &self.virtua);
+    pub(super) fn new_grapple_camera(&self, i: usize) -> Option<crate::virtua_fighter::vf4::camera::Camera> {
+        let Fighter::Virtua(v) = &self.fighters[i] else { return None };
+        let [a, b] = vf_subjects(&v.setup, &v.fight);
         let [a, b] = if (b - a).dot(self.screen_right) >= 0.0 { [a, b] } else { [b, a] };
-        crate::virtua_fighter::vf4::camera::Camera::new(a, b, [a.y, b.y], self.setup.stage.floor_y)
+        Some(crate::virtua_fighter::vf4::camera::Camera::new(a, b, [a.y, b.y], v.setup.stage.floor_y))
     }
 
     pub(super) fn step_grapple_camera(&mut self) {
@@ -56,28 +57,27 @@ impl Match {
             }
             return;
         };
-        let mut shot = match pair.source {
-            // DOA2's throw cameras are its own camera task's, not crossed: the match's view stays
-            grapple::Source::Doa2 => return,
-            grapple::Source::Tekken => {
-                let (eye, target, fov) = if let Some(t) = &self.t4 {
-                    let (e, a, fov) = t.crossover_camera();
-                    (e, a, fov.unwrap_or(40f32.to_radians()))
-                } else {
-                    let (eye, forward, fov) = crate::tekken::view_camera(&self.tekken.camera.view);
-                    (eye + Vec3::Y * self.setup.stage.floor_y, eye + forward + Vec3::Y * self.setup.stage.floor_y, fov)
-                };
-                ActionCamera { eye, target, fov, roll: 0.0, weight: 1.0 }
+        let floor = self.spawn[pair.attacker].y;
+        let mut shot = match &self.fighters[pair.attacker] {
+            Fighter::Doa(..) | Fighter::BloodyRoar(_) => return,
+            Fighter::Tekken4(t) => {
+                let (eye, target, fov) = t.crossover_camera();
+                ActionCamera { eye, target, fov: fov.unwrap_or(40f32.to_radians()), roll: 0., weight: 1. }
             }
-            grapple::Source::Virtua => {
-                let subjects = vf_subjects(&self.setup, &self.virtua);
+            Fighter::Tekken(_, g) => {
+                let (eye, forward, fov) = crate::tekken::view_camera(&g.camera.view);
+                let eye = eye + Vec3::Y * floor;
+                ActionCamera { eye, target: eye + forward, fov, roll: 0., weight: 1. }
+            }
+            Fighter::Virtua(v) => {
+                let subjects = vf_subjects(&v.setup, &v.fight);
                 let Some(pair) = &mut self.pair else { return };
-                let native = &mut pair.camera;
-                native.step(subjects[0], subjects[1], subjects.map(|p| p.y), self.setup.stage.floor_y, 0.1);
+                let Some(native) = &mut pair.camera else { return };
+                native.step(subjects[0], subjects[1], subjects.map(|p| p.y), v.setup.stage.floor_y, 0.1);
                 let mut shot = ActionCamera { eye: native.eye, target: native.target, fov: native.fov.to_radians(), roll: 0.0, weight: 1.0 };
                 for i in 0..2 {
-                    let f = &self.virtua.f[i];
-                    let Some(info) = self.setup.info(i, &f.mot.name) else { continue };
+                    let f = &v.fight.f[i];
+                    let Some(info) = v.setup.info(i, &f.mot.name) else { continue };
                     let frame = (f.mot.f - 1.0).max(0.0);
                     let Some(event) = info.cameras.iter().rev().find(|e| e.frame as f32 <= frame) else { continue };
                     if event.camera < 0 || event.bank != 1 {
@@ -98,7 +98,7 @@ impl Match {
                             index
                         }
                     };
-                    if let Some((eye, target, roll, fov)) = self.setup.cameras.grapple(index, frame, self.setup.model_transform(i, f), f.mot.mirror, self.setup.stage.floor_y) {
+                    if let Some((eye, target, roll, fov)) = v.setup.cameras.grapple(index, frame, v.setup.model_transform(i, f), f.mot.mirror, v.setup.stage.floor_y) {
                         shot = ActionCamera { eye, target, roll, fov: fov.to_radians(), weight: 1.0 };
                     }
                 }
@@ -106,7 +106,7 @@ impl Match {
             }
         };
         // A foreign floor must not put the source camera beneath the arena.
-        shot.eye.y = shot.eye.y.max(self.setup.stage.floor_y + 0.2);
+        shot.eye.y = shot.eye.y.max(floor + 0.2);
         self.screen_right = (shot.target - shot.eye).cross(Vec3::Y).normalize_or(self.screen_right);
         self.action_camera = Some(shot);
     }

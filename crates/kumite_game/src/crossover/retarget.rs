@@ -170,15 +170,13 @@ impl super::Match {
         let targets = [Hips, Head, FootR, FootL, HandR, HandL];
         let mut points = [self.views[seat].position; 6];
         for (i, m) in pose.iter().enumerate() {
-            let kind = if let Some(ch) = self.doa2_character.as_ref().filter(|_| self.doa2_seat() == Some(seat)) {
-                ch.nodes.get(i).and_then(|n| doa2(&n.name))
-            } else if seat == 0 {
-                let ch = self.t4.as_ref().map_or(&self.tekken.bodies[0].character, |t| &*t.characters[0]);
-                ch.nodes.get(i).and_then(|n| tekken(&n.name, self.t4.is_some()))
-            } else if let Some(b) = &self.br3 {
-                b.bones().get(i).and_then(br3_joint)
-            } else {
-                self.setup.fighters[0].joints.get(i).and_then(|n| virtua(&n.name))
+            use super::Fighter;
+            let kind = match &self.fighters[seat] {
+                Fighter::Doa(_, ch) => ch.nodes.get(i).and_then(|n| doa2(&n.name)),
+                Fighter::Tekken(_, g) => g.bodies[0].character.nodes.get(i).and_then(|n| tekken(&n.name, false)),
+                Fighter::Tekken4(t) => t.characters[0].nodes.get(i).and_then(|n| tekken(&n.name, true)),
+                Fighter::BloodyRoar(b) => b.bones().get(i).and_then(br3_joint),
+                Fighter::Virtua(v) => v.setup.fighters[0].joints.get(i).and_then(|n| virtua(&n.name)),
             };
             if let Some(j) = kind.and_then(|k| targets.iter().position(|&t| t == k)) {
                 points[j] = m.w_axis.truncate();

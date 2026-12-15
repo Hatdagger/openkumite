@@ -23,7 +23,7 @@ fn sweeps(volumes: &mut [Sweep], scale: f32) {
 impl T4Fight {
     /// Match the same fighter's standing head-to-ankle span in the metre-based
     /// TTT roster. Hair, footwear and animated crouching never affect this ratio.
-    pub(crate) fn crossover_calibrate(&mut self, reference: &Character) {
+    pub fn crossover_calibrate(&mut self, reference: &Character) {
         let previous = self.crossover_scale;
         let target = stature(reference, ["head", "foot_A", "foot_B"]);
         let source = stature(&self.characters[0], ["bone_003", "bone_015", "bone_019"]);

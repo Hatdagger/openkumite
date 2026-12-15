@@ -1,0 +1,96 @@
+//! Optional presentation pack. A match works with only its fighters and arena.
+use super::*;
+use egui::{pos2, vec2, Align2, Color32, FontId, Rect};
+pub(super) enum Overlay {
+    Classic(Box<(hud::Hud, art::Art, hud::HudInfo)>),
+    Standard(Option<hud::beast::Gauge>),
+}
+
+impl Overlay {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Classic(_) => "tekken3",
+            Self::Standard(_) => "openkumite",
+        }
+    }
+    pub fn load(ctx: &egui::Context, root: &Path, args: &[String], names: &[String; 2], beast: bool) -> Result<(Self, Option<tekken::sound::SoundData>)> {
+        let gauge = if beast { Some(hud::beast::Gauge::load(ctx, &root.join("packs/br3"))?) } else { None };
+        let media = if let Some(p) = arg(args, "--hud-assets") {
+            Some(PathBuf::from(p))
+        } else {
+            [root.join("packs/ttt/assets/t3"), root.join("packs/t3/assets"), root.join("t3"), root.to_owned()].into_iter().find(|p| p.join("gamedata/screens.json").is_file())
+        };
+        let Some(media) = media else { return Ok((Self::Standard(gauge), None)) };
+        let announcer = tekken::sound::SoundData::load(&kumite_assets::Assets { root: media.clone() }).context("Tekken 3 announcer audio missing from HUD assets")?;
+        let art = art::Art::load(ctx, &media);
+        let mut data = hud::HudData::load(&art.screens, &serde_json::Value::Null);
+        ensure!(data.bar_w() > 0 && !art.fonts.is_empty(), "--hud-assets must contain Tekken 3 HUD and fonts");
+        let info = hud::HudInfo { models: [usize::MAX - 1, usize::MAX], names: names.clone(), humans: [true, true], ..Default::default() };
+        for (model, name) in info.models.into_iter().zip(names) {
+            data.extra_names.insert(model, name.clone());
+        }
+        let mut hud = hud::Hud::new(data);
+        hud.beast = gauge;
+        hud.reset(&info);
+        Ok((Self::Classic(Box::new((hud, art, info))), Some(announcer)))
+    }
+    pub fn step(&mut self, g: &Match) {
+        if let Self::Classic(c) = self {
+            c.0.crossover_step(g);
+        }
+    }
+    pub fn draw(&self, ctx: &egui::Context, g: &Match, names: &[String; 2], paused: bool) {
+        let gauge = match self {
+            Self::Classic(c) => return c.0.crossover_draw(ctx, &c.1, g, &c.2, paused),
+            Self::Standard(gauge) => gauge,
+        };
+        let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("cross_hud")));
+        let area = ctx.content_rect();
+        let scale = (area.width() / 640.).min(area.height() / 360.);
+        let mid = area.center().x;
+        let y = area.top() + 20. * scale;
+        let white = Color32::WHITE;
+        let label = |at, align, text: &str, size: f32| {
+            let font = FontId::proportional(size * scale);
+            p.text(at + vec2(scale, scale), align, text, font.clone(), Color32::BLACK);
+            p.text(at, align, text, font, white);
+        };
+        if !matches!(g.phase, CrossPhase::Intro | CrossPhase::Result | CrossPhase::Over | CrossPhase::Replay) {
+            for (i, name) in names.iter().enumerate() {
+                let sign = if i == 0 { -1. } else { 1. };
+                let edge = pos2(mid + sign * 30. * scale, y);
+                let width = (area.width() * 0.5 - 56. * scale).max(0.);
+                let rect = |t: f32| Rect::from_two_pos(edge, edge + vec2(width * t * sign, 13. * scale));
+                p.rect_filled(rect(1.), 2., Color32::from_black_alpha(210));
+                let hp = g.views[i].health.clamp(0, 10000) as f32 / 10000.;
+                p.rect_filled(rect(hp).shrink(scale), 1., if hp < 0.25 { Color32::from_rgb(255, 80, 62) } else { Color32::from_rgb(39, 215, 173) });
+                label(edge + vec2(sign * width, 16. * scale), if i == 0 { Align2::LEFT_TOP } else { Align2::RIGHT_TOP }, name, 13.);
+                for w in 0..g.rounds {
+                    let pos = edge + vec2(sign * (5. + 11. * w as f32), 22.) * scale;
+                    p.circle_filled(pos, 3.8 * scale, if w < g.wins[i] { Color32::GOLD } else { Color32::from_black_alpha(170) });
+                }
+            }
+            label(pos2(mid, y + 6. * scale), Align2::CENTER_CENTER, &g.clock.div_ceil(60).to_string(), 24.);
+            if let (Some(gauge), Some((i, b))) = (gauge, g.beast()) {
+                gauge.draw(&p, b, i);
+            }
+        }
+        let call = if paused {
+            "PAUSE".into()
+        } else {
+            match g.phase {
+                CrossPhase::Ready => "READY".into(),
+                CrossPhase::Fight if g.phase_frame < 25 => "FIGHT".into(),
+                CrossPhase::Ko if g.clock == 0 => "TIME UP".into(),
+                CrossPhase::Ko if g.ring_out.is_some() => "RING OUT".into(),
+                CrossPhase::Ko => "K.O.".into(),
+                CrossPhase::Replay => "REPLAY".into(),
+                CrossPhase::Result | CrossPhase::Over => g.winner.map_or_else(|| "DRAW".into(), |i| format!("{} WINS", names[i])),
+                _ => String::new(),
+            }
+        };
+        if !call.is_empty() {
+            label(area.center() - vec2(0., 75. * scale), Align2::CENTER_CENTER, &call, 25.);
+        }
+    }
+}

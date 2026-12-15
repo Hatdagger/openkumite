@@ -1,6 +1,6 @@
 //! Deterministic exhibition inputs. Commands pass through the native drivers;
 //! this never selects a motion, applies damage or bypasses recovery directly.
-use super::{Match, Phase};
+use super::{action_pad, actions, Fighter, Match, Phase, Title};
 use crate::virtua_fighter::vf4::fight::{Buttons, State};
 use kumite_sim::ai::{Ai, AiData, AiRng, Sight};
 use kumite_sim::input::Pad;
@@ -476,17 +476,18 @@ struct TagCpu {
 }
 
 impl TagCpu {
-    fn step(&mut self, game: &Match) -> Pad {
-        let f = &game.tekken.fight;
-        let other = &game.views[1];
+    fn step(&mut self, game: &Match, i: usize) -> Pad {
+        let Fighter::Tekken(_, g) = &game.fighters[i] else { return Pad::default() };
+        let f = &g.fight;
+        let other = &game.views[1 - i];
         // Slot one is crossover_step's inert look target. It supplies the
         // guest's root and facing without advancing a second Tekken fight.
         let sight = Sight {
             gd: &f.data,
             me: f.fighters[0].seen(),
             op: &f.fighters[1],
-            facing_right: (other.position - game.views[0].position).dot(game.screen_right) > 0.,
-            opp_chest: game.br3.as_ref().map_or(1425., |b| (b.effect_joints()[3].y - other.position.y) * 1000.),
+            facing_right: (other.position - game.views[i].position).dot(game.screen_right) > 0.,
+            opp_chest: if let Fighter::BloodyRoar(b) = &game.fighters[1 - i] { (b.effect_joints()[3].y - other.position.y) * 1000. } else { 1425. },
             ball: None,
             force: None,
             melee: false,
@@ -528,7 +529,12 @@ impl Sparring {
     /// A human or scripted seat should not accumulate CPU actions
     /// or leave a half-entered command for a later hand-off.
     pub fn step_enabled(&mut self, game: &Match, enabled: [bool; 2]) -> (Pad, Buttons) {
-        if (game.phase != Phase::Fight || !enabled[0])
+        let [first, second] = self.pads(game, enabled);
+        (first, actions(second))
+    }
+    pub fn pads(&mut self, game: &Match, enabled: [bool; 2]) -> [Pad; 2] {
+        let tag_seat = game.seat(Title::Ttt);
+        if (game.phase != Phase::Fight || !tag_seat.is_some_and(|i| enabled[i]))
             && let Some(tag) = &mut self.tag
         {
             tag.ai.new_round();
@@ -539,50 +545,45 @@ impl Sparring {
             }
             return Default::default();
         }
-        let tag = self.tag.as_mut().filter(|_| enabled[0]).map(|cpu| cpu.step(game));
-        let profiles = [
-            if let Some(t4) = &game.t4 {
-                match t4.lists[0].character {
-                    6 => HWOARANG,
-                    5 => NINA,
-                    _ => TEKKEN_BASIC,
-                }
-            } else {
-                match game.tekken.fight.fighters[0].moveset.moveset_id {
-                    Some(0) => PAUL,
-                    Some(4) => YOSHIMITSU,
-                    Some(9) => JIN,
-                    _ => TEKKEN_BASIC,
-                }
+        let tag = tag_seat.filter(|&i| enabled[i]).and_then(|i| self.tag.as_mut().map(|cpu| cpu.step(game, i)));
+        let profiles = game.fighters.each_ref().map(|f| match f {
+            Fighter::Tekken(_, t) => match t.fight.fighters[0].moveset.moveset_id {
+                Some(0) => PAUL,
+                Some(4) => YOSHIMITSU,
+                Some(9) => JIN,
+                _ => TEKKEN_BASIC,
             },
-            match game.setup.fighters[0].dir.as_str() {
-                _ if game.br3.is_some() => BR3,
-                _ if game.doa2.is_some() => KASUMI,
+            Fighter::Tekken4(t) => match t.lists[0].character {
+                6 => HWOARANG,
+                5 => NINA,
+                _ => TEKKEN_BASIC,
+            },
+            Fighter::Virtua(v) => match v.setup.fighters[0].dir.as_str() {
                 "AKI" => AKIRA,
                 "JAK" => JACKY,
                 "SAR" => SARAH,
                 "JDK" => GOH,
                 _ => VF_BASIC,
             },
-        ];
-        let mut out = (Pad::default(), Buttons::default());
-        let styles = [
-            if game.t4.as_ref().is_some_and(|t| t.lists[0].character == 6) {
-                Style::Kicker
-            } else if game.t4.is_none() && game.tekken.fight.fighters[0].moveset.moveset_id == Some(4) {
-                Style::Yoshimitsu
-            } else {
-                Style::Balanced
-            },
-            if game.setup.fighters[0].dir == "JDK" { Style::Grappler } else { Style::Balanced },
-        ];
+            Fighter::Doa(..) => KASUMI,
+            Fighter::BloodyRoar(_) => BR3,
+        });
+        let styles = game.fighters.each_ref().map(|f| match f {
+            Fighter::Tekken4(t) if t.lists[0].character == 6 => Style::Kicker,
+            Fighter::Tekken(_, t) if t.fight.fighters[0].moveset.moveset_id == Some(4) => Style::Yoshimitsu,
+            Fighter::Virtua(v) if v.setup.fighters[0].dir == "JDK" => Style::Grappler,
+            _ => Style::Balanced,
+        });
+        let mut out = [Pad::default(); 2];
         for (k, d) in self.drivers.iter_mut().enumerate() {
             if !enabled[k] {
                 d.reset();
                 continue;
             }
             // a T4 seat with its own CPU (T4Fight::set_cpu) is not this exhibition's
-            if k == 0 && game.t4.as_ref().is_some_and(|t| t.fight.cpu.is_some()) {
+            let controller = &game.fighters[k];
+            let tekken = controller.tekken_buttons();
+            if matches!(controller,Fighter::Tekken4(t) if t.fight.cpu.is_some()) {
                 continue;
             }
             let yoshi = styles[k] == Style::Yoshimitsu;
@@ -592,7 +593,7 @@ impl Sparring {
             let seen = d.observe(Observation {
                 gap: toward.length(),
                 guarded: game.hits.iter().any(|h| h.attacker == k && h.blocked),
-                beast: k == 0 && game.br3.as_ref().is_some_and(|b| b.beast()),
+                beast: matches!(&game.fighters[1-k],Fighter::BloodyRoar(b) if b.beast()),
                 attacking: other.attacking,
                 low: other.attack.as_ref().is_some_and(|a| matches!(a.level, kumite_sim::crossover::Level::Low | kumite_sim::crossover::Level::SpecialLow)),
                 guarding: other.guard,
@@ -612,15 +613,12 @@ impl Sparring {
             d.guard = d.guard.saturating_sub(1);
             d.punish = d.punish.saturating_sub(1);
             let struck = game.hits.iter().any(|h| h.attacker == 1 - k);
-            let stunned = if k == 0 {
-                game.t4.as_ref().map_or_else(|| game.tekken.fight.fighters[0].stun_timer > 0, |t| t.fight.p[0].struck_now())
-            } else if let Some(b) = &game.br3 {
-                b.stunned()
-            } else if let Some(x) = &game.doa2 {
-                // DOA2 hit / thrown / down / rising (states 8..0xD; 7 is its held guard)
-                (8..=0xD).contains(&x.f.sides[0].state)
-            } else {
-                matches!(game.virtua.f[0].state, State::Hitstun | State::Blockstun | State::Rising)
+            let stunned = match controller {
+                Fighter::Tekken(_, t) => t.fight.fighters[0].stun_timer > 0,
+                Fighter::Tekken4(t) => t.fight.p[0].struck_now(),
+                Fighter::BloodyRoar(b) => b.stunned(),
+                Fighter::Doa(x, _) => (8..=0xD).contains(&x.f.sides[0].state),
+                Fighter::Virtua(v) => matches!(v.fight.f[0].state, State::Hitstun | State::Blockstun | State::Rising),
             };
             if me.down || (me.air && !me.attacking) || struck || stunned {
                 d.was_ready = false;
@@ -628,10 +626,10 @@ impl Sparring {
                 d.approach = None;
                 d.wait = d.wait.max(8);
                 if me.down {
-                    if k == 0 {
-                        out.0 = pads(8, 0, right).0;
+                    if tekken {
+                        out[k] = pads(8, 0, right).0;
                     } else {
-                        out.1 = pads(5, 4, right).1;
+                        out[k] = action_pad(pads(5, 4, right).1);
                     }
                 }
                 continue;
@@ -660,15 +658,12 @@ impl Sparring {
             let threat = seen.attacking && !d.previous.attacking;
             let closing = d.previous.gap - seen.gap;
             d.previous = seen;
-            let ready = if k == 0 {
-                game.t4.as_ref().map_or_else(|| game.tekken.fight.fighters[0].current_move(&game.tekken.fight.data).damage == 0, |t| t.fight.p[0].crossover_ready(&t.lists[0]))
-            } else if let Some(b) = &game.br3 {
-                b.free()
-            } else if let Some(x) = &game.doa2 {
-                // neutral or stepping (states 0 / 1)
-                x.f.sides[0].state <= 1
-            } else {
-                game.virtua.f[0].state.free()
+            let ready = match controller {
+                Fighter::Tekken(_, t) => t.fight.fighters[0].current_move(&t.fight.data).damage == 0,
+                Fighter::Tekken4(t) => t.fight.p[0].crossover_ready(&t.lists[0]),
+                Fighter::BloodyRoar(b) => b.free(),
+                Fighter::Doa(x, _) => x.f.sides[0].state <= 1,
+                Fighter::Virtua(v) => v.fight.f[0].state.free(),
             };
             let guard_chance = if yoshi && seen.beast { 91 } else { 78 };
             if d.pending.is_none() && ready && seen.attacking && (threat || !d.was_ready) && seen.gap < 1.8 && d.random(100) < guard_chance {
@@ -676,7 +671,7 @@ impl Sparring {
                 d.guard = 16 + d.random(10);
                 d.guard_low = seen.low || (yoshi && seen.crouching);
                 d.stats.guards += 1;
-                d.hold = k == 1 && game.doa2.is_some() && d.random(100) < 45;
+                d.hold = controller.title() == Title::Doa2 && d.random(100) < 45;
             }
             d.was_ready = ready;
             if d.guard > 0 && seen.low {
@@ -686,7 +681,7 @@ impl Sparring {
             // back-facing. Guard alone intentionally preserves a rear stance.
             let turn = ready && me.forward.dot(toward.normalize_or_zero()) < 0.25;
             let retreat_to = me.position - toward.normalize_or_zero() * 0.7;
-            let retreat_safe = game.setup.stage.ring.is_none_or(|[x0, x1, z0, z1]| retreat_to.x > x0 && retreat_to.x < x1 && retreat_to.z > z0 && retreat_to.z < z1)
+            let retreat_safe = game.vf().and_then(|v| v.setup.stage.ring).is_none_or(|[x0, x1, z0, z1]| retreat_to.x > x0 && retreat_to.x < x1 && retreat_to.z > z0 && retreat_to.z < z1)
                 && game.walls.as_ref().is_none_or(|walls| !walls.blocked(retreat_to * 1000.0))
                 && game.cage_position(retreat_to).distance_squared(retreat_to) < 1e-8;
             let input = if let Some((index, frame)) = d.pending {
@@ -695,13 +690,13 @@ impl Sparring {
                 t.input(frame, right)
             } else if turn {
                 d.stats.turns += 1;
-                let direction = if k == 0 {
+                let direction = if tekken {
                     4
                 } else if d.turn_input % 8 < 2 {
                     // VF4 reads forward in the body's current facing. A
                     // rear-facing fighter taps away from the opponent to
                     // enter the native turn, otherwise it back-dashes.
-                    if game.br3.is_none() && game.doa2.is_none() && game.virtua.f[0].back_turned {
+                    if matches!(controller,Fighter::Virtua(v) if v.fight.f[0].back_turned) {
                         4
                     } else {
                         6
@@ -718,20 +713,20 @@ impl Sparring {
             } else if d.guard > 0 && ready {
                 pads(
                     if d.guard_low {
-                        if k == 0 {
+                        if tekken {
                             1
                         } else {
                             2
                         }
-                    } else if k == 0 {
+                    } else if tekken {
                         4
                     } else {
                         5
                     },
-                    if k == 1 { 4 } else { 0 },
+                    if !tekken { 4 } else { 0 },
                     right,
                 )
-            } else if let Some(pad) = tag.filter(|p| k == 0 && !ready && *p != Pad::default()) {
+            } else if let Some(pad) = tag.filter(|p| tag_seat == Some(k) && !ready && *p != Pad::default()) {
                 d.stats.tag_inputs += 1;
                 (pad, Buttons::default())
             } else if !ready {
@@ -758,17 +753,17 @@ impl Sparring {
                         seen.gap.min(0.85)
                     };
                     // A BR3 driver cannot request another change with an empty gauge.
-                    let profile = if k == 1 && game.br3.as_ref().is_some_and(|b| !b.can_transform()) { &BR3[..BR3.len() - 1] } else { profiles[k] };
-                    d.approach = d.choose(profile, Observation { gap, ..seen }, k == 1, styles[k]).map(|i| (i, 0));
+                    let profile = if matches!(controller,Fighter::BloodyRoar(b) if !b.can_transform()) { &BR3[..BR3.len() - 1] } else { profiles[k] };
+                    d.approach = d.choose(profile, Observation { gap, ..seen }, !tekken, styles[k]).map(|i| (i, 0));
                 }
                 if let Some((index, age)) = d.approach {
                     d.approach = Some((index, age + 1));
                     let t = &profiles[k][index];
-                    if seen.gap > t.distance(k == 1, styles[k]) {
-                        if k == 0 {
-                            out.0 = pads(6, 0, right).0;
+                    if seen.gap > t.distance(!tekken, styles[k]) {
+                        if tekken {
+                            out[k] = pads(6, 0, right).0;
                         } else {
-                            out.1 = pads(6, 0, right).1;
+                            out[k] = action_pad(pads(6, 0, right).1);
                         }
                         continue;
                     }
@@ -797,14 +792,14 @@ impl Sparring {
             } else if styles[k] != Style::Grappler && seen.gap < 1.05 && d.wait > 12 && !seen.airborne && retreat_safe {
                 d.stats.retreats += 1;
                 // (DOA2's back + FREE is a hold, not a guarded retreat)
-                pads(4, if k == 1 && game.doa2.is_none() { 4 } else { 0 }, right)
+                pads(4, if !tekken && controller.title() != Title::Doa2 { 4 } else { 0 }, right)
             } else {
                 pads(5, 0, right)
             };
-            if k == 0 {
-                out.0 = input.0;
+            if tekken {
+                out[k] = input.0;
             } else {
-                out.1 = input.1;
+                out[k] = action_pad(input.1);
             }
         }
         out

@@ -1,29 +1,28 @@
 # Experimental desktop crossover
 
-Play offline with one Tekken Tag Tournament or Tekken 4 fighter against a Virtua Fighter 4 Evolution,
-Dead or Alive 2 or Bloody Roar 3 opponent. A Dead or Alive 2 fighter can also face a Bloody Roar 3 fighter.
-The fighters share one arena and one round clock.
-Share a keyboard or hand either side to the CPU.
+Play a mixed match on desktop. Pick fighters from two different games in either order.
+Both slots accept Tekken 3, Tekken Tag Tournament, Tekken 4, Virtua Fighter 4 Evolution,
+Dead or Alive 2 Hardcore and Bloody Roar 3. Share a keyboard or assign either side to the CPU.
 
 Open [Game data](../README.md#assets) in OpenKumite, or run `openkumite --game-data`.
-Convert Tekken Tag Tournament (TTT) and Virtua Fighter 4 Evolution (VF4) from your own discs
-into the same asset root. Add the packs for your chosen fighters and arena there too.
-For example, a Tekken 4 fighter or arena requires the Tekken 4 pack.
+Convert your chosen games and arena into the same asset root. For example, a DOA2 fighter
+against a BR3 fighter on the DOA2 rig only needs the DOA2 and BR3 packs. The desktop
+Tekken 4 arena loader currently uses Tag as its scene host.
 
-Pass the directory marked `ROOT` below to `--assets`.
+Pass the directory marked `ROOT` below to `--assets`. These are the individual pack locations.
 
 ```
+ROOT/                       (installed Tekken 3 data, or ROOT/packs/t3/assets/)
 ROOT/packs/ttt/assets/
 ROOT/packs/vf4/assets/
-ROOT/packs/t4/assets/       (for T4)
-ROOT/packs/doa2/assets/     (for DOA2)
-ROOT/packs/br3/             (for BR3, with manifest.json, models/, game/ and audio/)
+ROOT/packs/t4/assets/
+ROOT/packs/doa2/assets/
+ROOT/packs/br3/             (with manifest.json, models/, game/ and audio/)
 ```
 
-The HUD and announcer use Tekken 3 data. If the Tag pack lacks the required extras, convert
-Tekken 3 from **Game data** in the same asset root. You can also pass `--hud-assets PATH`
-to select an existing Tekken 3 export. The automatic search checks `ROOT/packs/ttt/assets/t3/`,
-`ROOT/packs/t3/assets/`, `ROOT/t3/` and `ROOT/` in that order.
+The built-in HUD works without a presentation pack. If Tekken 3 artwork is available,
+the game uses its HUD and announcer. The automatic search checks `ROOT/packs/ttt/assets/t3/`,
+`ROOT/packs/t3/assets/`, `ROOT/t3/` and `ROOT/` in that order. Use `--hud-assets PATH` to override.
 
 If voices or camera data are missing, use **Convert again** to refresh the relevant pack.
 T4 voice fixes require converter pack format 13 (or the
@@ -34,7 +33,7 @@ VF4 converter pack format 10 (or its `export_cameras ELF OUTPUT` example to refr
 ## Bakuryu against Yoshimitsu
 
 Convert your BR3 disc through **Game data** in OpenKumite. The US and European editions use the same
-pack directory. Keep the DOA2 Hardcore, TTT, VF4 and HUD data in the same asset root.
+pack directory. Keep the DOA2 Hardcore and TTT data in the same asset root.
 You control Bakuryu on the right. The CPU controls Yoshimitsu. Choose a DOA2 arena with `--stage`.
 
 | Stage | Arena | What changes during the fight |
@@ -233,14 +232,17 @@ does not force animations or damage. Manual controls already reach these moves.
 The report's `attacks_observed` lists the actual active motions, including
 whiffs, so a requested special that failed to come out is not counted.
 
-P1 uses WASD to move. U/I/O/P are Tekken 1/2/3/4. In DOA2, U/I/O are FREE, punch and kick.
-P2 uses the arrows and J/K/L for guard, punch and kick. H requests Beast form in BR3.
-Space pauses, Enter restarts the match and Escape exits. Losing window focus pauses and releases held keys.
+| Controls | P1 | P2 |
+|---|---|---|
+| Movement | W A S D | Arrows |
+| Tekken buttons 1–4 | U I O P | J K L H |
+| Guard, punch, kick | U I O | J K L |
+| Beast change or Beast attack | P or I + O | H or K + L |
 
-The route is CLI-only and offline. It does not change the selected main game or
-write progression records. The first seat takes TTT or T4 against VF4, DOA2 or BR3.
-It also takes DOA2 against BR3.
-Use `ttt:NAME[:COSTUME]` for Tag, `t4:NAME` for the first T4 costume and `vf4:CODE` for VF4.
+Space pauses, Enter restarts the match and Escape exits. Losing window focus pauses and releases held keys.
+Both `--p1` and `--p2` use the selected fighter’s command notation. A match leaves the selected main game
+and progression records unchanged. Use `t3:NAME[:COSTUME]`, `ttt:NAME[:COSTUME]`, `t4:NAME[:BUTTON]`
+or `vf4:CODE`. For example, swap `--player br3:jenny --opponent vf4:JDK` to reverse their positions.
 Arena names or IDs use `t4:NAME`, `t4:ID`, `ttt:NAME/ID`, `doa2:stage36`, `doa2:stage38`, `doa2:stage44` or `vf4:NAME/CODE`.
 
 ```
@@ -309,7 +311,7 @@ and `br3.native_cpu`.
 ### Tekken vs. DOA2
 
 `--opponent doa2:NAME[:NN]` (for example `doa2:kasumi`, costume `NN`, default 00) puts a
-Dead or Alive 2 Hardcore fighter in the second seat. It needs `ROOT/packs/doa2/assets/`.
+Dead or Alive 2 Hardcore fighter in the second seat. Use the same value with `--player` for the first seat. It needs `ROOT/packs/doa2/assets/`.
 This example pairs Kasumi with T4 Jin on the VF4 Arena.
 
 ```

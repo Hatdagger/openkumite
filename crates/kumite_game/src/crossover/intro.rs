@@ -27,18 +27,19 @@ impl Match {
         self.phase_frame = 0;
         self.intro_seat = seat;
         let position = self.solo_origin();
-        self.intro_frames = if let (1, Some(b)) = (seat, &mut self.br3) {
-            b.entrance(position, self.screen_right.cross(Vec3::Y))
-        } else if let (true, Some(d)) = (self.doa2_seat() == Some(seat), &mut self.doa2) {
-            d.intro(position, -self.screen_right.cross(Vec3::Y)).clamp(1, 900)
-        } else if seat == 1 {
-            self.virtua.crossover_intro(&self.setup, position, 0).clamp(1, 900)
-        } else if let Some(t) = &mut self.t4 {
-            t.crossover_intro(position, self.screen_right);
-            900
-        } else {
-            self.tekken.crossover_intro(position);
-            90
+        let forward = if seat == 0 { self.screen_right } else { -self.screen_right };
+        self.intro_frames = match &mut self.fighters[seat] {
+            Fighter::BloodyRoar(b) => b.entrance(position, self.screen_right.cross(Vec3::Y)),
+            Fighter::Doa(d, _) => d.intro(position, -self.screen_right.cross(Vec3::Y)).clamp(1, 900),
+            Fighter::Virtua(v) => v.fight.crossover_intro(&v.setup, position, 0).clamp(1, 900),
+            Fighter::Tekken4(t) => {
+                t.crossover_intro(position, forward);
+                900
+            }
+            Fighter::Tekken(_, t) => {
+                t.crossover_intro(position);
+                90
+            }
         };
         self.refresh();
     }
@@ -49,31 +50,36 @@ impl Match {
             // timeline controls its preparation; TTT uses its short native
             // round-start alias after the separate entrance presentation.
             self.ready_frames = 100;
-            if let Some(t) = &self.t4 {
-                self.ready_frames = self.ready_frames.max(t.crossover_preparation_frames());
-            } else if self.doa2_seat() != Some(0) {
-                let f = &mut self.tekken.fight.fighters[0];
-                let alias = f.moveset.fixed.round_start[2];
-                if f.play_alias(alias) {
-                    f.frame = 1;
-                    self.ready_frames = f.current_move(&self.tekken.fight.data).frames.saturating_add(1).clamp(100, 900);
-                }
+            for f in &mut self.fighters {
+                let frames = match f {
+                    Fighter::Tekken4(t) => t.crossover_preparation_frames(),
+                    Fighter::Tekken(_, t) => {
+                        let f = &mut t.fight.fighters[0];
+                        let alias = f.moveset.fixed.round_start[2];
+                        if f.play_alias(alias) {
+                            f.frame = 1;
+                            f.current_move(&t.fight.data).frames.saturating_add(1).clamp(100, 900)
+                        } else {
+                            0
+                        }
+                    }
+                    _ => 0,
+                };
+                self.ready_frames = self.ready_frames.max(frames);
             }
         }
-        if let Some(d) = self.doa2.as_mut().filter(|_| self.br3.is_some()) {
-            d.pose_step(&self.views[1]);
-        } else if let Some(t) = &mut self.t4 {
-            t.crossover_step(Pad::default(), &self.views[1], self.screen_right);
-            t.crossover_visual_step();
-        } else {
-            self.tekken.crossover_step(Pad::default(), &self.views[1]);
-        }
-        if let Some(b) = &mut self.br3 {
-            b.pose_step();
-        } else if let Some(d) = &mut self.doa2 {
-            d.pose_step(&self.views[0]);
-        } else {
-            self.virtua.crossover_pose_step(&self.setup);
+        for (i, f) in self.fighters.iter_mut().enumerate() {
+            let other = &self.views[1 - i];
+            match f {
+                Fighter::BloodyRoar(b) => b.pose_step(),
+                Fighter::Doa(d, _) => d.pose_step(other),
+                Fighter::Virtua(v) => v.fight.crossover_pose_step(&v.setup),
+                Fighter::Tekken4(t) => {
+                    t.crossover_step(Pad::default(), other, self.screen_right);
+                    t.crossover_visual_step();
+                }
+                Fighter::Tekken(_, t) => t.crossover_step(Pad::default(), other),
+            }
         }
         self.refresh();
         // No contact pass, pad processing or clock tick until both source
@@ -85,31 +91,25 @@ impl Match {
     }
 
     pub(super) fn step_intro(&mut self) {
-        if let Some(t) = &mut self.t4 {
-            t.sounds.clear();
+        for f in &mut self.fighters {
+            if let Fighter::Tekken4(t) = f {
+                t.sounds.clear();
+            }
         }
         let seat = self.intro_seat;
-        let finished = if let (true, Some(d)) = (self.doa2_seat() == Some(seat), &mut self.doa2) {
-            let mut target = self.views[1 - seat].clone();
-            target.position = self.views[seat].position + Vec3::Z * 2.0;
-            d.pose_step(&target);
-            self.phase_frame >= self.intro_frames
-        } else if seat == 1 {
-            if let Some(b) = &mut self.br3 {
-                b.pose_step();
-            } else {
-                self.virtua.crossover_pose_step(&self.setup);
+        let mut finished = self.phase_frame >= self.intro_frames;
+        let mut target = self.views[1 - seat].clone();
+        target.position = self.views[seat].position + Vec3::Z * 2.;
+        match &mut self.fighters[seat] {
+            Fighter::BloodyRoar(b) => b.pose_step(),
+            Fighter::Doa(d, _) => d.pose_step(&target),
+            Fighter::Virtua(v) => v.fight.crossover_pose_step(&v.setup),
+            Fighter::Tekken4(t) => finished = t.crossover_intro_step(&self.views[1 - seat], self.screen_right),
+            Fighter::Tekken(_, t) => {
+                t.crossover_step(Pad::default(), &target);
+                t.step_camera_only();
             }
-            self.phase_frame >= self.intro_frames
-        } else if let Some(t) = &mut self.t4 {
-            t.crossover_intro_step(&self.views[1], self.screen_right)
-        } else {
-            let mut target = self.views[1].clone();
-            target.position = self.views[0].position + Vec3::Z * 2.0;
-            self.tekken.crossover_step(Pad::default(), &target);
-            self.tekken.step_camera_only();
-            self.phase_frame >= self.intro_frames
-        };
+        }
         self.refresh();
         if finished {
             if self.intro_seat == 0 {

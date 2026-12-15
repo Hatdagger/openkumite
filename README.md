@@ -83,9 +83,9 @@ the conversion log or drop a disc image onto the corresponding game.
 | Tekken 2 (PlayStation, USA v1.1) | its disc image | its fighters in the roster (optional) |
 | Counter-Strike (Half-Life) | the Half-Life folder, with `cstrike/` and `valve/` | its levels as arenas, two more Tekken Force stages (optional) |
 | Tekken 3 arcade (Namco System 12) | its ROM set: MAME's `tekken3.zip`, or the folder of its files | its 13 stages, 3D models, in place of the PlayStation game's panoramas (optional) |
-| Tekken Tag Tournament (PlayStation 2, USA v2.00, SLUS-20001) | its disc image | Tekken Tag Tournament with its own menus, modes, HUD and OpenKumite's Tag Brawl. Also required for crossover matches. |
+| Tekken Tag Tournament (PlayStation 2, USA v2.00, SLUS-20001) | its disc image | Tekken Tag Tournament with its own menus, modes, HUD and OpenKumite's Tag Brawl. |
 | Tekken 4 (PlayStation 2, Europe, SCES-50878) | its disc image and the Tekken Tag Tournament pack | Tekken 4 and 12 optional arenas for Tag Tournament. Enable them in **Options → Game options → Tekken 4 arenas**. |
-| Virtua Fighter 4 Evolution (PlayStation 2, USA, SLUS-20616) | its disc image | a game of its own, in **alpha**. Also required for crossover matches. |
+| Virtua Fighter 4 Evolution (PlayStation 2, USA, SLUS-20616) | its disc image | a game of its own, in **alpha**. |
 | Dead or Alive 2 Hardcore (PlayStation 2, USA, SLUS-20071) | its disc image | a game of its own, in **alpha**, on the desktop. Adds DOA2 fighters and stages to crossover matches. |
 | Bloody Roar (PlayStation, USA, SCUS-94199) | its disc image and the Bloody Roar 2 pack | Four fighters and eleven stages in a dedicated versus mode. Also adds them to Bloody Roar 2. |
 | Bloody Roar 2 (PlayStation, USA, SCUS-94424) | its disc image | Bloody Roar 2 and the base pack for Bloody Roar. |
@@ -528,14 +528,13 @@ Each game uses its own collision rules and move data.
 
 ## Experimental crossover
 
-Play offline on desktop with a Tekken Tag Tournament or Tekken 4 fighter against a Virtua Fighter 4 Evolution,
-Dead or Alive 2 or Bloody Roar 3 opponent. You can also play a Dead or Alive 2 fighter against Bloody Roar 3.
+Choose any two different games on desktop in either order. The roster includes Tekken 3,
+Tekken Tag Tournament, Tekken 4, Virtua Fighter 4 Evolution, Dead or Alive 2 Hardcore and Bloody Roar 3.
 
-Use [Game data](#assets) to convert Tekken Tag Tournament, Virtua Fighter 4 Evolution,
-Dead or Alive 2 Hardcore and Bloody Roar 3 into the same asset folder. Crossover requires the VF4 pack
-even on other games' stages. The HUD and announcer use Tekken 3 data from the Tag pack's extras or a separate
-Tekken 3 conversion. Replace `/path/to/assets` with the folder that contains `packs/` and run this from
-the repository root.
+Use [Game data](#assets) to convert the fighters’ games and the arena pack into one asset folder.
+Kasumi versus Jenny on a DOA2 arena needs only DOA2 and BR3. The standard HUD works without Tekken 3.
+If available, the Tekken 3 pack supplies the classic HUD and announcer.
+Replace `/path/to/assets` with the folder that contains `packs/` and run the following from the repository root.
 
 **Play as Kasumi against CPU Jenny on the DOA2 sunset rig**
 

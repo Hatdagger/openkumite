@@ -1127,9 +1127,9 @@ impl T4Fight {
         self.step_chains();
     }
 
-    pub fn crossover_impacts(&mut self, hits: &[kumite_sim::crossover::Contact]) {
+    pub fn crossover_impacts_for(&mut self, seat: usize, hits: &[kumite_sim::crossover::Contact]) {
         for h in hits {
-            if h.attacker == 0 {
+            if h.attacker == seat {
                 self.hit_sounds([Some((h.attack.native_damage.max(0) as u32, h.blocked)), None]);
             } else {
                 if !h.blocked {

@@ -1,12 +1,55 @@
 //! Owned-pack integration: OK_CROSSOVER_ROOT holds packs/ttt and packs/vf4.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use glam::Vec3;
-use kumite_game::crossover::{Match, Phase};
+use kumite_game::crossover::{Fighter, Match, Phase};
 use kumite_game::dead_or_alive::doa2;
 use kumite_game::tekken;
 use kumite_game::virtua_fighter::vf4;
 use kumite_game::virtua_fighter::vf4::fight::Buttons;
 use kumite_sim::input::Pad;
+
+trait Fixture {
+    fn tag(&self) -> &tekken::Game;
+    fn tag_mut(&mut self) -> &mut tekken::Game;
+    fn use_t4(&mut self, t: tekken::t4::T4Fight);
+    fn t4(&self) -> Option<&tekken::t4::T4Fight>;
+    fn t4_mut(&mut self) -> Option<&mut tekken::t4::T4Fight>;
+    fn kasumi(&self) -> &doa2::action::crossover::Cross;
+}
+impl Fixture for Match {
+    fn tag(&self) -> &tekken::Game {
+        let Fighter::Tekken(_, g) = &self.fighters[0] else { panic!("expected Tag") };
+        g
+    }
+    fn tag_mut(&mut self) -> &mut tekken::Game {
+        let Fighter::Tekken(_, g) = &mut self.fighters[0] else { panic!("expected Tag") };
+        g
+    }
+    fn use_t4(&mut self, mut t: tekken::t4::T4Fight) {
+        if let Fighter::Tekken(_, g) = &self.fighters[0] {
+            t.crossover_calibrate(&g.bodies[0].character);
+        }
+        self.replace(0, Fighter::Tekken4(Box::new(t)));
+    }
+    fn t4(&self) -> Option<&tekken::t4::T4Fight> {
+        if let Fighter::Tekken4(t) = &self.fighters[0] {
+            Some(t)
+        } else {
+            None
+        }
+    }
+    fn t4_mut(&mut self) -> Option<&mut tekken::t4::T4Fight> {
+        if let Fighter::Tekken4(t) = &mut self.fighters[0] {
+            Some(t)
+        } else {
+            None
+        }
+    }
+    fn kasumi(&self) -> &doa2::action::crossover::Cross {
+        let Fighter::Doa(d, _) = &self.fighters[1] else { panic!("expected DOA2") };
+        d
+    }
+}
 
 fn pair(name: &str, opponent: &str, stage: Option<&str>) -> Match {
     let root = std::path::PathBuf::from(std::env::var_os("OK_CROSSOVER_ROOT").expect("OK_CROSSOVER_ROOT"));
@@ -113,7 +156,7 @@ fn original_fighters_exchange_hits_block_and_finish_rounds() {
     m.rounds = 1;
     m.rematch();
     m.phase = Phase::Fight;
-    m.virtua.f[0].hp = 100;
+    m.vf_mut().unwrap().fight.f[0].hp = 100;
     m.step((Pad::default(), Buttons::default()));
     assert_eq!(m.winner, Some(0));
     assert_eq!(m.wins, [1, 0]);
@@ -136,13 +179,13 @@ fn original_fighters_exchange_hits_block_and_finish_rounds() {
 fn original_heights_share_one_metre_scale() {
     use glam::Mat4;
     let mut m = paul_akira();
-    let paul = &m.tekken.bodies[0].character;
+    let paul = &m.tag().bodies[0].character;
     let bounds = |ys: Vec<f32>| ys.into_iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), y| (lo.min(y), hi.max(y)));
     let (sole, crown) = bounds(paul.indices[..paul.blend_from].iter().map(|&i| paul.vertices[i as usize].pos[1]).collect());
     let paul_height = crown - sole;
     let (_, hair) = bounds(paul.vertices.iter().map(|v| v.pos[1]).collect());
     let paul_hair_height = hair - sole;
-    let vf = kumite_assets::vf4::Model::from_glb(&std::fs::read(&m.setup.fighters[0].model).unwrap()).unwrap();
+    let vf = kumite_assets::vf4::Model::from_glb(&std::fs::read(&m.vf().unwrap().setup.fighters[0].model).unwrap()).unwrap();
     let (sole, _) = bounds(vf.parts.iter().flat_map(|p| p.vertices.iter().map(|v| v.pos[1])).collect());
     let (_, crown) = bounds(vf.parts.iter().filter(|p| p.name == "o_face").flat_map(|p| p.vertices.iter().map(|v| v.pos[1])).collect());
     let akira_height = crown - sole;
@@ -157,8 +200,8 @@ fn original_heights_share_one_metre_scale() {
     m.phase = Phase::Fight;
     for frame in 0..180 {
         m.step((Pad { right: true, buttons: u8::from(frame % 30 == 0), ..Default::default() }, Buttons { left: true, p: frame % 29 == 0, ..Default::default() }));
-        let c = &m.tekken.bodies[0].character;
-        let (pose, place) = m.tekken.pose(0);
+        let c = &m.tag().bodies[0].character;
+        let (pose, place) = m.tag().pose(0);
         for name in ["head", "thigh_A", "shin_A", "foot_A"] {
             let j = c.joints.iter().position(|&n| c.nodes[n].name == name).unwrap();
             let skin = place * pose[c.joints[j]] * c.inverse_bind[j];
@@ -166,10 +209,10 @@ fn original_heights_share_one_metre_scale() {
             // errors down the leg chain; allow 0.5%, not a body-size multiplier.
             assert!((skin.to_scale_rotation_translation().0 - Vec3::ONE).abs().max_element() < 0.005, "Paul {name} changed scale at {frame}: {:?}", skin.to_scale_rotation_translation().0);
         }
-        let pose = m.setup.pose(0, &m.virtua.f[0]);
+        let pose = m.vf().unwrap().setup.pose(0, &m.vf().unwrap().fight.f[0]);
         for name in ["j_kubi", "j_momo_l", "j_sune_l", "k_asi_l"] {
-            let j = m.setup.fighters[0].joints.iter().position(|j| j.name == name).unwrap();
-            let skin = pose[j] * Mat4::from_cols_array(&m.setup.fighters[0].joints[j].inv_bind);
+            let j = m.vf().unwrap().setup.fighters[0].joints.iter().position(|j| j.name == name).unwrap();
+            let skin = pose[j] * Mat4::from_cols_array(&m.vf().unwrap().setup.fighters[0].joints[j].inv_bind);
             assert!((skin.to_scale_rotation_translation().0 - Vec3::ONE).length() < 0.001, "Akira {name} changed scale at {frame}: {:?}", skin.to_scale_rotation_translation().0);
         }
     }
@@ -327,7 +370,7 @@ fn native_launch_lands_and_allows_getup() {
                 if let Some(a) = &m.views[seat].attack
                     && seen.insert(a.name.clone())
                 {
-                    eprintln!("{} motion={} kd={} reaction={:?}", t.command, a.name, a.knockdown, m.tekken.fight.fighters[0].current_move(&m.tekken.fight.data).reaction);
+                    eprintln!("{} motion={} kd={} reaction={:?}", t.command, a.name, a.knockdown, m.tag().fight.fighters[0].current_move(&m.tag().fight.data).reaction);
                 }
             }
             eprintln!("{} air={air:?} down={down:?}", t.command);
@@ -351,7 +394,7 @@ fn t4_hwoarang_goh_native_controllers_and_finish() {
     use kumite_game::crossover::sparring::Sparring;
     let root = std::path::PathBuf::from(std::env::var_os("OK_CROSSOVER_ROOT").unwrap());
     let mut m = pair("hwoarang", "JDK", None);
-    m.t4 = Some(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [6, 6], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
+    m.use_t4(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [6, 6], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
     m.reset_round();
     let mut ai = Sparring::default();
     let mut replay = false;
@@ -389,7 +432,7 @@ fn t4_hwoarang_goh_native_controllers_and_finish() {
         }
         assert_eq!(m.phase, Phase::Result);
         if winner == 0 {
-            let t = m.t4.as_ref().unwrap();
+            let t = m.t4().unwrap();
             assert_ne!(t.fight.p[0].mv, t.lists[0].stance());
             let victory = t.fight.p[0].mv;
             for _ in 0..700 {
@@ -398,10 +441,10 @@ fn t4_hwoarang_goh_native_controllers_and_finish() {
                     break;
                 }
             }
-            assert_eq!(m.t4.as_ref().unwrap().fight.p[0].mv, victory, "hold the native victory's final frame");
+            assert_eq!(m.t4().unwrap().fight.p[0].mv, victory, "hold the native victory's final frame");
         } else {
-            assert_eq!(m.virtua.f[0].state, vf4::fight::State::Win);
-            assert!(m.virtua.f[0].mot.name.contains("SYORI"), "{}", m.virtua.f[0].mot.name);
+            assert_eq!(m.vf().unwrap().fight.f[0].state, vf4::fight::State::Win);
+            assert!(m.vf().unwrap().fight.f[0].mot.name.contains("SYORI"), "{}", m.vf().unwrap().fight.f[0].mot.name);
         }
     }
 }
@@ -425,17 +468,17 @@ fn jin_and_jacky_celebrate_with_their_native_motions() {
             }
         }
         assert_eq!(m.phase, Phase::Result);
-        let start = if winner == 0 { m.tekken.fight.fighters[0].frame } else { m.virtua.f[0].mot.f as u32 };
+        let start = if winner == 0 { m.tag().fight.fighters[0].frame } else { m.vf().unwrap().fight.f[0].mot.f as u32 };
         if winner == 0 {
-            let f = &m.tekken.fight.fighters[0];
-            assert!(m.tekken.rounds.as_ref().unwrap().win_poses.contains(&f.alias));
+            let f = &m.tag().fight.fighters[0];
+            assert!(m.tag().rounds.as_ref().unwrap().win_poses.contains(&f.alias));
         } else {
-            assert_eq!(m.virtua.f[0].state, vf4::fight::State::Win);
+            assert_eq!(m.vf().unwrap().fight.f[0].state, vf4::fight::State::Win);
         }
         for _ in 0..20 {
             m.step(Default::default());
         }
-        let end = if winner == 0 { m.tekken.fight.fighters[0].frame } else { m.virtua.f[0].mot.f as u32 };
+        let end = if winner == 0 { m.tag().fight.fighters[0].frame } else { m.vf().unwrap().fight.f[0].mot.f as u32 };
         assert!(end > start, "victory animation must advance");
     }
 }
@@ -470,10 +513,10 @@ fn t4_nina_sarah_on_a_raised_vf4_arena() {
     use kumite_game::crossover::sparring::Sparring;
     let root = std::path::PathBuf::from(std::env::var_os("OK_CROSSOVER_ROOT").unwrap());
     let mut m = pair("nina", "SAR", Some("ARE"));
-    m.t4 = Some(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [5, 5], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
+    m.use_t4(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [5, 5], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
     m.reset_round();
     assert_eq!(m.spawn[0].y, 4.0);
-    assert_eq!(m.t4.as_ref().unwrap().crossover_position().y, 4.0, "T4 model must stand on the VF4 floor");
+    assert_eq!(m.t4().unwrap().crossover_position().y, 4.0, "T4 model must stand on the VF4 floor");
     let mut ai = Sparring::default();
     let mut poses = std::collections::VecDeque::new();
     let mut replay_checked = 0;
@@ -482,7 +525,7 @@ fn t4_nina_sarah_on_a_raised_vf4_arena() {
         let pads = ai.step(&m);
         m.step(pads);
         assert!(m.views.iter().all(|v| v.position.is_finite()));
-        let pose = m.t4.as_ref().unwrap().crossover_pose(0);
+        let pose = m.t4().unwrap().crossover_pose(0);
         if before == Phase::Replay && m.phase == Phase::Replay {
             assert!(poses.contains(&(pose.clone(), m.action_camera)), "replay must restore the exact costume attachment pose");
             replay_checked += 1;
@@ -510,7 +553,7 @@ fn goh_nonlaunching_hits_do_not_float_a_grounded_hwoarang() {
     use kumite_game::crossover::sparring::Sparring;
     let root = std::path::PathBuf::from(std::env::var_os("OK_CROSSOVER_ROOT").unwrap());
     let mut m = pair("hwoarang", "JDK", None);
-    m.t4 = Some(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [6, 6], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
+    m.use_t4(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [6, 6], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
     m.reset_round();
     let mut ai = Sparring::default();
     let mut check = None;
@@ -539,7 +582,7 @@ fn t4_random_attack_damage_and_ko_voices_reach_capture() {
     let root = std::path::PathBuf::from(std::env::var_os("OK_CROSSOVER_ROOT").unwrap());
     for (name, id, vf) in [("nina", 5, "SAR"), ("hwoarang", 6, "JDK")] {
         let mut m = pair(name, vf, None);
-        m.t4 = Some(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [id, id], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
+        m.use_t4(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [id, id], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
         m.reset_round();
         let mut ai = Sparring::default();
         let mut voices = std::collections::BTreeSet::new();
@@ -548,7 +591,7 @@ fn t4_random_attack_damage_and_ko_voices_reach_capture() {
             let pads = ai.step(&m);
             m.step(pads);
             if matches!(m.phase, Phase::Fight | Phase::Ko | Phase::Result) {
-                for s in &m.t4.as_ref().unwrap().sounds {
+                for s in &m.t4().unwrap().sounds {
                     if s.voice == Some(41) {
                         assert!(s.file.is_file(), "{}", s.file.display());
                         voices.insert(s.file.clone());
@@ -573,10 +616,10 @@ fn vf4_stage_ringouts_work_for_both_games_and_preserve_health() {
         for (stage, x, z, out) in [("NOH", 8.3, 0.0, true), ("NYC", 6.3, 5.2, true), ("NYC", 5.8, 1.0, false), ("ARE", 4.8, 0.0, false)] {
             let mut m = pair("hwoarang", "JDK", Some(stage));
             if t4 {
-                m.t4 = Some(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [6, 6], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
+                m.use_t4(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [6, 6], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
             }
             for loser in 0..2 {
-                let floor = m.setup.stage.floor_y;
+                let floor = m.vf().unwrap().setup.stage.floor_y;
                 m.spawn[loser] = Vec3::new(x, floor, z);
                 m.spawn[1 - loser] = Vec3::new(x - 1.5, floor, z);
                 m.reset_round();
@@ -595,7 +638,13 @@ fn vf4_stage_ringouts_work_for_both_games_and_preserve_health() {
                         m.step((Pad::default(), Buttons::default()));
                     }
                     let lowest = m.views[loser].hurt.iter().map(|b| b.to.y - b.radius).fold(f32::INFINITY, f32::min);
-                    eprintln!("{stage} T4 {t4} loser {loser}: root {:?}, low {lowest}, VF {} {}/{}", m.views[loser].position, m.virtua.f[0].mot.name, m.virtua.f[0].mot.f, m.virtua.f[0].mot.len);
+                    eprintln!(
+                        "{stage} T4 {t4} loser {loser}: root {:?}, low {lowest}, VF {} {}/{}",
+                        m.views[loser].position,
+                        m.vf().unwrap().fight.f[0].mot.name,
+                        m.vf().unwrap().fight.f[0].mot.f,
+                        m.vf().unwrap().fight.f[0].mot.len
+                    );
                     assert!(lowest < floor - 0.1, "T4 {t4} {stage} seat {loser}: loser must fall below the ring, {:?}, phase {:?}", m.views[loser].position, m.phase);
                     m.reset_round();
                     assert_eq!(m.ring_out, None);
@@ -613,20 +662,40 @@ fn shared_fence_panels_break_locally_and_reset_each_round() {
     use kumite_sim::crossover::Sweep;
     let mut m = pair("hwoarang", "JDK", Some("ROM"));
     let body = [Sweep { from: Vec3::new(5.7, 4.5, 1.0), to: Vec3::new(6.0, 4.5, 1.0), radius: 0.25 }];
-    let (push, broken) = m.virtua.crossover_external_walls(&m.setup, &body, false);
+    let (push, broken) = {
+        let v = m.vf_mut().unwrap();
+        v.fight.crossover_external_walls(&v.setup, &body, false)
+    };
     assert!(push.length() > 0.0);
     assert!(!broken);
-    let (push, broken) = m.virtua.crossover_external_walls(&m.setup, &body, true);
+    let (push, broken) = {
+        let v = m.vf_mut().unwrap();
+        v.fight.crossover_external_walls(&v.setup, &body, true)
+    };
     assert!(push.length() > 0.0, "first break rebounds inside");
     assert!(broken);
-    assert!(m.virtua.fence_broken(Vec3::new(6.0, 0.0, 1.0)));
-    assert!(!m.virtua.fence_broken(Vec3::new(6.0, 0.0, -1.0)));
-    assert_eq!(m.virtua.crossover_external_walls(&m.setup, &body, false).0, Vec3::ZERO);
+    assert!(m.vf().unwrap().fight.fence_broken(Vec3::new(6.0, 0.0, 1.0)));
+    assert!(!m.vf().unwrap().fight.fence_broken(Vec3::new(6.0, 0.0, -1.0)));
+    assert_eq!(
+        {
+            let v = m.vf_mut().unwrap();
+            v.fight.crossover_external_walls(&v.setup, &body, false)
+        }
+        .0,
+        Vec3::ZERO
+    );
     m.reset_round();
-    assert!(!m.virtua.fence_broken(Vec3::new(6.0, 0.0, 1.0)));
+    assert!(!m.vf().unwrap().fight.fence_broken(Vec3::new(6.0, 0.0, 1.0)));
     // A body passing above a low rail must not hit an infinite invisible wall.
     let high = [Sweep { from: Vec3::new(5.7, 7.0, 1.0), to: Vec3::new(6.1, 7.0, 1.0), radius: 0.25 }];
-    assert_eq!(m.virtua.crossover_external_walls(&m.setup, &high, false).0, Vec3::ZERO);
+    assert_eq!(
+        {
+            let v = m.vf_mut().unwrap();
+            v.fight.crossover_external_walls(&v.setup, &high, false)
+        }
+        .0,
+        Vec3::ZERO
+    );
 }
 
 #[test]
@@ -634,7 +703,7 @@ fn shared_fence_panels_break_locally_and_reset_each_round() {
 fn goh_knockdown_breaks_the_mixed_match_fence() {
     let root = std::path::PathBuf::from(std::env::var_os("OK_CROSSOVER_ROOT").unwrap());
     let mut m = pair("hwoarang", "JDK", Some("ROM"));
-    m.t4 = Some(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [6, 6], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
+    m.use_t4(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [6, 6], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
     m.spawn = [Vec3::new(5.65, 4.0, 1.0), Vec3::new(4.65, 4.0, 1.0)];
     m.reset_round();
     m.phase = Phase::Fight;
@@ -650,7 +719,7 @@ fn goh_knockdown_breaks_the_mixed_match_fence() {
         }
     }
     eprintln!("positions {:?}, ring {:?}, attacks {:?}", m.views.each_ref().map(|v| v.position), m.ring_out, m.attacks_seen);
-    assert!(m.virtua.fence_broken(Vec3::new(6.0, 0.0, 1.0)), "Goh's native follow-up must break the rail");
+    assert!(m.vf().unwrap().fight.fence_broken(Vec3::new(6.0, 0.0, 1.0)), "Goh's native follow-up must break the rail");
     assert_eq!(m.ring_out, None, "the first fence break rebounds inside");
     for _ in 0..240 {
         m.step((Pad { left: true, ..Default::default() }, Buttons::default()));
@@ -668,7 +737,7 @@ fn goh_knockdown_breaks_the_mixed_match_fence() {
         }
     }
     assert_eq!(m.phase, Phase::Ready);
-    assert!(!m.virtua.fence_broken(Vec3::new(6.0, 0.0, 1.0)));
+    assert!(!m.vf().unwrap().fight.fence_broken(Vec3::new(6.0, 0.0, 1.0)));
     assert_eq!(m.ring_out, None);
 }
 
@@ -679,7 +748,7 @@ fn native_grapples_connect_and_recover_across_games() {
     for (name, id, vf) in [("hwoarang", Some(6), "JDK"), ("nina", Some(5), "SAR"), ("jin", None, "JAK")] {
         let mut m = pair(name, vf, None);
         if let Some(id) = id {
-            m.t4 = Some(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [id, id], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
+            m.use_t4(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [id, id], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
         }
         m.spawn = [Vec3::new(-0.45, 0.0, 0.0), Vec3::new(0.45, 0.0, 0.0)];
         for attacker in 0..2 {
@@ -703,7 +772,7 @@ fn native_grapples_connect_and_recover_across_games() {
                 m.step((p, v));
                 if let Some(pose) = &m.pose_override[1 - attacker] {
                     assert!(!pose.is_empty());
-                    let unit = if attacker == 1 { m.t4.as_ref().map_or(1.0, |t| 0.001 * t.crossover_scale()) } else { 1.0 };
+                    let unit = if attacker == 1 { m.t4().map_or(1.0, |t| 0.001 * t.crossover_scale()) } else { 1.0 };
                     for bone in pose {
                         assert!(bone.is_finite(), "{name}/{vf}: invalid partner palette");
                         let scale = bone.to_scale_rotation_translation().0;
@@ -713,7 +782,7 @@ fn native_grapples_connect_and_recover_across_games() {
                 if attacker == 1
                     && m.grappling().is_some()
                     && m.hits.is_empty()
-                    && let Some(t4) = &m.t4
+                    && let Some(t4) = m.t4()
                 {
                     assert!(t4.sounds.is_empty(), "paused Tekken controller must not replay stale audio");
                 }
@@ -736,7 +805,7 @@ fn native_grapples_connect_and_recover_across_games() {
 fn crossover_grabs_whiff_escape_and_respect_arena_edges() {
     let root = std::path::PathBuf::from(std::env::var_os("OK_CROSSOVER_ROOT").unwrap());
     let mut m = pair("hwoarang", "JDK", Some("NOH"));
-    m.t4 = Some(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [6, 6], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
+    m.use_t4(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [6, 6], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
     for attacker in 0..2 {
         // Native standing grabs must miss an out-of-reach opponent.
         m.spawn = [Vec3::new(-2.0, 4.0, 0.0), Vec3::new(2.0, 4.0, 0.0)];
@@ -755,7 +824,7 @@ fn crossover_grabs_whiff_escape_and_respect_arena_edges() {
     m.phase = Phase::Fight;
     m.throws = [0; 2];
     for t in 0..300 {
-        let escape = m.grappling() == Some(1) && (2.0..4.0).contains(&m.virtua.f[1].mot.f);
+        let escape = m.grappling() == Some(1) && (2.0..4.0).contains(&m.vf().unwrap().fight.f[1].mot.f);
         m.step((Pad { buttons: if escape { 5 } else { 0 }, ..Default::default() }, Buttons { p: t < 3, g: t < 3, ..Default::default() }));
     }
     assert_eq!(m.throws, [0, 1]);
@@ -790,7 +859,7 @@ fn crossover_grabs_whiff_escape_and_respect_arena_edges() {
 fn time_up_plays_defeat_then_victory_and_keeps_draws_animated() {
     let root = std::path::PathBuf::from(std::env::var_os("OK_CROSSOVER_ROOT").unwrap());
     let mut m = pair("hwoarang", "JDK", Some("ARE"));
-    m.t4 = Some(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [6, 6], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
+    m.use_t4(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [6, 6], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
     for winner in [Some(0), Some(1), None] {
         m.reset_round();
         m.wins = [0; 2];
@@ -798,10 +867,10 @@ fn time_up_plays_defeat_then_victory_and_keeps_draws_animated() {
         m.phase = Phase::Fight;
         m.clock = 1;
         if winner == Some(0) {
-            m.virtua.f[0].hp -= 10;
+            m.vf_mut().unwrap().fight.f[0].hp -= 10;
         }
         if winner == Some(1) {
-            m.t4.as_mut().unwrap().fight.p[0].health -= 10;
+            m.t4_mut().unwrap().fight.p[0].health -= 10;
         }
         m.step(Default::default());
         assert_eq!(m.phase, Phase::Ko);
@@ -827,13 +896,13 @@ fn time_up_plays_defeat_then_victory_and_keeps_draws_animated() {
                         assert!(eye.y > 4.25, "time-up camera must stay above the raised floor: {eye:?}");
                         camera.insert((v.eye, v.pitch, v.yaw));
                         if w == 0 {
-                            assert!(m.virtua.f[0].mot.name.ends_with("_MAKE"));
+                            assert!(m.vf().unwrap().fight.f[0].mot.name.ends_with("_MAKE"));
                         }
                     }
                 } else {
                     assert_eq!(m.result_focus(), None);
                     assert!(m.result_camera.is_none());
-                    draw_poses.insert((m.t4.as_ref().unwrap().fight.p[0].frame, m.virtua.f[0].mot.f as u32));
+                    draw_poses.insert((m.t4().unwrap().fight.p[0].frame, m.vf().unwrap().fight.f[0].mot.f as u32));
                 }
             }
             if matches!(m.phase, Phase::Over | Phase::Ready) {
@@ -858,14 +927,14 @@ fn time_up_plays_defeat_then_victory_and_keeps_draws_animated() {
 fn goh_throw_partner_tracks_authored_skeleton() {
     let root = std::path::PathBuf::from(std::env::var_os("OK_CROSSOVER_ROOT").unwrap());
     let mut m = pair("hwoarang", "JDK", None);
-    m.t4 = Some(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [6, 6], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
+    m.use_t4(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [6, 6], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
     // Goh's costumes have different joint orders. The old adapter decoded the
     // partner palette as costume 1, reading a thigh helper as the pelvis.
-    let slot = |seat: usize, name: &str| m.setup.fighters[seat].joints.iter().position(|j| j.name == name).unwrap();
+    let slot = |seat: usize, name: &str| m.vf().unwrap().setup.fighters[seat].joints.iter().position(|j| j.name == name).unwrap();
     let hip = slot(1, "k_kosi");
     assert_ne!(slot(0, "k_kosi"), hip);
     let head = slot(1, "j_kubi");
-    let target = &m.t4.as_ref().unwrap().characters[0].nodes;
+    let target = &m.t4().unwrap().characters[0].nodes;
     let target_hip = target.iter().position(|j| j.name == "bone_012").unwrap();
     let target_head = target.iter().position(|j| j.name == "bone_003").unwrap();
     for side in [-1.0, 1.0] {
@@ -877,7 +946,7 @@ fn goh_throw_partner_tracks_authored_skeleton() {
             m.step((Pad::default(), Buttons { p: (30..33).contains(&t), g: (30..33).contains(&t), ..Default::default() }));
             if m.grappling() == Some(1) {
                 let pose = m.pose_override[0].as_ref().unwrap();
-                let source = m.setup.pose(1, &m.virtua.f[1]);
+                let source = m.vf().unwrap().setup.pose(1, &m.vf().unwrap().fight.f[1]);
                 let a = source[hip].w_axis.truncate();
                 let b = pose[target_hip].w_axis.truncate();
                 assert!(a.distance(b) < 0.0001, "grip anchor drift at {t}: {a:?} -> {b:?}");
@@ -899,7 +968,7 @@ fn entrances_animate_before_clock_inputs_and_contacts() {
     for (name, id, vf) in [("hwoarang", Some(6), "JDK"), ("nina", Some(5), "SAR"), ("jin", None, "JAK")] {
         let mut m = pair(name, vf, None);
         if let Some(id) = id {
-            m.t4 = Some(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [id, id], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
+            m.use_t4(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [id, id], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
         }
         m.reset_round();
         let ready = m.views.each_ref().map(|v| v.position);
@@ -911,15 +980,21 @@ fn entrances_animate_before_clock_inputs_and_contacts() {
             let Some(seat) = m.intro_focus() else { break };
             counts[seat] += 1;
             let eye = if seat == 1 {
-                let f = &m.virtua.f[0];
+                let f = &m.vf().unwrap().fight.f[0];
                 assert!(f.mot.name.contains("TOJYO"), "{vf}: {}", f.mot.name);
-                let info = m.setup.info(0, &f.mot.name).unwrap();
-                m.setup.cameras.intro(m.setup.fighters[0].char_id, info.id, f.mot.f, m.setup.model_transform(0, f), f.mot.mirror).expect("authored VF4 entrance camera").0
-            } else if let Some(t) = &m.t4 {
+                let info = m.vf().unwrap().setup.info(0, &f.mot.name).unwrap();
+                m.vf()
+                    .unwrap()
+                    .setup
+                    .cameras
+                    .intro(m.vf().unwrap().setup.fighters[0].char_id, info.id, f.mot.f, m.vf().unwrap().setup.model_transform(0, f), f.mot.mirror)
+                    .expect("authored VF4 entrance camera")
+                    .0
+            } else if let Some(t) = m.t4() {
                 t.crossover_camera().0
             } else {
-                assert!(m.tekken.fight.fighters[0].yaw.abs() < 0.01, "the entrance must not turn to track the hidden opponent");
-                tekken::view_camera(&m.tekken.camera.view).0
+                assert!(m.tag().fight.fighters[0].yaw.abs() < 0.01, "the entrance must not turn to track the hidden opponent");
+                tekken::view_camera(&m.tag().camera.view).0
             };
             assert!(eye.is_finite());
             let start = first[seat].get_or_insert(eye);
@@ -936,15 +1011,15 @@ fn entrances_animate_before_clock_inputs_and_contacts() {
         assert_eq!(m.phase, Phase::Ready);
         assert!(m.views[0].position.distance(ready[0]) < 0.01);
         assert!(m.views[1].position.distance(ready[1]) < 0.01);
-        let native_pose = |m: &Match| m.t4.as_ref().map_or_else(|| m.tekken.pose(0).0, |t| t.pose(0).0);
+        let native_pose = |m: &Match| m.t4().map_or_else(|| m.tag().pose(0).0, |t| t.pose(0).0);
         let first_tekken = native_pose(&m);
-        let first_vf = m.setup.pose(0, &m.virtua.f[0]);
+        let first_vf = m.vf().unwrap().setup.pose(0, &m.vf().unwrap().fight.f[0]);
         let mut animated = [false; 2];
         let mut preparation = 0;
         while m.phase == Phase::Ready && preparation < 901 {
             m.step((Pad { buttons: 15, right: true, ..Default::default() }, Buttons { p: true, k: true, g: true, left: true, ..Default::default() }));
             animated[0] |= native_pose(&m) != first_tekken;
-            animated[1] |= m.setup.pose(0, &m.virtua.f[0]) != first_vf;
+            animated[1] |= m.vf().unwrap().setup.pose(0, &m.vf().unwrap().fight.f[0]) != first_vf;
             assert_eq!(m.clock, m.round_frames);
             assert_eq!(m.views.each_ref().map(|v| v.health), [10000; 2]);
             assert!(m.hits.is_empty() && m.throws == [0; 2]);
@@ -966,7 +1041,7 @@ fn entrances_animate_before_clock_inputs_and_contacts() {
 fn hwoarang_contacts_goh_from_behind() {
     let root = std::path::PathBuf::from(std::env::var_os("OK_CROSSOVER_ROOT").unwrap());
     let mut m = pair("hwoarang", "JDK", None);
-    m.t4 = Some(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [6, 6], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
+    m.use_t4(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [6, 6], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
     let mut throw_motions = [std::collections::BTreeSet::new(), std::collections::BTreeSet::new()];
     for side in [-1.0, 1.0] {
         for gap in [0.75, 0.9, 1.1] {
@@ -979,19 +1054,19 @@ fn hwoarang_contacts_goh_from_behind() {
                     m.hit_count = [0; 2];
                     m.blocked_count = [0; 2];
                     if back {
-                        m.virtua.f[0].yaw += std::f32::consts::PI;
+                        m.vf_mut().unwrap().fight.f[0].yaw += std::f32::consts::PI;
                     }
                     let mut rear_impacts = 0;
                     for frame in 0..210 {
-                        let before = m.virtua.f[0].yaw;
+                        let before = m.vf().unwrap().fight.f[0].yaw;
                         m.step((Pad { buttons: if (30..33).contains(&frame) { buttons } else { 0 }, ..Default::default() }, Buttons::default()));
                         if m.grappling() == Some(0) {
-                            let t = m.t4.as_ref().unwrap();
+                            let t = m.t4().unwrap();
                             throw_motions[usize::from(back)].insert(t.lists[0].motion_of(t.fight.p[0].mv));
                         }
                         if back && buttons == 1 && !m.hits.is_empty() {
                             assert!(m.hits.iter().all(|h| !h.blocked));
-                            assert!((m.virtua.f[0].yaw - before).cos() > 0.98, "rear impact must not spin Goh 180 degrees");
+                            assert!((m.vf().unwrap().fight.f[0].yaw - before).cos() > 0.98, "rear impact must not spin Goh 180 degrees");
                             rear_impacts += 1;
                         }
                     }
@@ -1018,23 +1093,23 @@ fn crossover_cpu_turns_and_fights_with_deliberate_defense() {
     use kumite_game::crossover::sparring::Sparring;
     let root = std::path::PathBuf::from(std::env::var_os("OK_CROSSOVER_ROOT").unwrap());
     let mut m = pair("hwoarang", "JDK", None);
-    m.t4 = Some(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [6, 6], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
+    m.use_t4(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [6, 6], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
     m.reset_round();
     m.phase = Phase::Fight;
-    m.virtua.f[0].yaw += std::f32::consts::PI;
+    m.vf_mut().unwrap().fight.f[0].yaw += std::f32::consts::PI;
     // Let native pose/facing observations catch up, without auto-facing edits.
     for _ in 0..5 {
         m.step(Default::default());
     }
-    assert!(m.virtua.f[0].back_turned);
+    assert!(m.vf().unwrap().fight.f[0].back_turned);
     let mut ai = Sparring::default();
     let mut turned = false;
     let mut turn_motion = false;
     for _ in 0..120 {
         let input = ai.step(&m);
         m.step((Pad::default(), input.1));
-        turned |= !m.virtua.f[0].back_turned;
-        turn_motion |= m.virtua.f[0].mot.name == "VFX_TA_DTURN";
+        turned |= !m.vf().unwrap().fight.f[0].back_turned;
+        turn_motion |= m.vf().unwrap().fight.f[0].mot.name == "VFX_TA_DTURN";
     }
     assert!(turned, "CPU must turn through native pad input before fighting");
     assert!(turn_motion, "CPU must use the authored turn-around animation");
@@ -1061,7 +1136,7 @@ fn grapples_use_source_cameras_and_release_back_to_the_fight() {
     for (name, id, vf, source) in [("hwoarang", Some(6), "JDK", 1), ("hwoarang", Some(6), "JDK", 0), ("nina", Some(5), "SAR", 1), ("nina", Some(5), "SAR", 0), ("jin", None, "JAK", 0)] {
         let mut m = pair(name, vf, Some("ARE"));
         if let Some(id) = id {
-            m.t4 = Some(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [id, id], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
+            m.use_t4(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [id, id], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
         }
         m.spawn = [Vec3::new(-0.45, 4.0, 0.0), Vec3::new(0.45, 4.0, 0.0)];
         m.reset_round();
@@ -1089,10 +1164,10 @@ fn grapples_use_source_cameras_and_release_back_to_the_fight() {
             if let Some(c) = m.action_camera {
                 assert!(c.eye.is_finite() && c.target.is_finite());
                 if source == 0 && id.is_some() && m.grappling().is_some() {
-                    assert!(c.eye.distance(m.t4.as_ref().unwrap().crossover_camera().0) < 0.001, "the native camera already includes the raised arena floor");
+                    assert!(c.eye.distance(m.t4().unwrap().crossover_camera().0) < 0.001, "the native camera already includes the raised arena floor");
                 }
                 if source == 0 && id.is_none() && m.grappling().is_some() {
-                    let (eye, forward, _) = tekken::view_camera(&m.tekken.camera.view);
+                    let (eye, forward, _) = tekken::view_camera(&m.tag().camera.view);
                     assert!(c.target.distance(eye + forward + Vec3::Y * 4.0) < 0.001, "TTT camera anchors are local to the raised floor");
                 }
                 assert!(c.eye.y >= 4.2 && c.eye.distance(c.target) > 0.1);
@@ -1122,12 +1197,15 @@ fn authored_vf4_grapple_camera_tracks_the_receiving_role() {
     assert_eq!(m.grappling(), Some(1));
     // The same native motion request used for the PS2 camera capture. This
     // exercises event dispatch and the victim anchor, not only curve sampling.
-    assert!(m.virtua.start(&m.setup, 0, "JD_BACK_NA"));
+    assert!({
+        let v = m.vf_mut().unwrap();
+        v.fight.start(&v.setup, 0, "JD_BACK_NA")
+    });
     let mut authored = 0;
     let mut picked = None;
     for _ in 0..220 {
         m.step((Pad::default(), Buttons::default()));
-        let victim = &m.virtua.f[1];
+        let victim = &m.vf().unwrap().fight.f[1];
         let frame = (victim.mot.f - 1.0).max(0.0);
         if victim.mot.name != "JD_BACK_YA" || !(15.0..130.0).contains(&frame) || m.grappling().is_none() {
             continue;
@@ -1135,7 +1213,7 @@ fn authored_vf4_grapple_camera_tracks_the_receiving_role() {
         let shot = m.action_camera.expect("authored throw shot");
         let index = (54..=55)
             .find(|&index| {
-                let (eye, target, roll, fov) = m.setup.cameras.grapple(index, frame, m.setup.model_transform(1, victim), victim.mot.mirror, 4.0).unwrap();
+                let (eye, target, roll, fov) = m.vf().unwrap().setup.cameras.grapple(index, frame, m.vf().unwrap().setup.model_transform(1, victim), victim.mot.mirror, 4.0).unwrap();
                 shot.eye.distance(eye) < 0.0001 && shot.target.distance(target) < 0.0001 && (shot.roll - roll).abs() < 0.0001 && (shot.fov - fov.to_radians()).abs() < 0.0001
             })
             .expect("must use the native receiving-role curve");
@@ -1153,16 +1231,16 @@ fn t4_grapple_camera_follows_a_displaced_pair() {
     let mut reference = Vec::new();
     for offset in [Vec3::ZERO, Vec3::new(4.0, 0.0, 3.0)] {
         let mut m = pair("hwoarang", "JDK", None);
-        m.t4 = Some(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [6, 6], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
+        m.use_t4(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [6, 6], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
         m.spawn = [Vec3::new(-0.45, 0.0, 0.0), Vec3::new(0.45, 0.0, 0.0)];
         m.reset_round();
         m.phase = Phase::Fight;
         let mut shots = Vec::new();
         for frame in 0..180 {
             if frame == 20 {
-                let scale = m.t4.as_ref().unwrap().crossover_scale();
-                m.t4.as_mut().unwrap().fight.p[0].crossover_shift([offset.x * 1000.0 / scale, offset.z * 1000.0 / scale]);
-                m.virtua.crossover_shift(offset);
+                let scale = m.t4().unwrap().crossover_scale();
+                m.t4_mut().unwrap().fight.p[0].crossover_shift([offset.x * 1000.0 / scale, offset.z * 1000.0 / scale]);
+                m.vf_mut().unwrap().fight.crossover_shift(offset);
             }
             m.step((Pad { buttons: if (30..33).contains(&frame) { 10 } else { 0 }, ..Default::default() }, Buttons::default()));
             if m.grappling().is_some() {
@@ -1188,9 +1266,9 @@ fn hwoarang_forearm_skin_follows_his_elbows_during_goh_throws() {
     use kumite_game::crossover::sparring::GOH;
     let root = std::path::PathBuf::from(std::env::var_os("OK_CROSSOVER_ROOT").unwrap());
     let mut m = pair("hwoarang", "JDK", None);
-    m.t4 = Some(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [6, 6], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
+    m.use_t4(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [6, 6], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
     m.spawn = [Vec3::new(-0.45, 0.0, 0.0), Vec3::new(0.45, 0.0, 0.0)];
-    let nodes = &m.t4.as_ref().unwrap().characters[0].nodes;
+    let nodes = &m.t4().unwrap().characters[0].nodes;
     let bone = |id| nodes.iter().position(|n| n.name == format!("bone_{id:03}")).unwrap();
     let arms = [(bone(37), bone(6)), (bone(43), bone(10))];
     for command in ["P+G", "4P+G", "3P+G"] {
@@ -1240,7 +1318,7 @@ fn hwoarang_kick_strings_and_goh_throws_use_native_commands() {
         assert!(expected.iter().all(|m| moves.contains(m)), "{command} must execute the whole native string");
     }
     let mut m = pair("hwoarang", "JDK", None);
-    m.t4 = Some(t4);
+    m.use_t4(t4);
     m.spawn = [Vec3::new(-0.45, 0.0, 0.0), Vec3::new(0.45, 0.0, 0.0)];
     let mut throws = std::collections::BTreeSet::new();
     for command in ["P+G", "4P+G", "3P+G"] {
@@ -1251,7 +1329,7 @@ fn hwoarang_kick_strings_and_goh_throws_use_native_commands() {
         for frame in 0..330 {
             m.step((Pad::default(), technique.input(frame, false).1));
             if m.grappling() == Some(1) {
-                throws.insert(m.virtua.f[0].mot.name.clone());
+                throws.insert(m.vf().unwrap().fight.f[0].mot.name.clone());
             }
         }
         eprintln!("Goh {command}: {:?}", throws);
@@ -1266,7 +1344,7 @@ fn exhibition_goh_grapples_and_hwoarang_chains_kicks() {
     use kumite_game::crossover::sparring::Sparring;
     let root = std::path::PathBuf::from(std::env::var_os("OK_CROSSOVER_ROOT").unwrap());
     let mut m = pair("hwoarang", "JDK", None);
-    m.t4 = Some(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [6, 6], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
+    m.use_t4(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [6, 6], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
     // Give Goh room to approach before the first kick string.
     m.spawn[0].x = -1.4;
     m.spawn[1].x = 1.4;
@@ -1283,7 +1361,7 @@ fn exhibition_goh_grapples_and_hwoarang_chains_kicks() {
     assert_eq!(m.phase, Phase::Over);
     assert!(m.throws[1] >= 3, "Goh should land multiple grapples over the match");
     assert!(ai.decisions()[0].kick_strings >= 3, "Hwoarang should favour kick combinations");
-    let list = &m.t4.as_ref().unwrap().lists[0];
+    let list = &m.t4().unwrap().lists[0];
     let continuations = [427, 429, 430, 469, 473, 440, 478].iter().filter(|&&id| m.attacks_seen[0].contains(&format!("t4_{:04x}", list.motion_of(id)))).count();
     assert!(continuations >= 2, "follow-up kicks must actually play, not just be requested");
 }
@@ -1395,16 +1473,16 @@ fn vf4_impulses_limit_tekken_push_without_changing_damage_or_launch_height() {
             if distances[0] > distances[1] + 100.0 {
                 reduced += 1;
             }
-            let original = m.tekken.fight.clone();
+            let original = m.tag().fight.clone();
             let mut tag_dist = [0.0_f32; 2];
             let mut tag_height = [0.0_f32; 2];
             for (i, contact) in [&old, &hit].iter().enumerate() {
-                m.tekken.fight = original.clone();
-                let start = m.tekken.fight.fighters[0].position;
-                m.tekken.fight.crossover_hit(contact, other.position);
+                m.tag_mut().fight = original.clone();
+                let start = m.tag().fight.fighters[0].position;
+                m.tag_mut().fight.crossover_hit(contact, other.position);
                 for _ in 0..120 {
-                    m.tekken.crossover_step(Pad::default(), &other);
-                    let f = &m.tekken.fight.fighters[0];
+                    m.tag_mut().crossover_step(Pad::default(), &other);
+                    let f = &m.tag().fight.fighters[0];
                     tag_dist[i] = tag_dist[i].max((f.position - start).with_y(0.0).length());
                     tag_height[i] = tag_height[i].max(f.root().y);
                 }
@@ -1412,7 +1490,7 @@ fn vf4_impulses_limit_tekken_push_without_changing_damage_or_launch_height() {
             assert!(tag_dist[1] <= tag_dist[0] + 1.0, "TTT must not be pushed further: {tag_dist:?}");
             assert!((tag_height[0] - tag_height[1]).abs() < 0.1, "TTT launch height stays native: {tag_height:?}");
             eprintln!("TTT {} guard={blocked} counter={counter}: push {tag_dist:?} mm", technique.command);
-            m.tekken.fight = original;
+            m.tag_mut().fight = original;
             checked += 1;
         }
     }
@@ -1436,16 +1514,16 @@ fn t4_crossover_stature_and_collision_share_reference_units() {
         let mut m = pair(name, vf, None);
         let native = tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [id, id], [1, 1], None, std::sync::Arc::new(vec![])).unwrap();
         assert_eq!(native.crossover_scale(), 1.0, "standalone T4 retains its authored scale");
-        let expected = stature(&m.tekken.bodies[0].character, ["head", "foot_A", "foot_B"]);
+        let expected = stature(&m.tag().bodies[0].character, ["head", "foot_A", "foot_B"]);
         let source = stature(&native.characters[0], ["bone_003", "bone_015", "bone_019"]) / 1000.0;
         let normal_index = native.characters[0].vertices.iter().position(|v| Vec3::from(v.normal).length() > 100.0).unwrap();
         let normal = Vec3::from(native.characters[0].vertices[normal_index].normal);
-        m.t4 = Some(native);
+        m.use_t4(native);
         m.spawn = [Vec3::new(3.0, 4.0, -2.0), Vec3::new(4.0, 4.0, -2.0)];
         m.reset_round();
         m.phase = Phase::Fight;
-        let factor = m.t4.as_ref().unwrap().crossover_scale();
-        assert!(Vec3::from(m.t4.as_ref().unwrap().characters[0].vertices[normal_index].normal).distance(normal / factor) < 0.001, "size calibration must preserve lighting");
+        let factor = m.t4().unwrap().crossover_scale();
+        assert!(Vec3::from(m.t4().unwrap().characters[0].vertices[normal_index].normal).distance(normal / factor) < 0.001, "size calibration must preserve lighting");
         eprintln!("{name}: standing head-to-ankles {source:.6} -> {expected:.6} m, crossover scale {factor:.6}");
         assert!((source * factor - expected).abs() < 0.0001);
         if id == 6 {
@@ -1453,7 +1531,7 @@ fn t4_crossover_stature_and_collision_share_reference_units() {
         }
         for frame in 0..240 {
             m.step((Pad { buttons: if frame % 40 == 0 { 8 } else { 0 }, ..Default::default() }, Buttons::default()));
-            let t = m.t4.as_ref().unwrap();
+            let t = m.t4().unwrap();
             assert_eq!(t.crossover_scale(), factor, "animation never changes stature");
             let (pose, place) = t.crossover_pose(0);
             let (native_pose, native_place) = t.pose(0);
@@ -1486,7 +1564,7 @@ fn goh_ko_settles_without_flipping_his_grounded_body() {
     use kumite_game::crossover::sparring::Sparring;
     let root = std::path::PathBuf::from(std::env::var_os("OK_CROSSOVER_ROOT").unwrap());
     let mut m = pair("hwoarang", "JDK", None);
-    m.t4 = Some(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [6, 6], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
+    m.use_t4(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [6, 6], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
     m.reset_round();
     m.start_intros();
     let mut ai = Sparring::default();
@@ -1496,14 +1574,14 @@ fn goh_ko_settles_without_flipping_his_grounded_body() {
     for _ in 0..6000 {
         let pads = ai.step(&m);
         m.step(pads);
-        let f = &m.virtua.f[0];
+        let f = &m.vf().unwrap().fight.f[0];
         if m.phase == Phase::Ko && m.winner == Some(0) {
             if m.phase_frame == 0 {
                 falls += 1;
             }
-            let pose = m.setup.pose(0, f);
+            let pose = m.vf().unwrap().setup.pose(0, f);
             let p = |name| {
-                let n = m.setup.fighters[0].joints.iter().position(|j| j.name == name).unwrap();
+                let n = m.vf().unwrap().setup.fighters[0].joints.iter().position(|j| j.name == name).unwrap();
                 pose[n].w_axis.truncate()
             };
             let (head, feet) = (p("j_kubi"), p("k_asi_l"));
@@ -1533,7 +1611,7 @@ fn goh_ko_settles_without_flipping_his_grounded_body() {
 fn hwoarang_paired_result() -> Match {
     let root = std::path::PathBuf::from(std::env::var_os("OK_CROSSOVER_ROOT").unwrap());
     let mut m = pair("hwoarang", "JDK", None);
-    m.t4 = Some(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [6, 6], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
+    m.use_t4(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [6, 6], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
     for _ in 0..32 {
         m.reset_round();
         m.winner = Some(0);
@@ -1561,14 +1639,14 @@ fn hwoarang_sits_on_an_animated_goh_through_the_complete_victory() {
     for _ in 0..6000 {
         m.step(Default::default());
         if m.result_paired() {
-            let t = m.t4.as_ref().unwrap();
+            let t = m.t4().unwrap();
             let [winner, loser] = t.fight.p.each_ref();
             assert_eq!((winner.mv, loser.mv), (1039, 1040));
             assert_eq!(winner.frame, loser.frame, "both authored roles must stay synchronized");
             assert!(t.visible(0) && t.visible(1));
             let pose = m.pose_override[1].as_ref().expect("the foreign opponent must be posed during the celebration");
             assert!(pose.iter().all(|p| p.is_finite()));
-            let hip = m.setup.fighters[0].joints.iter().position(|j| j.name == "k_kosi").unwrap();
+            let hip = m.vf().unwrap().setup.fighters[0].joints.iter().position(|j| j.name == "k_kosi").unwrap();
             let at = pose[hip].w_axis.truncate();
             let native = Vec3::from_array(loser.hips) * t.crossover_scale() / 1000.0 + Vec3::Y * t.crossover_floor();
             assert!(at.distance(native) < 0.0001, "the partner's authored anchor must survive retargeting");
@@ -1600,8 +1678,8 @@ fn hwoarang_sits_on_an_animated_goh_through_the_complete_victory() {
 #[ignore = "requires converted TTT, T4 and VF4 packs"]
 fn paired_victory_legs_clear_the_foreign_mesh_without_snapping() {
     let mut m = hwoarang_paired_result();
-    let model = kumite_assets::vf4::Model::from_glb(&std::fs::read(&m.setup.fighters[0].model).unwrap()).unwrap();
-    let slots: Vec<_> = model.joints.iter().map(|n| m.setup.fighters[0].joints.iter().position(|j| &j.name == n).unwrap()).collect();
+    let model = kumite_assets::vf4::Model::from_glb(&std::fs::read(&m.vf().unwrap().setup.fighters[0].model).unwrap()).unwrap();
+    let slots: Vec<_> = model.joints.iter().map(|n| m.vf().unwrap().setup.fighters[0].joints.iter().position(|j| &j.name == n).unwrap()).collect();
     let skin_point = |v: &kumite_assets::SkinVertex, skin: &[glam::Mat4]| v.joints.iter().zip(v.weights).map(|(&j, w)| skin[j as usize].transform_point3(Vec3::from(v.pos)) * w).sum::<Vec3>();
     let mut previous: Option<Vec<Vec3>> = None;
     let (mut frames, mut samples) = (0, 0);
@@ -1615,7 +1693,7 @@ fn paired_victory_legs_clear_the_foreign_mesh_without_snapping() {
             continue;
         }
         frames += 1;
-        let t = m.t4.as_ref().unwrap();
+        let t = m.t4().unwrap();
         let f = t.fight.p[0].frame;
         let ch = &t.characters[0];
         let contact = m.pose_override[0].as_ref().expect("winner must adapt to the foreign body");
@@ -1680,12 +1758,18 @@ fn t4_jin_and_doa2_kasumi_fight_a_match_on_a_vf4_arena() {
     let root = std::path::PathBuf::from(std::env::var_os("OK_CROSSOVER_ROOT").unwrap());
     // (VF4's Arena is walled: its rounds end by K.O.s, Jin's of her among them, five to win; ring-outs: NOH below)
     let mut m = pair("jin", "AKI", Some("ARE"));
-    m.t4 = Some(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [9, 9], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
-    m.doa2 = Some(doa2::action::crossover::Cross::load(&root.join("packs/doa2/assets"), "kasumi", 5, 0, m.spawn[1].y, true).unwrap());
+    m.use_t4(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [9, 9], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
+    m.replace(
+        1,
+        Fighter::Doa(
+            Box::new(doa2::action::crossover::Cross::load(&root.join("packs/doa2/assets"), "kasumi", 5, 0, m.spawn[1].y, true).unwrap()),
+            std::sync::Arc::new(kumite_assets::Character::load(&root.join("packs/doa2/assets/models/char/kas00.glb")).unwrap()),
+        ),
+    );
     m.rounds = 5;
     m.reset_round();
     // Jin played by Tekken 4's own CPU, as the app's `--ai 1`
-    m.t4.as_mut().unwrap().set_cpu([true, false], kumite_sim::t4::cpu::Level { mode: 2, difficulty: 1, stage: 7 });
+    m.t4_mut().unwrap().set_cpu([true, false], kumite_sim::t4::cpu::Level { mode: 2, difficulty: 1, stage: 7 });
     let mut ai = Sparring::default();
     let mut replay = false;
     let (mut facing, mut looks, mut standing) = (0, 0, 0);
@@ -1697,13 +1781,13 @@ fn t4_jin_and_doa2_kasumi_fight_a_match_on_a_vf4_arena() {
     let (mut replay_mouths, mut mouths_moved) = (std::collections::BTreeSet::new(), 0);
     for _ in 0..20000 {
         let pads = ai.step(&m);
-        m.t4.as_mut().unwrap().fight.cpu_control = m.phase == Phase::Fight;
+        m.t4_mut().unwrap().fight.cpu_control = m.phase == Phase::Fight;
         // (her frame reads Jin's head as the match saw it before this step)
         let jin_head = m.views[0].head.unwrap();
         m.step(pads);
         replay |= m.phase == Phase::Replay;
         if m.phase == Phase::Replay {
-            replay_mouths.insert(m.doa2.as_ref().unwrap().f.faces[0][1].weights.map(f32::to_bits));
+            replay_mouths.insert(m.kasumi().f.faces[0][1].weights.map(f32::to_bits));
             mouths_moved = mouths_moved.max(replay_mouths.len());
         } else {
             replay_mouths.clear();
@@ -1713,7 +1797,7 @@ fn t4_jin_and_doa2_kasumi_fight_a_match_on_a_vf4_arena() {
         let y = m.views[1].position.y;
         // (or falling knocked, DOA2's state 9: a launch's fall reaches the floor after her pelvis is low; a replay
         // shows the live frames checked here, with the flags of its end)
-        let s = &m.doa2.as_ref().unwrap().f.sides[0];
+        let s = &m.kasumi().f.sides[0];
         assert!(m.ring_out.is_some() || m.phase == Phase::Replay || (y - m.spawn[1].y).abs() < 0.01 || m.views[1].air || s.state == 9, "root {y}");
         if m.ring_out.is_none() && m.views[1].health == 0 {
             // DOA2's K.O. scene (0x2C7A8C): she acts no more (no attack), collapses, and lies on through the result
@@ -1735,7 +1819,7 @@ fn t4_jin_and_doa2_kasumi_fight_a_match_on_a_vf4_arena() {
         if m.phase == Phase::Fight {
             let now = (s.action, s.state);
             strings += usize::from(now.0 != was.0 && (2..=3).contains(&was.1) && (2..=3).contains(&now.1));
-            holds += usize::from(m.doa2.as_ref().unwrap().held);
+            holds += usize::from(m.kasumi().held);
             if (2..=3).contains(&now.1) {
                 actions.insert(now.0);
             }
@@ -1778,10 +1862,10 @@ fn t4_jin_and_doa2_kasumi_fight_a_match_on_a_vf4_arena() {
 fn t4_jin_and_doa2_kasumi_stand_at_their_profile_ratio() {
     let root = std::path::PathBuf::from(std::env::var_os("OK_CROSSOVER_ROOT").unwrap());
     let mut m = pair("jin", "AKI", Some("NOH"));
-    m.t4 = Some(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [9, 9], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
+    m.use_t4(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [9, 9], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
     m.reset_round();
     let kasumi = kumite_assets::Character::load(&root.join("packs/doa2/assets/models/char/kas00.glb")).unwrap();
-    let t4 = m.t4.as_ref().unwrap();
+    let t4 = m.t4().unwrap();
     // standing (bind) sole to head joint and to the mesh's top, in the match's metres: T4's at its crossover scale,
     // DOA2's units as they are (its models against the DC manual's profiles average 1.007 m a unit)
     let measure = |c: &kumite_assets::Character, head: &str, unit: f32| {
@@ -1804,16 +1888,22 @@ fn t4_jin_and_doa2_kasumi_stand_at_their_profile_ratio() {
 fn jin_and_kasumi(stage: &str, cpu: [bool; 2]) -> Match {
     let root = std::path::PathBuf::from(std::env::var_os("OK_CROSSOVER_ROOT").unwrap());
     let mut m = pair("jin", "AKI", Some(stage));
-    m.t4 = Some(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [9, 9], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
-    m.doa2 = Some(doa2::action::crossover::Cross::load(&root.join("packs/doa2/assets"), "kasumi", 5, 0, m.spawn[1].y, cpu[1]).unwrap());
+    m.use_t4(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [9, 9], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
+    m.replace(
+        1,
+        Fighter::Doa(
+            Box::new(doa2::action::crossover::Cross::load(&root.join("packs/doa2/assets"), "kasumi", 5, 0, m.spawn[1].y, cpu[1]).unwrap()),
+            std::sync::Arc::new(kumite_assets::Character::load(&root.join("packs/doa2/assets/models/char/kas00.glb")).unwrap()),
+        ),
+    );
     m.reset_round();
-    m.t4.as_mut().unwrap().set_cpu([cpu[0], false], kumite_sim::t4::cpu::Level { mode: 2, difficulty: 1, stage: 7 });
+    m.t4_mut().unwrap().set_cpu([cpu[0], false], kumite_sim::t4::cpu::Level { mode: 2, difficulty: 1, stage: 7 });
     m
 }
 
 /// A frame with Kasumi's pad `kasumi`; Jin's CPU acts in the fight.
 fn jin_cpu_step(m: &mut Match, kasumi: Buttons) {
-    m.t4.as_mut().unwrap().fight.cpu_control = m.phase == Phase::Fight;
+    m.t4_mut().unwrap().fight.cpu_control = m.phase == Phase::Fight;
     m.step((Pad::default(), kasumi));
 }
 
@@ -1844,10 +1934,10 @@ fn doa2_kasumis_holds_catch_t4_jins_blows_and_play_out_on_him() {
         let jin = m.views[0].health;
         let pad = hold_for(&m, 4);
         // (a hold begun: pressed while she stands free)
-        tried += usize::from(pad.g && !was_g && m.doa2.as_ref().unwrap().f.sides[0].state == 0);
+        tried += usize::from(pad.g && !was_g && m.kasumi().f.sides[0].state == 0);
         was_g = pad.g;
         jin_cpu_step(&mut m, pad);
-        if m.doa2.as_ref().unwrap().held {
+        if m.kasumi().held {
             caught += 1;
             assert_eq!(m.grappling(), Some(1), "a caught blow pairs Jin with her hold");
             // DOA2's hold action (state 6) plays to its end; Jin's body takes the held stand-in's pose throughout
@@ -1855,7 +1945,7 @@ fn doa2_kasumis_holds_catch_t4_jins_blows_and_play_out_on_him() {
             while m.grappling() == Some(1) && frames < 600 {
                 jin_cpu_step(&mut m, Buttons::default());
                 frames += 1;
-                holding += usize::from(m.doa2.as_ref().unwrap().f.sides[0].state == 6);
+                holding += usize::from(m.kasumi().f.sides[0].state == 6);
                 posed += usize::from(m.pose_override[0].is_some());
             }
             eprintln!("hold {caught}: {frames} paired frames, {holding} in the hold action, Jin {jin} -> {}", m.views[0].health);
@@ -1877,7 +1967,7 @@ fn t4_jin_and_doa2_kasumi_ring_each_other_out_on_an_open_vf4_stage() {
     // at 7.2 m over a floor 12 m below; each seat's own CPU against the other standing near the edge
     for (stage, loser) in [("NOH", 0), ("NOH", 1), ("VIP", 1)] {
         let mut m = jin_and_kasumi(stage, [loser == 1, loser == 0]);
-        let edge = m.setup.stage.ring.unwrap()[1];
+        let edge = m.vf().unwrap().setup.stage.ring.unwrap()[1];
         let y = m.spawn[0].y;
         m.spawn[loser] = Vec3::new(edge - 0.9, y, 0.0);
         m.spawn[1 - loser] = Vec3::new(edge - 1.9, y, 0.0);
@@ -1912,22 +2002,28 @@ fn a_winner_off_the_ring_after_the_fight_falls_to_the_floor_outside() {
     let root = std::path::PathBuf::from(std::env::var_os("OK_CROSSOVER_ROOT").unwrap());
     // (Castle's ring floor ends at its low railing: in this match Jin, the winner, walks over it after her ring-outs)
     let mut m = pair("jin", "AKI", Some("CAS"));
-    m.t4 = Some(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [9, 9], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
-    m.doa2 = Some(doa2::action::crossover::Cross::load(&root.join("packs/doa2/assets"), "kasumi", 5, 0, m.spawn[1].y, true).unwrap());
+    m.use_t4(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [9, 9], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
+    m.replace(
+        1,
+        Fighter::Doa(
+            Box::new(doa2::action::crossover::Cross::load(&root.join("packs/doa2/assets"), "kasumi", 5, 0, m.spawn[1].y, true).unwrap()),
+            std::sync::Arc::new(kumite_assets::Character::load(&root.join("packs/doa2/assets/models/char/kas00.glb")).unwrap()),
+        ),
+    );
     m.rounds = 5;
     m.reset_round();
-    m.t4.as_mut().unwrap().set_cpu([true, false], kumite_sim::t4::cpu::Level { mode: 2, difficulty: 1, stage: 7 });
+    m.t4_mut().unwrap().set_cpu([true, false], kumite_sim::t4::cpu::Level { mode: 2, difficulty: 1, stage: 7 });
     let mut ai = Sparring::default();
     // per seat: frames off the ring after the fight as the winner
     let (mut off, mut fallen) = ([0; 2], 0);
     for _ in 0..30000 {
         let pads = ai.step(&m);
-        m.t4.as_mut().unwrap().fight.cpu_control = m.phase == Phase::Fight;
+        m.t4_mut().unwrap().fight.cpu_control = m.phase == Phase::Fight;
         m.step(pads);
         for k in 0..2 {
             // After the KO the floor follows the root. A toe beyond the
             // rail while standing on the ring must not start a fall.
-            let [x0, x1, z0, z1] = m.setup.stage.ring.unwrap();
+            let [x0, x1, z0, z1] = m.vf().unwrap().setup.stage.ring.unwrap();
             let p = m.views[k].position;
             let winner_off = m.phase == Phase::Ko && m.winner == Some(k) && (p.x < x0 || p.x > x1 || p.z < z0 || p.z > z1);
             off[k] = if winner_off { off[k] + 1 } else { 0 };
@@ -1965,7 +2061,7 @@ fn doa2_kasumis_combos_on_t4_jin_end_with_him_down() {
         }
         hits += landed;
         fell |= hits > 0 && m.views[0].down;
-        let t4 = m.t4.as_ref().unwrap();
+        let t4 = m.t4().unwrap();
         if hits > 0 && (broken || landed == 0 && t4.fight.p[0].mv == t4.lists[0].stance()) {
             eprintln!("a combo of {hits} hits, Jin down {fell}");
             best = best.max((hits, fell));
@@ -1989,7 +2085,7 @@ fn a_ring_out_loser_still_over_the_ring_floor_stays_on_it() {
     m.spawn = [Vec3::new(-1.2, y, 0.0), Vec3::new(1.2, y, 0.0)];
     m.rounds = 7;
     m.reset_round();
-    let [x0, x1, z0, z1] = m.setup.stage.ring.unwrap();
+    let [x0, x1, z0, z1] = m.vf().unwrap().setup.stage.ring.unwrap();
     // (`left`: the loser's root has been off the ring floor this round: from there it falls past the edge)
     let (mut outs, mut inside, mut left) = (0, 0, false);
     for _ in 0..30000 {
@@ -2040,15 +2136,15 @@ fn doa2_holds_place_t4_jin_where_doa2_places_the_held_side() {
     let kasumi = kumite_assets::Character::load(&root.join("packs/doa2/assets/models/char/kas00.glb")).unwrap();
     let node = |c: &kumite_assets::Character, n: &str| c.nodes.iter().position(|x| x.name == n).unwrap();
     let (pelvis, head) = (node(&kasumi, "pelvis"), node(&kasumi, "head"));
-    m.doa2_character = Some(kasumi);
-    let jin = &m.t4.as_ref().unwrap().characters[0];
+
+    let jin = &m.t4().unwrap().characters[0];
     let (hips, jin_head) = (node(jin, "bone_012"), node(jin, "bone_003"));
     // per hold: its frames, the farthest Jin's hips and head were from the held side's pelvis and head in DOA2's fight
     let (mut holds, mut worst) = (0, [0f32; 2]);
     for _ in 0..20000 {
         let pad = hold_for(&m, 4);
         jin_cpu_step(&mut m, pad);
-        if !m.doa2.as_ref().unwrap().held {
+        if !m.kasumi().held {
             if m.phase == Phase::Over {
                 break;
             }
@@ -2060,7 +2156,7 @@ fn doa2_holds_place_t4_jin_where_doa2_places_the_held_side() {
             jin_cpu_step(&mut m, Buttons::default());
             frames += 1;
             let Some(pose) = &m.pose_override[0] else { continue };
-            let held = &m.doa2.as_ref().unwrap().f.sides[1].sk.bones;
+            let held = &m.kasumi().f.sides[1].sk.bones;
             let at = |b: usize| Vec3::from_slice(&held[b].0[3][..3]);
             worst[0] = worst[0].max(pose[hips].w_axis.truncate().distance(at(pelvis)));
             worst[1] = worst[1].max(pose[jin_head].w_axis.truncate().distance(at(head)));
@@ -2089,10 +2185,10 @@ fn the_match_result_ends_with_the_win_pose_not_a_still_tail() {
             if matches!(m.phase, Phase::Result | Phase::Over) {
                 let pose: Vec<f32> = match m.winner {
                     Some(0) => {
-                        let (p, place) = m.t4.as_ref().unwrap().crossover_pose(0);
+                        let (p, place) = m.t4().unwrap().crossover_pose(0);
                         p.iter().flat_map(|b| (place * *b).to_cols_array()).collect()
                     }
-                    _ => m.doa2.as_ref().unwrap().f.sides[0].sk.bones.iter().flat_map(|b| b.0.concat()).collect(),
+                    _ => m.kasumi().f.sides[0].sk.bones.iter().flat_map(|b| b.0.concat()).collect(),
                 };
                 still = if pose == was { still + 1 } else { 0 };
                 was = pose;
@@ -2108,10 +2204,10 @@ fn the_match_result_ends_with_the_win_pose_not_a_still_tail() {
         }
         let after = match m.winner {
             Some(0) => {
-                let (p, place) = m.t4.as_ref().unwrap().crossover_pose(0);
+                let (p, place) = m.t4().unwrap().crossover_pose(0);
                 p.iter().flat_map(|b| (place * *b).to_cols_array()).collect::<Vec<f32>>()
             }
-            _ => m.doa2.as_ref().unwrap().f.sides[0].sk.bones.iter().flat_map(|b| b.0.concat()).collect(),
+            _ => m.kasumi().f.sides[0].sk.bones.iter().flat_map(|b| b.0.concat()).collect(),
         };
         assert_eq!(after, was, "Over holds the result's last pose");
         let still = last;

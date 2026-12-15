@@ -1,4 +1,4 @@
-//! Player two's BR3 energy gauge. Use the disc's GAGE.TI frame and clipped
+//! The active player's BR3 energy gauge. Use the disc's GAGE.TI frame and clipped
 //! strip (0x146e5c / 0x14715c) with the native two-stage charge.
 use anyhow::{ensure, Context, Result};
 use egui::{pos2, vec2, Color32, Painter, Rect, TextureHandle};
@@ -16,7 +16,7 @@ impl Gauge {
         Ok(Self(ctx.load_texture("br3_gauge", image, egui::TextureOptions::LINEAR)))
     }
 
-    pub fn draw(&self, painter: &Painter, fighter: &Fighter) {
+    pub fn draw(&self, painter: &Painter, fighter: &Fighter, seat: usize) {
         // 0x146ae8 hides the strip at the Hyper burst and leaves it
         // hidden when the fighter returns with the spent gauge.
         if fighter.spent() || (fighter.hyper() && fighter.gauge_beast()) {
@@ -26,7 +26,7 @@ impl Gauge {
         let area = painter.clip_rect();
         // Keep the original proportions on both 4:3 and wide screens.
         let scale = (area.width() / 640.).min(area.height() / 360.);
-        let origin = area.right_bottom() - vec2(196., 38.) * scale;
+        let origin = if seat == 0 { area.left_bottom() + vec2(60., -38.) * scale } else { area.right_bottom() - vec2(196., 38.) * scale };
         let sprite = |x, y, [u, v, w, h]: [f32; 4], flip, color| {
             let dst = Rect::from_min_size(origin + vec2(x, y) * scale, vec2(w, h) * scale);
             let (left, right) = if flip { (u + w, u) } else { (u, u + w) };

@@ -463,7 +463,7 @@ impl Hud {
         let overlay = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("crossover_round")));
         if paused {
             art.text(&overlay, &v, 1, 0, 154., 220., "PAUSE", Color32::WHITE);
-        } else if game.br3.is_some() {
+        } else if game.beast().is_some() {
             // BR3 screen fade 0x12c6c8, kind 1. The opening, replay and
             // next-round cuts use 30, 10 and 15 ticks respectively.
             let length = match game.phase {
@@ -489,7 +489,7 @@ impl Hud {
             }
             return;
         }
-        if game.br3.is_some() && matches!(game.phase, Phase::Result | Phase::Over) {
+        if game.beast().is_some() && matches!(game.phase, Phase::Result | Phase::Over) {
             if !paused {
                 self.result(d, &overlay, &v, art, game.winner, info);
             }
@@ -506,8 +506,8 @@ impl Hud {
                 art.sprite(&painter, &v, &["exe"], &t, d.gem_size[0], d.gem_size[1], d.gem_x[i] + d.gem_step[i] * k as f32, d.gem_y, Color32::WHITE);
             }
         }
-        if let (Some(gauge), Some(fighter)) = (&self.beast, &game.br3) {
-            gauge.draw(&painter, fighter);
+        if let (Some(gauge), Some((seat, fighter))) = (&self.beast, game.beast()) {
+            gauge.draw(&painter, fighter, seat);
         }
         timer(d, &painter, &v, art, game.clock);
         // VF4 stages can place foreground geometry in front of the camera.

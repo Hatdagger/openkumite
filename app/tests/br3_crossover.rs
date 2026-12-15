@@ -336,3 +336,28 @@ fn kasumi_can_strike_and_throw_from_the_first_seat() -> Result<()> {
     assert_eq!(grab["motions"], serde_json::json!(["doa2_000", "br3_000"]));
     Ok(())
 }
+
+/// Run locally with the full converted library. One CPU may win without being hit.
+/// A stage with damage disabled is used so a wall or trap cannot satisfy this test.
+#[test]
+#[ignore = "requires original converted packs and a GPU"]
+fn every_mixed_match_accepts_both_orders() -> Result<()> {
+    let roster = ["ttt:yoshimitsu", "t4:hwoarang", "vf4:JDK", "doa2:kasumi", "br3:jenny", "t3:paul"];
+    for first in roster {
+        for second in roster {
+            if first == second {
+                continue;
+            }
+            let args = ["--no-intros", "--ai", "1,2", "--stage", "doa2:stage36", "--positions", "-0.68,0,0.68,0", "--rounds", "1", "--round-time", "40", "--frames", "1600", "--size", "640x360"];
+            let report = capture_pair("matrix", first, second, &args, |_| Ok(()))?;
+            let games = [first, second].map(|s| s.split(':').next().unwrap_or_default());
+            assert_eq!(report["games"], serde_json::json!(games));
+            ensure!((0..2).any(|i| report["hits"][i].as_u64().unwrap_or_default() > 0), "{first} vs {second} had no contact");
+            for i in 0..2 {
+                ensure!(report["positions"][i].as_array().is_some_and(|v| v.len() == 3 && v.iter().all(Value::is_number)), "bad placement for {first} vs {second}");
+                ensure!(report["motions"][i].as_str().is_some_and(|v| !v.is_empty()), "missing motion for {first} vs {second}");
+            }
+        }
+    }
+    Ok(())
+}
