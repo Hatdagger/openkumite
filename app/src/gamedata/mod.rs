@@ -203,18 +203,16 @@ const RED: Color32 = Color32::from_rgb(255, 107, 107);
 /// Dead or Alive 2 converts and plays on the desktop only.
 const DOA2_HERE: bool = cfg!(not(any(target_arch = "wasm32", target_os = "android")));
 
-/// The games not finished yet, "ALPHA" or "BETA": "(BETA)" on the Game data screen and in its messages, the mark on
-/// their title and main menu (never in a fight, a replay or a video); the web page's names follow it (web/index.html).
-/// Leaving it: drop the game here.
+/// Development label for Game data, conversion messages and menus.
+/// Keep the browser's conversion messages in web/index.html in sync.
 pub fn release_stage(p: Part) -> Option<&'static str> {
     match p {
         Part::Vf4 | Part::Doa2 | Part::Br1 | Part::Br2 | Part::Br3 => Some("ALPHA"),
-        Part::Ttt | Part::T4 => Some("BETA"),
         _ => None,
     }
 }
 
-/// " (beta)" / " (alpha)" after a game's name in a sentence, else nothing (the desktop's messages).
+/// Optional development label after a game's name in a desktop message.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub fn stage_note(p: Part) -> String {
     release_stage(p).map(|s| format!(" ({})", s.to_lowercase())).unwrap_or_default()
@@ -1314,6 +1312,15 @@ fn bar(painter: &egui::Painter, rect: Rect, frac: f32, t: f32, u: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn released_tekken_games_use_plain_names() {
+        for (part, title) in [(Part::Ttt, "TEKKEN TAG TOURNAMENT"), (Part::T4, "TEKKEN 4")] {
+            assert_eq!(part_title(part), title);
+            assert_eq!(stage_note(part), "");
+        }
+        assert_eq!(stage_note(Part::Vf4), " (alpha)");
+    }
 
     fn status() -> Status {
         Status { can: Abilities { quit: true, copy: true, drop: true, ..Default::default() }, ..Default::default() }

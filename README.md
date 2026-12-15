@@ -12,8 +12,8 @@ Conversion is built in. The repository contains no game data.
 | Game | Stage | Your copy |
 |---|---|---|
 | Tekken 3 | full game | PlayStation, USA (SLUS-00402) |
-| Tekken Tag Tournament | **beta** | PlayStation 2, USA v2.00 (SLUS-20001) |
-| Tekken 4 | **beta** | PlayStation 2, Europe (SCES-50878) and Tekken Tag Tournament |
+| Tekken Tag Tournament | full game | PlayStation 2, USA v2.00 (SLUS-20001) |
+| Tekken 4 | full game | PlayStation 2, Europe (SCES-50878) and Tekken Tag Tournament |
 | Virtua Fighter 4 Evolution | **alpha** | PlayStation 2, USA (SLUS-20616) |
 | Dead or Alive 2 Hardcore | **alpha**, desktop only | PlayStation 2, USA (SLUS-20071) |
 | Bloody Roar | **alpha**, dedicated versus mode | PlayStation, USA (SCUS-94199) and Bloody Roar 2 |
@@ -74,7 +74,7 @@ the conversion log or drop a disc image onto the corresponding game.
 | Tekken 2 (PlayStation, USA v1.1) | its disc image | its fighters in the roster (optional) |
 | Counter-Strike (Half-Life) | the Half-Life folder, with `cstrike/` and `valve/` | its levels as arenas, two more Tekken Force stages (optional) |
 | Tekken 3 arcade (Namco System 12) | its ROM set: MAME's `tekken3.zip`, or the folder of its files | its 13 stages, 3D models, in place of the PlayStation game's panoramas (optional) |
-| Tekken Tag Tournament (PlayStation 2, USA v2.00, SLUS-20001) | its disc image | a game of its own, in **beta**, with its own menus, modes, HUD and OpenKumite's Tag Brawl. Also required for crossover matches. |
+| Tekken Tag Tournament (PlayStation 2, USA v2.00, SLUS-20001) | its disc image | Tekken Tag Tournament with its own menus, modes, HUD and OpenKumite's Tag Brawl. Also required for crossover matches. |
 | Tekken 4 (PlayStation 2, Europe, SCES-50878) | its disc image and the Tekken Tag Tournament pack | Tekken 4 and 12 optional arenas for Tag Tournament. Enable them in **Options → Game options → Tekken 4 arenas**. |
 | Virtua Fighter 4 Evolution (PlayStation 2, USA, SLUS-20616) | its disc image | a game of its own, in **alpha**. Also required for crossover matches. |
 | Dead or Alive 2 Hardcore (PlayStation 2, USA, SLUS-20071) | its disc image | a game of its own, in **alpha**, on the desktop. Adds DOA2 opponents to crossover matches. |
@@ -109,10 +109,8 @@ The default game is Tekken 3. Tekken Tag Tournament, Tekken 4, Virtua Fighter 4 
 keep separate records in `openkumite_save_ttt.json`, `openkumite_save_t4.json`,
 `openkumite_save_vf4.json` and `openkumite_save_doa2.json` respectively.
 
-Tekken Tag Tournament and Tekken 4 are **betas**: the Game data screen names them TEKKEN TAG TOURNAMENT (BETA) and
-TEKKEN 4 (BETA), and their title and main menu (MODE SELECT) carry a BETA mark; fights, replays and videos do not.
-Virtua Fighter 4 Evolution is an **alpha**: VIRTUA FIGHTER 4 EVOLUTION (ALPHA) on the Game data screen, an ALPHA mark
-on its title.
+Tekken Tag Tournament and Tekken 4 are full games on desktop, web and Android.
+Virtua Fighter 4 Evolution still carries the **alpha** label in Game data and on its title screen.
 
 Tekken 4 uses its own move data, menus, arenas, walls and uneven floors. Choose STORY BATTLE, ARCADE,
 TIME ATTACK, VS BATTLE, TEAM BATTLE, SURVIVAL, PRACTICE or TEKKEN FORCE. Enable **Game options → Extra fighters**

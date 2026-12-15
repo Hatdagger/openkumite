@@ -867,7 +867,7 @@
   const DISC_FILES = ['.cue', '.bin', '.iso', '.chd', '.ccd', '.img', '.mds', '.mdf', '.ecm', '.pbp', '.wav',
     '.zip', '.7z', '.tar', '.gz', '.tgz', '.xz', '.txz', '.zst', '.tzst'];
   const ARCHIVE = /\.(zip|7z|tar|gz|tgz|xz|txz|zst|tzst)$/i;
-  const NAMES = { t3: 'Tekken 3', t2: 'Tekken 2', cs: 'Counter-Strike', t3arcade: 'Tekken 3 arcade', ttt: 'Tekken Tag Tournament (beta)', t4: 'Tekken 4 (beta)', vf4: 'Virtua Fighter 4 Evolution (alpha)', br1: 'Bloody Roar', br2: 'Bloody Roar 2', br3: 'Bloody Roar 3' }; // (beta: as app/src/gamedata/mod.rs beta)
+  const NAMES = { t3: 'Tekken 3', t2: 'Tekken 2', cs: 'Counter-Strike', t3arcade: 'Tekken 3 arcade', ttt: 'Tekken Tag Tournament', t4: 'Tekken 4', vf4: 'Virtua Fighter 4 Evolution (alpha)', br1: 'Bloody Roar', br2: 'Bloody Roar 2', br3: 'Bloody Roar 3' };
   const PARTS = ['t3', 't2', 'cs', 't3arcade', 'ttt', 't4', 'vf4', 'br1', 'br2', 'br3'];
   // what a conversion writes (its pack and the extras it installs), and an archive's image unpacked
   const NEEDED = { t3: 1.5e9, t2: 1.8e9, cs: 0.2e9, t3arcade: 0.03e9, ttt: 0.75e9, t4: 4.0e9, vf4: 3.0e9, br1: 1.5e9, br2: 1.5e9, br3: 3.0e9 };
@@ -1006,8 +1006,8 @@
       const ok = !d.error;
       if (!(ok && j.kind !== 'convert')) {
         const done = { t3: 'Tekken 3 is converted: the game can start.', t2: 'Tekken 2 is converted: its fighters are in the roster.', cs: 'Counter-Strike is converted: its levels are arenas now.',
-          t3arcade: 'The arcade stages are converted: they replace the PlayStation ones (OPTION, GRAPHICS, STAGES chooses).', ttt: 'Tekken Tag Tournament (beta) is converted.',
-          t4: 'Tekken 4 (beta) is converted: MAIN GAME plays it, and its arenas join Tekken Tag\'s once OPTIONS, GAME OPTIONS, TEKKEN 4 ARENAS is ON.',
+          t3arcade: 'The arcade stages are converted: they replace the PlayStation ones (OPTION, GRAPHICS, STAGES chooses).', ttt: `${NAMES.ttt} is ready to play.`,
+          t4: `${NAMES.t4} is converted. You also need the ${NAMES.ttt} pack to play it. To use its arenas in Tekken Tag Tournament, turn on OPTIONS → GAME OPTIONS → TEKKEN 4 ARENAS.`,
           br1: d.done?.br2 ? 'Bloody Roar is converted.' : 'Bloody Roar is converted. Install Bloody Roar 2 as well to play.', br2: 'Bloody Roar 2 is converted.', br3: 'Bloody Roar 3 is converted.',
           vf4: 'Virtua Fighter 4 Evolution (alpha) is converted: select it as the main game to play.' };
         const message = ok ? done[j.part] : d.cancelled ? (j.kind === 'convert' ? `${NAMES[j.part]} was not converted. Convert it again whenever you like.` : 'Stopped.')

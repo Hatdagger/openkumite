@@ -4375,9 +4375,6 @@ impl Front {
             painter.rect_filled(egui::Rect::from_min_max(at(v, 310.0 - w, 416.0), at(v, 330.0 + w, 446.0)), 2.0, Color32::from_black_alpha(235));
             self.text(painter, v, art, &msg, 320.0 - w, 419.0);
         }
-        if let (Some(mark), true) = (crate::gamedata::release_stage(crate::gamedata::Part::T4), matches!(self.screen, Screen::Title { .. } | Screen::Mode { .. })) {
-            glyphs(painter, v, art, &self.a.root, &self.hud, mark, 23, (Some(598.0), 436.0), 0.4, Color32::from_rgb(222, 214, 96));
-        }
         // (MODE SELECT left alone fades out to the title)
         if let Screen::Mode { idle, diff: None, leave: None, .. } = &self.screen {
             fill(painter, v, [0, 0, 0], idle.saturating_sub(IDLE) as f32 / IDLE_FADE as f32);
