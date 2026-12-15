@@ -6,8 +6,13 @@ Dead or Alive 2 Hardcore and Bloody Roar 3. Share a keyboard or assign either si
 
 Open [Game data](../README.md#assets) in OpenKumite, or run `openkumite --game-data`.
 Convert your chosen games and arena into the same asset root. For example, a DOA2 fighter
-against a BR3 fighter on the DOA2 rig only needs the DOA2 and BR3 packs. The desktop
-Tekken 4 arena loader currently uses Tag as its scene host.
+against a BR3 fighter on the DOA2 rig only needs the DOA2 and BR3 packs. Tekken 4 arenas load directly from the Tekken 4 pack.
+
+Choose **Cross-fight** on the desktop Game data screen. Select a game, fighter, costume
+and control type for each side, then choose an arena and **Fight**. Use Next page
+and Previous page for larger lists. Picking the game already on the other side swaps
+both fighters and outfits while leaving control assignments in place. P2 starts on CPU.
+Escape returns to the picker. For direct launches use the commands below.
 
 Pass the directory marked `ROOT` below to `--assets`. These are the individual pack locations.
 

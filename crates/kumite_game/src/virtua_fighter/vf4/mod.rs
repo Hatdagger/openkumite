@@ -39,10 +39,15 @@ pub fn manifest(root: &Path) -> Result<serde_json::Value> {
 /// A fight's setup: fighters `dirs` (AKI, LAU, ...; the second in its 2P costume when both are the same) on stage
 /// `code` (ARE, NYC, ...), from the pack's game root `root`.
 pub fn setup(root: &Path, dirs: [&str; 2], code: &str) -> Result<fight::Setup> {
+    setup_costumes(root, dirs, code, [0, usize::from(dirs[0] == dirs[1])])
+}
+
+/// Load the selected models together with their own face rigs and cloth.
+pub fn setup_costumes(root: &Path, dirs: [&str; 2], code: &str, costumes: [usize; 2]) -> Result<fight::Setup> {
     let m = manifest(root)?;
     let common = data::Common::load(root)?;
-    let a = data::Fighter::load(root, &m, &common, dirs[0], 0)?;
-    let b = data::Fighter::load(root, &m, &common, dirs[1], usize::from(dirs[0] == dirs[1]))?;
+    let a = data::Fighter::load(root, &m, &common, dirs[0], costumes[0])?;
+    let b = data::Fighter::load(root, &m, &common, dirs[1], costumes[1])?;
     let floor_y = m["stages"].as_array().into_iter().flatten().find(|s| s["code"].as_str() == Some(code)).and_then(|s| s["floor_y"].as_f64()).context("no such stage in the pack")? as f32;
     let scripts = [&a, &b].map(|fighter| {
         let mut script = ctrl::Script::new(&fighter.ctrl);

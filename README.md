@@ -532,6 +532,9 @@ Choose any two different games on desktop in either order. The roster includes T
 Tekken Tag Tournament, Tekken 4, Virtua Fighter 4 Evolution, Dead or Alive 2 Hardcore and Bloody Roar 3.
 
 Use [Game data](#assets) to convert the fighters’ games and the arena pack into one asset folder.
+Choose **Cross-fight** on that screen, pick both fighters, their costumes, player or CPU
+control and an arena, then choose **Fight**. Escape takes you back to the picker.
+
 Kasumi versus Jenny on a DOA2 arena needs only DOA2 and BR3. The standard HUD works without Tekken 3.
 If available, the Tekken 3 pack supplies the classic HUD and announcer.
 Replace `/path/to/assets` with the folder that contains `packs/` and run the following from the repository root.

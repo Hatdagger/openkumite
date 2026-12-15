@@ -63,6 +63,8 @@ pub struct Match {
     pub hits: Vec<Contact>,
     pair: Option<grapple::Pair>,
     pub throws: [u32; 2],
+    // Presentation-only bone indices, separately cached for both forms.
+    water: [[retarget::Water; 2]; 2],
     pub pose_override: [Option<Vec<glam::Mat4>>; 2],
     pose_fade: Option<grapple::Fade>,
     pub hit_count: [u32; 2],
@@ -141,6 +143,7 @@ impl Match {
             hits: vec![],
             pair: None,
             throws: [0; 2],
+            water: Default::default(),
             pose_override: [None, None],
             pose_fade: None,
             hit_count: [0; 2],

@@ -4,6 +4,8 @@ use kumite_game::tekken;
 mod br3;
 mod cage;
 mod load;
+mod selector;
+pub(crate) use selector::menu;
 mod overlay;
 use crate::*;
 use anyhow::{bail, ensure};
@@ -117,7 +119,10 @@ enum Body {
 }
 
 struct Runtime {
-    app: Option<Box<App>>,
+    scene: Option<Scene>,
+    tag_sound: Option<tekken::sound::SoundData>,
+    effect_sheets: HashMap<String, Option<Arc<kumite_render::Texture>>>,
+    effect_root: PathBuf,
     game: Match,
     bodies: [Body; 2],
     doa_stage: Option<cage::Arena>,
@@ -218,8 +223,10 @@ impl Runtime {
             stage.step(&v.setup, &v.fight);
         } else if let Some(stage) = &mut self.doa_stage {
             stage.step(&self.game);
-        } else if let Some(app) = &mut self.app {
-            app.step_arena(false);
+        } else if let Some(scene) = &mut self.scene {
+            scene.frame += 1;
+            let positions = self.game.views.each_ref().map(|v| v.position);
+            scene.step_actors(true, &positions, &[]);
         }
     }
 
@@ -277,7 +284,7 @@ impl Runtime {
                         }
                     }
                     Fighter::Tekken(Title::Ttt, t) => {
-                        if let Some(data) = self.app.as_ref().and_then(|a| a.sound.as_ref()) {
+                        if let Some(data) = self.tag_sound.as_ref() {
                             if i == 1 {
                                 for h in &mut events {
                                     h.attacker ^= 1;
@@ -453,7 +460,7 @@ impl Runtime {
         }
         let r = &mut self.renderer;
         let game = &self.game;
-        let (mut scene, effects) = if let Some(app) = &mut self.app { (app.scene.as_mut(), Some((&mut app.effect_sheets, &app.assets.root))) } else { (None, None) };
+        let mut scene = self.scene.as_mut();
         let pair = game.views.each_ref().map(|v| v.position);
         let mid = (pair[0] + pair[1]) * 0.5;
         let distance = pair[0].distance(pair[1]);
@@ -623,7 +630,8 @@ impl Runtime {
         let sprites = self.vfx.sprites();
         let atlas = sprites.iter().filter(|s| s.sheet == 0).copied().collect::<Vec<_>>();
         effect_quads(&atlas, self.vfx.atlas(), &cam, &mut alpha, &mut add, &mut soft);
-        if let (Some(data), Some((effect_sheets, effect_root))) = (&self.vfx.data, effects) {
+        if let Some(data) = &self.vfx.data {
+            let (effect_sheets, effect_root) = (&mut self.effect_sheets, &self.effect_root);
             for (i, (file, cols, rows)) in data.sheets.iter().enumerate() {
                 let group = sprites.iter().filter(|s| s.sheet == i + 1).copied().collect::<Vec<_>>();
                 if group.is_empty() {
@@ -765,7 +773,7 @@ pub fn run(root: PathBuf, args: Vec<String>) -> Result<()> {
         run.report(&args)?;
         return Ok(());
     }
-    let mut play = Play { root, args, size: (w, h), run: None, window: None, keys: HashSet::new(), last: Instant::now(), lag: 0.0, error: None };
+    let mut play = Play { embedded: false, back: false, root, args, size: (w, h), run: None, window: None, keys: HashSet::new(), last: Instant::now(), lag: 0.0, error: None };
     EventLoop::new()?.run_app(&mut play)?;
     if let Some(e) = play.error {
         return Err(e);
@@ -773,7 +781,9 @@ pub fn run(root: PathBuf, args: Vec<String>) -> Result<()> {
     Ok(())
 }
 
-struct Play {
+pub(crate) struct Play {
+    embedded: bool,
+    back: bool,
     root: PathBuf,
     args: Vec<String>,
     size: (u32, u32),
@@ -785,10 +795,30 @@ struct Play {
     error: Option<anyhow::Error>,
 }
 impl Play {
+    pub(crate) fn launch(root: PathBuf, args: Vec<String>, window: Arc<Window>, renderer: Renderer) -> Result<Self> {
+        let size = renderer.size().into();
+        let run = Runtime::load(&root, &args, renderer)?;
+        window.set_title(&format!("OpenKumite · {} vs {} · {}", run.names[0], run.names[1], run.stage_name));
+        Ok(Self { embedded: true, back: false, root, args, size, run: Some(run), window: Some(window), keys: HashSet::new(), last: Instant::now(), lag: 0., error: None })
+    }
+    pub(crate) fn leaving(&self) -> bool {
+        self.back
+    }
+    pub(crate) fn leave(&mut self) -> (Option<Arc<Window>>, Option<Renderer>, Option<String>) {
+        if let Some(w) = &self.window {
+            w.set_title("OpenKumite · Game data");
+        }
+        (self.window.take(), self.run.take().map(|r| r.renderer), self.error.take().map(|e| format!("{e:#}")))
+    }
+
     fn fail(&mut self, el: &ActiveEventLoop, e: anyhow::Error) {
         log::error!("crossover: {e:#}");
         self.error = Some(e);
-        el.exit();
+        if self.embedded {
+            self.back = true;
+        } else {
+            el.exit();
+        }
     }
 }
 impl ApplicationHandler for Play {
@@ -832,6 +862,7 @@ impl ApplicationHandler for Play {
                         self.keys.insert(k);
                         if !event.repeat {
                             match k {
+                                KeyCode::Escape if self.embedded => self.back = true,
                                 KeyCode::Escape => el.exit(),
                                 KeyCode::Space => {
                                     if let Some(r) = &mut self.run {

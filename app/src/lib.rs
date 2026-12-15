@@ -1100,6 +1100,22 @@ fn coop_wall_fade(mut fade: kumite_assets::Fade, eye: glam::Vec3, forward: glam:
 }
 
 impl Scene {
+    fn step_actors(&mut self, own: bool, fighters: &[glam::Vec3], landings: &[glam::Vec3]) -> Option<Vec<u16>> {
+        let mut thunder = None;
+        if let Some(w) = self.weather.as_mut().filter(|_| own) {
+            w.step();
+            w.flash(self.view_proj);
+            thunder = Some(std::mem::take(&mut w.sounds));
+        }
+        if let Some(m) = self.objects.as_mut() {
+            m.step(self.eye, self.view_proj, fighters, landings);
+        }
+        for p in self.people.iter_mut().filter(|_| own) {
+            p.walker.step();
+        }
+        thunder
+    }
+
     fn update_ghosts(&mut self, feet: &[glam::Vec3]) {
         for g in &mut self.ghosts {
             let on = ghosted(g.bounds, &g.triangles, self.eye, feet);
@@ -2008,10 +2024,37 @@ impl App {
         }
     }
 
+    fn scene_source(&self) -> SceneSource<'_> {
+        SceneSource { assets: &self.assets, tag: self.roster.ttt.is_some(), arcade_stages: self.graphics.arcade_stages, stage_lights: &self.stage_lights, scene_lights: &self.scene_lights }
+    }
+    fn ttt_arcade(&self, stage: usize) -> Option<String> {
+        self.scene_source().ttt_arcade(stage)
+    }
+    fn stage_scene(&self, r: &Renderer, stage: usize) -> Scene {
+        self.scene_source().stage_scene(r, stage)
+    }
+    fn stage_scene_with(&self, r: &Renderer, stage: usize, hidden: bool, practice: bool, place: &dyn Fn(glam::Vec3) -> glam::Vec3) -> Scene {
+        self.scene_source().stage_scene_with(r, stage, hidden, practice, place)
+    }
+    fn people(&self, r: &Renderer, stage: usize, set: Option<&serde_json::Value>) -> Vec<Person> {
+        self.scene_source().people(r, stage, set)
+    }
+}
+
+/// The arena renderer needs the selected stage's files and lighting, independent
+/// of the roster, save file, input system and running game.
+struct SceneSource<'a> {
+    assets: &'a kumite_assets::Assets,
+    tag: bool,
+    arcade_stages: bool,
+    stage_lights: &'a std::collections::HashMap<usize, (Option<kumite_render::StageLight>, Option<kumite_render::Shadow>, Option<[u8; 3]>)>,
+    scene_lights: &'a (std::collections::HashMap<usize, kumite_render::StageLight>, Vec<f32>),
+}
+impl SceneSource<'_> {
     /// Tekken Tag's arcade or Tekken 4 arena `stage`: the arcade or Tekken 4 pack's file of it (Tekken 3's stage ids
     /// are its own).
     fn ttt_arcade(&self, stage: usize) -> Option<String> {
-        self.roster.ttt.as_ref().and_then(|_| ttt::arcade_file(stage).or_else(|| ttt::t4_file(stage)))
+        self.tag.then(|| ttt::arcade_file(stage).or_else(|| ttt::t4_file(stage))).flatten()
     }
 
     /// A stage's meshes and the effect atlas (no fighters yet).
@@ -2033,7 +2076,7 @@ impl App {
             toward: light.map_or(kumite_render::DEFAULT_LIGHT, |l| l.toward),
             floor: 0.0,
             colour: glam::Vec3::ZERO,
-            alpha: self.roster.ttt.is_some().then_some(0.5),
+            alpha: self.tag.then_some(0.5),
             around: None,
         });
         let mut scene = Scene {
@@ -2104,7 +2147,7 @@ impl App {
         // the arcade game's stage in its place, when the arcade pack has one and the setting asks for it
         let hidden = hidden.then(|| self.assets.arcade_hidden()).flatten();
         // (Tekken Tag: the arcade stages are not its arenas' stand-ins, but arenas of their own)
-        let arcade = (self.graphics.arcade_stages && self.roster.ttt.is_none()).then(|| hidden.or_else(|| self.assets.arcade_stage(stage))).flatten();
+        let arcade = (self.arcade_stages && !self.tag).then(|| hidden.or_else(|| self.assets.arcade_stage(stage))).flatten();
         let arcade = self.ttt_arcade(stage).map(|f| kumite_assets::Stage::load(&self.assets.root.join(f))).or(arcade);
         let arcade_none = arcade.is_none();
         // (the arena's own model: its background characters stand in it; a Tekken 4 arena's too)
@@ -2438,7 +2481,8 @@ impl App {
         let discs = f["discs"].as_array()?.iter().filter_map(|d| Some((d[0].as_u64()? as usize, n(&d[1])?, n(&d[2])?))).collect();
         Some(Flare { sun: glam::Vec3::new(n(&f["sun"][0])?, n(&f["sun"][1])?, n(&f["sun"][2])?), strength: n(&f["strength"])?, discs })
     }
-
+}
+impl App {
     /// A menu is open (a screen, a pause, practice's menu, a match's end): the keys move its cursor, not a fighter.
     fn in_menu(&self) -> bool {
         // (a replay playing and the replays' list: their controls are the menu keys)
@@ -2653,16 +2697,8 @@ impl App {
             if let Some(w) = game.and_then(|g| g.weather.as_ref()) {
                 thunder.clone_from(&w.sounds);
             }
-            if let Some(w) = s.weather.as_mut().filter(|_| own) {
-                w.step();
-                w.flash(s.view_proj);
-                thunder = std::mem::take(&mut w.sounds);
-            }
-            if let Some(m) = s.objects.as_mut() {
-                m.step(s.eye, s.view_proj, &fighters, &landings);
-            }
-            for p in s.people.iter_mut().filter(|_| own) {
-                p.walker.step();
+            if let Some(sounds) = s.step_actors(own, &fighters, &landings) {
+                thunder = sounds;
             }
         }
         thunder

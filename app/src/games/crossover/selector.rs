@@ -1,0 +1,126 @@
+//! Read display names and available costumes on entering the picker. The
+//! selection uses exactly the same game identifiers as command-line launches.
+use super::{load::assets, *};
+use crate::gamedata::cross::{Character, Menu, Roster as Selection};
+use serde_json::Value;
+
+fn read(path: &Path) -> Value {
+    std::fs::read(path).ok().and_then(|v| serde_json::from_slice(&v).ok()).unwrap_or_default()
+}
+pub(crate) fn menu(root: &Path) -> Menu {
+    let mut games = Vec::new();
+    let mut stages = Vec::new();
+    for title in Title::ALL {
+        let dir = assets(root, title);
+        if !dir.is_dir() {
+            continue;
+        }
+        let id = title.part().kind();
+        let manifest = read(&root.join("packs").join(id).join("manifest.json"));
+        let mut fighters = Vec::new();
+        let mut add = |label: &str, choices: Vec<String>| {
+            if !choices.is_empty() {
+                fighters.push(Character { label: label.into(), choices });
+            }
+        };
+        match title {
+            Title::T3 | Title::Ttt => {
+                if !dir.join("gamedata/roster.json").is_file() {
+                    continue;
+                }
+                for c in Roster::load(&dir.join("gamedata")).characters {
+                    if c.prefix.is_empty() {
+                        add(&c.name, (1..=c.costumes.len()).map(|n| format!("{id}:{}:{n}", c.id)).collect());
+                    }
+                }
+                if title == Title::Ttt {
+                    let index = read(&dir.join("stages/index.json"));
+                    for s in index.as_array().into_iter().flatten() {
+                        if let (Some(n), Some(name)) = (s["id"].as_u64(), s["name"].as_str()) {
+                            stages.push((format!("TAG · {name}"), format!("ttt:{n}")));
+                        }
+                    }
+                }
+            }
+            Title::T4 => {
+                for f in manifest["fighters"].as_array().into_iter().flatten() {
+                    if let (Some(name), Some(index)) = (f["name"].as_str(), f["id"].as_u64()) {
+                        let Ok(bytes) = std::fs::read(dir.join(format!("t4/fighters/{index:02}.json"))) else { continue };
+                        let Ok(fields) = serde_json::from_slice::<std::collections::BTreeMap<&str, &serde_json::value::RawValue>>(&bytes) else { continue };
+                        let Some(costumes) = fields.get("costumes").and_then(|v| serde_json::from_str(v.get()).ok()) else { continue };
+                        let list = kumite_sim::t4::MoveList { costumes, ..Default::default() };
+                        let mut seen = HashSet::new();
+                        add(name, (1..=4).filter(|&n| seen.insert(tekken::t4::costume(&list, index as usize, n, None))).map(|n| format!("t4:{name}:{n}")).collect());
+                    }
+                }
+                for (n, name) in ttt::t4_arenas(&dir) {
+                    stages.push((format!("T4 · {name}"), format!("t4:{n}")));
+                }
+            }
+            Title::Vf4 => {
+                for f in manifest["fighters"].as_array().into_iter().flatten() {
+                    if let Some(code) = f["dir"].as_str() {
+                        add(f["name"].as_str().unwrap_or(code), (1..=f["costumes"].as_array().map_or(0, Vec::len)).map(|n| format!("vf4:{code}:{n}")).collect());
+                    }
+                }
+                for s in manifest["stages"].as_array().into_iter().flatten() {
+                    if let Some(code) = s["code"].as_str() {
+                        stages.push((format!("VF4 · {}", s["name"].as_str().unwrap_or(code)), format!("vf4:{code}")));
+                    }
+                }
+            }
+            Title::Doa2 => {
+                for (name, prefix, _, display) in doa2play::ROSTER {
+                    let choices = manifest["fighters"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|s| {
+                            let code = s.as_str()?;
+                            let n = code.strip_prefix(prefix)?.parse::<u8>().ok()?;
+                            dir.join(format!("models/char/{code}.glb")).is_file().then(|| format!("doa2:{name}:{n:02}"))
+                        })
+                        .collect();
+                    add(display, choices);
+                }
+                for (n, name) in [(44, "NIGHT RIG"), (38, "SUNSET RIG"), (36, "CAGE")] {
+                    if dir.join(format!("models/stage/stage{n}.glb")).is_file() && (n == 36 || cage::night_rig_available(&dir)) {
+                        stages.push((format!("DOA2 · {name}"), format!("doa2:stage{n}")));
+                    }
+                }
+            }
+            Title::Br3 => {
+                for f in manifest["fighters"].as_array().into_iter().flatten() {
+                    if let Some(code) = f["code"].as_str() {
+                        add(f["name"].as_str().unwrap_or(code), (1..=3).map(|n| format!("br3:{code}:{n}")).collect());
+                    }
+                }
+            }
+            _ => {}
+        }
+        if !fighters.is_empty() {
+            games.push(Selection { game: title, fighters });
+        }
+    }
+    // Prefer the night rig when all its assets are installed.
+    stages.sort_by_key(|s| s.1 != "doa2:stage44");
+    Menu::new(games, stages)
+}
+
+#[test]
+#[ignore = "needs converted packs in OPENKUMITE_ASSETS"]
+fn crossover_picker_installed_packs() {
+    let root = PathBuf::from(std::env::var_os("OPENKUMITE_ASSETS").unwrap());
+    let menu = menu(&root);
+    for r in &menu.games {
+        println!("{:?} {} fighters {} costumes", r.game, r.fighters.len(), r.fighters.iter().map(|f| f.choices.len()).sum::<usize>());
+        for id in r.fighters.iter().flat_map(|f| &f.choices) {
+            assert_eq!(Choice::parse(id).unwrap().title, r.game);
+        }
+    }
+    println!("{} arenas", menu.stages.len());
+    assert!(menu.games.len() >= 6);
+    for game in [Title::T4, Title::Ttt, Title::Vf4, Title::Doa2] {
+        assert!(menu.stages.iter().any(|s| Choice::parse(&s.1).unwrap().title == game), "{game:?}");
+    }
+}

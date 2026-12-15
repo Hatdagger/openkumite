@@ -167,27 +167,22 @@ impl super::Match {
             own = self.own_world_pose(seat);
             &own
         };
-        let targets = [Hips, Head, FootR, FootL, HandR, HandL];
-        let mut points = [self.views[seat].position; 6];
-        for (i, m) in pose.iter().enumerate() {
-            use super::Fighter;
-            let kind = match &self.fighters[seat] {
-                Fighter::Doa(_, ch) => ch.nodes.get(i).and_then(|n| doa2(&n.name)),
-                Fighter::Tekken(_, g) => g.bodies[0].character.nodes.get(i).and_then(|n| tekken(&n.name, false)),
-                Fighter::Tekken4(t) => t.characters[0].nodes.get(i).and_then(|n| tekken(&n.name, true)),
-                Fighter::BloodyRoar(b) => b.bones().get(i).and_then(br3_joint),
-                Fighter::Virtua(v) => v.setup.fighters[0].joints.get(i).and_then(|n| virtua(&n.name)),
-            };
-            if let Some(j) = kind.and_then(|k| targets.iter().position(|&t| t == k)) {
-                points[j] = m.w_axis.truncate();
-            }
-        }
-        points
+        use super::Fighter;
+        let player = &self.fighters[seat];
+        let form = usize::from(matches!(player,Fighter::BloodyRoar(b) if b.beast()));
+        let slots = self.water[seat][form].get_or_init(|| {
+            let rig = player.rig(0);
+            [Hips, Head, FootR, FootL, HandR, HandL].map(|joint| rig.as_ref().and_then(|r| r.slot(joint)))
+        });
+        slots.map(|i| i.and_then(|i| pose.get(i)).map_or(self.views[seat].position, |m| m.w_axis.truncate()))
     }
 }
 
+pub(super) type Water = std::sync::OnceLock<[Option<usize>; 6]>;
+
 #[derive(Clone)]
 pub(crate) struct Rig {
+    slots: std::sync::OnceLock<[Option<usize>; Joint::ToeR as usize + 1]>,
     bind: Vec<Mat4>,
     parent: Vec<Option<usize>>,
     kind: Vec<Option<Joint>>,
@@ -230,7 +225,7 @@ impl Rig {
             let local = Mat4::from_rotation_translation(n.rotation, n.translation * units);
             bind[i] = parent[i].map_or(local, |p| bind[p] * local);
         }
-        Self { bind, parent, order, units, kind: c.nodes.iter().map(|n| tekken(&n.name, t4_scale.is_some())).collect(), torso_driver: None }
+        Self { slots: Default::default(), bind, parent, order, units, kind: c.nodes.iter().map(|n| tekken(&n.name, t4_scale.is_some())).collect(), torso_driver: None }
     }
     pub fn doa2(c: &Character) -> Self {
         Self { kind: c.nodes.iter().map(|n| doa2(&n.name)).collect(), ..Self::character(c, None) }
@@ -239,7 +234,7 @@ impl Rig {
         // The arm and leg chains are adjacent slots in the original BR3 rig.
         let parent: Vec<_> = bones.iter().map(|b| b.parent).collect();
         let kind = bones.iter().map(br3_joint).collect();
-        Self { order: order(&parent), parent, units: 1., bind: bones.iter().map(|b| b.inverse_bind.inverse()).collect(), kind, torso_driver: None }
+        Self { slots: Default::default(), order: order(&parent), parent, units: 1., bind: bones.iter().map(|b| b.inverse_bind.inverse()).collect(), kind, torso_driver: None }
     }
     pub fn vf4(joints: &[crate::virtua_fighter::vf4::data::Joint]) -> Self {
         let mut parent: Vec<_> = joints.iter().map(|j| j.parent).collect();
@@ -253,6 +248,7 @@ impl Rig {
             parent[chest] = Some(spine);
         }
         Self {
+            slots: Default::default(),
             order: order(&parent),
             parent,
             units: 1.0,
@@ -262,7 +258,15 @@ impl Rig {
         }
     }
     fn slot(&self, j: Joint) -> Option<usize> {
-        self.kind.iter().position(|k| *k == Some(j))
+        self.slots.get_or_init(|| {
+            let mut result = [None; Joint::ToeR as usize + 1];
+            for (i, j) in self.kind.iter().enumerate() {
+                if let Some(j) = j {
+                    result[*j as usize].get_or_insert(i);
+                }
+            }
+            result
+        })[j as usize]
     }
     fn basis(&self) -> Quat {
         let point = |j| self.slot(j).map_or(Vec3::ZERO, |i| self.bind[i].w_axis.truncate());

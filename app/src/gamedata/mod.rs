@@ -15,6 +15,8 @@ pub mod progress;
 #[cfg(target_arch = "wasm32")]
 pub mod web;
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+pub(crate) mod cross;
 use crate::controls::{Controls, PadButton};
 use egui::{pos2, vec2, Align2, Color32, FontFamily, FontId, Pos2, Rect, Shape, Stroke};
 pub use kumite_catalog::Part;
@@ -138,6 +140,10 @@ impl Status {
 /// What the player asked for.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    Cross,
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    PlayCross(Vec<String>),
     /// Open the system's picker for the part's image (or folder).
     Pick(Part),
     /// Files dropped for the part (paths natively; the browser's are in its page).
@@ -165,6 +171,8 @@ pub enum Command {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Page {
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    Cross,
     Home,
     MainGame,
     Game(Part),
@@ -175,6 +183,8 @@ enum Page {
 /// A row's action.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Act {
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    Cross(cross::Action),
     Part(Part),
     Pick(Part),
     AskRemove(Part, Option<usize>),
@@ -333,6 +343,8 @@ fn text(size: f32) -> FontId {
 }
 
 pub struct Screen {
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    cross: cross::Menu,
     page: Page,
     focus: usize,
     /// The pointer, in points, and whether it moved since the last frame (hovering moves the focus only then).
@@ -396,6 +408,8 @@ impl Default for Screen {
 impl Screen {
     pub fn new() -> Self {
         Self {
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            cross: Default::default(),
             page: Page::Home,
             focus: 0,
             pointer: None,
@@ -602,6 +616,8 @@ impl Screen {
             let page = match self.page {
                 Page::Game(p) | Page::Remove(p, _) => Some(p),
                 Page::MainGame => rows.get(self.focus).and_then(|r| if let Act::ChooseMain(p) = r.act { Some(p) } else { None }),
+                #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+                Page::Cross => None,
                 Page::Home => rows.get(self.focus).and_then(|r| if let Act::Part(p) = r.act { Some(p) } else { None }),
             };
             // (a disc image's: not the arcade ROM set's part)
@@ -685,6 +701,8 @@ impl Screen {
                 } else if status.job.is_none() && status.copy.is_none() {
                     match self.page {
                         Page::Home => {}
+                        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+                        Page::Cross => self.back_cross(status),
                         Page::MainGame => self.go(Page::Home, Some(Act::MainGame), status),
                         Page::Game(p) => self.go(Page::Home, Some(Act::Part(p)), status),
                         Page::Remove(p, _) => self.go(Page::Game(p), None, status),
@@ -724,8 +742,12 @@ impl Screen {
                 Page::Remove(p, _) => self.go(Page::Game(p), None, status),
                 Page::Game(p) => self.go(Page::Home, Some(Act::Part(p)), status),
                 Page::Home => {}
+                #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+                Page::Cross => self.back_cross(status),
                 Page::MainGame => self.go(Page::Home, Some(Act::MainGame), status),
             },
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            Act::Cross(action) => self.select_cross(action, status),
             Act::Play => self.commands.push(Command::Play),
             Act::Quit => self.commands.push(Command::Quit),
             Act::Import => self.commands.push(Command::Import),
@@ -851,12 +873,16 @@ impl Screen {
                 if let Some(label) = status.can.import {
                     v.push(row(label, !busy && !picking && !status.loading, Act::Import));
                 }
+                #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+                v.push(row("CROSS-FIGHT", !busy && !picking && !status.loading, Act::Cross(cross::Action::Open)));
                 v.push(row("PLAY", status.decision(status.main).playable() && !busy && !status.loading, Act::Play));
                 if status.can.quit {
                     v.push(row("QUIT", !busy, Act::Quit));
                 }
                 v
             }
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            Page::Cross => self.cross.rows(),
             Page::MainGame => {
                 let mut rows: Vec<_> = Game::ALL
                     .into_iter()
@@ -945,6 +971,8 @@ impl Screen {
         } else {
             match self.page {
                 Page::Home => "GAME DATA".into(),
+                #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+                Page::Cross => "CROSS-FIGHT".into(),
                 Page::MainGame => "SELECT GAME".into(),
                 Page::Game(p) => part_title(p),
                 Page::Remove(..) => "REMOVE?".into(),
@@ -1041,6 +1069,10 @@ impl Screen {
                     } else if let Some(hint) = status.launch_hint() {
                         say(&painter, &mut y, &hint, small, ORANGE);
                     }
+                }
+                #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+                Page::Cross => {
+                    say(&painter, &mut y, self.cross.prompt(), small, GREY);
                 }
                 Page::MainGame => {
                     say(&painter, &mut y, "Choose the game to play or convert. Select a game without converted data to choose its disc.", small, GREY);
@@ -1347,6 +1379,36 @@ mod tests {
         // (no renderer takes the fonts' textures: dropped on purpose, which egui checks in debug builds)
         o.textures_delta.clear();
         out
+    }
+
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[test]
+    fn crossover_picker_pages_swaps_and_keeps_controls_with_the_seat() {
+        use cross::{Action::*, Character, Field, Menu, Roster};
+        let st = status();
+        let mut s = Screen::new();
+        s.open_cross(Menu::default(), &st);
+        s.select_cross(Start, &st);
+        assert!(run(&mut s, &st).is_empty());
+        let roster =
+            |game: Game| Roster { game, fighters: (0..12).map(|i| Character { label: i.to_string(), choices: (1..=2).map(|j| format!("{}:{i}:{j}", game.part().kind())).collect() }).collect() };
+        s.open_cross(Menu::new(vec![roster(Game::T4), roster(Game::Br3)], vec![("Cage".into(), "doa2:stage36".into())]), &st);
+        s.select_cross(Edit(Field::Fighter(0)), &st);
+        s.select_cross(Next(1), &st);
+        s.nav.extend([Nav::Down, Nav::Go]);
+        assert!(run(&mut s, &st).is_empty());
+        for a in [Edit(Field::Costume(0)), Pick(1), Edit(Field::Game(1)), Pick(0), Start] {
+            s.select_cross(a, &st);
+        }
+        let args = run(&mut s, &st);
+        let [Command::PlayCross(args)] = args.as_slice() else { panic!("{args:?}") };
+        assert_eq!(args.join(" "), "openkumite --mode crossover --player br3:0:1 --opponent t4:11:2 --stage doa2:stage36 --ai 2");
+        for a in [Control(1), Swap, Start] {
+            s.select_cross(a, &st);
+        }
+        let args = run(&mut s, &st);
+        let [Command::PlayCross(args)] = args.as_slice() else { panic!("{args:?}") };
+        assert_eq!(args.join(" "), "openkumite --mode crossover --player t4:11:2 --opponent br3:0:1 --stage doa2:stage36");
     }
 
     #[test]

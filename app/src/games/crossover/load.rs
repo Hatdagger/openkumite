@@ -45,10 +45,13 @@ impl Loader<'_> {
             }
             Title::Vf4 => {
                 let m: serde_json::Value = serde_json::from_slice(&std::fs::read(root.join("packs/vf4/manifest.json"))?)?;
+                let (name, costume) = name.split_once(':').unwrap_or((name, "1"));
+                let costume = costume.parse::<usize>().context("VF4 costume number")?;
                 let record =
                     m["fighters"].as_array().into_iter().flatten().find(|f| ["dir", "name"].iter().any(|k| f[*k].as_str().is_some_and(|s| norm(s) == norm(name)))).context("no such VF4 fighter")?;
                 let code = record["dir"].as_str().context("missing VF4 fighter code")?;
-                let v = Virtua::load(&dir, code, self.vf_stage)?;
+                ensure!(costume > 0 && record["costumes"].get(costume - 1).is_some(), "no VF4 costume {costume} for {code}");
+                let v = Virtua::load_costume(&dir, code, self.vf_stage, costume - 1)?;
                 let body = vf4front::SoloBody::load(renderer, &v.setup)?;
                 Ok((Fighter::Virtua(Box::new(v)), Body::Virtua(Box::new(body)), record["name"].as_str().unwrap_or(code).to_uppercase()))
             }
@@ -128,7 +131,7 @@ impl Runtime {
         let vf4_root = assets(root, Title::Vf4);
         let t4_root = assets(root, Title::T4);
         let requested = arg(args, "--stage").unwrap_or_else(|| {
-            if !br3 && t4_root.is_dir() && ttt_root.is_dir() {
+            if !br3 && t4_root.is_dir() {
                 "t4:statue".into()
             } else if cage::night_rig_available(&doa_root) {
                 "doa2:stage44".into()
@@ -157,18 +160,17 @@ impl Runtime {
             }
         }
 
-        save::set_read_only();
         let title_id = lineup.stage.title;
         let stage_name = lineup.stage.name.as_str();
-        let mut app = if matches!(title_id, Title::Ttt | Title::T4) || has(Title::Ttt) {
-            ensure!(ttt_root.is_dir(), "Tekken arenas currently require a converted Tag scene pack");
-            let layers = if title_id == Title::T4 || has(Title::T4) { vec![t4_root.clone()] } else { vec![] };
-            kumite_fs::set_layers(&ttt_root, layers);
-            Some(new_tekken(Title::Ttt, ttt_root.clone(), vec!["openkumite".into(), "--mute".into()])?.context("could not initialize Tag presentation")?)
-        } else {
-            None
-        };
+        let tag = kumite_assets::Assets { root: ttt_root.clone() };
+        let sound = if has(Title::Ttt) || title_id == Title::Ttt { tekken::sound::SoundData::load(&tag).ok() } else { None };
         renderer.set_settings(kumite_render::RenderSettings { smooth_textures: true, ..Default::default() });
+        let load_scene = |base: &Path, id: usize| {
+            let gd = base.join("gamedata");
+            SceneSource { assets: &kumite_assets::Assets { root: base.to_owned() }, tag: true, arcade_stages: false, stage_lights: &stage_lights(&gd), scene_lights: &scene_lights(&gd) }
+                .stage_scene(&renderer, id)
+        };
+
         let mut vf_code = None;
         let mut vf_arena = None;
         let mut spawn = None;
@@ -203,7 +205,6 @@ impl Runtime {
                 (None, None, record["name"].as_str().unwrap_or(code).to_owned())
             }
             Title::Ttt => {
-                let app = app.as_mut().context("no Tag arena host")?;
                 let stages: serde_json::Value = serde_json::from_slice(&std::fs::read(ttt_root.join("stages/index.json"))?)?;
                 let stage = stages
                     .as_array()
@@ -212,27 +213,26 @@ impl Runtime {
                     .find(|s| s["name"].as_str().is_some_and(|n| norm(n) == norm(stage_name)) || s["id"].as_u64().is_some_and(|id| stage_name.parse::<u64>().ok() == Some(id)))
                     .context("no such TTT arena")?;
                 let id = stage["id"].as_u64().context("TTT arena id missing")? as usize;
-                let scene = app.stage_scene(&renderer, id);
+                let scene = load_scene(&ttt_root, id);
                 ensure!(!scene.sky.is_empty() || !scene.statics.is_empty(), "TTT arena did not load");
 
-                let track = app.sound.as_ref().and_then(|s| s.arena_music(id)).cloned();
+                let track = sound.as_ref().and_then(|s| s.arena_music(id)).cloned();
                 (Some(scene), track, stage["name"].as_str().unwrap_or(stage_name).to_string())
             }
             Title::T4 => {
-                let app = app.as_mut().context("no T4 arena host")?;
-                let arenas = ttt::t4_arenas(&ttt_root);
+                let arenas = ttt::t4_arenas(&t4_root);
                 let (stage, title) = arenas
                     .iter()
                     .find(|(id, n)| norm(n) == norm(stage_name) || stage_name.parse::<usize>().ok().is_some_and(|k| k == *id || k + 200 == *id))
                     .cloned()
                     .context("no such Tekken 4 arena in the converted pack")?;
-                let scene = app.stage_scene(&renderer, stage);
+                let scene = load_scene(&t4_root, stage);
                 ensure!(!scene.sky.is_empty() || !scene.statics.is_empty(), "Tekken 4 arena did not load");
-                let entry = ttt::t4_entry(&ttt_root, stage).context("missing arena metadata")?;
-                if let Some(p) = ttt::t4_area(&ttt_root, stage, entry["start"].as_u64().unwrap_or(0) as usize) {
+                let entry = ttt::t4_entry(&t4_root, stage).context("missing arena metadata")?;
+                if let Some(p) = ttt::t4_area(&t4_root, stage, entry["start"].as_u64().unwrap_or(0) as usize) {
                     spawn = Some([Vec3::new(p[0], 0.0, p[1]) / 1000.0, Vec3::new(p[2], 0.0, p[3]) / 1000.0]);
                 }
-                let track = ttt::t4_music(&ttt_root, stage).map(|p| tekken::sound::Track::plain(&ttt_root.join(p), true));
+                let track = ttt::t4_music(&t4_root, stage).map(|p| tekken::sound::Track::plain(&t4_root.join(p), true));
 
                 (Some(scene), track, title)
             }
@@ -304,12 +304,12 @@ impl Runtime {
         let vfx = tekken::vfx::Vfx::new(&kumite_assets::Assets { root: ttt_root.clone() });
         let effect_texture = effect_atlas(&renderer, &ttt_root.join("pictures/effects/atlas.png"), true).unwrap_or_else(|| renderer.texture(1, 1, &[0; 4]));
         let mut sparring = kumite_game::crossover::sparring::Sparring::default();
-        if let (Some(i), Some(app)) = (game.seat(Title::Ttt), &app)
+        if let Some(i) = game.seat(Title::Ttt)
             && ai[i]
             && br3
             && let Fighter::Tekken(_, t) = &game.fighters[i]
         {
-            sparring.enable_tag_followups(app.ai.clone(), t.copy_seed);
+            sparring.enable_tag_followups(tekken::ai_data(&tag)?, t.copy_seed);
         }
         let script = |i: usize| -> Result<Vec<Pad>> {
             let value = arg(args, if i == 0 { "--p1" } else { "--p2" }).unwrap_or_default();
@@ -334,9 +334,6 @@ impl Runtime {
             a.music(track.as_ref());
         }
 
-        if let Some(app) = &mut app {
-            app.scene = scene;
-        }
         log::info!("crossover-v1: {} vs {} on {title}; spawn {:?}", names[0], names[1], game.spawn);
         let (se, sound_ids) = if !has(Title::Vf4) && vf_stage.is_none() {
             (Default::default(), Default::default())
@@ -345,7 +342,10 @@ impl Runtime {
             (serde_json::from_slice(&table("audio/se.json")?)?, serde_json::from_slice(&table("gameplay/sounds.json")?)?)
         };
         Ok(Self {
-            app,
+            scene,
+            tag_sound: sound,
+            effect_sheets: HashMap::new(),
+            effect_root: ttt_root,
             game,
             bodies,
             doa_stage,

@@ -12,8 +12,11 @@ pub struct Virtua {
 
 impl Virtua {
     pub fn load(root: &Path, fighter: &str, arena: Option<&str>) -> Result<Self> {
+        Self::load_costume(root, fighter, arena, 0)
+    }
+    pub fn load_costume(root: &Path, fighter: &str, arena: Option<&str>, costume: usize) -> Result<Self> {
         let stage = arena.unwrap_or("ARE");
-        let mut setup = vf4::setup(root, [fighter, fighter], stage)?;
+        let mut setup = vf4::setup_costumes(root, [fighter, fighter], stage, [costume, usize::from(costume == 0)])?;
         let enclosed = if arena.is_some() {
             let table: serde_json::Value = serde_json::from_slice(&kumite_fs::read(&root.join("gameplay/stages.json"))?)?;
             table["stages"].as_array().into_iter().flatten().any(|s| s["code"] == stage && s["ring"]["kind"] == "wall")
@@ -191,6 +194,7 @@ impl Match {
     /// Replacing a fighter must keep an independently selected VF4 arena alive.
     /// Signatures for paired actions and the previous replay expire at a round reset.
     pub fn replace(&mut self, seat: usize, fighter: Fighter) {
+        self.water[seat] = Default::default();
         if let Fighter::Virtua(v) = std::mem::replace(&mut self.fighters[seat], fighter)
             && self.vf4_walls
         {

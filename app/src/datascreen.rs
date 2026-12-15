@@ -33,6 +33,8 @@ pub struct Root {
 }
 
 enum Now {
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    Cross(Box<crate::crossover::Play>),
     Data(Box<Data>),
     Game(Session),
 }
@@ -71,6 +73,24 @@ impl Root {
                     d.resumed(event_loop);
                 }
             }
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            Now::Cross(game) if game.leaving() => {
+                let (window, renderer, message) = game.leave();
+                let mut d = Data::new(&self.root, window, renderer);
+                d.message = message;
+                self.now = Now::Data(Box::new(d));
+            }
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            Now::Data(d) if d.cross.is_some() => {
+                let (Some(args), Some(window), Some(renderer)) = (d.cross.take(), d.window.clone(), d.renderer.take()) else { return };
+                match crate::crossover::Play::launch(self.root.clone(), args, window, renderer) {
+                    Ok(game) => self.now = Now::Cross(Box::new(game)),
+                    Err(e) => {
+                        d.message = Some(format!("Cross-fight could not start. {e:#}"));
+                        d.resumed(event_loop);
+                    }
+                }
+            }
             Now::Data(d) if d.play => {
                 d.play = false;
                 // (a browser's game data changed: the page starts again on it)
@@ -106,6 +126,8 @@ impl Root {
 impl ApplicationHandler for Root {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         match &mut self.now {
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            Now::Cross(game) => game.resumed(event_loop),
             Now::Game(app) => app.resumed(event_loop),
             Now::Data(d) => d.resumed(event_loop),
         }
@@ -113,6 +135,8 @@ impl ApplicationHandler for Root {
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         match &mut self.now {
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            Now::Cross(game) => game.window_event(event_loop, id, event),
             Now::Game(app) => app.window_event(event_loop, id, event),
             Now::Data(d) => d.window_event(event_loop, event),
         }
@@ -121,6 +145,8 @@ impl ApplicationHandler for Root {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         match &mut self.now {
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            Now::Cross(game) => game.about_to_wait(event_loop),
             Now::Game(app) => app.about_to_wait(event_loop),
             Now::Data(d) => {
                 d.arrived();
@@ -161,10 +187,14 @@ struct Data {
     egui: Option<EguiLayer>,
     host: Host,
     screen: Screen,
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    root: PathBuf,
     /// Why the game did not start (the screen says it).
     message: Option<String>,
     /// Start the game.
     play: bool,
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    cross: Option<Vec<String>>,
     /// The window closed during a job: it is cancelled, the program ends when it has stopped.
     quit_after: bool,
 }
@@ -197,9 +227,13 @@ impl Data {
             page_tries: 0,
             egui,
             host,
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            root: root.to_owned(),
             screen: Screen::new().with_gamepads(),
             message: None,
             play: false,
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            cross: None,
             quit_after: false,
         }
     }
@@ -354,6 +388,13 @@ impl Data {
                     Ok(path) => self.host.convert(part, path, None),
                     Err(e) => self.host.message = Some(e),
                 },
+                #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+                Some(Command::Cross) if !self.host.busy() => {
+                    let menu = crate::crossover::menu(&self.root);
+                    self.screen.open_cross(menu, &status);
+                }
+                #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+                Some(Command::PlayCross(args)) if !self.host.busy() => self.cross = Some(args),
                 Some(Command::Play) if self.host.playable() && !self.host.busy() => self.play = true,
                 Some(Command::Quit) if !self.host.busy() => event_loop.exit(),
                 _ => {}
