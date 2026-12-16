@@ -70,7 +70,8 @@ pub fn draw(out: &mut Frame, mem: &Vram, f: &Fight, ready: bool) {
             out.rect([x + j, 69 - j, 198 - 2 * j, 1], [206; 3]);
         }
         let x = x as i32 + 4;
-        let health = player.hp.clamp(0, HEALTH) * 190 / HEALTH;
+        let max = if i == 0 { f.quest.as_ref().map_or(HEALTH, |stats| i32::from(stats.max_hp)) } else { HEALTH };
+        let health = player.hp.clamp(0, max) * 190 / max;
         // The PS1 repeats a 16-pixel texture window across each strip.
         let trail = (health + i32::from(player.stun)).min(190);
         for (width, u, clut) in [(trail, 96, 279), (health, 144, 276)] {
@@ -208,7 +209,7 @@ pub fn status(ctx: &egui::Context, m: &Menu, round: &Round, f: &Fight, paused: b
                     label(250., 393., "CAPTURED");
                 }
                 if f.ended == 0 {
-                    label(43., 412., &format!("Guard + Low   Purple stone   x{}", q.stones));
+                    label(43., 412., &format!("Guard + Low   Purple stone   x{}", q.stones()));
                     label(467., 412., &format!("HP  {}", f.players[1].hp));
                 }
             }

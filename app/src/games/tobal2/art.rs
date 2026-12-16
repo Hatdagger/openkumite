@@ -8,7 +8,7 @@ use super::{
 use anyhow::Result;
 use kumite_game::tobal2::{
     fight::{QUEST_START, STARTERS},
-    quest::{Tile, CLOCK, DUNGEONS, HEIGHT, LEVELS, WIDTH},
+    quest::{CLOCK, DUNGEONS, LEVELS},
 };
 use ok_tobal2_converter::vram::Vram;
 use std::path::Path;
@@ -37,7 +37,7 @@ impl Art {
             if matches!(m.screen, Screen::Title | Screen::Champion) {
                 title(out, &self.logo, m, tick);
             } else {
-                panel(out, mem, m, tick);
+                panel(out, mem, m);
             }
         }
     }
@@ -175,7 +175,7 @@ fn selection(out: &mut Frame, mem: &Vram, m: &Menu, tick: u32) {
 }
 // Small monospaced labels keep the same advance on every host. The
 // English patch uses a different alphabet from the fighter-name atlas.
-fn text(out: &mut Frame, x: usize, y: usize, s: &str, color: [u8; 3]) {
+pub(super) fn text(out: &mut Frame, x: usize, y: usize, s: &str, color: [u8; 3]) {
     for (i, c) in s.chars().enumerate() {
         if x + 17 * i + 14 > W {
             break;
@@ -233,6 +233,13 @@ fn text(out: &mut Frame, x: usize, y: usize, s: &str, color: [u8; 3]) {
             'm' => [0, 0, 118, 73, 73, 73, 73],
             '2' => [62, 65, 1, 6, 24, 32, 127],
             '-' => [0, 0, 0, 62, 0, 0, 0],
+            '!' => [8, 8, 8, 8, 8, 0, 8],
+            '?' => [62, 65, 2, 4, 8, 0, 8],
+            '.' => [0, 0, 0, 0, 0, 12, 12],
+            ':' => [0, 8, 8, 0, 8, 8, 0],
+            ',' => [0, 0, 0, 0, 0, 8, 16],
+            '>' => [64, 32, 16, 8, 16, 32, 64],
+            '+' => [0, 8, 8, 62, 8, 8, 0],
             _ => [0; 7],
         };
         for (j, row) in rows.into_iter().enumerate() {
@@ -250,11 +257,11 @@ fn text(out: &mut Frame, x: usize, y: usize, s: &str, color: [u8; 3]) {
 
 const ACTIVE: [u8; 3] = [181, 255, 126];
 const GOLD: [u8; 3] = [255, 199, 64];
-fn panel(out: &mut Frame, mem: &Vram, m: &Menu, tick: u32) {
+fn panel(out: &mut Frame, mem: &Vram, m: &Menu) {
     let p = &m.progress;
     let heading = match m.screen {
         Screen::Quest | Screen::Replace => "QUEST",
-        Screen::Explore => return map(out, m, tick),
+        Screen::Explore => return,
         Screen::Setup => "SETTING",
         Screen::Collection => "MONSTER LIST",
         _ => "OPTION MODE",
@@ -315,7 +322,7 @@ fn panel(out: &mut Frame, mem: &Vram, m: &Menu, tick: u32) {
     for (i, (label, value)) in items.into_iter().enumerate() {
         let y = 134 + i * 34;
         let disabled = match m.screen {
-            Screen::Quest => i < 2 && (!m.full() || (i == 1 && p.quest.is_none())),
+            Screen::Quest => i < 2 && (!m.adventure.available || !m.full() || (i == 1 && p.quest.is_none())),
             Screen::Options => i == 1 && p.replay.is_none(),
             _ => false,
         };
@@ -337,7 +344,7 @@ fn panel(out: &mut Frame, mem: &Vram, m: &Menu, tick: u32) {
         text(out, 435 - value.len() * 17, y, &value, color);
     }
     if m.screen == Screen::Quest {
-        if !m.full() {
+        if !m.full() || !m.adventure.available {
             text(out, 83, 346, "CONVERT DISC AGAIN", GOLD);
             text(out, 83, 374, "FOR QUEST DATA", SILVER);
         } else if let Some(q) = &p.quest {
@@ -345,36 +352,4 @@ fn panel(out: &mut Frame, mem: &Vram, m: &Menu, tick: u32) {
             text(out, 97, 367, DUNGEONS.get(q.dungeon).copied().unwrap_or("CLEARED"), ACTIVE);
         }
     }
-}
-fn map(out: &mut Frame, m: &Menu, tick: u32) {
-    let Some(q) = &m.progress.quest else { return };
-    dark(out, 0, 0, 512, 480);
-    dark(out, 0, 0, 512, 480);
-    if q.finished() {
-        text(out, 130, 212, "QUEST CLEARED", ACTIVE);
-        text(out, 208, 265, "START", SILVER);
-        return;
-    }
-    text(out, 46, 35, DUNGEONS[q.dungeon], GOLD);
-    text(out, 315, 35, &format!("FLOOR {}", q.floor), SILVER);
-    text(out, 46, 65, &format!("HP {}  STONES {}", q.hp, q.stones), ACTIVE);
-    for cell in 0..WIDTH * HEIGHT {
-        let (x, y) = (60 + 44 * usize::from(cell % WIDTH), 100 + 40 * usize::from(cell / WIDTH));
-        let (c, label) = match q.tile(cell) {
-            Tile::Wall => ([28, 24, 30], ""),
-            Tile::Open => ([107, 87, 70], ""),
-            Tile::Stone => ([85, 41, 141], "S"),
-            Tile::Food => ([13, 97, 55], "H"),
-            Tile::Enemy(_) => ([131, 35, 26], "E"),
-            Tile::Exit => (if q.key { [40, 128, 88] } else { [56, 51, 45] }, "X"),
-        };
-        out.rect([x, y, 42, 38], c);
-        text(out, x + 14, y + 12, label, SILVER);
-        if cell == q.cell {
-            out.rect([x + 5, y + 4, 32, 30], if tick % 40 < 24 { [0, 95, 221] } else { [38, 117, 247] });
-            text(out, x + 14, y + 12, "P", [255; 3]);
-        }
-    }
-    text(out, 60, 398, if q.key { "X EXIT OPEN" } else { "BEAT ENEMY FOR KEY" }, GOLD);
-    text(out, 60, 428, "E ENEMY S STONE H HEAL", SILVER);
 }

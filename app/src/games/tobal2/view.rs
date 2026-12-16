@@ -28,8 +28,11 @@ impl Scene {
         self.game.environment(root, id)?;
         self.game.select(root, f)
     }
+    pub fn field(&mut self, root: &Path, menu: &Menu) -> Result<()> {
+        self.game.field(root, menu)
+    }
     pub fn paint(&mut self, ctx: &egui::Context, f: &Fight, menu: &Menu, paused: bool, ready: bool, tick: u32) {
-        let pixels = if menu.screen == Screen::Battle { self.game.render(f, ready) } else { self.game.menu(&self.art, menu, f, tick) };
+        let pixels = if menu.screen == Screen::Battle { self.game.battle(f, menu, ready) } else { self.game.menu(&self.art, menu, f, tick) };
         let image = ColorImage::from_rgba_unmultiplied([W, H], pixels.as_flattened());
         let opts = TextureOptions::NEAREST;
         let texture = match &mut self.texture {

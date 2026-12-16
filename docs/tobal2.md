@@ -27,7 +27,7 @@ Use Up or Down on the title screen, then press Start or an attack button.
   independently. Back cancels a locked choice. Play through the set and
   press Start to return to character select.
 - **Quest** saves a single expedition. Pick New Game and choose a starter
-  or select Continue to resume. Back from the map returns to the Quest menu.
+  or select Continue to resume. Back while walking saves and returns to the Quest menu.
 - **Training** lets player one choose both fighters. Health refills and
   the clock stays off. Watch the motion number, frame, damage and combo
   count. Pause with Start. Use Left or Right to choose Stand, Guard, CPU
@@ -84,21 +84,68 @@ differ from the PS1 game. Hidden fighter cards currently show numbers and names.
 
 ## Quest and hidden characters
 
-Use the directional pad on the temporary map. P marks your position.
-Collect purple stones at S and health at H. Step onto E to fight. Defeat
-an enemy for the key and use X to descend. In battle, press Guard and Low
-together (B and V by default) while standing still to throw a stone.
-The stone must land the final hit on a living monster with 1–9 HP.
-A miss or a block costs a stone. Defeat sends you back to the beginning
-of the current dungeon. The list in Options marks fought monsters with F
-and controllable ones with C.
+**Reconvert your disc for the 3D rooms.** The converter reads 51 sets of
+scene resources, including 88 floor layouts and a separate dialogue bank.
+The native game uses a subset of these scenes. It reads the opening speech
+separately on the English v1.01b disc. Previous Quest saves keep the hero,
+dungeon, floor, HP, stones, key and earned unlocks. Since old grid positions
+do not identify a location in a 3D room, the hero returns to the floor
+entrance and individual encounter and pickup positions reset once.
+
+### First expedition
+
+1. Select **Quest → New Game** and choose a starter and costume. Press
+   an attack to advance dialogue or Back to skip the opening.
+2. Walk using the directional pad or WASD. Use the first attack (F) to
+   interact with a nearby marker. At the inn entrance, F takes you to town.
+3. In town, press the second attack (G) to choose a destination. Select
+   Practice to enter the first dungeon. The other destinations are the
+   shop, inn and temple. You can also approach a marker and press F.
+4. Approach a purple stone and use F to take it. Approaching an enemy
+   starts a fight in the room. Defeat an enemy for the key, then press F at
+   the green stairs. Press Start after a battle to resume the expedition.
+   The marker at the entrance leads back to town.
+5. For a capture, throw a purple stone while standing still with Guard
+   and Low together (B and V). It must land the final hit on a living
+   monster with 1–9 HP. Misses and blocks cost a stone. In the Options
+   monster list, F marks a fought opponent and C marks one you can play.
+   Defeat sends you to the inn and resets the current dungeon and bag.
+
+### Inventory and progression
+
+Press Start or Low (V) to open the status panel. Use the directional pad
+to select an entry, F to confirm and Guard (B) or Back to return.
+
+- **Item** holds up to eight items. Eat food to refill stamina. Old meat
+  poisons the hero. Each new expedition shuffles potion colors. The save
+  retains their effects and which ones the hero has identified.
+- **Rest** spends stamina to regenerate HP. Dungeon travel consumes food
+  gradually and restores missing HP. Starvation and poison drain HP.
+- **Equip** has five slots. Choose an empty slot and a gem in the bag.
+  Select an equipped gem to remove it. The priest can lift a curse.
+- Win fights to earn gold. The shop lets you buy and sell. Attacks,
+  damage and guarding affect the body-part experience shown on the status
+  panel. Every 100 points increases a level. Grab progression still needs
+  the native throw system.
 
 The route covers Practice, Pyramid, Desert Ship, Mine 1, Mini Mine,
 Mine 2, Castle and Final Cave. Clearing Practice, Pyramid, Desert Ship
 and Castle awards Chocobo, Mark, Dog and Mark 2 respectively. The mine
-mirror depends on the hero. The temporary map, enemy pools, key placement,
-items and character growth still need PS1 comparisons. The original
-village, dialogue, equipment, shops and continuous 3D exploration are missing.
+mirror depends on the hero. Rewards use native progress only.
+
+### Comparison limits
+
+The [Quest guide](https://gamefaqs.gamespot.com/ps/199026-tobal-2/faqs/4654)
+and local PS1 captures informed the inventory, food and experience rules.
+The native game currently reuses disc layouts with its own floor order,
+movement boundaries, encounters, item placement, travel links and events.
+Interaction markers stand in for many objects and NPCs. The complete
+village, story branches, animated objects, generated dungeons, equipment
+and potion catalog, prices, stat growth, failure rules and original camera
+still require further work. The route tests exercise the native progression
+rules. They do not establish matching PS1 outcomes.
+
+### Other unlocks
 
 Easy, Normal and Hard Tournament clears award Mufu, Nork and Udan
 respectively. Separate rewards track no-continue clears, monster clears
@@ -185,7 +232,7 @@ lighting, shadows, camera tracking and effect timing can still differ from
 the PS1 game. Collision volumes, hit reactions, guard, CPU decisions,
 damage trails, ring-out timing and synthesized impact sounds are provisional.
 Original sound events, throws, complete move scripts, netplay and
-Cross-fight are missing. Quest encounters still use arena 632.
+Cross-fight are missing. Quest encounters use the room meshes with provisional camera and collision bounds.
 Options still lacks the original memory card, movie, screen and control menus.
 The reference comparisons below only cover the specified routines.
 

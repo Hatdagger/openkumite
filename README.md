@@ -23,7 +23,7 @@ storage and enough space for the converted files. Each device keeps its own copy
 | Bloody Roar | **alpha**, dedicated versus mode | PlayStation, USA (SCUS-94199) and Bloody Roar 2 |
 | Bloody Roar 2 | **alpha** | PlayStation, USA (SCUS-94424) |
 | Bloody Roar 3 | **alpha** | PlayStation 2, USA (SLUS-20212) or Europe (SLES-50203) |
-| [Tobal 2](docs/tobal2.md) | **playable prototype**, ten starters, Tournament, local VS, Training and early Quest | PlayStation, Japan (SLPM-86033, tested with English v1.01b) |
+| [Tobal 2](docs/tobal2.md) | **playable prototype**, ten starters, Tournament, local VS, Training and 3D Quest in progress | PlayStation, Japan (SLPM-86033, tested with English v1.01b) |
 
 You can also [play Kasumi vs. Jenny or Bakuryu vs. Yoshimitsu](#experimental-crossover). [Two-player netplay](docs/crossover.md#two-player-netplay) is experimental.
 
@@ -727,7 +727,9 @@ a fighter. Up or Down changes the costume. Start confirms.
 replay a VS round, change settings and resume a Quest. Convert an older pack
 again for the full roster, hit reactions, 15 arenas and original title demos.
 Leave the title screen idle for ten seconds to watch one. Any game button
-returns to the title. Quest currently uses a temporary dungeon map.
+returns to the title. Convert again for Quest room geometry, floor layouts and
+dialogue. Walk with the directional pad, interact with the first attack and
+open the inventory with Start. The campaign rules are still in development.
 Combat and graphics still differ from the PlayStation version.
 
 Start with [`Game::family`](crates/kumite_catalog/src/lib.rs) to see which titles share a front end.

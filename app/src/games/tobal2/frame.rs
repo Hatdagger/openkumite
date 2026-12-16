@@ -12,6 +12,8 @@ use ok_tobal2_converter::{
 };
 use std::path::Path;
 
+#[path = "rooms.rs"]
+mod rooms;
 fn vector(p: [i32; 3]) -> Vec3 {
     Vec3::from_array(p.map(|x| x as f32))
 }
@@ -61,11 +63,11 @@ struct Polygon {
 struct Model {
     vertices: Vec<(usize, Vec3)>,
     faces: Vec<Polygon>,
-    mem: Vram,
+    mem: std::sync::Arc<Vram>,
     projected: Vec<Vec3>,
 }
 impl Model {
-    fn new(g: Geometry<'_>, mem: Vram) -> Self {
+    fn new(g: Geometry<'_>, mem: impl Into<std::sync::Arc<Vram>>) -> Self {
         let projected = vec![Vec3::ZERO; g.vertices.len()];
         let vertices = g.vertices.iter().map(|v| (v.bone, vector(v.position))).collect();
         let faces = g
@@ -93,7 +95,7 @@ impl Model {
                 Polygon { corners, page }
             })
             .collect();
-        Self { vertices, faces, mem, projected }
+        Self { vertices, faces, mem: mem.into(), projected }
     }
     fn draw(&self, out: &mut Frame, light: Option<&ActorLight<'_>>, shadow: bool) {
         for face in &self.faces {
@@ -146,6 +148,9 @@ impl Body {
         Ok(Self { model: Model::new(g, mem), dimensions })
     }
     fn draw(&mut self, out: &mut Frame, camera: &Camera, p: &Fighter, stage: &Lights) {
+        self.draw_pose(out, p, stage, |point| camera.actor(point));
+    }
+    fn draw_pose(&mut self, out: &mut Frame, p: &Fighter, stage: &Lights, project: impl Fn(Vec3) -> Vec3) {
         let joints = rig::solve(p, &self.dimensions);
         let light = ActorLight { stage, local: joints.map(|j| stage.directions * Mat3::from(j.matrix3)) };
         for shadow in [true, false] {
@@ -159,7 +164,7 @@ impl Body {
                     point.z -= point.y * 0.11;
                     point.y = 0.;
                 }
-                *dst = camera.actor(point);
+                *dst = project(point);
             }
             self.model.draw(out, Some(&light), shadow);
         }
@@ -275,6 +280,7 @@ pub(super) fn menu_background(root: &Path, id: usize) -> Result<Vec<Pixel>> {
 }
 
 pub(super) struct MatchScene {
+    room: Option<rooms::Room>,
     frame: Frame,
     stage: Stage,
     hud: Vram,
@@ -289,6 +295,7 @@ impl MatchScene {
             hud.hud(id, &bytes)?;
         }
         Ok(Self {
+            room: None,
             frame: Frame::new(),
             stage: Stage::load(root, 632)?,
             hud,
@@ -297,6 +304,10 @@ impl MatchScene {
         })
     }
     pub fn menu(&mut self, art: &super::art::Art, menu: &super::menu::Menu, fight: &Fight, tick: u32) -> &[Pixel] {
+        if menu.screen == super::menu::Screen::Explore {
+            self.exploration(menu, fight, tick);
+            return &self.frame.pixels;
+        }
         art.draw(&mut self.frame, &self.hud, menu, tick);
         if menu.screen == super::menu::Screen::Select {
             let camera = Camera { center: Vec2::ZERO, right: Vec2::X, distance: 925. };

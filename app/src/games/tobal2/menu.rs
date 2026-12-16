@@ -40,7 +40,10 @@ pub const DUMMIES: [&str; 4] = ["STAND", "GUARD", "CPU", "PLAYER 2"];
 // The SLPM-86033 tournament table uses disc IDs. HOM and OLIEMS
 // trade places in selection order, and NORK precedes UDAN.
 const LADDER: [usize; 13] = [1, 0, 2, 3, 4, 5, 6, 8, 9, 7, 10, 12, 11];
+#[path = "adventure.rs"]
+pub mod adventure;
 pub struct Menu {
+    pub adventure: adventure::Adventure,
     pub arena: usize,
     pub demo: Vec<[u16; 2]>,
     recent: std::collections::VecDeque<usize>,
@@ -68,6 +71,7 @@ fn shift(index: usize, back: bool, len: usize) -> usize {
 impl Menu {
     pub fn new(versus: bool) -> Self {
         Self {
+            adventure: Default::default(),
             arena: 632,
             demo: Vec::new(),
             recent: Default::default(),
@@ -167,19 +171,6 @@ impl Menu {
         self.picks[1] = Pick { slot, alternate: self.picks[0].slot == slot && !self.picks[0].alternate };
         self.battle()
     }
-    pub fn explore(&mut self) -> Action {
-        self.screen = Screen::Explore;
-        self.dirty = true;
-        if let Some(q) = &self.progress.quest
-            && let Some(slot) = q.enemy()
-        {
-            self.picks = [Pick::first(q.hero), Pick::first(slot)];
-            self.starting_hp = [i32::from(q.hp), HEALTH];
-            self.progress.encounter(slot);
-            return self.battle();
-        }
-        Action::None
-    }
     pub fn leave(&mut self) {
         match self.mode {
             Mode::Quest => self.page(Screen::Quest, 1),
@@ -275,7 +266,9 @@ impl Menu {
                     match self.mode {
                         Mode::Tournament => return self.tournament(),
                         Mode::Quest => {
-                            self.progress.quest = Some(Quest::new(self.picks[0].slot, self.seed));
+                            let mut quest = Quest::new(self.picks[0].slot, self.seed);
+                            quest.alternate = self.picks[0].alternate;
+                            self.progress.quest = Some(quest);
                             return self.explore();
                         }
                         _ if self.locked.iter().all(|v| *v) => {
@@ -363,9 +356,10 @@ impl Menu {
                     self.cursor = shift(self.cursor, prev, 3);
                 } else if confirm {
                     match self.cursor {
+                        0 if !self.adventure.available => {}
                         0 if self.full() && self.progress.quest.is_some() => self.page(Screen::Replace, 1),
                         0 if self.full() => self.select(),
-                        1 if self.full() && self.progress.quest.is_some() => return self.explore(),
+                        1 if self.adventure.available && self.full() && self.progress.quest.is_some() => return self.explore(),
                         2 => self.home(),
                         _ => {}
                     }
@@ -384,25 +378,7 @@ impl Menu {
                     }
                 }
             }
-            Screen::Explore => {
-                if back {
-                    self.page(Screen::Quest, 1);
-                } else if let Some(q) = self.progress.quest.as_mut() {
-                    if q.finished() {
-                        if confirm {
-                            self.home();
-                        }
-                    } else if vertical || horizontal {
-                        let n = if prev { -1 } else { 1 };
-                        if vertical {
-                            q.step(0, n)
-                        } else {
-                            q.step(n, 0)
-                        }
-                        return self.explore();
-                    }
-                }
-            }
+            Screen::Explore => return self.field_key(key),
             Screen::Options => {
                 if back {
                     self.home();

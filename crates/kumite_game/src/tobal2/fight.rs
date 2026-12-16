@@ -273,6 +273,17 @@ impl Fighter {
         self.pose = idle[tick as usize % idle.len()];
         self.pose.center();
     }
+    /// Use the current actor's stride while the floor supplies translation.
+    pub fn explore(&mut self, face: Vec2, walking: bool, tick: u32) {
+        self.pos = Vec2::ZERO;
+        self.face = face.try_normalize().unwrap_or(Vec2::NEG_Y);
+        if walking && let Some(stride) = self.library.clips.get(&STRIDE[0]) {
+            self.pose = stride.frames[tick as usize % stride.frames.len()];
+            self.pose.center();
+        } else {
+            self.preview(tick);
+        }
+    }
     fn begin(&mut self, id: u16, state: State) {
         self.source = self.pose;
         self.blend = if state == State::Hit { 2 } else { 4 };
@@ -499,6 +510,7 @@ pub struct Fight {
     pub ring_out: bool,
     pub hits: [u16; 2],
     pub damage: [i32; 2],
+    pub quest: Option<super::quest::items::Pack>,
 }
 impl Fight {
     pub fn load(root: &Path) -> Result<Self> {
@@ -564,6 +576,7 @@ impl Fight {
             ring_out: false,
             hits: [0, 0],
             damage: [0, 0],
+            quest: None,
         }
     }
     pub fn timed_out(&self) -> bool {
@@ -703,6 +716,30 @@ impl Fight {
         for (i, hit) in contacts.into_iter().enumerate() {
             if let Some((damage, point, guard)) = hit {
                 let forward = self.players[i].face;
+                let mut damage = damage;
+                if let Some(stats) = self.quest.as_mut() {
+                    if guard && i == 1 {
+                        stats.gain(7, 5);
+                    }
+                    if !guard && self.capture_hp.is_none() {
+                        if i == 0 {
+                            let actor = &self.players[0];
+                            let part = [4, 5, 1, 2].into_iter().min_by(|&a, &b| actor.target(a).distance_squared(point).total_cmp(&actor.target(b).distance_squared(point))).unwrap_or(4);
+                            let limb = match part {
+                                4 => 2,
+                                5 => 3,
+                                1 => 4,
+                                _ => 5,
+                            };
+                            damage = (damage * stats.power(limb) / 100).max(1);
+                            stats.gain(limb, 8);
+                        } else {
+                            let limb = usize::from(point.y < self.players[0].target(3).y * 0.8);
+                            damage = (damage * 100 / stats.defence(limb)).max(1);
+                            stats.gain(limb, 3);
+                        }
+                    }
+                }
                 let p = &mut self.players[1 - i];
                 self.flash = Some((point, guard, 10));
                 p.pos += forward * if guard { 110. } else { 270. };

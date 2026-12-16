@@ -82,6 +82,7 @@ impl Play {
         let mut records = crate::save::Records::load_tobal2();
         let mut menu = Menu::new(args.iter().any(|s| s == "--vs"));
         menu.roster = kumite_game::tobal2::fight::catalog(root)?;
+        menu.adventure = menu::adventure::Adventure::open(root);
         menu.progress = records.tobal2.take().unwrap_or_default();
         let impacts = [impact(false), impact(true)];
         let stereo = std::array::from_fn(|side| {
@@ -210,6 +211,7 @@ impl Play {
         self.round.start(&mut fight, &self.menu);
         if let Some(scene) = &mut self.scene {
             scene.select(&self.root, &fight, self.menu.arena)?;
+            scene.field(&self.root, &self.menu)?;
         }
         self.fight = fight;
         self.countdown = if self.menu.training() { 0 } else { 45 };
@@ -226,6 +228,26 @@ impl Play {
             self.elapsed -= dt;
             self.tick = self.tick.wrapping_add(1);
             if self.menu.screen != Screen::Battle {
+                if self.menu.screen == Screen::Explore {
+                    let mut keys = self.controls.keyboard_pads(false, |c| self.held.contains(&c) || self.tapped.contains(&c))[0];
+                    self.tapped.clear();
+                    if let Some(p) = self.pads.frame_pads(&self.controls)[0] {
+                        keys = crate::controls::merge(p, keys);
+                    }
+                    let action = self.menu.field_tick(keys);
+                    if matches!(action, Action::Load | Action::Preview) {
+                        self.load_match()?;
+                        self.held.clear();
+                    }
+                    if self.menu.screen == Screen::Explore
+                        && let Some(q) = &self.menu.progress.quest
+                    {
+                        self.fight.players[0].explore(glam::Vec2::from_array(q.face.map(|v| v as f32)), q.moving, self.tick);
+                        self.fight.players[1].preview(self.tick);
+                    }
+                    self.persist();
+                    continue;
+                }
                 if self.menu.attract(&self.root)? == Action::Load {
                     self.load_match()?;
                 }
@@ -377,6 +399,11 @@ impl ApplicationHandler for Play {
                 if let Some((side, key)) = self.controls.menu_key(c)
                     && (self.menu.screen != Screen::Battle || self.menu.mode == Mode::Demo || (self.menu.training() && self.paused) || matches!(key, Key::Start | Key::Back))
                 {
+                    if self.menu.walking() && matches!(key, Key::Left | Key::Right | Key::Up | Key::Down) {
+                        self.held.insert(c);
+                        self.tapped.insert(c);
+                        return;
+                    }
                     // Both keyboard layouts steer 1P outside versus.
                     let player = if !self.menu.versus() && matches!(key, Key::Up | Key::Down | Key::Left | Key::Right) { 0 } else { side };
                     self.command(player, key);
@@ -423,6 +450,9 @@ impl ApplicationHandler for Play {
         }
         for (i, _, key) in self.pads.poll(&self.controls) {
             if let Some(key) = key {
+                if self.menu.walking() && matches!(key, Key::Left | Key::Right | Key::Up | Key::Down) {
+                    continue;
+                }
                 self.command(i, key);
             }
         }

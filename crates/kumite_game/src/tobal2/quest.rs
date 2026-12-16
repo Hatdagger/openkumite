@@ -5,6 +5,10 @@ use super::fight::{HEALTH, PLAYABLE, QUEST_START, STARTERS};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+pub mod field;
+pub mod items;
+use field::{Place, Point};
+use items::Pack;
 pub use ok_tobal2_converter::replay::BATTLE_ARENAS as STAGES;
 
 pub const fn monster(number: usize) -> usize {
@@ -88,6 +92,23 @@ impl Progress {
             && !STAGES.contains(&r.arena)
         {
             r.arena = 632;
+        }
+        if let Some(q) = &mut self.quest {
+            q.pack.sanitize();
+            if !q.terrain {
+                q.defeated = 0;
+                q.cell = 0;
+                q.pos = [0; 2];
+                q.terrain = true;
+                q.pack = Pack::new(q.seed);
+            }
+            q.face = q.face.map(i32::signum);
+            if q.face == [0, 0] {
+                q.face = [0, -1];
+            }
+            if q.pending.is_some_and(|id| !(QUEST_START..PLAYABLE).contains(&id) || !q.pool().iter().any(|&k| monster(k) == id)) {
+                q.pending = None;
+            }
         }
         if self.quest.as_ref().is_some_and(|q| !q.valid()) {
             self.quest = None;
@@ -174,7 +195,9 @@ impl Progress {
         if remaining <= 0 || q.enemy() != Some(slot) {
             return;
         }
-        q.hp = remaining.clamp(1, HEALTH) as u16;
+        q.hp = remaining.clamp(1, i32::from(q.pack.max_hp)) as u16;
+        q.pack.gold = q.pack.gold.saturating_add(10 + q.dungeon as u32 * 3);
+        q.pending = None;
         if q.dungeon != 4 {
             q.experience = q.experience.saturating_add(1);
         }
@@ -202,14 +225,17 @@ impl Progress {
             }
             _ => {}
         }
+        q.pack.keys |= 1 << q.dungeon;
+        q.visit(Place::Town);
         q.dungeon += 1;
         q.floor = 0;
         q.phase = 0;
         q.reset();
         if q.dungeon == 7 {
             q.experience = 0;
+            q.pack.xp = [0; 8];
         }
-        q.hp = HEALTH as u16;
+        q.hp = q.pack.max_hp;
     }
 }
 
@@ -228,29 +254,54 @@ pub struct Quest {
     pub key: bool,
     pub seed: u32,
     pub defeated: u64,
+    #[serde(default)]
+    terrain: bool,
+    #[serde(default)]
+    pub place: Place,
+    #[serde(default)]
+    pub pack: Pack,
+    #[serde(default)]
+    pub pos: Point,
+    #[serde(default)]
+    pub face: Point,
+    #[serde(default)]
+    pub alternate: bool,
+    #[serde(default)]
+    pub pending: Option<usize>,
+    #[serde(skip)]
+    pub moving: bool,
 }
-#[derive(Debug, PartialEq, Eq, Copy, Clone)]
-pub enum Tile {
-    Open,
-    Wall,
-    Exit,
-    Stone,
-    Food,
-    Enemy(usize),
-}
-pub const WIDTH: u8 = 9;
-pub const HEIGHT: u8 = 7;
-const EXIT: u8 = WIDTH * HEIGHT - 1;
 impl Quest {
     pub fn new(hero: usize, seed: u32) -> Self {
-        Self { hero, dungeon: 0, floor: 0, phase: 0, cell: 0, stones: 0, hp: HEALTH as u16, native_health: true, experience: 0, key: false, seed, defeated: 0 }
+        Self {
+            hero,
+            dungeon: 0,
+            floor: 0,
+            phase: 0,
+            cell: 0,
+            stones: 0,
+            hp: HEALTH as u16,
+            native_health: true,
+            experience: 0,
+            key: false,
+            seed,
+            defeated: 0,
+            terrain: true,
+            place: Place::Palace,
+            pack: Pack::new(seed),
+            pos: [0; 2],
+            face: [0, -1],
+            alternate: false,
+            pending: None,
+            moving: false,
+        }
     }
     fn valid(&self) -> bool {
         self.hero < 10
             && self.dungeon <= DEPTH.len()
             && (self.finished() || (self.floor <= DEPTH[self.dungeon] && self.phase < self.boss_count()))
-            && self.cell <= EXIT
-            && (1..=HEALTH as u16).contains(&self.hp)
+            && self.cell < 64
+            && (1..=self.pack.max_hp).contains(&self.hp)
     }
     pub fn finished(&self) -> bool {
         self.dungeon == DUNGEONS.len()
@@ -278,6 +329,9 @@ impl Quest {
         }
     }
     fn reset(&mut self) {
+        self.pos = [0; 2];
+        self.pending = None;
+        self.moving = false;
         self.cell = 0;
         self.defeated = 0;
         self.key = false;
@@ -287,20 +341,21 @@ impl Quest {
         self.floor = 0;
         self.phase = 0;
         self.stones = 0;
-        self.hp = HEALTH as u16;
+        self.place = Place::Inn;
+        self.pack.poison = 0;
+        self.pack.food = self.pack.capacity;
+        self.pack.bag.clear();
+        self.hp = self.pack.max_hp;
         self.reset();
     }
     pub fn enemy(&self) -> Option<usize> {
-        if self.finished() {
+        if self.finished() || self.place != Place::Dungeon {
             return None;
         }
         if self.boss() {
             return Some(self.boss_slot());
         }
-        match self.tile(self.cell) {
-            Tile::Enemy(slot) => Some(slot),
-            _ => None,
-        }
+        self.pending
     }
     fn pool(&self) -> &'static [usize] {
         let region = if self.dungeon == 7 {
@@ -325,75 +380,6 @@ impl Quest {
             5 => &[9, 13, 17, 18, 37, 39, 89, 90, 91, 92, 100, 104, 119, 120, 121, 122, 123, 126, 129, 130, 159],
             _ => &[8, 12, 15, 16, 26, 27, 31, 32, 43, 45, 47, 48, 49, 50, 51, 54, 55, 69, 103, 110, 111, 112, 113, 117, 150, 151, 161, 162, 163, 164, 165, 166, 167, 168, 169, 183, 185],
         }
-    }
-    pub fn tile(&self, cell: u8) -> Tile {
-        if cell > EXIT {
-            return Tile::Wall;
-        }
-        if cell == EXIT {
-            return Tile::Exit;
-        }
-        if self.defeated & (1 << cell) != 0 || cell == 0 {
-            return Tile::Open;
-        }
-        let x = cell % WIDTH;
-        let y = cell / WIDTH;
-        // Keep a route to the stairs on the upper and right edges.
-        let roll = (self.seed ^ (cell as u32).wrapping_mul(0x9e3779b9)).rotate_left(9).wrapping_mul(0x85ebca6b);
-        if cell == 1 {
-            return Tile::Stone;
-        }
-        if cell == WIDTH * 5 + 8 {
-            return Tile::Food;
-        }
-        if x > 0 && y > 0 && x < WIDTH - 1 && y < HEIGHT - 1 && roll % 7 < 2 {
-            return Tile::Wall;
-        }
-        if cell == 4 || cell == WIDTH * 3 + 8 || roll % 17 < 3 {
-            let pool = self.pool();
-            return Tile::Enemy(monster(pool[(roll as usize / 17) % pool.len()]));
-        }
-        if roll % 19 == 3 {
-            return Tile::Food;
-        }
-        if roll % 23 == 5 {
-            return Tile::Stone;
-        }
-        Tile::Open
-    }
-    pub fn step(&mut self, dx: i8, dy: i8) {
-        if self.finished() || self.enemy().is_some() {
-            return;
-        }
-        let x = (self.cell % WIDTH) as i8 + dx;
-        let y = (self.cell / WIDTH) as i8 + dy;
-        if !(0..WIDTH as i8).contains(&x) || !(0..HEIGHT as i8).contains(&y) {
-            return;
-        }
-        let cell = x as u8 + WIDTH * y as u8;
-        match self.tile(cell) {
-            Tile::Wall => return,
-            Tile::Exit if self.key => {
-                self.floor += 1;
-                if self.dungeon == 4 && self.boss() {
-                    self.dungeon += 1;
-                    self.floor = 0;
-                }
-                self.reset();
-                return;
-            }
-            Tile::Exit => return,
-            Tile::Food => {
-                self.hp = (self.hp + 30).min(HEALTH as u16);
-                self.defeated |= 1 << cell;
-            }
-            Tile::Stone => {
-                self.stones = self.stones.saturating_add(1);
-                self.defeated |= 1 << cell;
-            }
-            _ => {}
-        }
-        self.cell = cell;
     }
 }
 #[cfg(test)]
@@ -420,9 +406,8 @@ mod tests {
     fn capture_requires_an_encounter_and_a_lethal_stone() -> Result<()> {
         let mut p = Progress { quest: Some(Quest::new(0, 12)), ..Progress::default() };
         let q = p.quest.as_mut().context("Quest")?;
-        for _ in 0..4 {
-            q.step(1, 0)
-        }
+        q.visit(Place::Dungeon);
+        q.pending = Some(monster(q.pool()[0]));
         let enemy = q.enemy().context("enemy")?;
         p.encounter(enemy);
         assert!(!p.available(enemy));
@@ -445,10 +430,12 @@ mod tests {
             }
             if let Some(enemy) = q.enemy() {
                 p.victory(enemy, 100);
-            } else if q.cell % WIDTH == WIDTH - 1 {
-                q.step(0, 1)
+            } else if q.place != Place::Dungeon {
+                q.visit(Place::Dungeon);
+            } else if !q.key {
+                q.pending = Some(monster(q.pool()[0]));
             } else {
-                q.step(1, 0)
+                q.descend();
             }
             let bytes = serde_json::to_vec(&p)?;
             p = serde_json::from_slice(&bytes)?;

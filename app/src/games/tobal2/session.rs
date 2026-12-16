@@ -46,7 +46,11 @@ impl Round {
                 hp = r.health;
                 r.limit
             }),
-            Mode::Training | Mode::Quest => 0,
+            Mode::Quest => {
+                f.quest = m.progress.quest.as_ref().filter(|q| q.dungeon != 4).map(|q| q.pack.clone());
+                0
+            }
+            Mode::Training => 0,
             Mode::Demo => 3600,
             _ => u32::from(CLOCK[m.progress.clock]) * 60,
         };
@@ -74,10 +78,10 @@ impl Round {
                     input[0].buttons = 0;
                     if !self.held
                         && let Some(q) = m.progress.quest.as_mut()
-                        && q.stones > 0
+                        && q.stones() > 0
                         && f.throw_stone()
                     {
-                        q.stones -= 1;
+                        q.throw();
                         m.dirty = true;
                     }
                 }
@@ -118,7 +122,27 @@ impl Round {
         }
         let hits = f.hits[0];
         let stunned = f.players[1].stun > 0;
+        let before = f.players.each_ref().map(|p| p.pos);
         f.step(input);
+        if m.mode == Mode::Quest
+            && let Some(field) = &m.adventure.field
+        {
+            let origin = glam::Vec2::from_array(m.adventure.anchor.map(|v| v as f32));
+            for (actor, old) in f.players.iter_mut().zip(before) {
+                let valid = |v: glam::Vec2| field.valid((origin + v).to_array().map(|x| x.round() as i32));
+                if !valid(actor.pos) {
+                    let x = glam::Vec2::new(actor.pos.x, old.y);
+                    let z = glam::Vec2::new(old.x, actor.pos.y);
+                    actor.pos = if valid(x) {
+                        x
+                    } else if valid(z) {
+                        z
+                    } else {
+                        old
+                    };
+                }
+            }
+        }
         if m.training() && f.hits[0] != hits {
             let follow = stunned || self.last_hit.is_some_and(|at| f.ticks - at <= 14);
             self.damage = f.damage[0];
@@ -132,6 +156,9 @@ impl Round {
         let p = &mut m.progress;
         match m.mode {
             Mode::Quest => {
+                if let (Some(q), Some(stats)) = (&mut p.quest, &f.quest) {
+                    q.pack.xp = stats.xp;
+                }
                 let enemy = m.picks[1].slot;
                 if f.winner == Some(0) {
                     let hp = f.players[0].hp;
@@ -254,16 +281,20 @@ mod match_tests {
         let root = PathBuf::from(std::env::var_os("OK_TOBAL2_EXPORT").context("Tobal 2")?);
         let mut m = Menu::new(false);
         m.roster = catalog(&root)?;
+        m.adventure = super::super::menu::adventure::Adventure::open(&root);
         m.seed = 12;
         for k in [Key::Down, Key::Down, Key::Start, Key::Start, Key::Start] {
             m.input(0, k);
         }
         assert_eq!(m.screen, Screen::Explore);
-        for _ in 0..4 {
-            m.input(0, Key::Right);
-            if m.screen == Screen::Battle {
-                break;
-            }
+        m.input(0, Key::Back);
+        m.input(0, Key::Button(0));
+        m.input(0, Key::Button(1));
+        m.input(0, Key::Button(0));
+        let locations = m.adventure.field.as_ref().context("field")?.sites.clone();
+        for i in [1, 0] {
+            m.progress.quest.as_mut().unwrap().pos = locations[i].at;
+            m.input(0, Key::Button(0));
         }
         assert_eq!(m.screen, Screen::Battle);
         let slot = m.picks[1].slot;
@@ -272,7 +303,7 @@ mod match_tests {
         let mut f = Fight::matchup(&root, m.picks)?;
         let mut r = Round::default();
         r.start(&mut f, &m);
-        let stones = m.progress.quest.as_ref().context("Quest")?.stones;
+        let stones = m.progress.quest.as_ref().context("Quest")?.stones();
         assert!(stones > 0);
         f.players[1].hp = 9;
         for _ in 0..48 {
@@ -282,7 +313,7 @@ mod match_tests {
         assert_eq!(f.winner, Some(0));
         assert_eq!(m.progress.controlled.len(), 1);
         assert!(m.progress.available(slot));
-        assert_eq!(m.progress.quest.as_ref().context("Quest")?.stones, stones - 1);
+        assert_eq!(m.progress.quest.as_ref().context("Quest")?.stones(), stones - 1);
         m.result(f.winner, [100, 0]);
         assert_eq!(m.screen, Screen::Explore);
         assert_eq!(m.choices().len(), 10);
