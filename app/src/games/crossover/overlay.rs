@@ -7,6 +7,7 @@ pub(super) enum Overlay {
 }
 
 impl Overlay {
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn name(&self) -> &'static str {
         match self {
             Self::Classic(_) => "tekken3",
@@ -18,7 +19,7 @@ impl Overlay {
         let media = if let Some(p) = arg(args, "--hud-assets") {
             Some(PathBuf::from(p))
         } else {
-            [root.join("packs/ttt/assets/t3"), root.join("packs/t3/assets"), root.join("t3"), root.to_owned()].into_iter().find(|p| p.join("gamedata/screens.json").is_file())
+            [root.join("packs/ttt/assets/t3"), root.join("packs/t3/assets"), root.join("t3"), root.to_owned()].into_iter().find(|p| kumite_fs::exists(&p.join("gamedata/screens.json")))
         };
         let Some(media) = media else { return Ok((Self::Standard(gauge), None)) };
         let announcer = tekken::sound::SoundData::load(&kumite_assets::Assets { root: media.clone() }).context("Tekken 3 announcer audio missing from HUD assets")?;
@@ -41,13 +42,14 @@ impl Overlay {
     }
     pub fn draw(&self, ctx: &egui::Context, g: &Match, names: &[String; 2], paused: bool) {
         if matches!(g.phase, CrossPhase::Fight | CrossPhase::Ready | CrossPhase::Ko) {
-            let area = ctx.content_rect();
+            let area = crate::hud::play_area(ctx);
             let scale = (area.width() / 640.).min(area.height() / 360.);
             let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("psx_gauge")));
             for (i, fighter) in g.fighters.iter().enumerate() {
                 let Fighter::Psx(b) = fighter else { continue };
                 let sign = if i == 0 { 1. } else { -1. };
-                let edge = pos2(if i == 0 { area.left() } else { area.right() } + sign * 32. * scale, area.bottom() - 32. * scale);
+                let y = if crate::hud::touch_controls() { area.top() + 91. * scale } else { area.bottom() - 32. * scale };
+                let edge = pos2(if i == 0 { area.left() } else { area.right() } + sign * 32. * scale, y);
                 let rect = |part: f32| Rect::from_two_pos(edge, edge + vec2(sign * 146. * part, 8.) * scale);
                 p.rect_filled(rect(1.).expand(scale), 1., Color32::from_black_alpha(210));
                 let charge = (f32::from(b.gauge()) / 15360.).clamp(0., 1.);
@@ -69,7 +71,7 @@ impl Overlay {
             Self::Standard(gauge) => gauge,
         };
         let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("cross_hud")));
-        let area = ctx.content_rect();
+        let area = crate::hud::play_area(ctx);
         let scale = (area.width() / 640.).min(area.height() / 360.);
         let mid = area.center().x;
         let y = area.top() + 20. * scale;

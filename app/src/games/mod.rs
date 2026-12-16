@@ -2,10 +2,10 @@
 //! Platform launchers retain their own disc pickers and Game data screens.
 
 pub mod bloody_roar;
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub(crate) mod crossover;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod dead_or_alive;
+#[cfg(any(target_arch = "wasm32", target_os = "android"))]
+pub(crate) mod mobile;
 pub(crate) mod tekken;
 pub(crate) mod virtua_fighter;
 
@@ -50,7 +50,6 @@ pub(crate) enum Session {
     Tekken(Box<crate::App>),
     BloodyRoar(Box<bloody_roar::Play>),
     VirtuaFighter(Box<virtua_fighter::vf4front::Play>),
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     DeadOrAlive(Box<dead_or_alive::doa2play::Play>),
 }
 
@@ -97,7 +96,6 @@ impl Session {
                 };
                 Self::VirtuaFighter(play)
             }
-            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
             Family::DeadOrAlive => {
                 let mut app = Box::new(dead_or_alive::doa2play::Play::new(&root, args));
                 if let Some(mut l) = launcher {
@@ -106,8 +104,6 @@ impl Session {
                 }
                 Self::DeadOrAlive(app)
             }
-            #[cfg(any(target_arch = "wasm32", target_os = "android"))]
-            Family::DeadOrAlive => anyhow::bail!("Dead or Alive 2 Hardcore requires the desktop version"),
         };
         Ok(Some(session))
     }
@@ -135,8 +131,13 @@ impl Session {
                 #[cfg(target_os = "android")]
                 suspended: app.suspended,
             }),
-            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-            Self::DeadOrAlive(app) if app.game_data => Some(ReturnToData { window: app.window.take(), renderer: app.renderer.take(), message: None }),
+            Self::DeadOrAlive(app) if app.game_data => Some(ReturnToData {
+                window: app.window.take(),
+                renderer: app.renderer.take(),
+                message: app.message.take(),
+                #[cfg(target_os = "android")]
+                suspended: app.suspended,
+            }),
             _ => None,
         }
     }
@@ -145,7 +146,6 @@ impl Session {
     pub fn result(&mut self) -> Result<()> {
         match self {
             Self::VirtuaFighter(app) => app.result(),
-            #[cfg(not(target_os = "android"))]
             Self::DeadOrAlive(app) => app.result(),
             _ => Ok(()),
         }
@@ -156,7 +156,6 @@ impl Session {
             Self::Tekken(app) => app.as_mut(),
             Self::BloodyRoar(app) => app.as_mut(),
             Self::VirtuaFighter(app) => app.as_mut(),
-            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
             Self::DeadOrAlive(app) => app.as_mut(),
         }
     }

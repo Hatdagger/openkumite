@@ -161,6 +161,9 @@ impl Assets {
         if let Some(dir) = &self.opfs {
             return crate::console::platform::game_data::web::read(dir, rel).await;
         }
+        if self.base.starts_with("assets/packs/") {
+            return kumite_fs::read(&std::path::Path::new(&self.base).join(rel)).map_err(|e| format!("{rel}: {e}"));
+        }
         kumite_fs::fetch(format!("{}{}", self.base, rel)).await
     }
 

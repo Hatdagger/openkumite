@@ -161,7 +161,6 @@ pub fn quad(painter: &egui::Painter, rect: egui::Rect, file: PathBuf, k: f32) {
 }
 
 /// DOA2's message texels `crop` of picture `file` over `rect`, blended as the GS does at As = 1.995 x At.
-#[cfg(not(target_arch = "wasm32"))]
 pub fn bright(painter: &egui::Painter, rect: egui::Rect, file: PathBuf, crop: [u32; 4]) {
     painter.add(egui_wgpu::Callback::new_paint_callback(rect, Quad { file, crop: Some(crop), k: 0.0 }));
 }

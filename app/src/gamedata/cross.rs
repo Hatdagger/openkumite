@@ -18,6 +18,12 @@ pub(super) enum Action {
     Control(usize),
     Swap,
     Start,
+    Online,
+    EditRoom(bool),
+    Key(char),
+    Delete,
+    Clear,
+    Connect(bool),
 }
 
 pub(crate) struct Character {
@@ -35,6 +41,9 @@ struct Seat {
     costume: usize,
     cpu: bool,
 }
+const KEYS: &str = "1234567890qwertyuiopasdfghjkl:zxcvbnm.-/";
+pub(super) const COLUMNS: usize = 10;
+
 #[derive(Default)]
 pub(crate) struct Menu {
     pub games: Vec<Roster>,
@@ -43,12 +52,16 @@ pub(crate) struct Menu {
     stage: usize,
     editing: Option<Field>,
     start: usize,
+    online: bool,
+    editing_server: Option<bool>,
+    room: String,
+    signal: String,
 }
 
 impl Menu {
     pub fn new(games: Vec<Roster>, stages: Vec<(String, String)>) -> Self {
         let seats = [Seat::default(), Seat { game: 1, cpu: true, ..Default::default() }];
-        Self { games, stages, seats, ..Default::default() }
+        Self { games, stages, seats, signal: kumite_net::online::DEFAULT_SIGNAL.into(), ..Default::default() }
     }
     fn fighter(&self, s: Seat) -> &Character {
         &self.games[s.game].fighters[s.fighter]
@@ -88,30 +101,112 @@ impl Menu {
             s.cpu = control;
         }
     }
-    fn args(&self) -> Vec<String> {
+    fn args(&self, host: Option<bool>) -> Vec<String> {
         let [a, b] = self.seats.map(|s| self.fighter(s).choices[s.costume].clone());
         let mut args = vec!["openkumite".into(), "--mode".into(), "crossover".into(), "--player".into(), a, "--opponent".into(), b, "--stage".into(), self.stages[self.stage].1.clone()];
+        if let Some(host) = host {
+            args.extend(["--online".into(), self.room.clone(), "--signal".into(), self.signal.clone()]);
+            if host {
+                args.push("--host-room".into());
+            }
+            return args;
+        }
         let ai: Vec<_> = self.seats.iter().enumerate().filter(|(_, s)| s.cpu).map(|(i, _)| (i + 1).to_string()).collect();
         if !ai.is_empty() {
             args.extend(["--ai".into(), ai.join(",")]);
         }
         args
     }
+    fn entry(&mut self) -> Option<&mut String> {
+        Some(if self.editing_server? { &mut self.signal } else { &mut self.room })
+    }
+    fn type_char(&mut self, c: char) {
+        match self.editing_server {
+            Some(false) if self.room.len() < kumite_net::lockstep::webrtc::MAX_ROOM && c.is_ascii_alphanumeric() => self.room.push(c.to_ascii_uppercase()),
+            Some(true) if self.signal.len() < 256 && c.is_ascii_graphic() && !matches!(c, '?' | '#' | '@' | '\\') => self.signal.push(c),
+            _ => {}
+        }
+    }
+    pub(super) fn keyboard(&self) -> bool {
+        self.editing_server.is_some()
+    }
+    pub(super) fn input(&self) -> Option<String> {
+        if !self.online {
+            return None;
+        }
+        let s = match self.editing_server {
+            Some(true) => &self.signal,
+            Some(false) => &self.room,
+            None => return None,
+        };
+        let end = s.get(s.len().saturating_sub(39)..).unwrap_or_default();
+        Some(format!("{end}_"))
+    }
+    pub(super) fn text_key(&mut self, key: &PhysicalKey, text: Option<&str>) -> bool {
+        if !self.keyboard() {
+            return false;
+        }
+        match key {
+            PhysicalKey::Code(KeyCode::Backspace) => {
+                if let Some(s) = self.entry() {
+                    s.pop();
+                }
+            }
+            _ => {
+                let Some(s) = text.filter(|s| s.chars().any(|c| c.is_ascii_graphic())) else { return false };
+                for c in s.chars() {
+                    self.type_char(c);
+                }
+            }
+        }
+        true
+    }
     pub(super) fn prompt(&self) -> &'static str {
         if self.games.len() < 2 {
             "Convert fighters from two different games first."
         } else if self.stages.is_empty() {
             "Convert a Tekken Tag, Tekken 4, VF4 or DOA2 arena first."
+        } else if let Some(server) = self.editing_server {
+            if server {
+                "Enter the Matchbox server URL. Use wss:// on HTTPS."
+            } else {
+                "Enter a shared room code of up to 16 letters or digits."
+            }
+        } else if self.online {
+            "Choose identical fighters, outfits and arena on both devices. Each player controls one fighter."
         } else if self.editing.is_some() {
             "Choose an entry. Selecting the other player's game swaps the fighters."
         } else {
-            "P1 uses WASD and U I O P. P2 uses the arrows and J K L H. Escape returns to Game data."
+            "Choose fighters and an arena. Play locally or join an online room."
         }
     }
     pub(super) fn rows(&self) -> Vec<Row> {
         let mut rows = Vec::new();
         let mut push = |text: String, act: Action, note: Option<String>| rows.push(Row { text, on: true, act: Act::Cross(act), right: note.map(|s| (s, GOLD)) });
-        if let Some(field) = self.editing {
+        if let Some(server) = self.editing_server {
+            for c in KEYS.chars() {
+                push(if server { c } else { c.to_ascii_uppercase() }.to_string(), Action::Key(c), None);
+            }
+            push("DELETE".into(), Action::Delete, None);
+            push("CLEAR".into(), Action::Clear, None);
+            rows.push(Row { text: "DONE".into(), on: true, act: Act::Back, right: None });
+            if !server {
+                for r in &mut rows {
+                    if let Act::Cross(Action::Key(c)) = r.act {
+                        r.on = c.is_ascii_alphanumeric();
+                    }
+                }
+            }
+            return rows;
+        } else if self.online {
+            push("ROOM CODE".into(), Action::EditRoom(false), Some(if self.room.is_empty() { "ENTER CODE".into() } else { self.room.clone() }));
+            let signal = if self.signal.len() > 28 { format!("{}...", self.signal.get(..25).unwrap_or_default()) } else { self.signal.clone() };
+            push("SERVER".into(), Action::EditRoom(true), Some(signal));
+            let ready = kumite_net::lockstep::webrtc::Room::new(&self.signal, &self.room).is_ok();
+            for (host, text) in [(true, "HOST AS P1"), (false, "JOIN AS P2")] {
+                rows.push(Row { text: text.into(), on: ready, act: Act::Cross(Action::Connect(host)), right: None });
+            }
+        } else if let Some(field) = self.editing {
             let count = match field {
                 Field::Game(_) => self.games.len(),
                 Field::Fighter(i) => self.games[self.seats[i].game].fighters.len(),
@@ -146,6 +241,7 @@ impl Menu {
             push("ARENA".into(), Action::Edit(Field::Arena), Some(self.stages[self.stage].0.clone()));
             push("SWAP FIGHTERS".into(), Action::Swap, None);
             push("FIGHT".into(), Action::Start, None);
+            push("ONLINE".into(), Action::Online, None);
         }
         rows.push(Row { text: "BACK".into(), on: true, act: Act::Back, right: None });
         rows
@@ -162,7 +258,12 @@ impl Screen {
         self.go(Page::Cross, None, status);
     }
     pub(super) fn back_cross(&mut self, status: &Status) {
-        if let Some(f) = self.cross.editing.take() {
+        if let Some(server) = self.cross.editing_server.take() {
+            self.go(Page::Cross, Some(Act::Cross(Action::EditRoom(server))), status);
+        } else if self.cross.online {
+            self.cross.online = false;
+            self.go(Page::Cross, Some(Act::Cross(Action::Online)), status);
+        } else if let Some(f) = self.cross.editing.take() {
             self.go(Page::Cross, Some(Act::Cross(Action::Edit(f))), status);
         } else {
             self.go(Page::Home, Some(Act::Cross(Action::Open)), status);
@@ -192,9 +293,29 @@ impl Screen {
                 self.cross.swap();
                 self.go(Page::Cross, Some(Act::Cross(a)), status);
             }
-            Action::Start => {
+            Action::Online => {
+                self.cross.online = true;
+                self.go(Page::Cross, None, status);
+            }
+            Action::EditRoom(server) => {
+                self.cross.editing_server = Some(server);
+                self.go(Page::Cross, None, status);
+            }
+            Action::Key(c) => self.cross.type_char(c),
+            Action::Delete => {
+                if let Some(s) = self.cross.entry() {
+                    s.pop();
+                }
+            }
+            Action::Clear => {
+                if let Some(s) = self.cross.entry() {
+                    s.clear();
+                }
+            }
+            Action::Start | Action::Connect(_) => {
+                let host = if let Action::Connect(host) = a { Some(host) } else { None };
                 if self.cross.ready() {
-                    self.commands.push(Command::PlayCross(self.cross.args()));
+                    self.commands.push(Command::PlayCross(self.cross.args(host)));
                 }
             }
         }

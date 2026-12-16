@@ -36,7 +36,10 @@ fn load_pack(root: &Path, choice: &str, cage: bool) -> Result<Pack> {
     let (who, costume) = choice.split_once(':').unwrap_or((choice, "1"));
     let n = costume.parse::<u8>().context("br3:NAME[:COSTUME] expects a costume number from 1 to 3")?;
     ensure!((1..=3).contains(&n), "BR3 costume must be 1, 2 or 3");
+    #[cfg(not(target_arch = "wasm32"))]
     let (verdict, data) = bloody_roar::assets::br3::check_dir(root);
+    #[cfg(target_arch = "wasm32")]
+    let (verdict, data) = bloody_roar::assets::br3::quick_check(kumite_fs::read(&root.join("manifest.json")).ok().as_deref(), &|name| kumite_fs::packed_size(&root.join(name)));
     let data = data.with_context(|| verdict.note())?;
     let wanted = norm(who);
     let f = data.fighters.iter().find(|f| norm(&f.code) == wanted || f.name.as_deref().is_some_and(|name| norm(name) == wanted)).with_context(|| format!("no BR3 fighter {who}"))?;
@@ -44,7 +47,7 @@ fn load_pack(root: &Path, choice: &str, cage: bool) -> Result<Pack> {
     ensure!(f.code.len() == 3 && f.code.bytes().all(|c| c.is_ascii_uppercase()), "invalid BR3 fighter code");
     let load = |beast| -> Result<Br3Model> {
         let path = root.join(f.model(n - 1, beast).with_context(|| format!("no costume {n} for {name}"))?);
-        let model = Br3Model::from_glb(&std::fs::read(&path).with_context(|| format!("missing {name} model {}", path.display()))?).map_err(anyhow::Error::msg)?;
+        let model = Br3Model::from_glb(&kumite_fs::read(&path).with_context(|| format!("missing {name} model {}", path.display()))?).map_err(anyhow::Error::msg)?;
         ensure!(model.palette < kumite_render::MAX_BONES && model.skins.len() == 1, "unsupported {name} skeleton");
         Ok(model)
     };

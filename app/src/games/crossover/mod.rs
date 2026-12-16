@@ -1,4 +1,4 @@
-//! Native command-line experiment. Does not select a main game or write records.
+//! Mixed matches share the launcher window and leave the main game and records unchanged.
 use kumite_game::dead_or_alive::doa2;
 use kumite_game::tekken;
 mod br3;
@@ -19,11 +19,12 @@ use kumite_game::crossover::{
 };
 use kumite_game::crossover::{Match, Phase as CrossPhase};
 use kumite_game::virtua_fighter::vf4::fight::Buttons;
-use std::{collections::HashSet, path::PathBuf, time::Instant};
+use std::{collections::HashSet, path::PathBuf};
+use web_time::Instant;
 use winit::{
     application::ApplicationHandler,
     event::{ElementState, WindowEvent},
-    event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
+    event_loop::{ActiveEventLoop, ControlFlow},
     keyboard::{KeyCode, PhysicalKey},
     window::WindowId,
 };
@@ -165,8 +166,11 @@ impl Runtime {
             return;
         }
         self.paused = paused;
-        if let Some(a) = &self.audio {
+        if let Some(a) = &mut self.audio {
+            #[cfg(not(target_arch = "wasm32"))]
             a.pause(paused);
+            #[cfg(target_arch = "wasm32")]
+            a.duck(paused);
         }
     }
 
@@ -245,6 +249,7 @@ impl Runtime {
         Ok(true)
     }
 
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     fn capture_step(&mut self) -> Result<()> {
         let peer = self.net.as_ref().is_some_and(|n| n.peer);
         let start = Instant::now();
@@ -265,6 +270,7 @@ impl Runtime {
         let Some(audio) = &mut self.audio else {
             return;
         };
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some(c) = &mut audio.capture {
             c.step = self.game.frame.saturating_sub(1);
         }
@@ -485,7 +491,7 @@ impl Runtime {
         }
     }
 
-    fn draw(&mut self) -> Result<()> {
+    fn draw(&mut self, window: Option<&Window>, #[cfg(target_os = "android")] controls: Option<&crate::gamepad::Gamepads>) -> Result<()> {
         if let Some(seat) = self.game.grappling().filter(|_| self.game.action_camera.is_some() && self.game.phase == CrossPhase::Fight) {
             self.grapple_camera_frames[seat] += 1;
         }
@@ -657,8 +663,12 @@ impl Runtime {
             models.extend(scene.people.iter().filter(|p| p.walker.now().is_some() && !p.hidden.get()).filter_map(|p| p.body().map(|b| &b.2)));
         }
         let size = r.size();
-        let mut ui = self.ui.run(None, size, |ctx| {
+        let mut ui = self.ui.run(window, size, |ctx| {
             self.overlay.draw(ctx, game, &self.names, self.paused);
+            #[cfg(target_os = "android")]
+            if let Some(pads) = controls {
+                crate::games::mobile::draw(pads, ctx, size);
+            }
             if let Some(net) = &self.net {
                 net.draw(ctx);
             }
@@ -707,6 +717,7 @@ impl Runtime {
         Ok(())
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn report(&self, args: &[String]) -> Result<()> {
         let g = &self.game;
         let mut decisions = self.sparring.decisions();
@@ -784,19 +795,20 @@ fn action_script(s: &str, game: Title) -> Result<Vec<Pad>> {
     Ok(out)
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub fn run(root: PathBuf, args: Vec<String>) -> Result<()> {
     let size = arg(&args, "--size").or_else(|| arg(&args, "--resolution")).unwrap_or_else(|| "960x720".into());
     let (w, h) = size.split_once('x').context("--size WIDTHxHEIGHT")?;
     let (w, h) = (w.parse::<u32>()?, h.parse::<u32>()?);
     ensure!((160..=7680).contains(&w) && (120..=4320).contains(&h), "invalid render size");
     if let Some(path) = arg(&args, "--video") {
-        let mut run = Runtime::load(&root, &args, Renderer::headless(w, h)?)?;
+        let mut run = Runtime::load(&root, &args, Renderer::headless(w, h)?, None)?;
         let mut writer = video::Writer::new(Path::new(&path), w, h)?;
         // `--frames` at most: the recording ends with the match (no still tail after its result)
         let (most, mut frames) = (number(&args, "--frames", 1800)?, 0);
         while frames < most && run.game.phase != CrossPhase::Over {
             run.capture_step()?;
-            run.draw()?;
+            run.draw(None)?;
             writer.frame(run.renderer.capture()?.rgba)?;
             frames += 1;
         }
@@ -809,17 +821,35 @@ pub fn run(root: PathBuf, args: Vec<String>) -> Result<()> {
         return Ok(());
     }
     if let Some(shot) = arg(&args, "--shot") {
-        let mut run = Runtime::load(&root, &args, Renderer::headless(w, h)?)?;
+        let mut run = Runtime::load(&root, &args, Renderer::headless(w, h)?, None)?;
         for _ in 0..number(&args, "--frames", 300)? {
             run.capture_step()?;
         }
-        run.draw()?;
+        run.draw(None)?;
         write_png(Path::new(&shot), &run.renderer.capture()?)?;
         run.report(&args)?;
         return Ok(());
     }
-    let mut play = Play { embedded: false, back: false, root, args, size: (w, h), run: None, window: None, keys: HashSet::new(), last: Instant::now(), lag: 0.0, error: None };
-    EventLoop::new()?.run_app(&mut play)?;
+    let mut play = Play {
+        embedded: false,
+        back: false,
+        root,
+        args,
+        size: (w, h),
+        run: None,
+        window: None,
+        keys: HashSet::new(),
+        controls: crate::save::Records::load(&[], &[]).controls,
+        pads: crate::gamepad::Gamepads::new(),
+        #[cfg(target_os = "android")]
+        suspended: false,
+        #[cfg(target_arch = "wasm32")]
+        page: [0.; 2],
+        last: Instant::now(),
+        lag: 0.0,
+        error: None,
+    };
+    winit::event_loop::EventLoop::new()?.run_app(&mut play)?;
     if let Some(e) = play.error {
         return Err(e);
     }
@@ -829,22 +859,53 @@ pub fn run(root: PathBuf, args: Vec<String>) -> Result<()> {
 pub(crate) struct Play {
     embedded: bool,
     back: bool,
+    #[cfg(not(target_arch = "wasm32"))]
     root: PathBuf,
+    #[cfg(not(target_arch = "wasm32"))]
     args: Vec<String>,
+    #[cfg(not(target_arch = "wasm32"))]
     size: (u32, u32),
     run: Option<Runtime>,
     window: Option<Arc<Window>>,
     keys: HashSet<KeyCode>,
+    controls: crate::controls::Controls,
+    pads: crate::gamepad::Gamepads,
+    #[cfg(target_os = "android")]
+    pub(crate) suspended: bool,
+    #[cfg(target_arch = "wasm32")]
+    page: [f64; 2],
     last: Instant,
     lag: f64,
     error: Option<anyhow::Error>,
 }
 impl Play {
     pub(crate) fn launch(root: PathBuf, args: Vec<String>, window: Arc<Window>, renderer: Renderer) -> Result<Self> {
+        #[cfg(not(target_arch = "wasm32"))]
         let size = renderer.size().into();
-        let run = Runtime::load(&root, &args, renderer)?;
+        let run = Runtime::load(&root, &args, renderer, Some(&window))?;
         window.set_title(&format!("OpenKumite · {} vs {} · {}", run.names[0], run.names[1], run.stage_name));
-        Ok(Self { embedded: true, back: false, root, args, size, run: Some(run), window: Some(window), keys: HashSet::new(), last: Instant::now(), lag: 0., error: None })
+        Ok(Self {
+            embedded: true,
+            back: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            root,
+            #[cfg(not(target_arch = "wasm32"))]
+            args,
+            #[cfg(not(target_arch = "wasm32"))]
+            size,
+            run: Some(run),
+            window: Some(window),
+            keys: HashSet::new(),
+            controls: crate::save::Records::load(&[], &[]).controls,
+            pads: crate::gamepad::Gamepads::new(),
+            #[cfg(target_os = "android")]
+            suspended: false,
+            #[cfg(target_arch = "wasm32")]
+            page: [0.; 2],
+            last: Instant::now(),
+            lag: 0.,
+            error: None,
+        })
     }
     pub(crate) fn leaving(&self) -> bool {
         self.back
@@ -867,14 +928,32 @@ impl Play {
     }
 }
 impl ApplicationHandler for Play {
+    // The browser Game data screen already owns the canvas and renderer.
+    #[cfg(target_arch = "wasm32")]
+    fn resumed(&mut self, _: &ActiveEventLoop) {}
+    #[cfg(not(target_arch = "wasm32"))]
     fn resumed(&mut self, el: &ActiveEventLoop) {
-        if self.window.is_some() {
+        if let Some(w) = &self.window {
+            #[cfg(target_os = "android")]
+            if std::mem::take(&mut self.suspended)
+                && let Some(r) = self.run.as_mut()
+            {
+                let size = w.inner_size();
+                if let Err(e) = r.renderer.set_surface(Some(w.clone().into()), size.width.max(1), size.height.max(1)) {
+                    self.fail(el, e);
+                    return;
+                }
+                self.last = Instant::now();
+                r.pause(false);
+            }
+            #[cfg(not(target_os = "android"))]
+            let _ = w;
             return;
         }
         let start = (|| -> Result<_> {
             let w = Arc::new(el.create_window(Window::default_attributes().with_title("OpenKumite · Crossover").with_inner_size(winit::dpi::PhysicalSize::new(self.size.0, self.size.1)))?);
             let r = Renderer::new(w.clone(), self.size.0, self.size.1)?;
-            let run = Runtime::load(&self.root, &self.args, r)?;
+            let run = Runtime::load(&self.root, &self.args, r, Some(&w))?;
             w.set_title(&format!("OpenKumite · {} vs {} · {}", run.names[0], run.names[1], run.stage_name));
             Ok((w, run))
         })();
@@ -887,11 +966,37 @@ impl ApplicationHandler for Play {
             Err(e) => self.fail(el, e),
         }
     }
+    #[cfg(target_os = "android")]
+    fn suspended(&mut self, _: &ActiveEventLoop) {
+        self.suspended = true;
+        self.keys.clear();
+        self.pads.release_all();
+        if let Some(r) = self.run.as_mut() {
+            r.pause(true);
+            let _ = r.renderer.set_surface(None, 0, 0);
+        }
+    }
     fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        #[cfg(target_os = "android")]
+        {
+            if self.suspended || crate::games::mobile::input(&mut self.pads, self.window.as_deref(), &event) {
+                return;
+            }
+            if let WindowEvent::KeyboardInput { event, .. } = &event
+                && event.physical_key == crate::android::BACK
+                && event.state == ElementState::Pressed
+                && !event.repeat
+            {
+                self.back = true;
+                return;
+            }
+        }
         match event {
             WindowEvent::CloseRequested => el.exit(),
             WindowEvent::Focused(false) => {
                 self.keys.clear();
+                #[cfg(target_os = "android")]
+                self.pads.release_all();
                 if let Some(r) = &mut self.run {
                     r.pause(true);
                 }
@@ -943,7 +1048,7 @@ impl ApplicationHandler for Play {
                 let Some(run) = &mut self.run else {
                     return;
                 };
-                let pads = std::array::from_fn(|i| {
+                let keys: [Pad; 2] = std::array::from_fn(|i| {
                     use KeyCode::*;
                     let [up, down, left, right, b1, b2, b3, b4] =
                         if i == 0 { [KeyW, KeyS, KeyA, KeyD, KeyU, KeyI, KeyO, KeyP] } else { [ArrowUp, ArrowDown, ArrowLeft, ArrowRight, KeyJ, KeyK, KeyL, KeyH] };
@@ -958,17 +1063,33 @@ impl ApplicationHandler for Play {
                     }
                 });
                 while self.lag >= 1.0 / 60.0 {
+                    let controllers = self.pads.frame_pads(&self.controls);
+                    let first = run.net.as_ref().filter(|net| net.peer).map_or(usize::from(run.ai[0] && !run.ai[1]), network::Network::local);
+                    let pads = std::array::from_fn(|i| {
+                        let mut pad = controllers[i ^ first].unwrap_or_default();
+                        if run.game.fighters[i].title() == Title::Br3 && pad.buttons & 8 != 0 {
+                            pad.buttons = pad.buttons & !8 | 6;
+                        }
+                        crate::controls::merge(keys[i], pad)
+                    });
                     if let Err(e) = run.step(pads) {
                         self.fail(el, e);
                         return;
                     }
                     self.lag -= 1.0 / 60.0;
                 }
-                if let Err(e) = run.draw() {
+                if let Err(e) = run.draw(
+                    self.window.as_deref(),
+                    #[cfg(target_os = "android")]
+                    Some(&self.pads),
+                ) {
                     self.fail(el, e);
+                    #[cfg(not(target_arch = "wasm32"))]
                     return;
                 }
+                #[cfg(not(target_arch = "wasm32"))]
                 let quit = number(&self.args, "--quit-after", 0).unwrap_or(0);
+                #[cfg(not(target_arch = "wasm32"))]
                 if quit > 0 && run.game.frame >= u64::from(quit) {
                     if let Err(e) = run.report(&self.args) {
                         self.fail(el, e);
@@ -980,6 +1101,46 @@ impl ApplicationHandler for Play {
         }
     }
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        #[cfg(target_os = "android")]
+        if self.suspended {
+            el.set_control_flow(ControlFlow::Wait);
+            return;
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::games::mobile::page(self.window.as_deref(), &mut self.page);
+            if crate::gamedata::web::open_asked() {
+                self.back = true;
+            }
+            if let Some(a) = self.run.as_mut().and_then(|r| r.audio.as_mut()) {
+                a.resume();
+            }
+        }
+        for (_, _, key) in self.pads.poll(&self.controls) {
+            if key == Some(crate::menu::Key::Back) {
+                if self.embedded {
+                    self.back = true;
+                } else {
+                    el.exit();
+                }
+            }
+            if key == Some(crate::menu::Key::Start)
+                && let Some(r) = self.run.as_mut()
+                && r.net.is_none()
+            {
+                if r.game.phase == CrossPhase::Over {
+                    r.game.rematch();
+                    if let Some(stage) = &mut r.doa_stage {
+                        stage.restart();
+                    }
+                    r.game.start_intros();
+                    r.input_frame = 0;
+                    r.pause(false);
+                } else {
+                    r.pause(!r.paused);
+                }
+            }
+        }
         el.set_control_flow(ControlFlow::Poll);
         if let Some(w) = &self.window {
             w.request_redraw();

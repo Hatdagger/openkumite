@@ -54,7 +54,7 @@ ok_br2_converter = { version = "0.1.1", git = "https://github.com/openkumite/ok_
 ok_br1_converter = { version = "0.1.0", git = "https://github.com/openkumite/ok_br1_converter.git", tag = "v0.1.0", default-features = false, features = ["runtime"], optional = true }
 ok_q3_converter = { version = "0.1.0", git = "https://github.com/openkumite/ok_q3_converter.git", tag = "v0.1.0", default-features = false, features = ["runtime"], optional = true }
 ok_br3_converter = { version = "0.1.1", git = "https://github.com/openkumite/ok_br3_converter.git", tag = "v0.1.1", default-features = false, features = ["runtime", "threads"], optional = true }
-ok_doa2_converter = { git = "https://github.com/openkumite/ok_doa2_converter", rev = "c863500a1fee5a7cef0f00ba987c274a05ce38d0" }
+ok_doa2_converter = { git = "https://github.com/openkumite/ok_doa2_converter", rev = "49a0222d7dc746271476db5540c9cccf0fbd2d6b" }
 env_logger.workspace = true
 egui-winit = "0.38"
 # replays to video (video.rs): AV1 (rav1e), Opus (pure Rust), MP4 (muxide). rav1e's assembly on ARM only: x86's

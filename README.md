@@ -9,18 +9,22 @@ Conversion is built in. The repository contains no game data.
 
 ## Games
 
+All eight games and **Cross-fight** are available on Windows, macOS, Linux, Android and the web.
+On Android, choose your disc image in **Game data**. The browser build needs WebGPU or WebGL 2, local
+storage and enough space for the converted files. Each device keeps its own copy.
+
 | Game | Stage | Your copy |
 |---|---|---|
 | Tekken 3 | full game | PlayStation, USA (SLUS-00402) |
 | Tekken Tag Tournament | full game | PlayStation 2, USA v2.00 (SLUS-20001) |
 | Tekken 4 | full game | PlayStation 2, Europe (SCES-50878) and Tekken Tag Tournament |
 | Virtua Fighter 4 Evolution | **alpha** | PlayStation 2, USA (SLUS-20616) |
-| Dead or Alive 2 Hardcore | **alpha**, desktop only | PlayStation 2, USA (SLUS-20071) |
+| Dead or Alive 2 Hardcore | **alpha** | PlayStation 2, USA (SLUS-20071) or Japan (SLPS-25026) |
 | Bloody Roar | **alpha**, dedicated versus mode | PlayStation, USA (SCUS-94199) and Bloody Roar 2 |
 | Bloody Roar 2 | **alpha** | PlayStation, USA (SCUS-94424) |
 | Bloody Roar 3 | **alpha** | PlayStation 2, USA (SLUS-20212) or Europe (SLES-50203) |
 
-You can also [play Kasumi vs. Jenny or Bakuryu vs. Yoshimitsu](#experimental-crossover) on desktop. [Direct two-player netplay](docs/crossover.md#two-player-netplay) is experimental.
+You can also [play Kasumi vs. Jenny or Bakuryu vs. Yoshimitsu](#experimental-crossover). [Two-player netplay](docs/crossover.md#two-player-netplay) is experimental.
 
 Tekken 3 also supports optional fighters from Tekken 2 (PlayStation, USA v1.1), Counter-Strike
 levels from Half-Life and arcade stages from MAME’s `tekken3.zip`.
@@ -86,7 +90,7 @@ the conversion log or drop a disc image onto the corresponding game.
 | Tekken Tag Tournament (PlayStation 2, USA v2.00, SLUS-20001) | its disc image | Tekken Tag Tournament with its own menus, modes, HUD and OpenKumite's Tag Brawl. |
 | Tekken 4 (PlayStation 2, Europe, SCES-50878) | its disc image and the Tekken Tag Tournament pack | Tekken 4 and 12 optional arenas for Tag Tournament. Enable them in **Options → Game options → Tekken 4 arenas**. |
 | Virtua Fighter 4 Evolution (PlayStation 2, USA, SLUS-20616) | its disc image | a game of its own, in **alpha**. |
-| Dead or Alive 2 Hardcore (PlayStation 2, USA, SLUS-20071) | its disc image | a game of its own, in **alpha**, on the desktop. Adds DOA2 fighters and stages to crossover matches. |
+| Dead or Alive 2 Hardcore (PlayStation 2, USA or Japan) | its disc image | a game of its own, in **alpha**. Adds DOA2 fighters and stages to crossover matches. |
 | Bloody Roar (PlayStation, USA, SCUS-94199) | its disc image and the Bloody Roar 2 pack | Four fighters and eleven stages in a dedicated versus mode. Also adds them to Bloody Roar 2. |
 | Bloody Roar 2 (PlayStation, USA, SCUS-94424) | its disc image | Bloody Roar 2 and the base pack for Bloody Roar. |
 | Bloody Roar 3 (PlayStation 2, USA, SLUS-20212 or Europe, SLES-50203) | either disc image | Bloody Roar 3 and its fighters for crossover matches. |
@@ -181,16 +185,16 @@ It remains **alpha**: Quest, other training activities, original replay behavior
 are unfinished. Stage effects, facial gaze and some camera/lighting behavior still differ from the PS2 game.
 See [the VF4 audit](docs/vf4_completion.md) for the implemented behavior and remaining work.
 
-Dead or Alive 2 Hardcore is a desktop **alpha**. Install its disc from **Game data**.
+Dead or Alive 2 Hardcore is in **alpha**. Install its disc from **Game data**.
 The fight rules in `crates/kumite_game/src/dead_or_alive/doa2` are hand-ported from the original and checked frame by frame.
 Choose from all 14 fighters, their costumes and the Versus arenas. **Play** puts the CPU on the second
 side. **Versus** and **Watch** are also available. Matches include rounds, K.O., replays, the HUD,
-move sounds, voices and VS music in a 16:9 view. Use `--vs`, `--stage`, `--frames`, `--hash-log` and
-`--video` for headless runs. Browser and Android support, the original menus, story, tag battle, survival,
+move sounds, voices and VS music in a 16:9 view. On desktop, use `--vs`, `--stage`, `--frames`, `--hash-log` and
+`--video` for headless runs. The original menus, story, tag battle, survival,
 training, online play, stage and danger-zone sounds and parts of the CPU, stage drawing and lighting
 remain unfinished.
 
-The desktop game now follows fighters through the stained-glass windows into the lower hall and down
+The camera follows fighters through the stained-glass windows into the lower hall and down
 successive floors on stage 21. Cage doors and impacts advance with the fight clock. The default gamepad
 shoulders use the PS2 controls and respect custom attack mappings.
 
@@ -229,7 +233,7 @@ packs/t3arcade/                            the arcade stages (read as they are: 
 packs/ttt/                                 Tekken Tag Tournament (a game of its own: its `assets/` its game data)
 packs/t4/                                  Tekken 4 (a game of its own over Tekken Tag's data; its arenas for Tekken Tag)
 packs/vf4/                                 Virtua Fighter 4 Evolution (a game of its own: its `assets/` its game data)
-packs/doa2/                                Dead or Alive 2 Hardcore (desktop)
+packs/doa2/                                Dead or Alive 2 Hardcore
 packs/br1/                                 Bloody Roar fighters and stages
 packs/br2/                                 Bloody Roar 2, also required for the Bloody Roar entry
 packs/br3/                                 Bloody Roar 3 (US or European edition)
@@ -528,13 +532,15 @@ Each game uses its own collision rules and move data.
 
 ## Experimental crossover
 
-Choose any two different games on desktop in either order. The roster includes Tekken 3,
+Choose any two different games in either order. The roster includes Tekken 3,
 Tekken Tag Tournament, Tekken 4, Virtua Fighter 4 Evolution, Dead or Alive 2 Hardcore,
 Bloody Roar, Bloody Roar 2 and Bloody Roar 3. The four imported Bloody Roar fighters need both PS1 packs.
 
 Use [Game data](#assets) to convert the fighters’ games and the arena pack into one asset folder.
 Choose **Cross-fight** on that screen, pick both fighters, their costumes, player or CPU
-control and an arena, then choose **Fight**. Escape takes you back to the picker. For [two-player rollback](docs/crossover.md#two-player-netplay), start both peers from the command line.
+control and an arena, then choose **Fight**. Escape or Android Back returns to the picker.
+For [two-player rollback](docs/crossover.md#two-player-netplay), choose **Online** on both
+devices. Enter the same Matchbox server and room code, then host as P1 or join as P2.
 
 Kasumi versus Jenny on a DOA2 arena needs only DOA2 and BR3. The standard HUD works without Tekken 3.
 If available, the Tekken 3 pack supplies the classic HUD and announcer.
@@ -663,7 +669,7 @@ anything that comes from outside: the game must never crash on bad files or netw
 Start with [`Game::family`](crates/kumite_catalog/src/lib.rs) to see which titles share a front end.
 [Session::start](app/src/games/mod.rs) handles both startup and Play from Game data on desktop,
 web and Android. Each session receives the selected game ID and its resolved data directory.
-For example, BR1 and BR2 use the same root but keep distinct selections. DOA2 still requires desktop.
+For example, BR1 and BR2 use the same root but keep distinct selections.
 
 Put fight logic in `crates/kumite_game` and window integration in `app/src/games`. Keep crossover
 coordination in [`crossover`](crates/kumite_game/src/crossover.rs). A fighter's own game supplies

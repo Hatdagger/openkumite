@@ -10,7 +10,7 @@
 //!
 //! The stores, by number: 0, 1 the base's pack and index; 2, 3 Tekken 2's; 4, 5 Counter-Strike's; 6, 7 the extras';
 //! 8 the scratch file an archive (.zip, .7z, ...) is unpacked into while a job converts (emptied after it); 9, 10
-//! the arcade stages' pack and index, 11–16 Tekken Tag Tournament, Tekken 4 and VF4, 17–22 Bloody Roar 1–3.
+//! the arcade stages' pack and index, 11–16 Tekken Tag Tournament, Tekken 4 and VF4, 17–22 Bloody Roar 1–3 and 23–24 DOA2.
 
 use anyhow::{anyhow, bail, Context, Result};
 use kumite_catalog::{Game, Inventory, PackState, Part};
@@ -164,8 +164,7 @@ fn pack(part: Option<Part>) -> Result<PackVfs> {
         Some(Part::Br1) => 17,
         Some(Part::Br2) => 19,
         Some(Part::Br3) => 21,
-        // (Dead or Alive 2 plays on the desktop only so far)
-        Some(Part::Doa2) => bail!("Dead or Alive 2 Hardcore is not in the browser yet"),
+        Some(Part::Doa2) => 23,
         None => 6,
     };
     PackVfs::open(Box::new(Opfs(first)), Box::new(Opfs(first + 1)))
@@ -213,7 +212,7 @@ fn manifests(inventory: &mut Inventory) -> Result<kumite_packs::Manifests> {
         ttt: m(Part::Ttt)?,
         t4: m(Part::T4)?,
         vf4: m(Part::Vf4)?,
-        doa2: None,
+        doa2: m(Part::Doa2)?,
         br1: m(Part::Br1)?,
         br2: m(Part::Br2)?,
         br3: m(Part::Br3)?,
@@ -234,7 +233,7 @@ fn state_json() -> Result<Value> {
     let incomplete: Vec<_> = Part::ALL.into_iter().filter(|p| inventory.get(*p) == PackState::Incomplete).map(Part::kind).collect();
     let playable: BTreeMap<_, _> = Game::ALL.into_iter().map(|g| (g.part().kind(), inventory.resolve(g).playable())).collect();
     Ok(json!({
-        "t3": m.t3, "t2": m.t2, "cs": m.cs, "t3arcade": m.arcade, "ttt": m.ttt, "t4": m.t4, "vf4": m.vf4,
+        "t3": m.t3, "t2": m.t2, "cs": m.cs, "t3arcade": m.arcade, "ttt": m.ttt, "t4": m.t4, "vf4": m.vf4, "doa2": m.doa2,
         "br1": m.br1, "br2": m.br2, "br3": m.br3, "installed": installed, "ttt_installed": ttt_installed,
         "playable": playable, "incomplete": incomplete, "install": inventory.needs_install(), "outdated": outdated,
         "fingerprint": manifest.as_ref().and_then(|v| v["fingerprint"].as_str()),
@@ -327,14 +326,21 @@ fn job(options: &str) -> Result<String> {
                         // checkpoints. Publish the index before reopening the pack.
                         out.checkpoint(&[])?;
                     }
-                    Part::Doa2 => bail!("Dead or Alive 2 Hardcore is converted by ok_doa2_converter on the desktop"),
+                    Part::Doa2 => {
+                        ok_doa2_converter::pack::convert_disc(&disc()?, &out, &log)?;
+                        if part.manifest(&out).is_none() {
+                            bail!("The disc produced an incompatible pack");
+                        }
+                        out.checkpoint(&[])?;
+                        out.compact()?;
+                    }
                 }
                 Ok(())
             })();
             // (the unpacked archive's space given back)
             let _ = Opfs(SCRATCH).truncate(0);
             // (a pack cut off is no pack: emptied; Tekken 3's goes on from its last step next time)
-            if converted.is_err() && !matches!(part, Part::T3 | Part::Br1 | Part::Br2 | Part::Br3) {
+            if converted.is_err() && !matches!(part, Part::T3 | Part::Doa2 | Part::Br1 | Part::Br2 | Part::Br3) {
                 let _ = out.remove_all("").and_then(|()| out.checkpoint(&[]));
             }
             converted?;

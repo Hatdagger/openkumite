@@ -455,7 +455,7 @@ mod tests {
         }
     }
 
-    /// An installed Dead or Alive 2 pack is found and starts on the desktop; its converter writes the format the
+    /// An installed Dead or Alive 2 pack is found and starts locally, and its converter writes the format the
     /// engine reads.
     #[test]
     fn doa2_pack_is_found_and_started() {
@@ -464,7 +464,7 @@ mod tests {
         std::fs::create_dir_all(game_root(&root, Game::Doa2)).unwrap();
         std::fs::write(dir(Part::Doa2, &root).join("manifest.json"), r#"{"pack":"doa2","format":1,"fighters":[],"stages":[]}"#).unwrap();
         let state = State::of(&root, Game::Doa2);
-        assert!(state.get(Part::Doa2).is_some() && state.playable() == cfg!(not(target_os = "android")));
+        assert!(state.get(Part::Doa2).is_some() && state.playable());
         assert_eq!(ok_doa2_converter::pack::FORMAT, kumite_game::dead_or_alive::doa2::FORMAT);
         std::fs::remove_dir_all(&root).unwrap();
     }

@@ -68,7 +68,7 @@ impl Hud {
     /// Draw `sprites` (the queue's order) as the GS gets them: by layer, front the highest (8), in a layer the first
     /// queued in front.
     pub fn draw(&mut self, ctx: &egui::Context, sprites: &[Sprite]) {
-        let window = ctx.content_rect();
+        let window = crate::hud::play_area(ctx);
         let screen = crate::art::Screen::fit_wide(window);
         let (r, wide) = (screen.rect, screen.wide);
         let painter = ctx.layer_painter(egui::LayerId::background());

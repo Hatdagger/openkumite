@@ -15,7 +15,6 @@ pub mod progress;
 #[cfg(target_arch = "wasm32")]
 pub mod web;
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub(crate) mod cross;
 use crate::controls::{Controls, PadButton};
 use egui::{pos2, vec2, Align2, Color32, FontFamily, FontId, Pos2, Rect, Shape, Stroke};
@@ -140,9 +139,7 @@ impl Status {
 /// What the player asked for.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     Cross,
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     PlayCross(Vec<String>),
     /// Open the system's picker for the part's image (or folder).
     Pick(Part),
@@ -171,7 +168,6 @@ pub enum Command {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Page {
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     Cross,
     Home,
     MainGame,
@@ -183,7 +179,6 @@ enum Page {
 /// A row's action.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Act {
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     Cross(cross::Action),
     Part(Part),
     Pick(Part),
@@ -229,9 +224,6 @@ const GREEN: Color32 = Color32::from_rgb(127, 216, 143);
 const ORANGE: Color32 = Color32::from_rgb(255, 179, 107);
 const RED: Color32 = Color32::from_rgb(255, 107, 107);
 
-/// Dead or Alive 2 converts and plays on the desktop only.
-const DOA2_HERE: bool = Game::Doa2.supported();
-
 /// Development label for Game data, conversion messages and menus.
 /// Keep the browser's conversion messages in web/index.html in sync.
 pub fn release_stage(p: Part) -> Option<&'static str> {
@@ -268,7 +260,7 @@ fn part_about(p: Part) -> &'static str {
         Part::Br1 => "PlayStation, USA (SCUS-94199). Four fighters and eleven stages. Also requires Bloody Roar 2.",
         Part::Br2 => "PlayStation, USA (SCUS-94424). Optional fighters and stages from Bloody Roar if installed.",
         Part::Br3 => "PlayStation 2, USA (SLUS-20212) or Europe (SLES-50203). Local multiplayer.",
-        Part::Doa2 => "PlayStation 2, USA (SLUS-20071) or Japan (SLPS-25026). A game of its own: needed only as the main game; on the desktop.",
+        Part::Doa2 => "PlayStation 2, USA (SLUS-20071) or Japan (SLPS-25026).",
     }
 }
 
@@ -343,7 +335,6 @@ fn text(size: f32) -> FontId {
 }
 
 pub struct Screen {
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     cross: cross::Menu,
     page: Page,
     focus: usize,
@@ -408,7 +399,6 @@ impl Default for Screen {
 impl Screen {
     pub fn new() -> Self {
         Self {
-            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
             cross: Default::default(),
             page: Page::Home,
             focus: 0,
@@ -512,7 +502,12 @@ impl Screen {
                 self.shift = m.state().shift_key();
                 return false;
             }
-            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => return self.key(&event.physical_key),
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                if self.page == Page::Cross && self.cross.text_key(&event.physical_key, event.text.as_deref()) {
+                    return true;
+                }
+                return self.key(&event.physical_key);
+            }
             WindowEvent::HoveredFile(_) => self.hovering = true,
             WindowEvent::HoveredFileCancelled => self.hovering = false,
             WindowEvent::DroppedFile(p) => {
@@ -616,7 +611,6 @@ impl Screen {
             let page = match self.page {
                 Page::Game(p) | Page::Remove(p, _) => Some(p),
                 Page::MainGame => rows.get(self.focus).and_then(|r| if let Act::ChooseMain(p) = r.act { Some(p) } else { None }),
-                #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
                 Page::Cross => None,
                 Page::Home => rows.get(self.focus).and_then(|r| if let Act::Part(p) = r.act { Some(p) } else { None }),
             };
@@ -701,7 +695,6 @@ impl Screen {
                 } else if status.job.is_none() && status.copy.is_none() {
                     match self.page {
                         Page::Home => {}
-                        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
                         Page::Cross => self.back_cross(status),
                         Page::MainGame => self.go(Page::Home, Some(Act::MainGame), status),
                         Page::Game(p) => self.go(Page::Home, Some(Act::Part(p)), status),
@@ -742,11 +735,9 @@ impl Screen {
                 Page::Remove(p, _) => self.go(Page::Game(p), None, status),
                 Page::Game(p) => self.go(Page::Home, Some(Act::Part(p)), status),
                 Page::Home => {}
-                #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
                 Page::Cross => self.back_cross(status),
                 Page::MainGame => self.go(Page::Home, Some(Act::MainGame), status),
             },
-            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
             Act::Cross(action) => self.select_cross(action, status),
             Act::Play => self.commands.push(Command::Play),
             Act::Quit => self.commands.push(Command::Quit),
@@ -827,7 +818,7 @@ impl Screen {
             // A player may convert a standalone game from its pack row without
             // changing Main game first. Launch the game named on this screen.
             let game = match o.kind {
-                Kind::Convert(p @ (Part::Br3 | Part::Doa2)) if p != status.main && (p != Part::Doa2 || DOA2_HERE) => Some(p),
+                Kind::Convert(p @ (Part::Br3 | Part::Doa2)) if p != status.main => Some(p),
                 _ => None,
             };
             if o.ok {
@@ -848,8 +839,6 @@ impl Screen {
             Page::Home => {
                 let mut v: Vec<Row> = Part::ALL
                     .into_iter()
-                    // (Dead or Alive 2: on the desktop, elsewhere listed once installed)
-                    .filter(|&p| p != Part::Doa2 || DOA2_HERE || status.present(p))
                     .map(|p| {
                         let pv = &status.parts[part_index(p)];
                         let right = if status.inventory.get(p) == PackState::Incomplete {
@@ -873,7 +862,6 @@ impl Screen {
                 if let Some(label) = status.can.import {
                     v.push(row(label, !busy && !picking && !status.loading, Act::Import));
                 }
-                #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
                 v.push(row("CROSS-FIGHT", !busy && !picking && !status.loading, Act::Cross(cross::Action::Open)));
                 v.push(row("PLAY", status.decision(status.main).playable() && !busy && !status.loading, Act::Play));
                 if status.can.quit {
@@ -881,13 +869,11 @@ impl Screen {
                 }
                 v
             }
-            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
             Page::Cross => self.cross.rows(),
             Page::MainGame => {
                 let mut rows: Vec<_> = Game::ALL
                     .into_iter()
                     .map(Game::part)
-                    .filter(|&p| p != Part::Doa2 || DOA2_HERE || status.present(p))
                     .map(|p| Row {
                         text: part_title(p),
                         on: !busy && !status.loading,
@@ -918,7 +904,7 @@ impl Screen {
                     (Part::Arcade, _, _) => "CHOOSE ROM SET",
                     _ => "CHOOSE DISC IMAGE",
                 };
-                let mut v = vec![row(choose, !busy && !picking && (p != Part::Doa2 || DOA2_HERE), Act::Pick(p))];
+                let mut v = vec![row(choose, !busy && !picking, Act::Pick(p))];
                 let skip = pv.skip.clone().unwrap_or_else(|| pv.skipped.clone());
                 for (k, &(name, label, size)) in optional(p).iter().enumerate() {
                     let has = |l: &[String]| l.iter().any(|s| s == name);
@@ -971,7 +957,6 @@ impl Screen {
         } else {
             match self.page {
                 Page::Home => "GAME DATA".into(),
-                #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
                 Page::Cross => "CROSS-FIGHT".into(),
                 Page::MainGame => "SELECT GAME".into(),
                 Page::Game(p) => part_title(p),
@@ -1070,9 +1055,11 @@ impl Screen {
                         say(&painter, &mut y, &hint, small, ORANGE);
                     }
                 }
-                #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
                 Page::Cross => {
                     say(&painter, &mut y, self.cross.prompt(), small, GREY);
+                    if let Some(input) = self.cross.input() {
+                        say(&painter, &mut y, &input, small, GOLD);
+                    }
                 }
                 Page::MainGame => {
                     say(&painter, &mut y, "Choose the game to play or convert. Select a game without converted data to choose its disc.", small, GREY);
@@ -1132,18 +1119,42 @@ impl Screen {
         }
         // the rows: centred, the chosen one on the menu's bar
         let row_h = 40.0 * u;
-        let n = rows.len() as f32;
+        let keys = rows.iter().take_while(|r| matches!(r.act, Act::Cross(cross::Action::Key(_)))).count();
+        let grid = keys.div_ceil(cross::COLUMNS);
+        let n = (rows.len() - keys + grid) as f32;
         let mut top = (y + 10.0 * u).max(screen.bottom() - 34.0 * u - n * row_h - 8.0 * u);
         if matches!(self.page, Page::Home) && status.job.is_none() && status.outcome.is_none() && status.pending.is_none() && !self.log {
             top = y + 8.0 * u;
         }
         // (rows that would run under the hints: closer together)
-        let row_h = ((screen.bottom() - 34.0 * u - top) / n.max(1.0)).clamp(row_h * 0.5, row_h);
+        let row_h = ((screen.bottom() - 38.0 * u - top) / n.max(1.0)).clamp(row_h * 0.35, row_h);
         self.hits.clear();
         let label_size = (28.0 * u).min(row_h * 0.86);
+        let small = small.min(row_h * 0.86);
         let pulse = 0.75 + 0.25 * (t * 3.0).sin();
         for (k, r) in rows.iter().enumerate() {
-            let rect = Rect::from_min_size(pos2(screen.left(), top + k as f32 * row_h), vec2(screen.width(), row_h));
+            if k < keys {
+                let cell = col / cross::COLUMNS as f32;
+                let rect = Rect::from_min_size(pos2(left + (k % cross::COLUMNS) as f32 * cell, top + (k / cross::COLUMNS) as f32 * row_h), vec2(cell, row_h));
+                self.hits.push(rect);
+                let chosen = k == self.focus && r.on;
+                painter.rect_filled(rect.shrink(2. * u), 3., if chosen { GOLD } else { Color32::from_gray(45) });
+                painter.text(
+                    rect.center(),
+                    Align2::CENTER_CENTER,
+                    &r.text,
+                    text(label_size),
+                    if chosen {
+                        Color32::BLACK
+                    } else if r.on {
+                        WHITE
+                    } else {
+                        DIM
+                    },
+                );
+                continue;
+            }
+            let rect = Rect::from_min_size(pos2(screen.left(), top + (k - keys + grid) as f32 * row_h), vec2(screen.width(), row_h));
             self.hits.push(Rect::from_center_size(rect.center(), vec2(col.max(300.0 * u), row_h)));
             let chosen = k == self.focus && r.on;
             if chosen {
@@ -1381,7 +1392,6 @@ mod tests {
         out
     }
 
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     #[test]
     fn crossover_picker_pages_swaps_and_keeps_controls_with_the_seat() {
         use cross::{Action::*, Character, Field, Menu, Roster};
@@ -1403,6 +1413,19 @@ mod tests {
         let args = run(&mut s, &st);
         let [Command::PlayCross(args)] = args.as_slice() else { panic!("{args:?}") };
         assert_eq!(args.join(" "), "openkumite --mode crossover --player br3:0:1 --opponent t4:11:2 --stage doa2:stage36 --ai 2");
+        for a in [Online, EditRoom(false), Key('x'), Key('0'), Delete, Key('7')] {
+            s.select_cross(a, &st);
+        }
+        s.back_cross(&st);
+        for host in [true, false] {
+            s.select_cross(Connect(host), &st);
+            let commands = run(&mut s, &st);
+            let [Command::PlayCross(online)] = commands.as_slice() else { panic!("{commands:?}") };
+            assert!(online.windows(2).any(|w| w == ["--online", "X7"]));
+            assert_eq!(online.iter().any(|s| s == "--host-room"), host);
+            assert!(!online.iter().any(|s| s == "--ai"));
+        }
+        s.back_cross(&st);
         let menu = s.take_cross();
         let mut s = Screen::new();
         s.open_cross(menu, &st);
@@ -1585,10 +1608,8 @@ mod tests {
         }
     }
 
-    /// Dead or Alive 2 is listed on the desktop, converted or not, and its disc is chosen there.
-    #[cfg(not(target_arch = "wasm32"))]
     #[test]
-    fn doa2_is_listed_and_converted_on_the_desktop() {
+    fn doa2_is_listed_and_convertible() {
         for converted in [false, true] {
             let mut s = Screen::new();
             let mut st = status();

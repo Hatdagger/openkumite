@@ -1473,7 +1473,7 @@ dependencies = [
 [[package]]
 name = "ee"
 version = "0.1.0"
-source = "git+https://github.com/openkumite/ok_doa2_converter?rev=c863500a1fee5a7cef0f00ba987c274a05ce38d0#c863500a1fee5a7cef0f00ba987c274a05ce38d0"
+source = "git+https://github.com/openkumite/ok_doa2_converter?rev=49a0222d7dc746271476db5540c9cccf0fbd2d6b#49a0222d7dc746271476db5540c9cccf0fbd2d6b"
 
 [[package]]
 name = "egui"
@@ -2876,6 +2876,7 @@ dependencies = [
  "kumite_catalog",
  "kumite_packs",
  "ok_converter_common",
+ "ok_doa2_converter",
  "ok_hl_cs_converter",
  "ok_tekken2_converter",
  "ok_tekken3_arcade_converter",
@@ -4048,7 +4049,7 @@ dependencies = [
 [[package]]
 name = "ok_doa2_converter"
 version = "0.1.0"
-source = "git+https://github.com/openkumite/ok_doa2_converter?rev=c863500a1fee5a7cef0f00ba987c274a05ce38d0#c863500a1fee5a7cef0f00ba987c274a05ce38d0"
+source = "git+https://github.com/openkumite/ok_doa2_converter?rev=49a0222d7dc746271476db5540c9cccf0fbd2d6b#49a0222d7dc746271476db5540c9cccf0fbd2d6b"
 dependencies = [
  "anyhow",
  "ee",

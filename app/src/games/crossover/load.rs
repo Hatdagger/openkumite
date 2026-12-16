@@ -30,7 +30,7 @@ impl Loader<'_> {
                 Ok((controller, Body::Tekken(Box::new(body)), ch.name.to_uppercase()))
             }
             Title::T4 => {
-                let m: serde_json::Value = serde_json::from_slice(&std::fs::read(root.join("packs/t4/manifest.json"))?)?;
+                let m: serde_json::Value = serde_json::from_slice(&kumite_fs::read(&root.join("packs/t4/manifest.json"))?)?;
                 let fighters: Vec<(usize, String)> = m["fighters"].as_array().into_iter().flatten().filter_map(|f| Some((f["id"].as_u64()? as usize, f["name"].as_str()?.to_string()))).collect();
                 let (who, costume) = name.split_once(':').unwrap_or((name, "1"));
                 let button: u8 = costume.parse().context("T4 costume button")?;
@@ -44,7 +44,7 @@ impl Loader<'_> {
                 Ok((Fighter::Tekken4(Box::new(t)), Body::Tekken(Box::new(body)), full.to_uppercase()))
             }
             Title::Vf4 => {
-                let m: serde_json::Value = serde_json::from_slice(&std::fs::read(root.join("packs/vf4/manifest.json"))?)?;
+                let m: serde_json::Value = serde_json::from_slice(&kumite_fs::read(&root.join("packs/vf4/manifest.json"))?)?;
                 let (name, costume) = name.split_once(':').unwrap_or((name, "1"));
                 let costume = costume.parse::<usize>().context("VF4 costume number")?;
                 let record =
@@ -113,7 +113,7 @@ impl Loader<'_> {
 }
 pub(super) fn assets(root: &Path, title: Title) -> PathBuf {
     let p = root.join("packs").join(title.part().kind());
-    if title == Title::T3 && !p.join("assets/gamedata").is_dir() && root.join("gamedata").is_dir() {
+    if !cfg!(target_arch = "wasm32") && title == Title::T3 && !kumite_fs::exists(&p.join("assets/gamedata/roster.json")) && kumite_fs::exists(&root.join("gamedata/roster.json")) {
         return root.to_owned();
     }
     if matches!(title, Title::Br1 | Title::Br2 | Title::Br3) {
@@ -122,10 +122,17 @@ pub(super) fn assets(root: &Path, title: Title) -> PathBuf {
         p.join("assets")
     }
 }
+pub(super) fn installed(root: &Path, title: Title) -> bool {
+    let dir = assets(root, title);
+    match title {
+        Title::T3 | Title::Ttt => kumite_fs::exists(&dir.join("gamedata/roster.json")),
+        _ => kumite_fs::exists(&root.join("packs").join(title.part().kind()).join("manifest.json")),
+    }
+}
 impl Runtime {
-    pub(super) fn load(root: &Path, args: &[String], mut renderer: Renderer) -> Result<Self> {
+    pub(super) fn load(root: &Path, args: &[String], mut renderer: Renderer, window: Option<&Window>) -> Result<Self> {
         ensure!(arg(args, "--rules").is_none_or(|s| s == "crossover-v1"), "only --rules crossover-v1 is supported");
-        ensure!(!args.iter().any(|s| ["--online", "--host", "--join"].contains(&s.as_str())), "use --net-local PORT --net-peer ADDRESS:PORT --net-player 0|1");
+        ensure!(!args.iter().any(|s| ["--host", "--join"].contains(&s.as_str())), "use --online CODE or --net-local PORT --net-peer ADDRESS:PORT --net-player 0|1");
         let player = arg(args, "--player").unwrap_or_else(|| "ttt:paul".into());
         let opponent = arg(args, "--opponent").unwrap_or_else(|| "vf4:AKI".into());
         let br3 = [&player, &opponent].iter().any(|s| s.starts_with("br3:"));
@@ -134,13 +141,13 @@ impl Runtime {
         let vf4_root = assets(root, Title::Vf4);
         let t4_root = assets(root, Title::T4);
         let requested = arg(args, "--stage").unwrap_or_else(|| {
-            if !br3 && t4_root.is_dir() {
+            if !br3 && installed(root, Title::T4) {
                 "t4:statue".into()
             } else if cage::night_rig_available(&doa_root) {
                 "doa2:stage44".into()
-            } else if doa_root.join("models/stage/stage36.glb").is_file() {
+            } else if kumite_fs::exists(&doa_root.join("models/stage/stage36.glb")) {
                 "doa2:stage36".into()
-            } else if ttt_root.is_dir() {
+            } else if installed(root, Title::Ttt) {
                 "ttt:yoshimitsu-a".into()
             } else {
                 "vf4:ARE".into()
@@ -149,7 +156,7 @@ impl Runtime {
         let lineup = Lineup::new(&player, &opponent, &requested)?;
         for part in lineup.packs() {
             let title = Title::from_part(part).context("missing game")?;
-            ensure!(assets(root, title).is_dir(), "missing {} converted pack", part.kind());
+            ensure!(installed(root, title), "missing {} converted pack", part.kind());
         }
         let has = |title| lineup.players.iter().any(|p| p.title == title);
         let mut ai = [false; 2];
@@ -190,7 +197,7 @@ impl Runtime {
                 (None, doa2play::Sounds::load(&doa_root).and_then(|s| s.music(0)), format!("DOA2 Stage {number}"))
             }
             Title::Vf4 => {
-                let manifest: serde_json::Value = serde_json::from_slice(&std::fs::read(root.join("packs/vf4/manifest.json"))?)?;
+                let manifest: serde_json::Value = serde_json::from_slice(&kumite_fs::read(&root.join("packs/vf4/manifest.json"))?)?;
                 let name = stage_name;
                 let record = manifest["stages"]
                     .as_array()
@@ -208,7 +215,7 @@ impl Runtime {
                 (None, None, record["name"].as_str().unwrap_or(code).to_owned())
             }
             Title::Ttt => {
-                let stages: serde_json::Value = serde_json::from_slice(&std::fs::read(ttt_root.join("stages/index.json"))?)?;
+                let stages: serde_json::Value = serde_json::from_slice(&kumite_fs::read(&ttt_root.join("stages/index.json"))?)?;
                 let stage = stages
                     .as_array()
                     .into_iter()
@@ -297,7 +304,7 @@ impl Runtime {
             game.start_intros();
         }
 
-        let ui = debug::EguiLayer::new(renderer.device(), renderer.overlay_format(), None);
+        let ui = debug::EguiLayer::new(renderer.device(), renderer.overlay_format(), window);
         let (overlay, announcer) = overlay::Overlay::load(&ui.ctx, root, args, &names, br3)?;
         if let Some(music) = arg(args, "--music") {
             ensure!(music == "t3:jin", "currently supported music override: t3:jin");
@@ -329,7 +336,14 @@ impl Runtime {
         let mut audio = if args.iter().any(|a| a == "--mute") {
             None
         } else if args.iter().any(|a| a == "--shot" || a == "--video") {
-            Some(audio::Audio::capture())
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                Some(audio::Audio::capture())
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                None
+            }
         } else {
             audio::Audio::new()
         };
@@ -341,7 +355,7 @@ impl Runtime {
         let (se, sound_ids) = if !has(Title::Vf4) && vf_stage.is_none() {
             (Default::default(), Default::default())
         } else {
-            let table = |name: &str| std::fs::read(vf4_root.join(name)).with_context(|| format!("missing VF4 {name}, reconvert the VF4 pack"));
+            let table = |name: &str| kumite_fs::read(&vf4_root.join(name)).with_context(|| format!("missing VF4 {name}, reconvert the VF4 pack"));
             (serde_json::from_slice(&table("audio/se.json")?)?, serde_json::from_slice(&table("gameplay/sounds.json")?)?)
         };
         let net = network::Network::load(args, root, &lineup, &game, ai)?;

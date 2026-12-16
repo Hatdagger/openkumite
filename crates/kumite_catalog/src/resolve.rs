@@ -55,7 +55,7 @@ impl Inventory {
 
 impl Game {
     pub const fn supported(self) -> bool {
-        !matches!(self, Self::Doa2) || cfg!(not(any(target_arch = "wasm32", target_os = "android")))
+        true
     }
 
     pub fn required(self) -> impl Iterator<Item = Part> {
@@ -132,7 +132,7 @@ mod tests {
                         Game::Br2 => has(Part::Br2),
                         Game::Br3 => has(Part::Br3),
                         Game::Vf4 => has(Part::Vf4),
-                        Game::Doa2 => has(Part::Doa2) && cfg!(not(any(target_arch = "wasm32", target_os = "android"))),
+                        Game::Doa2 => has(Part::Doa2),
                     };
                     assert_eq!(inventory.resolve(game).playable(), expected, "{game:?} mask {mask}");
                 }

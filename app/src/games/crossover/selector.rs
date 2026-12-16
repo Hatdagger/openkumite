@@ -5,14 +5,14 @@ use crate::gamedata::cross::{Character, Menu, Roster as Selection};
 use serde_json::Value;
 
 fn read(path: &Path) -> Value {
-    std::fs::read(path).ok().and_then(|v| serde_json::from_slice(&v).ok()).unwrap_or_default()
+    kumite_fs::read(path).ok().and_then(|v| serde_json::from_slice(&v).ok()).unwrap_or_default()
 }
 pub(crate) fn menu(root: &Path) -> Menu {
     let mut games = Vec::new();
     let mut stages = Vec::new();
     for title in Title::ALL {
         let dir = assets(root, title);
-        if !dir.is_dir() {
+        if !load::installed(root, title) {
             continue;
         }
         let id = title.part().kind();
@@ -25,7 +25,7 @@ pub(crate) fn menu(root: &Path) -> Menu {
         };
         match title {
             Title::T3 | Title::Ttt => {
-                if !dir.join("gamedata/roster.json").is_file() {
+                if !kumite_fs::exists(&dir.join("gamedata/roster.json")) {
                     continue;
                 }
                 for c in Roster::load(&dir.join("gamedata")).characters {
@@ -45,7 +45,7 @@ pub(crate) fn menu(root: &Path) -> Menu {
             Title::T4 => {
                 for f in manifest["fighters"].as_array().into_iter().flatten() {
                     if let (Some(name), Some(index)) = (f["name"].as_str(), f["id"].as_u64()) {
-                        let Ok(bytes) = std::fs::read(dir.join(format!("t4/fighters/{index:02}.json"))) else { continue };
+                        let Ok(bytes) = kumite_fs::read(&dir.join(format!("t4/fighters/{index:02}.json"))) else { continue };
                         let Ok(fields) = serde_json::from_slice::<std::collections::BTreeMap<&str, &serde_json::value::RawValue>>(&bytes) else { continue };
                         let Some(costumes) = fields.get("costumes").and_then(|v| serde_json::from_str(v.get()).ok()) else { continue };
                         let list = kumite_sim::t4::MoveList { costumes, ..Default::default() };
@@ -78,13 +78,13 @@ pub(crate) fn menu(root: &Path) -> Menu {
                         .filter_map(|s| {
                             let code = s.as_str()?;
                             let n = code.strip_prefix(prefix)?.parse::<u8>().ok()?;
-                            dir.join(format!("models/char/{code}.glb")).is_file().then(|| format!("doa2:{name}:{n:02}"))
+                            kumite_fs::exists(&dir.join(format!("models/char/{code}.glb"))).then(|| format!("doa2:{name}:{n:02}"))
                         })
                         .collect();
                     add(display, choices);
                 }
                 for (n, name) in [(44, "NIGHT RIG"), (38, "SUNSET RIG"), (36, "CAGE")] {
-                    if dir.join(format!("models/stage/stage{n}.glb")).is_file() && (n == 36 || cage::night_rig_available(&dir)) {
+                    if kumite_fs::exists(&dir.join(format!("models/stage/stage{n}.glb"))) && (n == 36 || cage::night_rig_available(&dir)) {
                         stages.push((format!("DOA2 · {name}"), format!("doa2:stage{n}")));
                     }
                 }
@@ -97,7 +97,7 @@ pub(crate) fn menu(root: &Path) -> Menu {
                 }
             }
             Title::Br1 | Title::Br2 => {
-                if !assets(root, Title::Br2).join("engine/tables.okt").is_file() {
+                if !kumite_fs::exists(&assets(root, Title::Br2).join("engine/tables.okt")) {
                     continue;
                 }
                 let list = if title == Title::Br1 { "fighters" } else { "characters" };

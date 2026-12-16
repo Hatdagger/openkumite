@@ -416,7 +416,6 @@ impl StageModel {
 }
 
 impl Arena {
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     pub(crate) fn load(r: &Renderer, root: &Path, stage_code: &str, setup: &Setup, training: bool) -> Result<Self> {
         Self::upload(r, root, stage_code, setup, training, StageModel::read(root, stage_code)?)
     }
@@ -520,7 +519,6 @@ impl Arena {
         Ok(Self { stage, fences, stage_animations, lighting, water, camera, shadow_vec })
     }
 
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     pub(crate) fn step(&mut self, setup: &Setup, fight: &Fight) {
         if let Some(water) = &mut self.water {
             water.step(setup, fight);
@@ -540,7 +538,6 @@ impl Arena {
         }
     }
 
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     pub(crate) fn camera(&self, cam: &mut Camera, pair: [Vec3; 2], floor: f32) {
         cam.gamma = self.camera.gamma;
         cam.reflection = self.camera.reflection;
@@ -555,7 +552,6 @@ impl Arena {
         cam.shadow = Some(kumite_render::Shadow { toward: -self.shadow_vec.normalize_or(Vec3::NEG_Y), floor, colour: Vec3::ZERO, alpha: Some(0.2), around: Some(pair.map(|p| p.with_y(floor))) });
     }
 
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     pub(crate) fn meshes(&mut self, r: &Renderer, setup: &Setup, fight: &Fight) -> Vec<&StaticMesh> {
         if let Some(water) = &mut self.water {
             water.update(r);
@@ -2207,11 +2203,11 @@ mod window {
                 #[cfg(target_os = "android")]
                 if let (true, Some(w)) = (std::mem::take(&mut self.suspended), self.window.clone()) {
                     let size = w.inner_size();
-                    if let Some(r) = self.renderer.as_mut() {
-                        if let Err(e) = r.set_surface(Some(w.into()), size.width.max(1), size.height.max(1)) {
-                            self.error = Some(e);
-                            el.exit();
-                        }
+                    if let Some(r) = self.renderer.as_mut()
+                        && let Err(e) = r.set_surface(Some(w.into()), size.width.max(1), size.height.max(1))
+                    {
+                        self.error = Some(e);
+                        el.exit();
                     }
                     self.occluded = false;
                     self.clock = web_time::Instant::now() - std::time::Duration::from_secs_f64(self.steps as f64 / 60.0);
@@ -2564,7 +2560,7 @@ mod window {
                     el.set_control_flow(ControlFlow::WaitUntil(std::time::Instant::now() + std::time::Duration::from_millis(33)));
                     return;
                 }
-                let load = self.loading.take().unwrap();
+                let Some(load) = self.loading.take() else { return };
                 let result = load.worker.join().unwrap_or_else(|_| Err(anyhow::anyhow!("VF4 loading thread stopped")));
                 if let Err(e) = result.and_then(|data| self.install_fight(data, load.training)) {
                     log::error!("{e:#}");
@@ -2818,9 +2814,7 @@ mod window {
 pub(crate) use window::Play;
 
 /// One VF4 model for a mixed scene, using the same materials, hands and face rig.
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub(crate) struct SoloBody(Body);
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 impl SoloBody {
     pub(crate) fn step(&mut self, setup: &Setup, fight: &Fight, pose: Option<&[Mat4]>) {
         self.0.step_cloth(setup, fight, 0, pose);

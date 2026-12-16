@@ -1,5 +1,10 @@
 [
   {
+    "name": "DOA2 launches from its own pack without Tekken data",
+    "game": "doa2", "play": true,
+    "packs": {"doa2": {"manifest.json": {"pack": "doa2", "format": 5, "fighters":["kas00"],"stages":["stage36"]}, "assets/gameplay/common.json": {}, "assets/motion/index.json": {}}}
+  },
+  {
     "name": "Tag assets alone cannot start Tekken 4",
     "game": "t4", "install": "t4",
     "packs": {"ttt": {"manifest.json": {"pack": "ttt", "format": 8}, "assets/manifest.json": {"format": 8, "fingerprint": "tag"}}}

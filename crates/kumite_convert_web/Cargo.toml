@@ -10,6 +10,7 @@ publish.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+ok_doa2_converter = { git = "https://github.com/openkumite/ok_doa2_converter", rev = "49a0222d7dc746271476db5540c9cccf0fbd2d6b" }
 kumite_catalog.workspace = true
 kumite_br_packs.workspace = true
 ok_vf4_converter = { git = "https://github.com/openkumite/ok_vf4_converter", rev = "8ef28f7830bd010a96452c1d5f06fc62dabc32ff" }

@@ -2182,6 +2182,12 @@ impl Front {
         true
     }
 
+    /// Game data and touch settings are available on the title and MODE SELECT,
+    /// including the difficulty prompt on a fresh save.
+    pub fn at_title(&self) -> bool {
+        self.boot >= BOOT && matches!(self.screen, Screen::Title { .. } | Screen::Mode { leave: None, .. })
+    }
+
     fn mode_select_at(&mut self, cursor: usize) {
         self.screen = Screen::Mode { cursor, frame: 0, open: 6, phase: 0.0, idle: 0, leave: None, pics: vec![(cursor, 2, 0)], diff: None };
         (self.music, self.music_new, self.bg) = (None, true, None);
@@ -6717,12 +6723,16 @@ mod tests {
         };
         let (ok, down, right, back) = (Pad { buttons: 1, ..Pad::default() }, Pad { down: true, ..Pad::default() }, Pad { right: true, ..Pad::default() }, Pad { buttons: 4, ..Pad::default() });
         // (no STORY BATTLE cleared: THEATER unlisted, OPTIONS the last row)
+        f.title();
+        assert!(f.at_title());
         f.mode_select_at(0);
+        assert!(f.at_title());
         (0..9).for_each(|_| press(&mut f, down));
         assert!(matches!(f.screen, Screen::Mode { cursor: 0, .. }), "nine rows");
         f.mode_select_at(8);
         press(&mut f, ok);
         assert!(matches!(f.screen, Screen::Options { page: 0, cursor: 0, .. }));
+        assert!(!f.at_title());
         press(&mut f, ok);
         press(&mut f, down);
         press(&mut f, right);

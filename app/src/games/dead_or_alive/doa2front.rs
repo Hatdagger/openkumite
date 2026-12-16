@@ -6,14 +6,18 @@
 use kumite_game::dead_or_alive::doa2;
 mod notice;
 
+#[cfg(not(target_arch = "wasm32"))]
 use anyhow::{Context, Result};
-use glam::{Mat4, Quat, Vec3};
+#[cfg(not(target_arch = "wasm32"))]
+use glam::Quat;
+use glam::{Mat4, Vec3};
 use kumite_assets::{Character, Stage};
 use kumite_game::dead_or_alive::doa2::stage::Wall;
 use kumite_game::dead_or_alive::doa2::vmath::Mat;
 use kumite_render::{Camera, Renderer, SkinVertex, SkinnedModel, StaticMesh, StaticVertex};
 use std::path::Path;
 
+#[cfg(not(target_arch = "wasm32"))]
 fn arg(args: &[String], name: &str) -> Option<String> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
 }
@@ -203,6 +207,7 @@ pub(crate) fn set_fog(cam: &mut Camera, t: &doa2::light::Tables, f: &doa2::comma
 
 /// The stage's lights and fog in a fight (common.json "light"; none in packs before it), stage 9's at its clock `x30e8`,
 /// the camera's yaw (`cam`'s eye and target) and its lamp's flash [6530F2], stage 38's / 44's by its storm's flash; the lights.
+#[cfg(not(target_arch = "wasm32"))]
 fn light_of(root: &Path, number: u8, (x30e8, yaw): (i32, i32), lamp_flash: u16, s38: doa2::camera::Storm, cam: &mut Camera) -> Option<doa2::light::Lights> {
     let t = kumite_fs::read(&root.join("gameplay/common.json")).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()).and_then(|c| doa2::light::Tables::from_json(&c["light"]))?;
     let at = doa2::camera::Camera { e480: cam.eye.to_array(), e490: cam.target.to_array(), e46c: yaw, ..Default::default() };
@@ -216,6 +221,7 @@ fn light_of(root: &Path, number: u8, (x30e8, yaw): (i32, i32), lamp_flash: u16, 
 /// 0x23E370 for a dump's line: both sides' shadow chunks by its bones (`ee_line`), the stage's light 1 as `light_of`
 /// has it and [652D94] eased from 0xFF.
 // shortcut: the level a fight settles at (60 frames' easing), not the dump's own ([652D94] is not in it); upgrade: dump it
+#[cfg(not(target_arch = "wasm32"))]
 fn still_shadows(
     root: &Path,
     number: u8,
@@ -440,6 +446,7 @@ impl Scenery {
 
 /// An ee dump's fight line: both fighters' 23 bone world matrices (the game's rows) and the camera (eye, target, fov
 /// degrees).
+#[cfg(not(target_arch = "wasm32"))]
 fn ee_line(f: &serde_json::Value) -> Option<([[[f32; 16]; 23]; 2], Vec3, Vec3, f32)> {
     let v3 = |v: &serde_json::Value| Vec3::new(v[0].as_f64().unwrap_or(0.0) as f32, v[1].as_f64().unwrap_or(0.0) as f32, v[2].as_f64().unwrap_or(0.0) as f32);
     let bones = |p: usize| std::array::from_fn(|b| std::array::from_fn(|i| f["bones"][p][b][i].as_f64().unwrap_or(0.0) as f32));
@@ -449,6 +456,7 @@ fn ee_line(f: &serde_json::Value) -> Option<([[[f32; 16]; 23]; 2], Vec3, Vec3, f
 /// Line `k` of an ee dump (its fight lines up to `k` move the costumes' chains: reset on the first, a step each after,
 /// as 0x22B538 does each drawn frame): both fighters' bones and chain joints as the costumes' glb nodes' world
 /// matrices, and the camera.
+#[cfg(not(target_arch = "wasm32"))]
 fn ee_frame(
     spec: &str,
     chains: &mut [doa2::chains::Chains; 2],
@@ -508,6 +516,7 @@ fn ee_frame(
 
 /// The stage's chunks line K of an ee dump drew (`draws3d` of its file: the dump's chunk + 1, the table's number;
 /// none 0) and their matrices.
+#[cfg(not(target_arch = "wasm32"))]
 fn ee_draws(spec: &str, stage: &str) -> Result<Vec<(u32, Mat, f32)>> {
     let (file, k) = spec.rsplit_once(':').context("--ee DUMP.jsonl:LINE")?;
     let k: usize = k.parse().context("--ee: the line number")?;
@@ -527,6 +536,7 @@ fn ee_draws(spec: &str, stage: &str) -> Result<Vec<(u32, Mat, f32)>> {
 
 /// Stage 9's draw inputs from a PINE dump's line (`misc`: RAM 0x6530E0.., the clock at +8, the turn at +0x18; `yaw`,
 /// `pitch`); None for an ee line.
+#[cfg(not(target_arch = "wasm32"))]
 fn pine_nine(spec: &str) -> Option<doa2::stage::Nine> {
     let (file, k) = spec.rsplit_once(':')?;
     let text = kumite_fs::read(Path::new(file)).ok()?;
@@ -540,6 +550,7 @@ fn pine_nine(spec: &str) -> Option<doa2::stage::Nine> {
 /// Stage 38's draws (thirty_eight, then its water with their alphas) from a PINE dump's line with the game's RAM of
 /// that frame (its "s38": 0x5F7A60.. 0x120 bytes, the storm; "rings": 0x5E24C0.. 0x3A0, "splash": 0x5E2830.. 0x1A4;
 /// doa2draw_scratch m12/adds38.py); None without them. The bolts before the frame are taken as the frame's.
+#[cfg(not(target_arch = "wasm32"))]
 fn pine_thirty_eight(spec: &str, storm: &doa2::stage::StormTables, g: &doa2::ground::Ground) -> Option<Vec<(u32, Mat, f32)>> {
     let (file, k) = spec.rsplit_once(':')?;
     let text = kumite_fs::read(Path::new(file)).ok()?;
@@ -591,6 +602,7 @@ fn pine_thirty_eight(spec: &str, storm: &doa2::stage::StormTables, g: &doa2::gro
 }
 
 /// Stage 9's lamp flash [6530F2] in a PINE dump's line (`misc` +0x12); None for an ee line.
+#[cfg(not(target_arch = "wasm32"))]
 fn pine_flash(spec: &str) -> Option<u16> {
     let (file, k) = spec.rsplit_once(':')?;
     let text = kumite_fs::read(Path::new(file)).ok()?;
@@ -600,6 +612,7 @@ fn pine_flash(spec: &str) -> Option<u16> {
 }
 
 /// Stage 38/44's flash and optional cloud counters in a PINE dump (s38 from 0x5F7A60, flicker at 0x650A08).
+#[cfg(not(target_arch = "wasm32"))]
 fn pine_storm(spec: &str) -> Option<(doa2::camera::Storm, doa2::camera::RigMotion)> {
     let (file, k) = spec.rsplit_once(':')?;
     let text = kumite_fs::read(Path::new(file)).ok()?;
@@ -617,6 +630,7 @@ fn pine_storm(spec: &str) -> Option<(doa2::camera::Storm, doa2::camera::RigMotio
 
 /// The fighters' lights in a PINE dump's 0x532EA0 (0x190 bytes; none in older dumps): per light (0x80 each) its way
 /// (+0x30) and colour (+0x70), the ambient at +0x180.
+#[cfg(not(target_arch = "wasm32"))]
 fn pine_lights(spec: &str) -> Option<doa2::light::Lights> {
     let (file, k) = spec.rsplit_once(':')?;
     let text = kumite_fs::read(Path::new(file)).ok()?;
@@ -666,11 +680,13 @@ pub(crate) fn chains_of(glb: &Path) -> doa2::chains::Chains {
 }
 
 /// The stage's walls its draw code shows by the eye (none in packs before them).
+#[cfg(not(target_arch = "wasm32"))]
 fn walls_of(root: &Path, stage: &str) -> Vec<Wall> {
     let index: Option<serde_json::Value> = kumite_fs::read(&root.join("stage_data/index.json")).ok().and_then(|b| serde_json::from_slice(&b).ok());
     index.map(|i| doa2::stage::walls(&i[stage]["walls"])).unwrap_or_default()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn ground_of(root: &Path, stage: &str) -> Result<doa2::ground::Ground> {
     let flat = || doa2::ground::Ground::new(&serde_json::json!({"flat": 1.0}), &[]);
     let index: Option<serde_json::Value> = kumite_fs::read(&root.join("stage_data/index.json")).ok().and_then(|b| serde_json::from_slice(&b).ok());
@@ -681,6 +697,7 @@ fn ground_of(root: &Path, stage: &str) -> Result<doa2::ground::Ground> {
     g.or_else(flat).context("the stage's ground")
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn shot(root: &Path, args: &[String], out: &Path) -> Result<()> {
     let size = arg(args, "--size").and_then(|s| s.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))).unwrap_or((1920, 1080));
     let (p1, p2, st) = (arg(args, "--p1").unwrap_or("kas00".into()), arg(args, "--p2").unwrap_or("aya00".into()), arg(args, "--stage").unwrap_or("stage12".into()));

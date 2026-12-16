@@ -97,7 +97,6 @@ fn ps2(p: kumite_sim::input::Pad) -> u16 {
 
 /// PS2 shoulder bits. Preserve the user's mapped attacks, directions and menu keys.
 /// L1/L2 are L and R1/R2 are F+P+K in the PS2 driver's configuration.
-#[cfg(any(test, not(any(target_arch = "wasm32", target_os = "android"))))]
 fn shoulder(layout: &crate::controls::PadLayout, button: crate::controls::PadButton) -> u16 {
     use crate::controls::{Command, PadButton};
     if !matches!(layout.command(button), Command::None | Command::Buttons(kumite_sim::input::TAG)) {
@@ -437,6 +436,7 @@ impl Bout {
     }
 
     /// FNV-1a of the fight's state (its Debug text: every field; the replay ring's is empty).
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn hash(&self) -> u64 {
         format!("{:?}", self.f).bytes().fold(0xCBF2_9CE4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01B3))
     }
@@ -583,6 +583,7 @@ impl Bout {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn arg(args: &[String], name: &str) -> Option<String> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
 }
@@ -598,6 +599,7 @@ pub(crate) fn settings() -> kumite_render::RenderSettings {
 /// the last frame, `--hash-log N` the fight's hash every N frames, `--video F.mp4` every frame (60 a second, no
 /// sound), `--seed S` the first match's random seed, `--pad1 SCRIPT` P1 a human playing that pad script ("f*30,n*5,1";
 /// buttons 1 FREE, 2 P, 3 F+P, 4 K; idle past its end).
+#[cfg(not(target_arch = "wasm32"))]
 pub fn headless(root: &Path, args: &[String]) -> Result<()> {
     let size = arg(args, "--size").and_then(|s| s.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))).unwrap_or((1280, 720));
     let frames: u64 = arg(args, "--frames").and_then(|f| f.parse().ok()).unwrap_or(600);
@@ -676,13 +678,11 @@ pub fn headless(root: &Path, args: &[String]) -> Result<()> {
     Ok(())
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub use window::Play;
 
 /// In a window: the select (P1's keys / pad: up / down a row, left / right its choice, START or a button: fight;
 /// Escape: the Game data screen), the fight (Escape: back to the select). The MODE row: PLAY (P2 the CPU), VERSUS
 /// (P2 the second keyboard layout / pad; `--vs` starts there) or WATCH (both the CPU).
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 mod window {
     use super::*;
     use crate::menu::Key;
@@ -698,6 +698,8 @@ mod window {
         pub window: Option<Arc<Window>>,
         pub renderer: Option<Renderer>,
         pub game_data: bool,
+        #[cfg(target_os = "android")]
+        pub suspended: bool,
         egui: Option<crate::debug::EguiLayer>,
         controls: crate::controls::Controls,
         gamepads: crate::gamepad::Gamepads,
@@ -716,7 +718,12 @@ mod window {
         clock: web_time::Instant,
         steps: u64,
         pub message: Option<String>,
+        #[cfg(not(target_arch = "wasm32"))]
         error: Option<anyhow::Error>,
+        #[cfg(target_arch = "wasm32")]
+        pending: std::rc::Rc<std::cell::RefCell<Option<Result<Renderer>>>>,
+        #[cfg(target_arch = "wasm32")]
+        page: [f64; 2],
         audio: Option<crate::audio::Audio>,
         /// The VS matches started (the music's rotation).
         matches: u32,
@@ -724,6 +731,7 @@ mod window {
 
     impl Play {
         pub fn new(root: &Path, args: &[String]) -> Self {
+            #[cfg(not(target_arch = "wasm32"))]
             if let Some(message) = crate::save::lock() {
                 log::warn!("{message}");
             }
@@ -734,6 +742,8 @@ mod window {
                 window: None,
                 renderer: None,
                 game_data: false,
+                #[cfg(target_os = "android")]
+                suspended: false,
                 egui: None,
                 controls: crate::save::Records::load(&[], &[]).controls,
                 gamepads: crate::gamepad::Gamepads::new(),
@@ -749,12 +759,18 @@ mod window {
                 clock: web_time::Instant::now(),
                 steps: 0,
                 message,
+                #[cfg(not(target_arch = "wasm32"))]
                 error: None,
+                #[cfg(target_arch = "wasm32")]
+                pending: Default::default(),
+                #[cfg(target_arch = "wasm32")]
+                page: Default::default(),
                 audio: crate::audio::Audio::new(),
                 matches: 0,
             }
         }
 
+        #[cfg(not(target_arch = "wasm32"))]
         pub fn result(&mut self) -> Result<()> {
             self.error.take().map_or(Ok(()), Err)
         }
@@ -847,7 +863,11 @@ mod window {
                 let v = if k == self.row { format!("<  {value}  >") } else { value.clone() };
                 p.text(egui::pos2(c + 40.0 * u, y), egui::Align2::LEFT_CENTER, v, font(30.0), colour);
             }
-            let help = "UP / DOWN: row   LEFT / RIGHT: change   START or a button: FIGHT   ESC: game data";
+            let help = if cfg!(any(target_os = "android", target_arch = "wasm32")) {
+                "UP / DOWN   ROW     LEFT / RIGHT   CHANGE     START   FIGHT"
+            } else {
+                "UP / DOWN: row   LEFT / RIGHT: change   START or a button: FIGHT   ESC: game data"
+            };
             p.text(egui::pos2(c, rect.bottom() - 60.0 * u), egui::Align2::CENTER_CENTER, help, font(20.0), egui::Color32::from_rgb(150, 146, 140));
             if let Some(m) = &self.message {
                 p.text(egui::pos2(c, rect.bottom() - 110.0 * u), egui::Align2::CENTER_CENTER, m, font(20.0), egui::Color32::from_rgb(255, 107, 107));
@@ -902,14 +922,30 @@ mod window {
             let window = self.window.as_deref();
             let result = match &mut self.bout {
                 Some(b) => {
-                    let mut frame = egui.run(window, size, |ctx| b.hud(ctx));
+                    let mut frame = egui.run(window, size, |ctx| {
+                        b.hud(ctx);
+                        #[cfg(target_os = "android")]
+                        crate::games::mobile::draw(&self.gamepads, ctx, size);
+                    });
                     b.draw(&mut r, Some(&mut frame))
                 }
                 None => {
+                    #[cfg(not(target_os = "android"))]
                     let mut data = false;
+                    #[cfg(target_os = "android")]
+                    let data = false;
                     let mut frame = egui.run(window, size, |ctx| {
                         self.select_ui(ctx);
-                        data = crate::datascreen::game_data_button(ctx);
+                        #[cfg(target_os = "android")]
+                        crate::games::mobile::draw(&self.gamepads, ctx, size);
+                        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+                        {
+                            data = crate::datascreen::game_data_button(ctx);
+                        }
+                        #[cfg(target_arch = "wasm32")]
+                        {
+                            data = crate::gamedata::web::open_asked();
+                        }
                     });
                     let done = r.render_with(&Camera::new(Vec3::ZERO, Vec3::Z, 1.0), &[], &[], &[], None, &[], Some(&mut frame)).map(|_| ());
                     drop(frame);
@@ -926,24 +962,86 @@ mod window {
 
     impl ApplicationHandler for Play {
         fn resumed(&mut self, el: &ActiveEventLoop) {
-            if self.window.is_some() {
+            if let Some(w) = self.window.clone() {
+                #[cfg(target_os = "android")]
+                if std::mem::take(&mut self.suspended) {
+                    let size = w.inner_size();
+                    if let Some(r) = &mut self.renderer
+                        && let Err(e) = r.set_surface(Some(w.into()), size.width.max(1), size.height.max(1))
+                    {
+                        self.error = Some(e);
+                        el.exit();
+                    }
+                    self.clock = web_time::Instant::now() - std::time::Duration::from_secs_f64(self.steps as f64 / 60.);
+                    if let Some(a) = &self.audio {
+                        a.pause(false);
+                    }
+                }
+                #[cfg(not(target_os = "android"))]
+                let _ = w;
                 return;
             }
             let made = (|| -> Result<()> {
                 let attrs = Window::default_attributes().with_title("OpenKumite: Dead or Alive 2 Hardcore").with_inner_size(winit::dpi::LogicalSize::new(1280, 720));
+                #[cfg(target_arch = "wasm32")]
+                let attrs = winit::platform::web::WindowAttributesExtWebSys::with_append(attrs, true);
                 let window = Arc::new(el.create_window(attrs)?);
                 let size = window.inner_size();
-                let r = Renderer::new(window.clone(), size.width.max(1), size.height.max(1))?;
-                self.attach(window, r);
+                #[cfg(not(target_arch = "wasm32"))]
+                self.attach(window.clone(), Renderer::new(window, size.width.max(1), size.height.max(1))?);
+                #[cfg(target_arch = "wasm32")]
+                {
+                    self.window = Some(window.clone());
+                    let pending = self.pending.clone();
+                    wasm_bindgen_futures::spawn_local(async move {
+                        let result = Renderer::new_async(window.clone(), size.width.max(1), size.height.max(1)).await;
+                        *pending.borrow_mut() = Some(result);
+                        window.request_redraw();
+                    });
+                }
                 Ok(())
             })();
             if let Err(e) = made {
-                self.error = Some(e);
+                #[cfg(target_arch = "wasm32")]
+                crate::page_error(&format!("DOA2: {e:#}"));
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    self.error = Some(e);
+                }
                 el.exit();
+            }
+        }
+        #[cfg(target_os = "android")]
+        fn suspended(&mut self, _: &ActiveEventLoop) {
+            self.suspended = true;
+            self.held.clear();
+            self.gamepads.release_all();
+            self.clear_taps();
+            if let Some(r) = &mut self.renderer {
+                let _ = r.set_surface(None, 0, 0);
+            }
+            if let Some(a) = &self.audio {
+                a.pause(true);
             }
         }
 
         fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+            #[cfg(target_os = "android")]
+            {
+                if self.suspended || crate::games::mobile::input(&mut self.gamepads, self.window.as_deref(), &event) {
+                    return;
+                }
+                if let WindowEvent::KeyboardInput { event, .. } = &event
+                    && event.physical_key == crate::android::BACK
+                    && event.state == ElementState::Pressed
+                    && !event.repeat
+                {
+                    if self.bout.take().is_none() {
+                        self.game_data = true;
+                    }
+                    return;
+                }
+            }
             if let (Some(egui), Some(w), None) = (self.egui.as_mut(), self.window.as_deref(), self.bout.as_ref())
                 && egui.on_event(w, &event)
             {
@@ -953,6 +1051,8 @@ mod window {
                 WindowEvent::CloseRequested => el.exit(),
                 WindowEvent::Focused(false) => {
                     self.held.clear();
+                    #[cfg(target_os = "android")]
+                    self.gamepads.release_all();
                     self.clear_taps();
                 }
                 WindowEvent::Resized(s) => {
@@ -991,6 +1091,33 @@ mod window {
         }
 
         fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+            #[cfg(target_os = "android")]
+            if self.suspended {
+                el.set_control_flow(ControlFlow::Wait);
+                return;
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                crate::games::mobile::page(self.window.as_deref(), &mut self.page);
+                let arrived = self.pending.borrow_mut().take();
+                if let Some(result) = arrived {
+                    match (result, self.window.clone()) {
+                        (Ok(renderer), Some(window)) => self.attach(window, renderer),
+                        (Err(e), _) => {
+                            crate::page_error(&format!("DOA2: {e:#}"));
+                            el.exit();
+                            return;
+                        }
+                        _ => return,
+                    }
+                }
+                if let Some(a) = &mut self.audio {
+                    a.resume();
+                }
+                if self.bout.is_some() && crate::gamedata::web::open_asked() {
+                    self.game_data = true;
+                }
+            }
             for (p, button, key) in self.gamepads.poll(&self.controls) {
                 if self.bout.is_some() && p < 2 {
                     self.shoulders[p] |= shoulder(self.controls.pad(p), button);

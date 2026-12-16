@@ -9,9 +9,25 @@ use kumite_game::tekken;
 use kumite_game::tekken::bout::{Announcement, Bout, Phase};
 use serde_json::Value;
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub mod beast;
 pub mod tag;
+
+// Keep life bars clear of the virtual pad's Start and Select controls.
+// In a browser the pad can first appear mid-fight, after the first tap.
+pub(crate) fn touch_controls() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    return web_sys::window().is_some_and(|w| js_sys::Reflect::has(&w, &"__oktouch".into()).unwrap_or(false));
+    #[cfg(not(target_arch = "wasm32"))]
+    cfg!(target_os = "android")
+}
+
+pub(crate) fn play_area(ctx: &egui::Context) -> egui::Rect {
+    let mut rect = ctx.content_rect();
+    if touch_controls() {
+        rect.min.y += 28_f32.min(rect.height() * 0.08);
+    }
+    rect
+}
 
 /// Who plays and how the fight is shown.
 #[derive(Clone, Debug, Default)]
@@ -383,7 +399,6 @@ impl HudData {
 
 pub struct Hud {
     pub data: HudData,
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     pub beast: Option<beast::Gauge>,
     /// Tekken Tag with Tekken 3's HUD in its extras (`Art::t3`): its layout for Tekken 3's modes, the names in its
     /// font on its plates.
@@ -430,18 +445,10 @@ struct BallHud {
 
 impl Hud {
     pub fn new(data: HudData) -> Self {
-        Self {
-            data,
-            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-            beast: None,
-            t3: None,
-            state: HudState::default(),
-            view_proj: None,
-        }
+        Self { data, beast: None, t3: None, state: HudState::default(), view_proj: None }
     }
 
     /// Original Tekken 3 artwork and bar animation driven by a mixed match.
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     pub fn crossover_step(&mut self, game: &kumite_game::crossover::Match) {
         use kumite_game::crossover::Phase;
         self.state.frame += 1;
@@ -456,7 +463,6 @@ impl Hud {
         }
     }
 
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     pub fn crossover_draw(&self, ctx: &egui::Context, art: &Art, game: &kumite_game::crossover::Match, info: &HudInfo, paused: bool) {
         use kumite_game::crossover::Phase;
         let v = View::fit_wide(ctx.content_rect());

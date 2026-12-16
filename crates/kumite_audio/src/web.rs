@@ -155,6 +155,19 @@ impl Audio {
         self.music = Some(m);
     }
 
+    /// Stereo samples from the fighter's native sound bank.
+    pub fn pcm(&mut self, samples: &[f32]) {
+        if self.muted || !allowed() || samples.len() < 2 {
+            return;
+        }
+        let Some(window) = web_sys::window() else { return };
+        if let Ok(play) = js_sys::Reflect::get(&window, &"__okpcm".into())
+            && let Some(f) = play.dyn_ref::<js_sys::Function>()
+        {
+            let _ = f.call2(&window, &js_sys::Float32Array::from(samples), &self.sfx_volume.into());
+        }
+    }
+
     /// Start a one-shot sound at a speed (1: its own rate; its pitch goes with it).
     pub fn sfx(&mut self, path: &Path, volume: f32, speed: f32) {
         if self.muted || !allowed() {

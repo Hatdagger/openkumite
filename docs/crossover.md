@@ -1,14 +1,14 @@
-# Experimental desktop crossover
+# Experimental crossover
 
-Play a mixed match on desktop. Pick fighters from two different games in either order.
+Play a mixed match on desktop, Android or the web. Pick fighters from two different games in either order.
 Both slots accept Tekken 3, Tekken Tag Tournament, Tekken 4, Virtua Fighter 4 Evolution,
-Dead or Alive 2 Hardcore, Bloody Roar, Bloody Roar 2 and Bloody Roar 3. Share a keyboard or assign either side to the CPU.
+Dead or Alive 2 Hardcore, Bloody Roar, Bloody Roar 2 and Bloody Roar 3. Use a keyboard, controllers or touch controls. Either side can also be CPU controlled.
 
 Open [Game data](../README.md#assets) in OpenKumite, or run `openkumite --game-data`.
 Convert your chosen games and arena into the same asset root. For example, a DOA2 fighter
 against a BR3 fighter on the DOA2 rig only needs the DOA2 and BR3 packs. Tekken 4 arenas load directly from the Tekken 4 pack.
 
-Choose **Cross-fight** on the desktop Game data screen. Select a game, fighter, costume
+Choose **Cross-fight** on the Game data screen. Select a game, fighter, costume
 and control type for each side, then choose an arena and **Fight**. Use Next page
 and Previous page for larger lists. Picking the game already on the other side swaps
 both fighters and outfits while leaving control assignments in place. P2 starts on CPU.
@@ -39,7 +39,24 @@ VF4 converter pack format 10 (or its `export_cameras ELF OUTPUT` example to refr
 
 ## Two-player netplay
 
-The desktop CLI supports experimental direct UDP sessions between two players.
+### WebRTC rooms
+
+1. On each device, select the same fighters in the same order, outfits and arena in **Game data → Cross-fight**. Both devices need the same build and matching game data.
+2. Choose **Online** and enter the same room code of 1 to 16 letters or digits. Use the on-screen keys or a keyboard. **Done** keeps your entry.
+3. Set **Server** to a Matchbox signalling endpoint reachable by both players. The default `ws://127.0.0.1:3536` works for two clients on one computer running `matchbox_server`. For separate devices, use a shared address. A page served over HTTPS needs `wss://`.
+4. Choose **Host as P1** on one side and **Join as P2** on the other. Each side plays one fighter. Online play overrides the local CPU selections for this match.
+
+The room pairs two peers. It checks the build, lineup and pack data before starting.
+Only inputs and session messages travel between devices. No game data is sent.
+If a room times out, check the server, player roles and lineup, then reconnect.
+Some networks block direct peer connections. The game does not provide a public relay.
+
+On desktop, add `--online ROOM --signal ws://HOST:3536` to both crossover commands and
+`--host-room` to the P1 command. Leave off `--ai` and direct UDP options.
+
+### Direct UDP
+
+The desktop CLI also supports direct UDP sessions between two players.
 Use matching builds, disc conversions, player order, costume selections, stage,
 starting positions, round count, timer and intro options. Copy the same match
 arguments on both machines, including the spelling of names. Only the networking
@@ -700,7 +717,7 @@ CPU match outcomes rather than counting only requested commands.
    A replay needs the pose being shown. A rollback needs enough state to reproduce subsequent
    inputs, including partial ticks, pending commands, RNG state and script memory.
 5. Register selection in the [picker](../app/src/games/crossover/selector.rs) and loading in
-   [the desktop adapter](../app/src/games/crossover/load.rs). Load meshes and sounds before
+   [the shared loader](../app/src/games/crossover/load.rs). Load meshes and sounds before
    simulating. Add a representative fighter to the two integration matrices below.
 
 With all eight conversions and a GPU, set `OPENKUMITE_ASSETS` to the root above.

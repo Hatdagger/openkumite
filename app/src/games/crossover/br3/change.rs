@@ -15,7 +15,7 @@ struct Mesh(Vec<(Arc<Texture>, Vec<StaticVertex>)>);
 impl Mesh {
     fn load(r: &Renderer, root: &Path, id: u32) -> Result<Self> {
         let file = root.join(format!("models/CHR/CMN/{id}.glb"));
-        let m = Br3Model::from_glb(&std::fs::read(&file)?).map_err(anyhow::Error::msg)?;
+        let m = Br3Model::from_glb(&kumite_fs::read(&file)?).map_err(anyhow::Error::msg)?;
         let mut layers = vec![];
         for draw in &m.draws {
             let im = draw.image.and_then(|i| m.images.get(i)).context("missing BR3 effect image")?;
@@ -58,7 +58,7 @@ pub(in crate::games::crossover) struct Change {
 
 impl Change {
     pub(super) fn load(r: &Renderer, root: &Path) -> Result<Self> {
-        let pixels = std::fs::read(root.join("game/image00/CHR/CMN/1050.TI"))?;
+        let pixels = kumite_fs::read(&root.join("game/image00/CHR/CMN/1050.TI"))?;
         let im = kumite_game::bloody_roar::formats::br3_ti::decode(&pixels, 0).context("invalid BR3 arc sheet")?;
         Ok(Self { ring: Mesh::load(r, root, 1025)?, flare: Mesh::load(r, root, 1017)?, ground: Mesh::load(r, root, 1018)?, arcs: r.texture_smooth_clamped(im.width, im.height, &im.rgba) })
     }

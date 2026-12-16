@@ -9,8 +9,8 @@ use std::{collections::VecDeque, path::Path, sync::Arc};
 
 // Early DOA2 conversions can include the mesh without the storm tables.
 pub(super) fn night_rig_available(root: &Path) -> bool {
-    root.join("models/stage/stage44.glb").is_file()
-        && root.join("stage_data/s44_dat.bin").is_file()
+    kumite_fs::exists(&root.join("models/stage/stage44.glb"))
+        && kumite_fs::exists(&root.join("stage_data/s44_dat.bin"))
         && kumite_fs::read(&root.join("stage_data/index.json"))
             .ok()
             .and_then(|data| serde_json::from_slice::<serde_json::Value>(&data).ok())
@@ -215,6 +215,7 @@ impl Arena {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn report(&self) -> serde_json::Value {
         let f = &self.fight;
         serde_json::json!({ "tick": self.tick, "spin": f.s38.spin, "clouds": f.rig.clouds, "arm_y": f.rig.arm_y, "wheel_y": f.rig.wheel_y, "flash": f.s38.flash, "bolts": f.s38.bolts, "rings": f.water.rings.len(), "splashes": f.water.order.len() })
