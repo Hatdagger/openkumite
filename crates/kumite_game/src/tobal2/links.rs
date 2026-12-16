@@ -41,7 +41,7 @@ impl Links {
             let size = match op {
                 0 | 0x80.. => break,
                 2 | 3 | 5..=8 | 10 | 12 | 14 | 0x11 | 0x12 | 0x14..=0x16 | 0x1f | 0x23 | 0x27 | 0x28 | 0x2c | 0x2f => 4,
-                1 | 4 | 9 | 11 | 13 | 0x10 | 0x13 | 0x1a | 0x24 | 0x25 | 0x2b => 8,
+                1 | 4 | 9 | 11 | 13 | 0x10 | 0x13 | 0x1a | 0x1e | 0x24 | 0x25 | 0x2b => 8,
                 15 | 0x1c | 0x22 | 0x2d => 12,
                 0x1b | 0x20 => 20,
                 _ => bail!("unknown Tobal 2 action initializer {op:#x}"),
@@ -96,6 +96,14 @@ mod tests {
     use super::*;
     use sha2::{Digest, Sha256};
 
+    #[test]
+    fn reaction_initializer_covers_two_words() -> Result<()> {
+        // Entry 0x1e in the size table at 0x800c595f.
+        let record = [0x1e, 0, 1, 2, 3, 4, 5, 6, 7, 3, 42, 0];
+        assert_eq!(Links::read(&record, 20)?.target(3), Some(42));
+        assert!(Links::read(&record[..7], 20).is_err());
+        Ok(())
+    }
     #[test]
     fn buffer_before_window_and_expire_at_end() -> Result<()> {
         let links = Links::read(&[9, 1, 46, 1, 5, 8, 0, 0, 0x80, 0, 0, 0, 7, 1, 0, 0], 10)?;

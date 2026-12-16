@@ -141,7 +141,8 @@ pub fn pack_state(part: Part, pack: &dyn Vfs, manifest: Option<&Value>) -> PackS
                 && m["format"] == 1
                 && [632, 635, 636, 1089, 1093, 1097, 1100].iter().all(|id| pack.exists(&format!("raw/{id:04}.bin")))
                 && pack.exists("parts/actions.bin")
-                && std::iter::once(4).chain(ok_tobal2_converter::roster::STARTERS.map(|s| s.bank)).all(|id| (0..3).all(|i| pack.exists(&format!("parts/{id:04}_{i:03}.bin"))))
+                && [1, 2].iter().all(|i| pack.exists(&format!("parts/0004_{i:03}.bin")))
+                && ok_tobal2_converter::roster::STARTERS.map(|s| s.bank).into_iter().all(|id| (0..3).all(|i| pack.exists(&format!("parts/{id:04}_{i:03}.bin"))))
                 && ok_tobal2_converter::roster::STARTERS.iter().flat_map(|s| s.models).all(|id| [0, 2].iter().all(|i| pack.exists(&format!("parts/{id:04}_{i:03}.bin"))))
         }
         Part::Ttt => pack.read("assets/manifest.json").ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).as_ref().is_some_and(readable),

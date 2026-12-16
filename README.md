@@ -725,7 +725,7 @@ The ten starting fighters have two costumes each. Left and Right select
 a fighter. Up or Down changes the costume. Start confirms.
 [The Tobal 2 guide](docs/tobal2.md) explains how to earn hidden fighters,
 replay a VS round, change settings and resume a Quest. Convert an older pack
-again to get the full roster, 15 battle arenas and the original title demos.
+again for the full roster, hit reactions, 15 arenas and original title demos.
 Leave the title screen idle for ten seconds to watch one. Any game button
 returns to the title. Quest currently uses a temporary dungeon map.
 Combat and graphics still differ from the PlayStation version.

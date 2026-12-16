@@ -5,18 +5,7 @@ use super::fight::{HEALTH, PLAYABLE, QUEST_START, STARTERS};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-// Arena IDs in 0x800c482c and 0x800c483c. Tournament increments its
-// index before stage one and wraps after thirteen entries.
-pub const STAGES: [usize; 15] = {
-    let indices = [1, 4, 18, 5, 14, 10, 8, 11, 0, 3, 17, 15, 7, 16, 20];
-    let mut ids = [0; 15];
-    let mut i = 0;
-    while i < ids.len() {
-        ids[i] = ok_tobal2_converter::replay::ARENAS[indices[i]];
-        i += 1;
-    }
-    ids
-};
+pub use ok_tobal2_converter::replay::BATTLE_ARENAS as STAGES;
 
 pub const fn monster(number: usize) -> usize {
     QUEST_START - 1 + number

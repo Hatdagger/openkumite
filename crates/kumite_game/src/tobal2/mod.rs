@@ -19,6 +19,7 @@ fn exported_banks(root: &std::path::Path) -> anyhow::Result<Vec<u64>> {
     ids.sort_unstable();
     Ok(ids)
 }
+mod commands;
 pub mod fight;
 pub mod quest;
 pub mod rig;

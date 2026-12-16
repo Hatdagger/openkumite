@@ -1,5 +1,5 @@
 //! Rules which apply around a fight. Replay stores both players' actual
-//! inputs, including neutral and held frames during hit stop.
+//! inputs, including neutral and held frames.
 use super::menu::{Menu, Mode};
 use kumite_game::tobal2::{
     fight::Fight,

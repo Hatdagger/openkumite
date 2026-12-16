@@ -149,6 +149,9 @@ impl Body {
         let joints = rig::solve(p, &self.dimensions);
         let light = ActorLight { stage, local: joints.map(|j| stage.directions * Mat3::from(j.matrix3)) };
         for shadow in [true, false] {
+            if shadow && p.state == kumite_game::tobal2::fight::State::Falling {
+                continue;
+            }
             for (dst, &(bone, local)) in self.model.projected.iter_mut().zip(&self.model.vertices) {
                 let mut point = joints[bone].transform_point3(local);
                 if shadow {
@@ -217,7 +220,7 @@ impl Stage {
             // The spires use a longer camera distance than the ring plane.
             let spire = p.x.abs().max(p.z.abs()) > 1536.;
             let offset = if spire { 256. } else { 0. };
-            let view = Camera { center: cam.center * 0.25, distance: cam.distance + offset, ..*cam };
+            let view = Camera { center: cam.center * (1536. / kumite_game::tobal2::fight::EDGE), distance: cam.distance + offset, ..*cam };
             *dst = if spire { view.project(p, 1., 1.25, 414.) } else { view.project(p, 1., 1., 310.) };
         }
         self.mesh.draw(out, None, false);

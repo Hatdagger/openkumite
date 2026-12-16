@@ -60,7 +60,9 @@ pub fn solve(p: &Fighter, d: &Dimensions) -> Matrices {
         let start = root + hip * Vec3::from_array(d[leg].map(|x| x as f32));
         let mut ankle = target(1 + i);
         let foot = orientation * rot(3 + 2 * i);
-        ankle.y = (ankle.y - 12.).max(20.);
+        if p.state != State::Falling {
+            ankle.y = (ankle.y - 12.).max(20.);
+        }
         let pole = foot.x_axis.lerp(front, if i == 0 { 0.05 } else { 0.48 });
         let knee = joint(start, ankle, pole, len(leg + 1), len(leg + 2));
         let thigh = basis(knee - start, pole);
