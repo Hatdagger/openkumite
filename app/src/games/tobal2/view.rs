@@ -25,7 +25,7 @@ impl Scene {
         Ok(scene)
     }
     pub fn select(&mut self, root: &Path, f: &Fight) -> Result<()> {
-        self.game.select(root, f.players.each_ref().map(|p| p.pick))
+        self.game.select(root, f)
     }
     pub fn paint(&mut self, ctx: &egui::Context, f: &Fight, menu: &Menu, paused: bool, ready: bool, tick: u32) {
         let pixels = if menu.screen == Screen::Battle { self.game.render(f, ready) } else { self.game.menu(&self.art, menu, f, tick) };

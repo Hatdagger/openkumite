@@ -139,7 +139,10 @@ impl Body {
         let (dimensions, g) = Geometry::fighter(&bytes).context("Invalid Tobal 2 fighter mesh")?;
         ensure!(g.vertices.iter().all(|v| v.bone < 65), "Invalid fighter joint");
         let mut mem = Vram::default();
-        mem.upload(&read(2)?)?;
+        let pixels = read(2)?;
+        if pixels != [0; 4] {
+            mem.upload(&pixels)?;
+        }
         Ok(Self { model: Model::new(g, mem), dimensions })
     }
     fn draw(&mut self, out: &mut Frame, camera: &Camera, p: &Fighter, stage: &Lights) {
@@ -169,7 +172,10 @@ impl Camera {
     fn new(f: &Fight) -> Self {
         let [a, b] = f.players.each_ref().map(|p| p.pos);
         let right = (b - a).try_normalize().unwrap_or(Vec2::X);
-        Self { center: (a + b) * 0.5, right, distance: 768. + ((a - b).length() - 2048.).max(0.) * 0.38 }
+        let distance = 768. + ((a - b).length() - 2048.).max(0.) * 0.38;
+        // Keep unusually tall or airborne opponents inside the frame.
+        let height = f.players.iter().filter(|p| p.pick.slot >= 10).map(|p| p.target(3).y.max(p.target(0).y)).fold(0., f32::max);
+        Self { center: (a + b) * 0.5, right, distance: distance.max((height + 480.) * 0.39) }
     }
     fn project(&self, p: Vec3, h: f32, v: f32, height: f32) -> Vec3 {
         let delta = Vec2::new(p.x, p.z) - self.center;
@@ -301,7 +307,13 @@ impl MatchScene {
             let bytes = kumite_fs::read(&root.join(format!("raw/{id}.bin"))).context("Reconvert Tobal 2 for the match graphics")?;
             hud.hud(id, &bytes)?;
         }
-        Ok(Self { frame: Frame::new(), stage: Stage::load(root)?, hud, picks: DEFAULT_MATCH, bodies: [Body::load(root, DEFAULT_MATCH[0].model())?, Body::load(root, DEFAULT_MATCH[1].model())?] })
+        Ok(Self {
+            frame: Frame::new(),
+            stage: Stage::load(root)?,
+            hud,
+            picks: DEFAULT_MATCH,
+            bodies: [Body::load(root, kumite_game::tobal2::fight::STARTERS[0].models[0])?, Body::load(root, kumite_game::tobal2::fight::STARTERS[1].models[0])?],
+        })
     }
     pub fn menu(&mut self, art: &super::art::Art, menu: &super::menu::Menu, fight: &Fight, tick: u32) -> &[Pixel] {
         art.draw(&mut self.frame, &self.hud, menu, tick);
@@ -316,10 +328,11 @@ impl MatchScene {
         }
         &self.frame.pixels
     }
-    pub fn select(&mut self, root: &Path, picks: [Pick; 2]) -> Result<()> {
+    pub fn select(&mut self, root: &Path, fight: &Fight) -> Result<()> {
+        let picks = fight.players.each_ref().map(|p| p.pick);
         for (i, pick) in picks.into_iter().enumerate() {
             if self.picks[i] != pick {
-                self.bodies[i] = Body::load(root, pick.model())?;
+                self.bodies[i] = Body::load(root, fight.players[i].model)?;
                 self.picks[i] = pick;
             }
         }
@@ -333,6 +346,10 @@ impl MatchScene {
         out.clear_depth();
         for (body, p) in self.bodies.iter_mut().zip(&f.players) {
             body.draw(out, &cam, p, &self.stage.lights);
+        }
+        for spell in f.projectiles.iter().flatten() {
+            let pos = cam.actor(spell.pos);
+            out.spark(&self.hud, [pos.x as i32 - 22, pos.y as i32 - 22], 44, [95, 160, 255]);
         }
         if let Some((point, blocked, life)) = f.flash {
             let pos = cam.actor(point);
@@ -389,11 +406,12 @@ mod tests {
         for slot in 0..STARTERS.len() {
             let picks = [Pick::first(slot), Pick { slot, alternate: true }];
             let fight = Fight::matchup(root, picks)?;
-            scene.select(root, picks)?;
+            scene.select(root, &fight)?;
             let frame = scene.render(&fight, true).to_vec();
             let reverse = [picks[1], picks[0]];
-            scene.select(root, reverse)?;
-            let other = scene.render(&Fight::matchup(root, reverse)?, true);
+            let swapped = Fight::matchup(root, reverse)?;
+            scene.select(root, &swapped)?;
+            let other = scene.render(&swapped, true);
             for x in [32, 288] {
                 assert!((110..440).any(|y| frame[y * W + x..y * W + x + 192] != other[y * W + x..y * W + x + 192]), "slot {slot}");
             }

@@ -100,3 +100,28 @@ pub fn solve(p: &Fighter, d: &Dimensions) -> Matrices {
     }
     out
 }
+
+/// Root-only clips carry a root and nineteen relative rotations. Walk
+/// the leg and arm chains to recover targets for the common pose solver.
+pub(super) fn chain_targets(root: Vec3, angles: &[[i16; 3]], d: &Dimensions) -> [Vec3; 6] {
+    let rotation = |index: usize| {
+        let [x, y, z] = angles[index].map(|v| f32::from(v) * std::f32::consts::TAU / 4096.);
+        Mat3::from_rotation_z(z) * Mat3::from_rotation_y(y) * Mat3::from_rotation_x(x)
+    };
+    let mut points = [root; 20];
+    let mut matrices = [rotation(0); 20];
+    for joint in 1..20 {
+        let parent = match joint {
+            1 | 10 => 0,
+            2 | 6 => 1,
+            12 | 16 => 10,
+            _ => joint - 1,
+        };
+        let basis = matrices[parent];
+        points[joint] = points[parent] + basis * Vec3::from_array(d[joint].map(|n| n as f32));
+        if joint < angles.len() {
+            matrices[joint] = basis * rotation(joint);
+        }
+    }
+    [root, points[4], points[8], points[11], points[15], points[19]]
+}

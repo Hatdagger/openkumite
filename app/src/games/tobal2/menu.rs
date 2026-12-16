@@ -156,7 +156,7 @@ mod tests {
         assert!(!m.locked[1]);
         m.input(1, Key::Start);
         assert_eq!(m.input(0, Key::Start), Action::Load);
-        assert_eq!(m.picks.map(Pick::model), [19, 82]);
+        assert_eq!(m.picks.map(|p| STARTERS[p.slot].models[usize::from(p.alternate)]), [19, 82]);
         m.result(Some(0));
         assert_eq!(m.screen, Screen::Select);
         assert_eq!(m.locked, [false; 2]);

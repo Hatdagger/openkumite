@@ -60,7 +60,7 @@ fn title(out: &mut Frame, mem: &Vram, m: &Menu, tick: u32) {
     dark(out, 132, 296, 248, 114);
     if m.screen == Screen::Champion {
         text(out, 181, 313, "CHAMPION", [181, 255, 126]);
-        hud::name(out, mem, m.picks[0].name(), 219, 348, false, [255, 179, 60]);
+        hud::name(out, mem, STARTERS[m.picks[0].slot].name, 219, 348, false, [255, 179, 60]);
         text(out, 210, 382, "START", SILVER);
     } else {
         let active = usize::from(m.versus);
@@ -139,7 +139,7 @@ fn selection(out: &mut Frame, mem: &Vram, m: &Menu, tick: u32) {
         }
         text(out, x + 8, 191, "Pick Fighter", SILVER);
         text(out, x + 8, 211, if pick.alternate { "COSTUME 2" } else { "Up-Costume 2" }, SILVER);
-        hud::name(out, mem, pick.name(), left as i32 + 10, 232, false, [182, 240, 28]);
+        hud::name(out, mem, STARTERS[pick.slot].name, left as i32 + 10, 232, false, [182, 240, 28]);
         if !m.versus {
             continue;
         }

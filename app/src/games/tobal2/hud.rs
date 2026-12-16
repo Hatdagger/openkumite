@@ -20,7 +20,7 @@ pub fn controls(ctx: &egui::Context, f: &Fight, vs: bool, paused: bool, r: Rect)
         } else {
             "K.O."
         };
-        f.winner.map_or("DRAW".to_string(), |i| format!("{reason}    {} WINS", f.players[i].pick.name()))
+        f.winner.map_or("DRAW".to_string(), |i| format!("{reason}    {} WINS", f.players[i].name))
     } else {
         return;
     };
@@ -75,7 +75,7 @@ pub fn draw(out: &mut Frame, mem: &Vram, f: &Fight, ready: bool) {
         }
     }
     for (i, p) in f.players.iter().enumerate() {
-        name(out, mem, p.pick.name(), if i == 0 { 26 } else { 486 }, 72, i == 1, [255, 93, 13]);
+        name(out, mem, &p.name, if i == 0 { 26 } else { 486 }, 72, i == 1, [255, 93, 13]);
     }
     let time = 60_usize.saturating_sub(f.ticks as usize / 60);
     for (x, n) in [(226, time / 10), (258, time % 10)] {
@@ -125,6 +125,7 @@ pub fn impact(out: &mut Frame, mem: &Vram, x: i32, y: i32, blocked: bool, life: 
 pub fn name(out: &mut Frame, mem: &Vram, name: &str, x: i32, y: i32, right: bool, tint: [u8; 3]) {
     let glyph = |c| match c {
         'A' => (204, 40, 12, 12),
+        'B' => (220, 40, 16, 11),
         'C' => (0, 56, 16, 10),
         'D' => (16, 56, 16, 11),
         'E' => (32, 56, 16, 11),
@@ -133,17 +134,25 @@ pub fn name(out: &mut Frame, mem: &Vram, name: &str, x: i32, y: i32, right: bool
         'H' => (88, 56, 16, 11),
         'I' => (132, 56, 8, 6),
         'J' => (140, 56, 16, 10),
+        'K' => (156, 56, 16, 11),
         'L' => (172, 56, 16, 10),
         'M' => (204, 56, 20, 15),
         'N' => (232, 56, 16, 11),
         'O' => (0, 75, 16, 11),
         'P' => (16, 75, 16, 11),
+        'Q' => (36, 75, 24, 15),
         'R' => (60, 75, 16, 12),
         'S' => (76, 75, 16, 11),
         'T' => (104, 75, 12, 9),
         'U' => (116, 75, 16, 11),
         'V' => (132, 75, 12, 10),
+        'W' => (144, 75, 20, 15),
+        'X' => (164, 75, 16, 12),
         'Y' => (180, 75, 12, 10),
+        'Z' => (196, 75, 16, 10),
+        '1' => (60, 40, 16, 11),
+        '2' => (76, 40, 16, 11),
+        '3' => (92, 40, 16, 11),
         _ => (0, 0, 0, 6),
     };
     let mut x = if right { x - name.chars().map(|c| glyph(c).3).sum::<i32>() - 1 } else { x };
