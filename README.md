@@ -559,6 +559,16 @@ Tekken 3 pack supplies the announcer and round calls. Without BR3, Cross-fight u
 the Tekken 3 bars when available or the built-in HUD.
 Replace `/path/to/assets` with the folder that contains `packs/` and run the following from the repository root.
 
+**Watch Jenny fight Ayane on Dural’s Stage**
+
+Convert BR3, DOA2 and VF4 Evolution. The tunnel moves as the fighters gain or lose the life lead.
+
+```sh
+cargo run --release --bin openkumite -- \
+  --assets "/path/to/assets" --mode crossover \
+  --player br3:jenny --opponent doa2:ayane --stage vf4:DUR --ai 1,2
+```
+
 **Play as Kasumi against CPU Jenny on the DOA2 sunset rig**
 
 ```sh

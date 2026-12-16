@@ -72,6 +72,12 @@ pub struct Fighter {
     pub(super) state: State,
 }
 
+impl State {
+    fn advance_change(&mut self, transforming: bool) {
+        self.change = self.change.map(|t| t + 1).filter(|&t| t < if transforming { 76 } else { 16 });
+    }
+}
+
 impl Fighter {
     pub fn load(vm: Box<crate::bloody_roar::fight::br3::Machine>, code: &str, costume: u8, bones: [Vec<Bone>; 2], sample: impl FnMut(bool, u16) -> Result<Vec<Pose>>) -> Result<Self> {
         let mut fighter = Self::scenes(code, bones, sample)?;
@@ -188,7 +194,10 @@ impl Fighter {
     pub(super) fn release(&mut self, victim: &View) {
         self.partner(victim);
         if victim.down && self.beast() && self.energy() == EXHAUSTED {
+            // A throw is driven by the other game. The native task never
+            // sees this form transition, so start its return cue here.
             self.state.beast = false;
+            self.state.change = Some(0);
             self.state.gauge = 0;
         }
         if let Some(rt) = &mut self.runtime {
@@ -441,6 +450,7 @@ impl Fighter {
         self.state.previous = self.joints();
         if self.state.live.is_none() && self.state.lock > 0 {
             self.advance_pose(false);
+            self.state.advance_change(self.state.beast);
             self.state.lock = self.state.lock.saturating_sub(1);
             return;
         }
@@ -491,6 +501,28 @@ mod tests {
         b.pose_step();
         assert!(!b.presenting());
         assert_eq!(b.joints()[1], floor + Vec3::Y);
+    }
+
+    #[test]
+    fn exhausted_beast_fires_one_return_effect_during_throw_recovery() {
+        let mut b = performer("JEN");
+        let fallen = View { down: true, health: 6000, forward: Vec3::Z, ..Default::default() };
+        b.state.beast = true;
+        b.state.gauge = EXHAUSTED;
+        b.release(&fallen);
+        assert!(!b.shown_beast());
+        assert_eq!(b.energy(), 0);
+        for tick in 0..30 {
+            assert_eq!(b.change_frame(), (tick < 16).then_some(tick));
+            b.step(Buttons::default(), &fallen, Vec3::X, Phase::Fight);
+        }
+        b.release(&fallen);
+        assert_eq!(b.change_frame(), None);
+        b.state.beast = true;
+        b.state.gauge = 1;
+        b.release(&fallen);
+        assert!(b.shown_beast());
+        assert_eq!(b.change_frame(), None);
     }
 
     #[test]

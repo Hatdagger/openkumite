@@ -41,10 +41,71 @@ impl TextureClock {
     }
 }
 
+/// Dural's platform stays on the collision plane. The four tunnel sections
+/// repeat twice along Z (SLUS-20616, efc_dur_stg_move_disp at 0x274f70).
+#[derive(Default)]
+pub struct DuralTunnel {
+    offset: f32,
+    first: usize,
+    speed: f32,
+}
+
+impl DuralTunnel {
+    /// efc_dur_stg_move_ctrl (0x275070). The signed difference in life drives
+    /// the scenery. A round reset stops it without changing the section order.
+    pub fn step(&mut self, hp: [i32; 2], phase: super::fight::Phase) {
+        use super::fight::Phase;
+        match phase {
+            Phase::Ready => {
+                self.speed = 0.;
+                self.offset = 0.;
+            }
+            Phase::Fight => self.speed = hp[0].saturating_sub(hp[1]).clamp(-400, 400) as f32 * 0.002,
+            Phase::Ko | Phase::Over => {}
+        }
+        self.offset += self.speed;
+        if self.offset >= 25. {
+            self.offset -= 50.;
+            self.first = (self.first + 3) % 4;
+        } else if self.offset <= -25. {
+            self.offset += 50.;
+            self.first = (self.first + 1) % 4;
+        }
+    }
+
+    /// The same section occurs twice, 200 m apart. Use the section as
+    /// the index so wrapping never needs a different mesh or texture.
+    pub fn offsets(&self) -> [[f32; 2]; 4] {
+        std::array::from_fn(|group| {
+            let z = self.offset + ((group + 4 - self.first) % 4) as f32 * 50.;
+            [z - 200., z]
+        })
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dural_tunnel_wraps_in_both_directions_without_a_jump() {
+        use super::super::fight::Phase;
+        let mut tunnel = DuralTunnel::default();
+        assert_eq!(tunnel.offsets(), [[-200., 0.], [-150., 50.], [-100., 100.], [-50., 150.]]);
+        for (hp, delta) in [([201, 76], 0.25), ([76, 201], -0.25)] {
+            for _ in 0..1000 {
+                let before = tunnel.offsets();
+                tunnel.step(hp, Phase::Fight);
+                for (pair, old) in tunnel.offsets().iter().zip(before) {
+                    assert_eq!(pair[1] - pair[0], 200.);
+                    assert_eq!((pair[0] - old[0] - delta).rem_euclid(200.), 0.);
+                }
+            }
+        }
+        tunnel.step([201, 50], Phase::Ready);
+        assert_eq!(tunnel.offsets(), DuralTunnel::default().offsets());
+    }
 
     #[test]
     fn texture_cursors_match_live_training_room() {

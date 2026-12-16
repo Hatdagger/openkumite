@@ -164,7 +164,9 @@ together. It flashes yellow and white every two simulation frames.
 Human fighters gain energy over time, through contact and by guarding. Gains triple
 at 19% health or less. In Beast form, hits consume energy and part of the damage
 can heal. A light hit can empty the gauge without ending Beast form. A knockdown or
-throw can then break it. The first charge refills in blue. Normal Beast form and
+throw can then break it. When a throw empties the gauge and knocks the fighter
+down, the return ring starts as the opponent releases them. It fades during
+recovery and reappears in the replay. The first charge refills in blue. Normal Beast form and
 remaining charge carry into the next round.
 
 At maximum energy, add Guard to the change input for Hyper Beast. The gauge disappears
@@ -339,6 +341,13 @@ the attack’s active frames still determine whether a strike can land.
 VF4 arenas share the standalone renderer's geometry, stage and fighter lighting,
 fog, shadows and animated textures, with their own music. Both fighters sweep
 against the original collision polygons and stand on the stage's floor height.
+
+On Dural’s Stage (`--stage vf4:DUR`), the difference in remaining life controls
+the direction and speed of the moving tunnel. The platform and ring-out boundary
+stay in place. Both standalone VF4 and Cross-fight use the scenery in
+`assets/stages/effects/evoef_dur.glb` from the VF4 pack. If only the platform
+appears, use **Convert again** to refresh an older pack.
+
 Open edges and low-fence gaps now share ring-out judging for both games. A ring-out
 awards the round without clearing the loser’s health, plays the ring-out announcement,
 and continues through replay and the winner’s native celebration. Rome’s breakable

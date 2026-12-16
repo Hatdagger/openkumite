@@ -349,7 +349,7 @@ impl Runtime {
         if (turning && old.is_none_or(|a| a.action != 0xbe)) || (s.beast && !beast && !turning) {
             s.change = Some(0);
         } else {
-            s.change = s.change.map(|t| t + 1).filter(|&t| t < if beast || turning { 76 } else { 16 });
+            s.advance_change(beast || turning);
         }
         if live {
             let next = r.ri32(me + 0x264);

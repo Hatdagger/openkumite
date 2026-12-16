@@ -249,7 +249,16 @@ impl Runtime {
         self.effects(landed);
         self.sounds(phase, before, gauge);
         if let (Some(stage), Some(v)) = (&mut self.vf_stage, self.game.vf()) {
-            stage.step(&v.setup, &v.fight);
+            // A guest stage may have no VF4 fighter. Supply the real life
+            // difference to its effects in VF4 units, independent of the host.
+            use kumite_game::virtua_fighter::vf4::fight::{Phase, MAX_HP};
+            let hp = self.game.views.each_ref().map(|v| (v.health.clamp(0, 10000) * MAX_HP + 9999) / 10000);
+            let phase = match self.game.phase {
+                CrossPhase::Intro | CrossPhase::Ready => Phase::Ready,
+                CrossPhase::Fight => Phase::Fight,
+                _ => Phase::Ko,
+            };
+            stage.step(&v.setup, &v.fight, hp, phase);
         } else if let Some(stage) = &mut self.doa_stage {
             stage.step(&self.game);
         } else if let Some(scene) = &mut self.scene {

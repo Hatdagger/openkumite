@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 mod cloth;
 mod destruction;
+mod dural;
 mod lighting;
 mod reflections;
 mod thunder;
@@ -171,6 +172,7 @@ pub struct Scene {
     stage_animations: Vec<StageAnimation>,
     lighting: Option<lighting::Lighting>,
     water: Option<reflections::WaterSurface>,
+    tunnel: Option<dural::Tunnel>,
     search_lights: Option<vf4::lighting::SearchLights>,
     camera: Camera,
     vf4cam: Option<vf4::camera::Camera>,
@@ -393,6 +395,7 @@ pub(crate) struct Arena {
     stage_animations: Vec<StageAnimation>,
     lighting: Option<lighting::Lighting>,
     water: Option<reflections::WaterSurface>,
+    tunnel: Option<dural::Tunnel>,
     camera: Camera,
     shadow_vec: Vec3,
 }
@@ -486,6 +489,7 @@ impl Arena {
                 }
             })
             .collect();
+        let tunnel = dural::Tunnel::load(r, root, stage_code)?;
         let reflection = reflections::receivers(r, stage_code, &stage_parts, setup.stage.floor_y);
         let water = reflections::WaterSurface::load(r, root, stage_code, setup.stage.floor_y)?;
         let reflection_height = water.as_ref().map(|w| w.height()).or_else(|| reflection.is_some().then_some(setup.stage.floor_y));
@@ -516,10 +520,13 @@ impl Arena {
             .find(|s| s["name"].as_str().and_then(|n| n.split(' ').next()) == Some(stage_code))
             .and_then(|s| s["shadow_vec"].as_array().map(|v| Vec3::from_slice(&v.iter().filter_map(|x| x.as_f64()).map(|x| x as f32).chain([0.0; 3]).take(3).collect::<Vec<_>>())))
             .unwrap_or(Vec3::new(1.0, -1.0, 0.2));
-        Ok(Self { stage, fences, stage_animations, lighting, water, camera, shadow_vec })
+        Ok(Self { stage, fences, stage_animations, lighting, water, tunnel, camera, shadow_vec })
     }
 
-    pub(crate) fn step(&mut self, setup: &Setup, fight: &Fight) {
+    pub(crate) fn step(&mut self, setup: &Setup, fight: &Fight, hp: [i32; 2], phase: vf4::fight::Phase) {
+        if let Some(tunnel) = &mut self.tunnel {
+            tunnel.step(hp, phase);
+        }
         if let Some(water) = &mut self.water {
             water.step(setup, fight);
         }
@@ -561,6 +568,7 @@ impl Arena {
         }
         self.stage
             .iter()
+            .chain(self.tunnel.iter_mut().flat_map(|tunnel| tunnel.meshes(r)))
             .chain(self.lighting.iter().flat_map(|l| l.meshes()))
             .chain(self.water.iter().flat_map(|w| [&w.refraction, &w.mesh]))
             .chain(
@@ -642,7 +650,7 @@ impl Scene {
         let FightData { setup, models: [a, b], stage, stage_code, command_demo, command_mode } = data;
         let bodies = [a.upload(r, &setup.fighters[0]), b.upload(r, &setup.fighters[1])];
         let training = command_mode || args.iter().any(|a| a == "--training");
-        let Arena { stage, fences, stage_animations, lighting, water, camera, shadow_vec } = Arena::upload(r, root, &stage_code, &setup, training, stage)?;
+        let Arena { stage, fences, stage_animations, lighting, water, tunnel, camera, shadow_vec } = Arena::upload(r, root, &stage_code, &setup, training, stage)?;
         let mut fight = if training { Fight::training(&setup) } else { Fight::new(&setup) };
         if let Some(seconds) = arg(args, "--round-time") {
             fight.set_round_seconds(seconds.parse()?)?;
@@ -728,6 +736,7 @@ impl Scene {
             stage_animations,
             lighting,
             water,
+            tunnel,
             camera,
             vf4cam: None,
             motion_camera: Default::default(),
@@ -754,6 +763,9 @@ impl Scene {
         }
         if self.command.as_ref().is_some_and(|t| t.paused()) || self.training.as_mut().is_some_and(|t| !t.advance(&self.fight)) {
             return;
+        }
+        if let Some(tunnel) = &mut self.tunnel {
+            tunnel.step(self.fight.f.each_ref().map(|f| f.hp), self.fight.phase);
         }
         if let Some(water) = &mut self.water {
             water.step(&self.setup, &self.fight);
@@ -1102,6 +1114,7 @@ impl Scene {
         let stage: Vec<&StaticMesh> = self
             .stage
             .iter()
+            .chain(self.tunnel.iter_mut().flat_map(|tunnel| tunnel.meshes(r)))
             .chain(self.lighting.iter().flat_map(|l| l.meshes()))
             .chain(self.water.iter().flat_map(|w| [&w.refraction, &w.mesh]))
             .chain(self.fences.iter().filter_map(|p| {

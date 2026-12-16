@@ -103,13 +103,20 @@ impl Fighter {
 impl Match {
     pub(super) fn release_grapple(&mut self) {
         let Some(attacker) = self.grappling() else { return };
-        self.fighters[1 - attacker].release(&self.state.views[1 - attacker]);
+        let victim = &mut self.fighters[1 - attacker];
+        let was_beast = matches!(victim, Fighter::BloodyRoar(b) if b.shown_beast());
+        victim.release(&self.state.views[1 - attacker]);
+        // A Beast pose cannot be blended onto the human rig. Let the return
+        // effect cover the cut, including the first frame of the knockdown.
+        let changed_form = was_beast && matches!(victim, Fighter::BloodyRoar(b) if !b.shown_beast());
         for f in &mut self.fighters {
             if let Fighter::Doa(d, _) = f {
                 d.paired = false;
             }
         }
-        if let Some(pose) = self.state.pose_override[1 - attacker].take() {
+        if let Some(pose) = self.state.pose_override[1 - attacker].take()
+            && !changed_form
+        {
             self.state.pose_fade = Some(Fade { seat: 1 - attacker, frame: 0, pose });
         }
         self.state.pair = None;
