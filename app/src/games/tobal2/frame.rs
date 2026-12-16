@@ -390,6 +390,54 @@ mod tests {
 
     #[test]
     #[ignore = "needs OK_TOBAL2_EXPORT"]
+    fn quest_status_draws_each_starter_and_keeps_time_without_spending_food() -> Result<()> {
+        use super::super::{
+            art::Art,
+            menu::{
+                adventure::{Adventure, Panel},
+                Menu,
+            },
+        };
+        use crate::menu::Key;
+        use kumite_game::tobal2::fight::{catalog, STARTERS};
+        let path = std::env::var_os("OK_TOBAL2_EXPORT").context("set OK_TOBAL2_EXPORT")?;
+        let root = Path::new(&path);
+        let art = Art::load(root)?;
+        let mut scene = MatchScene::load(root)?;
+        let mut portraits = std::collections::HashSet::new();
+        for slot in 0..STARTERS.len() {
+            let mut m = Menu::new(false);
+            m.roster = catalog(root)?;
+            m.adventure = Adventure::open(root);
+            for key in [Key::Down, Key::Down, Key::Start, Key::Start] {
+                m.input(0, key);
+            }
+            for _ in 0..slot {
+                m.input(0, Key::Right);
+            }
+            for key in [Key::Start, Key::Back, Key::Start] {
+                m.input(0, key);
+            }
+            assert_eq!(m.picks[0].slot, slot);
+            assert_eq!(m.adventure.panel, Panel::Status);
+            for _ in 0..360 {
+                m.field_tick(Default::default());
+            }
+            let pack = &m.progress.quest.as_ref().unwrap().pack;
+            assert_eq!((pack.elapsed_seconds(), pack.time, pack.food), (6, 0, 100));
+            let f = Fight::matchup(root, m.picks)?;
+            scene.select(root, &f)?;
+            scene.field(root, &m)?;
+            let pixels = scene.menu(&art, &m, &f, 360);
+            let portrait: Vec<_> = (362..448).flat_map(|y| &pixels[y * W + 132..y * W + 201]).copied().collect();
+            assert!(portrait.iter().filter(|px| px[0] > 40).count() > 10, "missing figure for starter {slot}");
+            assert!(portraits.insert(portrait), "repeated figure for starter {slot}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "needs OK_TOBAL2_EXPORT"]
     fn menu_pages_and_all_twenty_battle_models() -> Result<()> {
         use super::super::{
             art::Art,

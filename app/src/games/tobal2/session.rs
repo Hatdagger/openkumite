@@ -71,6 +71,9 @@ impl Round {
             Mode::Tournament => input[1] = f.cpu_level(1, difficulty),
             Mode::Quest => {
                 input[1] = f.cpu_level(1, difficulty);
+                if let Some(q) = &mut m.progress.quest {
+                    q.pack.other_ticks = q.pack.other_ticks.saturating_add(1);
+                }
                 // Guard + low throws the selected purple stone. It must
                 // actually reach the target, and the target can guard.
                 let throwing = input[0].buttons & 12 == 12;

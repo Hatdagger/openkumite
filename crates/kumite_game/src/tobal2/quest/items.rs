@@ -53,14 +53,17 @@ pub struct Pack {
     pub capacity: u16,
     pub max_hp: u16,
     pub poison: u16,
+    /// Ticks during which food and poison advance.
     pub time: u32,
+    /// Dialogue, inventory and battle ticks count towards play time only.
+    pub other_ticks: u32,
     pub effects: [u8; 4],
     pub known: u8,
     pub keys: u8,
 }
 impl Default for Pack {
     fn default() -> Self {
-        Self { bag: Vec::new(), gems: [None; 5], xp: [0; 8], gold: 0, food: 100, capacity: 100, max_hp: 256, poison: 0, time: 0, effects: [0, 1, 2, 3], known: 0, keys: 0 }
+        Self { bag: Vec::new(), gems: [None; 5], xp: [0; 8], gold: 0, food: 100, capacity: 100, max_hp: 256, poison: 0, time: 0, other_ticks: 0, effects: [0, 1, 2, 3], known: 0, keys: 0 }
     }
 }
 impl Pack {
@@ -186,6 +189,9 @@ impl Pack {
             }
             _ => "",
         }
+    }
+    pub fn elapsed_seconds(&self) -> u32 {
+        self.time.saturating_add(self.other_ticks) / 60
     }
     pub fn clock(&mut self, hp: &mut u16, rest: bool, dungeon: bool) {
         self.time = self.time.wrapping_add(1);

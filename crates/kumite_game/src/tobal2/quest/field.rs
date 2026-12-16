@@ -142,7 +142,7 @@ impl Field {
                 add(spawn, Event::Talk);
             }
             Place::Inn => {
-                spawn = [8 * TILE - 1330, 10 * TILE + 1450];
+                spawn = [8 * TILE - 680, 10 * TILE - 220];
                 add([8 * TILE - 700, 11 * TILE + 570], Event::Travel(Place::Town));
                 add([7 * TILE + 460, 10 * TILE], Event::Rest);
                 add([7 * TILE + 460, 11 * TILE], Event::Talk);

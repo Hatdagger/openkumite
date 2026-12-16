@@ -115,6 +115,10 @@ entrance and individual encounter and pickup positions reset once.
 
 Press Start or Low (V) to open the status panel. Use the directional pad
 to select an entry, F to confirm and Guard (B) or Back to return.
+The panel shows the selected fighter, limb levels and experience, the five
+gem slots, food, gold and elapsed play time. During conversations, inventory
+management and battles, time advances while food and poison stay paused.
+Saves made before this update count earlier walking and resting time only.
 
 - **Item** holds up to eight items. Eat food to refill stamina. Old meat
   poisons the hero. Each new expedition shuffles potion colors. The save

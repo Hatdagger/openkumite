@@ -38,6 +38,22 @@ pub struct Adventure {
     pub line: usize,
     dialogue: Vec<u8>,
 }
+// Preserve explicit line breaks in the converted messages and wrap long
+// lines before pagination. The English prologue uses five rows per page.
+fn pages(message: &str) -> Vec<String> {
+    let mut rows = Vec::new();
+    for line in message.lines() {
+        let mut rest = line;
+        while let Some((end, _)) = rest.char_indices().nth(23) {
+            let split = rest[..end].rfind(' ').filter(|&i| i > 0).unwrap_or(end);
+            rows.push(&rest[..split]);
+            rest = rest[split..].trim_start();
+        }
+        rows.push(rest);
+    }
+    rows.chunks(5).map(|lines| lines.join("\n")).collect()
+}
+
 impl Adventure {
     pub fn open(root: &Path) -> Self {
         let dialogue = kumite_fs::read(&root.join("raw/1095.bin")).unwrap_or_default();
@@ -68,15 +84,11 @@ impl Adventure {
             && let Ok(bytes) = kumite_fs::read(&self.root.join("parts/prologue.txt"))
             && let Ok(s) = std::str::from_utf8(&bytes)
         {
-            for slice in s.lines().collect::<Vec<_>>().chunks(4) {
-                self.lines.push(slice.join("\n"));
-            }
+            self.lines.extend(pages(s));
         }
         for i in start..start + n {
             if let Some(line) = ok_tobal2_converter::quest::message(&self.dialogue, group, i) {
-                for part in line.lines().collect::<Vec<_>>().chunks(4) {
-                    self.lines.push(part.join("\n"));
-                }
+                self.lines.extend(pages(&line));
             }
         }
         if self.lines.is_empty() {
@@ -151,6 +163,8 @@ impl Menu {
                 return Action::None;
             }
             self.dirty |= q.pack.time.is_multiple_of(180);
+        } else {
+            q.pack.other_ticks = q.pack.other_ticks.saturating_add(1);
         }
         if walk {
             q.walk(field, i32::from(pad.right) - i32::from(pad.left), i32::from(pad.down) - i32::from(pad.up));
@@ -312,6 +326,14 @@ mod tests {
     use super::*;
     use anyhow::{Context, Result};
     use kumite_game::tobal2::{fight::catalog, quest::items::Item};
+    #[test]
+    fn long_messages_keep_the_end_of_every_line() {
+        let input = "one\ntwo\nthree\nfour\nfive\nsix seven eight nine ten\n01234567890123456789012éEND";
+        let output = pages(input);
+        assert_eq!(output[0], "one\ntwo\nthree\nfour\nfive");
+        assert!(output.iter().all(|p| p.lines().count() <= 5 && p.lines().all(|l| l.chars().count() <= 23)));
+        assert_eq!(output.join("").split_whitespace().collect::<String>(), input.split_whitespace().collect::<String>());
+    }
     #[test]
     #[ignore = "needs OK_TOBAL2_EXPORT"]
     fn new_game_return_to_town_and_resume_inventory() -> Result<()> {

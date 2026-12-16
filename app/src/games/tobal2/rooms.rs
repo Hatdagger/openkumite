@@ -66,13 +66,13 @@ impl View {
 }
 
 use super::super::{
-    art::text,
+    art::{small, text},
     hud,
     menu::{adventure::Panel, Menu, Mode},
 };
 use kumite_game::tobal2::quest::{
     field::{Event, Place},
-    items::{Item, STATS, STOCK},
+    items::{Item, Pack, STATS, STOCK},
     DUNGEONS,
 };
 const GOLD: [u8; 3] = [255, 200, 35];
@@ -142,10 +142,19 @@ impl MatchScene {
         let center = coords(q.pos);
         let view = View {
             center,
-            right: if q.place == Place::Palace { Vec2::Y } else { Vec2::X },
-            distance: if q.place == Place::Town { 13000. } else { 10240. },
-            pitch: if q.place == Place::Palace { 0.5 } else { 0.91 },
-            lift: if q.place == Place::Palace { 1750. } else { 640. },
+            right: if q.place == Place::Palace { Vec2::NEG_Y } else { Vec2::X },
+            distance: match q.place {
+                Place::Palace => 6150.,
+                Place::Inn => 8130.,
+                Place::Town => 13000.,
+                _ => 10240.,
+            },
+            pitch: if q.place == Place::Palace { 0.42 } else { 0.91 },
+            lift: match q.place {
+                Place::Palace => 2530.,
+                Place::Inn => 3470.,
+                _ => 640.,
+            },
         };
         room.draw(out, &view);
         let bodies = &mut self.bodies;
@@ -154,7 +163,7 @@ impl MatchScene {
             if q.place == Place::Dungeon && q.defeated & (1 << i) != 0 {
                 continue;
             }
-            if q.place == Place::Palace {
+            if q.place == Place::Palace || a.panel != Panel::Walk || (q.place == Place::Inn && !q.moving && field.near(q).is_none()) {
                 continue;
             }
             let anchor = world(coords(s.at));
@@ -173,7 +182,15 @@ impl MatchScene {
             }
         }
         let player = &f.players[0];
-        bodies[0].draw_pose(out, player, &self.stage.lights, |p| view.project(p - world(player.pos) + world(center)));
+        bodies[0].draw_pose(out, player, &self.stage.lights, |p| {
+            let local = p - world(player.pos);
+            let oriented = if q.place == Place::Palace { Vec3::new(local.z, local.y, -local.x) } else { local };
+            view.project(oriented + world(center))
+        });
+        if q.place == Place::Palace {
+            dialogue(out, a.lines.get(a.line).map(String::as_str), tick);
+            return;
+        }
         let bag = &q.pack;
         hud::name(out, &self.hud, &player.name, 16, 42, false, [255, 116, 17]);
         out.rect([10, 65, 196, 17], [165, 170, 186]);
@@ -197,8 +214,6 @@ impl MatchScene {
                     bar(out, a.note);
                 } else if let Some((_, event)) = field.near(q) {
                     bar(out, event.label());
-                } else if q.place == Place::Inn {
-                    bar(out, "ACTION  TO TOWN");
                 } else if q.place == Place::Town {
                     bar(out, "HIGH  TRAVEL");
                 } else if q.place == Place::Temple || q.place == Place::Store {
@@ -207,30 +222,20 @@ impl MatchScene {
                     bar(out, if q.key { "FIND THE STAIRS" } else { "DEFEAT AN ENEMY" });
                 }
             }
-            Panel::Talk => {
-                window(out, 47, 93, 418, 139);
-                if let Some(line) = a.lines.get(a.line) {
-                    for (i, s) in line.lines().take(4).enumerate() {
-                        text(out, 62, 112 + i * 25, &s.to_ascii_uppercase().chars().take(23).collect::<String>(), WHITE);
-                    }
-                }
-                if tick % 40 < 28 {
-                    text(out, 423, 209, ">", GOLD);
-                }
-            }
+            Panel::Talk => dialogue(out, a.lines.get(a.line).map(String::as_str), tick),
             Panel::Rest => bar(out, "RESTING"),
             Panel::Status => {
-                list(out, &["ITEM", "REST", "EQUIP"], a.row, 143);
-                window(out, 12, 294, 488, 156);
-                for (i, stat) in STATS.iter().enumerate() {
-                    let value = bag.xp[i];
-                    let x = 26 + 235 * (i % 2);
-                    text(out, x, 309 + (i / 2) * 23, &format!("{:<6}{:>2} {:02}", stat, 1 + value / 100, value % 100), WHITE);
-                }
-                text(out, 26, 409, &format!("FOOD {}/{}   GOLD {}", bag.food, bag.capacity, bag.gold), BLUE);
-                if a.timer > 0 {
-                    bar(out, a.note);
-                }
+                status(out, bag, a.row, (a.timer > 0).then_some(a.note));
+                // Keep the equipment figure in its own small viewport.
+                out.clear_depth();
+                let height = (player.target(3).y.max(player.target(0).y) + 200.).max(1500.);
+                bodies[0].draw_pose(out, player, &self.stage.lights, |p| {
+                    let local = p - world(player.pos);
+                    let d = Vec2::new(local.x, local.z);
+                    let x = d.dot(player.face.perp());
+                    let z = d.dot(player.face);
+                    Vec3::new((166. - x * 72. / height).clamp(132., 200.), (446. - local.y * 78. / height).clamp(362., 447.), 4096. - z)
+                });
             }
             Panel::Shop => list(out, &["BUY", "SELL"], a.row, 149),
             Panel::Travel => list(out, &[DUNGEONS[q.dungeon], "SHOP", "INN", "TEMPLE"], a.row, 152),
@@ -277,6 +282,69 @@ impl MatchScene {
         }
     }
 }
+fn dialogue(out: &mut Frame, page: Option<&str>, tick: u32) {
+    let lines = page.unwrap_or_default();
+    let n = lines.lines().map(|l| l.chars().count()).max().unwrap_or(0).clamp(12, 23);
+    let w = n * 17 + 42;
+    window(out, 43, 106, w, 144);
+    for (i, s) in lines.lines().take(5).enumerate() {
+        text(out, 62, 117 + i * 24, s, WHITE);
+    }
+    if tick % 40 < 28 {
+        for i in 0..8 {
+            out.rect([43 + w - 24 + i, 233 + i, 16 - 2 * i, 1], WHITE);
+        }
+    }
+}
+
+fn status(out: &mut Frame, bag: &Pack, choice: usize, note: Option<&str>) {
+    list_with_width(out, &["Item", "Rest", "Equip"], choice, 158, 132);
+    window(out, 12, 302, 488, 34);
+    let hint = ["Manage items in the bag.", "Rest to recover HP.", "Change your equipment."];
+    text(out, 27, 312, note.unwrap_or(hint[choice]), WHITE);
+    out.rect([0, 338, 512, 116], [0, 0, 6]);
+    const LINES: [u8; 3] = [28, 70, 174];
+    // The left and right sides of the body use separate experience counters.
+    for (column, parts) in [[0, 2, 4, 6], [1, 3, 5, 7]].iter().enumerate() {
+        let x = column * 206;
+        small(out, x + 65, 339, "LV EXP", BLUE);
+        for (index, &part) in parts.iter().enumerate() {
+            let y = 356 + index * 24;
+            let xp = bag.xp[part];
+            out.rect([x, y, 128, 22], LINES);
+            out.rect([x + 1, y + 1, 126, 20], [0, 0, 12]);
+            out.rect([x + 60, y, 1, 22], LINES);
+            out.rect([x + 91, y, 1, 22], LINES);
+            small(out, x + 3, y + 4, STATS[part], BLUE);
+            small(out, x + 66, y + 4, &format!("{:>2}", 1 + xp / 100), WHITE);
+            small(out, x + 98, y + 4, &format!("{:>2}", xp % 100), WHITE);
+        }
+    }
+    small(out, 341, 343, "GEM", BLUE);
+    for (i, gem) in bag.gems.iter().enumerate() {
+        let x = 374 + i * 27;
+        out.rect([x, 338, 26, 25], LINES);
+        out.rect([x + 1, 339, 24, 23], [0, 0, 12]);
+        if let Some(stone) = gem {
+            let color = match stone {
+                Item::Jade => [31, 234, 168],
+                Item::Ruby => [238, 62, 80],
+                Item::Amber => GOLD,
+                _ => [156, 85, 186],
+            };
+            diamond(out, x + 13, 350, color);
+        }
+    }
+    let seconds = bag.elapsed_seconds();
+    let values = [("FOOD", format!("{}/{}", bag.food, bag.capacity)), ("GOLD", bag.gold.to_string()), ("TIME", format!("{}:{:02}:{:02}", seconds / 3600, seconds / 60 % 60, seconds % 60))];
+    for (i, (label, value)) in values.into_iter().enumerate() {
+        let y = 367 + i * 29;
+        out.rect([338, y, 170, 27], LINES);
+        out.rect([339, y + 1, 168, 25], [0, 0, 12]);
+        small(out, 342, y + 6, label, BLUE);
+        small(out, 500 - 9 * value.len(), y + 6, &value, WHITE);
+    }
+}
 fn marker(out: &mut Frame, p: Vec3, e: Event, tick: u32) {
     let color = match e {
         Event::Pickup(Item::Stone) => [186, 72, 255],
@@ -294,6 +362,9 @@ fn marker(out: &mut Frame, p: Vec3, e: Event, tick: u32) {
         return;
     }
     let y = y - 23 + (3. + (tick as f32 * 0.1).sin() * 3.) as usize;
+    diamond(out, x, y, color);
+}
+fn diamond(out: &mut Frame, x: usize, y: usize, color: [u8; 3]) {
     for n in 0usize..15 {
         let r = 7 - n.abs_diff(7);
         out.rect([x - r, y + n, 1 + 2 * r, 1], if n < 4 { WHITE } else { color });
@@ -317,7 +388,10 @@ fn row(out: &mut Frame, x: usize, y: usize, s: &str, on: bool) {
     text(out, x + 27, y, s, if on { GOLD } else { WHITE });
 }
 fn list(out: &mut Frame, items: &[&str], active: usize, y: usize) {
-    window(out, 25, y, 270, items.len() * 27 + 16);
+    list_with_width(out, items, active, y, 270);
+}
+fn list_with_width(out: &mut Frame, items: &[&str], active: usize, y: usize, width: usize) {
+    window(out, 25, y, width, items.len() * 27 + 16);
     for (i, label) in items.iter().enumerate() {
         row(out, 36, y + 13 + i * 27, label, i == active);
     }

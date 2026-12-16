@@ -176,8 +176,17 @@ fn selection(out: &mut Frame, mem: &Vram, m: &Menu, tick: u32) {
 // Small monospaced labels keep the same advance on every host. The
 // English patch uses a different alphabet from the fighter-name atlas.
 pub(super) fn text(out: &mut Frame, x: usize, y: usize, s: &str, color: [u8; 3]) {
+    label(out, x, y, s, color, 17);
+}
+
+pub(super) fn small(out: &mut Frame, x: usize, y: usize, s: &str, color: [u8; 3]) {
+    label(out, x, y, s, color, 9);
+}
+
+fn label(out: &mut Frame, x: usize, y: usize, s: &str, color: [u8; 3], step: usize) {
+    let width = step / 8;
     for (i, c) in s.chars().enumerate() {
-        if x + 17 * i + 14 > W {
+        if x + step * i + width * 7 > W {
             break;
         }
         let rows = match c {
@@ -240,15 +249,29 @@ pub(super) fn text(out: &mut Frame, x: usize, y: usize, s: &str, color: [u8; 3])
             ',' => [0, 0, 0, 0, 0, 8, 16],
             '>' => [64, 32, 16, 8, 16, 32, 64],
             '+' => [0, 8, 8, 62, 8, 8, 0],
+            '\'' => [8, 8, 16, 0, 0, 0, 0],
+            'a' => [0, 0, 30, 1, 31, 33, 31],
+            'b' => [32, 32, 46, 49, 33, 49, 46],
+            'd' => [1, 1, 29, 35, 33, 35, 29],
+            'f' => [7, 8, 8, 30, 8, 8, 8],
+            'j' => [2, 0, 6, 2, 2, 18, 12],
+            'l' => [24, 8, 8, 8, 8, 8, 28],
+            'n' => [0, 0, 46, 49, 33, 33, 33],
+            'q' => [0, 0, 29, 35, 29, 1, 1],
+            'v' => [0, 0, 65, 65, 34, 20, 8],
+            'w' => [0, 0, 65, 73, 73, 85, 34],
+            'x' => [0, 0, 34, 20, 8, 20, 34],
+            'y' => [0, 0, 33, 33, 31, 1, 30],
+            'z' => [0, 0, 63, 2, 12, 16, 63],
             _ => [0; 7],
         };
         for (j, row) in rows.into_iter().enumerate() {
             for k in 0..7 {
                 if row & (64 >> k) != 0 {
-                    let x = x + 17 * i + 2 * k;
+                    let x = x + step * i + width * k;
                     let y = y + 2 * j;
 
-                    out.rect([x, y, 2, 2], color);
+                    out.rect([x, y, width, 2], color);
                 }
             }
         }
