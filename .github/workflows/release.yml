@@ -336,13 +336,12 @@ jobs:
           Open **Game data**, select **Main game** and choose your own disc image. OpenKumite converts it on your device.
           Keep CUE sheets and BIN tracks together. No games or disc images are included.
 
-          Bloody Roar, Bloody Roar 2 and Bloody Roar 3 are available in alpha on desktop, web and Android.
-          The first game needs both US PlayStation discs. Bloody Roar 2 can use its US disc alone.
-          Bloody Roar 3 accepts the US or European PS2 disc. VF4 Evolution and Dead or Alive 2 Hardcore
-          each use their own disc. Standalone Dead or Alive 2 Hardcore runs on desktop only.
+          All eight games and Cross-fight run on Windows, macOS, Linux, Android and the web.
+          Bloody Roar requires both US PlayStation discs. Tekken 4 also needs Tekken Tag Tournament.
+          Check the [supported discs and game status](https://github.com/$GH_REPO/blob/$TAG/README.md#games) for this release.
 
           Play in your browser at https://play.openkumiteengine.dev or https://openkumite.github.io/openkumite/.
-          The same files are on Cloudflare's CDN: https://download.openkumiteengine.dev/$TAG/ (from https://openkumiteengine.dev).
+          The [Cloudflare download manifest](https://download.openkumiteengine.dev/$TAG/release.json) lists file URLs, sizes and SHA-256 checksums.
 
           | Download | For |
           |---|---|
