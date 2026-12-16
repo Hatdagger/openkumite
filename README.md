@@ -555,6 +555,11 @@ control and an arena, then choose **Fight**. Escape or Android Back returns to t
 For [two-player rollback](docs/crossover.md#two-player-netplay), choose **Online** on both
 devices. Enter the same Matchbox server and room code, then host as P1 or join as P2.
 
+All eight games can initiate and receive standing throws. During a throw or hold,
+the attacker's game directs the action and camera. Between throws, VF4 Evolution's
+camera follows both fighters. On uneven ground, foot IK bends each supporting
+leg and tilts the foot to match the surface. [See how it works](docs/crossover.md#throws-cameras-and-foot-placement).
+
 Kasumi versus Jenny on a DOA2 arena needs only DOA2 and BR3. With BR3 installed,
 Cross-fight uses its life bars, timer and round markers for every matchup. The optional
 Tekken 3 pack supplies the announcer and round calls. Without BR3, Cross-fight uses
@@ -645,8 +650,8 @@ Choose any of the 14 BR3 fighters and three costumes. For example,
 `--opponent br3:BAK:2` selects Bakuryu's second costume. A crossover runs at 60 Hz
 and keeps the disc's BR3 timing, including 50 Hz on the European version.
 Bakuryu’s Beast Drive carries a hit through the spin, the finishing blow and the
-opponent’s landing. Tekken and DOA2 can throw BR3 opponents. For throws initiated
-by BR3 fighters and the original cinematic effects, launch **Bloody Roar 3** from **Main game**.
+opponent’s landing. For a standing throw at close range, press guard and punch
+together in BR3 or punch and kick together in the two PS1 Bloody Roar games.
 
 See the [crossover guide](docs/crossover.md) for pack paths, other matchups and mode limitations.
 

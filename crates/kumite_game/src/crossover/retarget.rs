@@ -155,21 +155,40 @@ fn br3_joint(b: &super::br3::Bone) -> Option<Joint> {
     })
 }
 
+impl Joint {
+    fn distal(self) -> Option<Self> {
+        use Joint::*;
+        Some(match self {
+            ArmL => ElbowL,
+            ElbowL => HandL,
+            ArmR => ElbowR,
+            ElbowR => HandR,
+            ThighL => KneeL,
+            KneeL => FootL,
+            ThighR => KneeR,
+            KneeR => FootR,
+            _ => return None,
+        })
+    }
+}
+
 impl super::Match {
     /// Camera and water track the pelvis, head, feet and hands. Read the displayed
     /// skeleton so lifted partners, form changes and replay use the same pose.
     pub fn presentation_joints(&self, seat: usize) -> [Vec3; 6] {
+        self.pose_joints(seat, self.pose_override[seat].as_deref())
+    }
+    pub(super) fn pose_joints(&self, seat: usize, shown: Option<&[Mat4]>) -> [Vec3; 6] {
         use Joint::*;
         let own;
-        let pose = if let Some(paired) = &self.pose_override[seat] {
+        let pose = if let Some(paired) = shown {
             paired
         } else {
             own = self.own_world_pose(seat);
             &own
         };
-        use super::Fighter;
         let player = &self.fighters[seat];
-        let form = usize::from(matches!(player,Fighter::BloodyRoar(b) if b.shown_beast()));
+        let form = player.form_index();
         let slots = self.presentation_slots[seat][form].get_or_init(|| {
             let rig = player.rig(0);
             [Hips, Head, FootR, FootL, HandR, HandL].map(|joint| rig.as_ref().and_then(|r| r.slot(joint)))
@@ -294,6 +313,21 @@ impl Rig {
             torso_driver: spine,
         }
     }
+    /// Joint indices of both legs and their attached costume parts. Some
+    /// exports list separate skin roots, so include the named chain itself.
+    pub(super) fn legs(&self) -> Option<[[usize; 3]; 2]> {
+        use Joint::*;
+        Some([[self.slot(ThighL)?, self.slot(KneeL)?, self.slot(FootL)?], [self.slot(ThighR)?, self.slot(KneeR)?, self.slot(FootR)?]])
+    }
+
+    pub(super) fn descendants(&self, roots: &[usize]) -> Vec<usize> {
+        let mut follow = vec![false; self.parent.len()];
+        for &i in &self.order {
+            follow[i] = roots.contains(&i) || self.parent[i].is_some_and(|p| follow[p]);
+        }
+        (0..follow.len()).filter(|&i| follow[i]).collect()
+    }
+
     fn slot(&self, j: Joint) -> Option<usize> {
         self.slots.get_or_init(|| {
             let mut result = [None; Joint::ToeR as usize + 1];
@@ -320,7 +354,7 @@ impl Rig {
     /// BR3 pivots between the legs, while Tag's pelvis is at the waist.
     /// Keep the grip at the authored hip sockets as the partner turns over.
     pub(super) fn map_drive(&self, source: &Self, pose: &[Mat4]) -> Vec<Mat4> {
-        let mut world = self.map(source, pose);
+        let mut world = self.map_limbs(source, pose);
         if let (Some(from), Some(to)) = (source.thigh_center(pose), self.thigh_center(&world)) {
             let shift = (from - to).extend(0.);
             for joint in &mut world {
@@ -331,6 +365,14 @@ impl Rig {
     }
 
     pub fn map(&self, source: &Self, pose: &[Mat4]) -> Vec<Mat4> {
+        self.retarget(source, pose, false)
+    }
+
+    pub(super) fn map_limbs(&self, source: &Self, pose: &[Mat4]) -> Vec<Mat4> {
+        self.retarget(source, pose, true)
+    }
+
+    fn retarget(&self, source: &Self, pose: &[Mat4], limbs: bool) -> Vec<Mat4> {
         let Some(hip) = source.slot(Joint::Hips).filter(|i| *i < pose.len()) else { return Vec::new() };
         let Some(target_hip) = self.slot(Joint::Hips) else { return Vec::new() };
         let align = source.basis() * self.basis().inverse();
@@ -348,6 +390,21 @@ impl Rig {
             let joint = if self.torso_driver == Some(i) { Some(Joint::Chest) } else { self.kind[i] };
             if let Some(k) = joint.and_then(|j| source.slot(j)).filter(|k| *k < pose.len()) {
                 rot = rotation(pose[k]) * rotation(source.bind[k]).inverse() * align * rotation(self.bind[i]);
+                // Rest poses differ (arms down in BR2, extended in VF4).
+                // Keep the original twist, then swing the receiving bone
+                // towards the authored endpoint without stretching it.
+                if limbs
+                    && let Some(end) = joint.and_then(Joint::distal)
+                    && let Some(tip) = self.slot(end)
+                    && let Some(src) = source.slot(end).and_then(|n| pose.get(n))
+                {
+                    let rest = self.bind[tip].w_axis.truncate() - self.bind[i].w_axis.truncate();
+                    let directed = rot * rotation(self.bind[i]).inverse() * rest;
+                    let authored = src.w_axis.truncate() - pose[k].w_axis.truncate();
+                    if let (Some(a), Some(b)) = (directed.try_normalize(), authored.try_normalize()) {
+                        rot = Quat::from_rotation_arc(a, b) * rot;
+                    }
+                }
             }
             if i == target_hip {
                 at = anchor;

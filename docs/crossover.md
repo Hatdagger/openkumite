@@ -109,8 +109,9 @@ Use `b` in `--p1` or `--p2` scripts for Beast. BR3 also accepts `b` for its `p+k
 The gauge at each player's lower corner marks the transformation threshold at halfway.
 The controllers run their own input, CPU, forms, animation and hit spheres. The match
 handles displacement, collisions, health, ring-outs and replay. Incoming strikes
-map into native hit reactions. PS1-initiated paired throws, dedicated PS1 arenas
-and the original PS1 sound banks are outside this mode.
+map into native hit reactions. Use punch and kick together (`p+k`) at close range for
+a standing throw. Dedicated PS1 arenas and the original PS1 sound banks are
+outside this mode.
 
 ## Bakuryu against Yoshimitsu
 
@@ -212,8 +213,8 @@ crossover commands.
 Each fighter reads the opponent’s last completed frame, advances its own controller and
 publishes a pose, stance, attack and body volumes. The shared match resolves walls, both
 sides of a trade, health and round results. It confirms both attacks before applying either
-reaction. DOA2 can use the striking limb to choose a hold. Tekken and DOA2 can throw a
-BR3 opponent, who follows the paired animation on their own skeleton.
+reaction. DOA2 can use the striking limb to choose a hold. For a standing throw
+in BR3, use guard and punch together (`g+p`) at close range.
 
 BR3 supplies live joint matrices, strike and hurt spheres, hit windows, damage, stun,
 cancels, guard reactions and Beast state. The crossover runs at 60 Hz. The US BR3 program
@@ -229,8 +230,9 @@ costume’s extra joints follow the arms and legs through the spin, landing and 
 If a hit ends the round, the replay waits for the landing. The first
 confirmed strike still uses the normal contact rules, so a miss cannot start the pair.
 
-Cross-fight keeps its own camera and effects. For BR3-initiated throws, the original
-cinematic effects and full voice scripting, use the main Bloody Roar 3 game.
+BR3 supplies the camera for its throws and linked Beast Drives. Cross-fight
+keeps its own effects. The original cinematic effects and full voice scripting
+remain in the main Bloody Roar 3 game.
 
 ### Checking the disc timing
 
@@ -449,8 +451,8 @@ foreign fighter stands. Crossover decisions for DOA2 rules with no counterpart:
 - A hold that catches a foreign blow, and a throw (FREE+P) that reaches the foreign fighter, play
   DOA2's paired action against the stand-in; its pose is retargeted onto the foreign fighter, the
   damage is the stand-in's.
-- The fighter stands on a flat floor at the arena's height: no DOA2 danger zones, falls or tiers;
-  the selected arena sets the boundaries for both seats. VF4's Arena (ARE) has four enabled
+- The selected arena provides the floor and boundaries for both seats.
+  DOA2 danger zones, falls and tiers are outside this mode. VF4's Arena (ARE) has four enabled
   walls 10 m tall at 5.0 m (as Aquarium's glass): no ring-outs there, in VF4 itself as here. Open
   stages such as NOH ring out either fighter. VF4 judges ring-outs in the fight only; after it, a
   foreign fighter whose root walks off the ring floor (a winner in the K.O.) falls to the floor
@@ -460,7 +462,7 @@ foreign fighter stands. Crossover decisions for DOA2 rules with no counterpart:
   K.O. runs: 0x2D51E0 ends its round, scene 2 (0x2C7A8C) takes the loser down and lets only the winner act, and her
   reaction ends in the K.O. fall. The match owns the K.O.'s length, replay and win, so DOA2's K.O. scene is held
   there. A time-up loser has no DOA2 motion and keeps standing.
-- Throw and hold cameras stay the match's; DOA2's entrance plays its own motion with a front camera
+- DOA2 directs its own throws and holds. Its entrance plays its own motion with a front camera
   that follows the way her hips turn. Her win is DOA2's own: 0x2C7648 turns her to the point her win
   pose's view faces (0x21EBE0; without its push off the walls, as the match keeps her place) and the
   camera's mode 11 (0x224F40) plays that view record's distance, height and field of view (without its
@@ -709,28 +711,55 @@ Evolution CTRL back-facing tests read F+0x1d0 (confirmed in SLUS-20616
 supported. Mapping the Evolution field lets forward taps select the converted
 `VFX_TA_DTURN` instead of repeatedly dashing with the fighter facing away.
 
-The shared fight camera tracks the displayed pelvis, head, hands and feet of
-both players. It leaves room above a partner lifted by a DOA2 hold even when
-both roots stay on the floor. Aerial attacks and KO replays use the same
-framing. The intro, victory pose and authored action cameras retain their
-own shots.
+### Throws, cameras and foot placement
 
-Paired actions now drive the source game's camera: T4's event director,
-TTT's throw director, and VF4's pelvis tracking or authored throw curves.
+All eight games can start and receive standing throws. Once a throw connects,
+one controller advances both roles on its own clock and supplies the damage
+events. The other fighter follows the partner's motion on their own skeleton.
+The adapter matches the hip sockets and limb directions while preserving bone
+lengths. Release returns control to the other fighter's game for recovery.
+Ground throws, crouching grabs and reversal chains are outside this coverage.
+
+Between paired actions, VF4 Evolution's two-fighter camera follows separation
+and hip height with its normal tracking delay. The renderer checks the displayed
+head, pelvis, hands and feet of both fighters. It can move the camera back or
+adjust the framing to keep a lifted partner in view and the lens above the floor.
+
+The attacker's game directs the shot during a paired action. Tekken 3 and Tag
+use the Tekken throw camera, T4 uses its event director and VF4 uses pelvis
+tracking or a throw curve. DOA2 supplies the throw or hold camera including roll.
+BR1 and BR2 use the PS1 fight camera from the shared BR2 runtime. BR3 supplies
+its view and field of view during throws and linked Beast Drives.
 VF4 requires converter pack format 11 for authored cuts. Camera poses are
 saved with replay frames, and the view eases back over 12 frames after
 release along an orbit that preserves camera distance. Crossing fighters
 exchange screen sides without forcing the normal camera through a half-turn.
 Native T4 camera coordinates already include the foreign arena floor; it must
 not be added twice. TTT camera samples use a local floor and translate the
-finished shot once, so ground anchors and body samples stay consistent. Owned-pack tests cover all three source
-directors and a raised VF4 arena. The VF4 camera sampler is also compared
+finished shot once, so ground anchors and body samples stay consistent. The VF4 camera sampler is also compared
 against live PS2 eye, target, FOV and roll values from Goh's rear throw.
 
 T4 reinitializes its dormant fight-camera state on the current paired actors
 when a crossover grab links. This prevents a throw after a long walk from
 starting at the previous throw's location. A regression compares every shot
 before and after translating both fighters five metres across the arena.
+
+Foot placement uses the selected arena's ground under each ankle. The shared
+two-bone IK solver adjusts the pelvis, knee bend and foot tilt while keeping
+the animated ankle clearance. Tekken 3 and Tag retain their mesh-specific sole
+probes on terrain meshes. Raised feet fade out of the correction. Airborne and
+downed fighters and retargeted partner poses keep their authored motion.
+This pass affects rendering only. Hit detection, damage and rollback use the
+original simulation poses.
+
+With a GPU and all eight converted packs under `OPENKUMITE_ASSETS`, run the
+following checks. One fighter from each game throws and receives in each of
+the 28 game pairings. The ramp test checks ankle displacement and the match
+checksum for those eight fighters.
+
+```sh
+cargo test --release -p openkumite --lib -- all_games_throw_and_receive_in_both_seats all_guest_legs_follow_a_ramp --ignored --test-threads=1
+```
 
 After the entrances, READY advances both fighters' native preparation poses
 instead of freezing them. T4 uses the converted round-call control time
