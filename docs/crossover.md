@@ -129,6 +129,10 @@ Feet leave ripples and limbs breaking the surface throw up spray. The water foll
 transformations, throws and replays. It has no damage effect. All three arenas keep their walls intact and
 contain knockback and throws. The camera follows the throw partner through lifts and landings.
 
+Cross-fight plays the DOA2 music about 7.7 dB lower on all three stages so voices
+and impacts stay clear. Standalone DOA2 retains the original mix. The
+`--music t3:jin` override uses its own volume.
+
 With a BR3 opponent, omitting `--stage` selects the night rig if the pack includes its storm data,
 then the cage if available, then `ttt:yoshimitsu-a`.
 

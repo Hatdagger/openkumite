@@ -115,6 +115,9 @@ fn shoulder(layout: &crate::controls::PadLayout, button: crate::controls::PadBut
 /// bank sample plays at about 0.74 of its split x sample volume, the music at 0.92 of full scale.
 const SE_LEVEL: f64 = 0.74 / 0.9;
 const MUSIC_LEVEL: f32 = 0.92 / 0.55;
+/// Cross-fight mixes this track with voices and impacts from other games.
+/// Match the Night Rig recording, 7.7 dB below the standalone DOA2 mix.
+const CROSSOVER_MUSIC_LEVEL: f32 = 0.38 / 0.55;
 
 /// What a VS fight plays: the converter's audio/sound.json (FORMATS.md "Sound"); without it the fight is silent.
 pub struct Sounds {
@@ -159,6 +162,12 @@ impl Sounds {
         let Some(bank) = bank else { return Vec::new() };
         let layers = self.j["banks"][bank][((id + 12) & 0x7F).to_string()].as_array().cloned().unwrap_or_default();
         layers.iter().filter_map(|l| self.sound(&l["file"], l["gain"].as_f64()? * SE_LEVEL, l["speed"].as_f64()?)).collect()
+    }
+
+    pub(crate) fn crossover_music(&self) -> Option<Track> {
+        let mut track = self.music(0)?;
+        track.gain = CROSSOVER_MUSIC_LEVEL;
+        Some(track)
     }
 
     /// The music of the `n`th VS match: [64E32A] steps through 0x4F0E28's 12 characters, each one's track 0x4F08C8
@@ -1139,6 +1148,17 @@ mod window {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crossover_changes_only_the_music_gain() {
+        let sounds = Sounds { dir: "audio".into(), j: serde_json::json!({"vs_bgm": [0], "bgm_of_chr": [0], "bgm": ["theme"]}) };
+        let mut cross = sounds.crossover_music().unwrap();
+        let original = sounds.music(0).unwrap();
+        assert!((0.55 * cross.gain - 0.38).abs() < 1e-6);
+        assert!((0.55 * original.gain - 0.92).abs() < 1e-6);
+        cross.gain = original.gain;
+        assert_eq!(cross, original);
+    }
 
     #[test]
     fn ps2_shoulders_follow_the_default_game_layout_and_respect_remaps() {

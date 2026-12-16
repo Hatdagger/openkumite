@@ -199,7 +199,7 @@ impl Runtime {
                     _ => bail!("DOA2 crossover stages are doa2:stage36, doa2:stage38 and doa2:stage44"),
                 };
                 cage_number = Some(number);
-                (None, doa2play::Sounds::load(&doa_root).and_then(|s| s.music(0)), format!("DOA2 Stage {number}"))
+                (None, doa2play::Sounds::load(&doa_root).and_then(|s| s.crossover_music()), format!("DOA2 Stage {number}"))
             }
             Title::Vf4 => {
                 let manifest: serde_json::Value = serde_json::from_slice(&kumite_fs::read(&root.join("packs/vf4/manifest.json"))?)?;
