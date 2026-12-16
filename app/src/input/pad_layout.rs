@@ -123,6 +123,48 @@ pub(super) fn web_standard_bits(buttons: &[bool], axes: &[f64]) -> u16 {
     v | stick_bits(axes.first().copied().unwrap_or(0.0), axes.get(1).copied().unwrap_or(0.0))
 }
 
+/// Swap rather than duplicate a binding. A short controller may have no
+/// tenth button, so give it a virtual Start slot.
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(super) fn map_raw_start(buttons: &mut Vec<bool>, start: i32) {
+    if start < 0 {
+        buttons.fill(false);
+    } else if (start as usize) < buttons.len() {
+        buttons.resize(buttons.len().max(10), false);
+        buttons.swap(start as usize, 9);
+    }
+}
+
+/// Convert the raw HID layout to the same slots used by the menu and
+/// gameplay readers. Keep analog directions analog. Hat axes never move the stick.
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(super) fn raw_layout(buttons: &[bool], axes: &[f64], hats: &mut u32) -> ([bool; 17], (f32, f32)) {
+    for (i, &v) in axes.iter().take(32).enumerate() {
+        if is_hat_value(v) {
+            *hats |= 1 << i;
+        }
+    }
+    let axis = |i: usize| if *hats & (1 << i) == 0 { axes.get(i).copied().unwrap_or_default() as f32 } else { 0. };
+    let mut mapped = [false; 17];
+    for (i, &b) in buttons.iter().take(17).enumerate() {
+        mapped[match i {
+            0 => 2,
+            1 => 0,
+            2 => 1,
+            _ => i,
+        }] = b;
+    }
+    for (i, &v) in axes.iter().take(32).enumerate() {
+        if *hats & (1 << i) != 0 {
+            let dirs = hat_bits(v);
+            for (k, d) in [UP, DOWN, LEFT, RIGHT].into_iter().enumerate() {
+                mapped[12 + k] |= dirs & d != 0;
+            }
+        }
+    }
+    (mapped, (axis(0), -axis(1)))
+}
+
 /// A browser's hat switch axis (a value -1 + 2·k/7 per direction k from up clockwise; centred outside -1..1) → d-pad
 /// bits.
 fn hat_bits(v: f64) -> u16 {
@@ -375,6 +417,24 @@ mod tests {
         assert_eq!(windows_code_bit(9), START);
         assert_eq!(windows_code_bit(u32::MAX - 3), 0);
         assert_eq!(windows_code_bit(1 << 16), 0);
+    }
+
+    #[test]
+    fn raw_browser_layout_separates_start_hat_and_stick() {
+        let mut b = vec![false; 12];
+        b[11] = true;
+        b[0] = true;
+        map_raw_start(&mut b, 11);
+        let mut hats = 0;
+        let (m, stick) = raw_layout(&b, &[0.25, -0.7, 3.29], &mut hats);
+        assert!(m[9] && m[2] && !m[11] && !m[0]);
+        assert_eq!(stick, (0.25, 0.7));
+        assert!(raw_layout(&b, &[0., 0., -1.], &mut hats).0[12]);
+        map_raw_start(&mut b, -1);
+        assert!(!b.contains(&true));
+        let mut short = vec![true, false];
+        map_raw_start(&mut short, 0);
+        assert!(short[9] && !short[0]);
     }
 
     #[test]

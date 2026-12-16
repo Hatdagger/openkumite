@@ -19,6 +19,7 @@ const STEP: f32 = 0.6;
 pub(crate) type Soles = [std::sync::OnceLock<Vec<Vec3>>; 2];
 
 type Face = [Vec3; 3];
+const JOINTS: [[&str; 3]; 2] = [["thigh_A", "shin_A", "foot_A"], ["thigh_B", "shin_B", "foot_B"]];
 
 /// The same immutable arena is sampled by both fighters, the replay and rollback snapshots.
 /// Index it once. Preserve the pack's face order in each cell for equal-height overlaps.
@@ -95,7 +96,6 @@ pub fn plant(body: &Body, pose: &mut [Mat4], place: Mat4, ground: &[[Vec3; 3]], 
 }
 
 pub(crate) fn plant_body(body: &Body, pose: &mut [Mat4], place: Mat4, ground: Surface<'_>, floor: f32) -> Mat4 {
-    const JOINTS: [[&str; 3]; 2] = [["thigh_A", "shin_A", "foot_A"], ["thigh_B", "shin_B", "foot_B"]];
     plant_cached(&body.character, &body.twins, JOINTS, "pelvis", pose, place, ground, floor, Some(&body.soles))
 }
 
@@ -185,31 +185,35 @@ pub(crate) fn plant_cached(
         if lift.abs() < 1e-4 && w == 0.0 {
             continue;
         }
-        let was = turn_of(pose[foot]);
-        let (h, k, a) = (pose[thigh].w_axis.truncate(), pose[shin].w_axis.truncate(), pose[foot].w_axis.truncate());
-        let target = a + inv.transform_vector3(Vec3::Y * lift);
-        let (ta, tb) = ((k - h).length(), (a - k).length());
-        let reach = (target - h).length().clamp((ta - tb).abs() + 1e-4, ta + tb - 1e-4);
-        // (the knee bent to the reach, the way that leaves the ankle nearer it; then the thigh turned at it)
-        let axis = (k - h).cross(a - h).normalize_or_zero();
-        if axis != Vec3::ZERO {
-            let angle = |x: Vec3, y: Vec3| x.normalize_or_zero().dot(y.normalize_or_zero()).clamp(-1.0, 1.0).acos();
-            let want = ((ta * ta + tb * tb - reach * reach) / (2.0 * ta * tb)).clamp(-1.0, 1.0).acos();
-            let turn = want - angle(h - k, a - k);
-            let miss = |q: &Quat| ((k + *q * (a - k) - h).length() - reach).abs();
-            let bend = [turn, -turn].map(|t| Quat::from_axis_angle(axis, t)).into_iter().min_by(|p, q| miss(p).total_cmp(&miss(q)));
-            if let Some(q) = bend {
-                turn_about(ch, twins, pose, shin, k, q);
-            }
-        }
-        let a = pose[foot].w_axis.truncate();
-        turn_about(ch, twins, pose, thigh, h, Quat::from_rotation_arc((a - h).normalize_or_zero(), (target - h).normalize_or_zero()));
-        // (the foot as the motion turned it, then tilted)
-        let (up, n) = (inv.transform_vector3(Vec3::Y).normalize_or_zero(), inv.transform_vector3(tilt * Vec3::Y).normalize_or_zero());
-        let back = was * turn_of(pose[foot]).inverse();
-        turn_about(ch, twins, pose, foot, pose[foot].w_axis.truncate(), Quat::from_rotation_arc(up, n) * back);
+        solve_leg(ch, twins, pose, [thigh, shin, foot], inv, lift, tilt);
     }
     place
+}
+
+fn solve_leg(ch: &Character, twins: &[(usize, usize)], pose: &mut [Mat4], [thigh, shin, foot]: [usize; 3], inv: Mat4, lift: f32, tilt: Quat) {
+    let was = turn_of(pose[foot]);
+    let (h, k, a) = (pose[thigh].w_axis.truncate(), pose[shin].w_axis.truncate(), pose[foot].w_axis.truncate());
+    let target = a + inv.transform_vector3(Vec3::Y * lift);
+    let (ta, tb) = ((k - h).length(), (a - k).length());
+    let reach = (target - h).length().clamp((ta - tb).abs() + 1e-4, ta + tb - 1e-4);
+    // (the knee bent to the reach, the way that leaves the ankle nearer it; then the thigh turned at it)
+    let axis = (k - h).cross(a - h).normalize_or_zero();
+    if axis != Vec3::ZERO {
+        let angle = |x: Vec3, y: Vec3| x.normalize_or_zero().dot(y.normalize_or_zero()).clamp(-1.0, 1.0).acos();
+        let want = ((ta * ta + tb * tb - reach * reach) / (2.0 * ta * tb)).clamp(-1.0, 1.0).acos();
+        let turn = want - angle(h - k, a - k);
+        let miss = |q: &Quat| ((k + *q * (a - k) - h).length() - reach).abs();
+        let bend = [turn, -turn].map(|t| Quat::from_axis_angle(axis, t)).into_iter().min_by(|p, q| miss(p).total_cmp(&miss(q)));
+        if let Some(q) = bend {
+            turn_about(ch, twins, pose, shin, k, q);
+        }
+    }
+    let a = pose[foot].w_axis.truncate();
+    turn_about(ch, twins, pose, thigh, h, Quat::from_rotation_arc((a - h).normalize_or_zero(), (target - h).normalize_or_zero()));
+    // (the foot as the motion turned it, then tilted)
+    let (up, n) = (inv.transform_vector3(Vec3::Y).normalize_or_zero(), inv.transform_vector3(tilt * Vec3::Y).normalize_or_zero());
+    let back = was * turn_of(pose[foot]).inverse();
+    turn_about(ch, twins, pose, foot, pose[foot].w_axis.truncate(), Quat::from_rotation_arc(up, n) * back);
 }
 
 /// A foot's sole: its skin's lowest vertices in the bind pose (within 1.5 cm), in the foot's own space: each kept on
@@ -273,5 +277,158 @@ mod tests {
         }
         let replacement = Arc::new(vec![Vec3::ZERO; 3]);
         assert!(cache.surface(&replacement).grid.is_none());
+    }
+}
+
+/// Some arenas contain very large faces that exceed the grid's budget.
+/// Keep only triangles overlapping the pose, in pack order. Include triangles
+/// spanning the box even when all three corners are outside.
+fn overlapping_faces(faces: &[Face], lo: Vec3, hi: Vec3) -> Vec<Face> {
+    faces.iter().copied().filter(|&[a, b, c]| a.max(b).max(c).cmpge(lo).all() && a.min(b).min(c).cmple(hi).all()).collect()
+}
+
+/// Drawn skin can extend beyond the joints used for deterministic wall pushes.
+/// Resolve the remaining visual overlap on the displayed pose, including replays.
+/// The body cache excludes unweighted scenery, cosmetic chains and hidden attachment nodes.
+#[derive(Clone, Default)]
+pub(crate) struct Contacts(OnceLock<Vec<(usize, bool)>>);
+
+impl Contacts {
+    fn vertices(&self, ch: &Character) -> &[(usize, bool)] {
+        self.0.get_or_init(|| {
+            let parts: Vec<_> = ch
+                .joints
+                .iter()
+                .map(|&j| {
+                    let name = ch.nodes[j].name.split('.').next()?;
+                    super::BONE_SLOTS.iter().position(|&slot| slot == name).filter(|&k| k != 0).map(|k| k <= 11)
+                })
+                .collect();
+            ch.vertices
+                .iter()
+                .enumerate()
+                .filter_map(|(i, v)| {
+                    let (&joint, _) = v.joints.iter().zip(v.weights).find(|&(_, w)| w > 0.5)?;
+                    Some((i, (*parts.get(joint as usize)?)?))
+                })
+                .collect()
+        })
+    }
+}
+
+fn wall_clearance(points: &[Vec3], root: glam::Vec2, walls: &[[f32; 6]]) -> glam::Vec2 {
+    use glam::Vec2;
+    let mut shift = Vec2::ZERO;
+    // Resolve adjoining faces in turn. Only the front of a finite segment is solid.
+    for _ in 0..3 {
+        let prior = shift;
+        for &[x, z, bx, bz, nx, nz] in walls {
+            let (a, ab, n) = (Vec2::new(x, z), Vec2::new(bx - x, bz - z), Vec2::new(nx, nz));
+            let len = ab.length_squared();
+            if len < 1e-9 || !(0.0..=2.5).contains(&(root - a).dot(n)) {
+                continue;
+            }
+            let mut depth = 0.0f32;
+            for p in points {
+                let q = Vec2::new(p.x, p.z) + shift - a;
+                if (0.0..=len).contains(&q.dot(ab)) {
+                    depth = depth.max(-q.dot(n));
+                }
+            }
+            shift += n * depth;
+        }
+        if (shift - prior).length_squared() < 1e-10 {
+            break;
+        }
+    }
+    shift.clamp_length_max(0.25)
+}
+
+pub(crate) fn clear_skin(body: &Body, pose: &mut [Mat4], place: Mat4, surface: Surface<'_>, floor: f32, root: Vec3, walls: &[[f32; 6]]) -> Mat4 {
+    use glam::Vec2;
+    let ch = &body.character;
+    let centre = Vec2::new(root.x, root.z);
+    let at_wall = walls.iter().any(|&[x, z, bx, bz, nx, nz]| {
+        let (q, ab) = (centre - Vec2::new(x, z), Vec2::new(bx - x, bz - z));
+        q.dot(Vec2::new(nx, nz)) >= 0.0 && (q - ab * (q.dot(ab) / ab.length_squared().max(1e-9)).clamp(0.0, 1.0)).length_squared() < 2.5 * 2.5
+    });
+    // Skip skinning in ordinary upright play away from walls.
+    if !at_wall && [body.chest, body.torso].iter().all(|&n| (place * pose[n]).w_axis.y > floor + 0.85) {
+        return place;
+    }
+    let skin = ch.skin_matrices(pose, place);
+    let vertices = body.contacts.vertices(ch);
+    let points: Vec<Vec3> = vertices
+        .iter()
+        .map(|&(i, _)| {
+            let v = &ch.vertices[i];
+            v.joints.iter().zip(v.weights).filter(|&(_, w)| w > 0.0).filter_map(|(&j, w)| skin.get(j as usize).map(|m| m.transform_point3(v.pos.into()) * w)).sum()
+        })
+        .collect();
+    let shift = if at_wall { wall_clearance(&points, centre, walls) } else { Vec2::ZERO };
+    // The leg solver already handles soles and steps. Probe the shifted
+    // upper body only, with one broad phase per pose on unindexed terrain.
+    let offset = Vec3::new(shift.x, 0., shift.y);
+    let ceiling = floor + STEP;
+    let probes = points.iter().zip(vertices).filter_map(|(&p, &(_, upper))| (upper && p.y < ceiling).then_some(p + offset));
+    let nearby = (surface.grid.is_none() && !surface.faces.is_empty()).then(|| {
+        let (lo, hi) = probes.clone().fold((Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)), |(lo, hi), p| (lo.min(p), hi.max(p)));
+        if lo.y > ceiling {
+            return Vec::new();
+        }
+        let pad = Vec3::splat(0.001);
+        overlapping_faces(surface.faces, lo - pad, hi.with_y(ceiling) + pad)
+    });
+    let mut lift = 0.0f32;
+    for p in probes {
+        let faces = surface.grid.map_or_else(|| nearby.as_deref().unwrap_or_default(), |g| g.faces(p));
+        if let Some(y) = kumite_assets::ground_at(faces, p.x, p.z, ceiling) {
+            lift = lift.max(y - p.y);
+        }
+    }
+    let lift = lift.min(0.25);
+    if lift > 1e-4 {
+        // The first IK pass has already placed and tilted the feet. When the
+        // head or arms need more clearance, keep the low ankles at those
+        // targets. Fade out as a leg rises into the air during a launch.
+        let inv = place.inverse();
+        for leg in JOINTS {
+            let [Some(thigh), Some(shin), Some(foot)] = leg.map(|name| ch.nodes.iter().position(|n| n.name == name)) else { continue };
+            let height = place.transform_point3(pose[foot].w_axis.truncate()).y - floor;
+            let weight = ((0.55 - height) / 0.15).clamp(0., 1.);
+            if weight > 0. {
+                solve_leg(ch, &body.twins, pose, [thigh, shin, foot], inv, -weight * lift, Quat::IDENTITY);
+            }
+        }
+    }
+    Mat4::from_translation(Vec3::new(shift.x, lift, shift.y)) * place
+}
+
+#[cfg(test)]
+mod contact_tests {
+    use super::*;
+    use glam::Vec2;
+
+    #[test]
+    fn unindexed_ground_keeps_overlapping_faces_and_skips_distant_ones() {
+        let floor = [Vec3::new(-30., 0., -30.), Vec3::new(30., 0., -30.), Vec3::new(0., 0., 30.)];
+        let step = floor.map(|v| v + Vec3::Y * 0.3);
+        let mut terrain = vec![floor.map(|v| v + Vec3::X * 40.); 3000];
+        terrain.extend([floor, floor.map(|v| v - Vec3::Y), step, floor.map(|v| v + Vec3::Y)]);
+        let nearby = overlapping_faces(&terrain, -Vec3::splat(0.5), Vec3::splat(0.5));
+        assert_eq!(nearby, [floor, step]);
+        for y in [0.1, 0.5] {
+            let sample = |faces: &[Face]| kumite_assets::ground_at(faces, 0., 0., y);
+            assert_eq!(sample(&nearby), sample(&terrain));
+        }
+    }
+
+    #[test]
+    fn skin_stays_on_the_free_side_of_both_corner_faces() {
+        let walls = [[0., 0., 0., 2., 1., 0.], [0., 0., 2., 0., 0., 1.]];
+        let points = [Vec3::new(-0.036, 0., 0.1), Vec3::new(0.2, 0., -0.027)];
+        assert_eq!(wall_clearance(&points, Vec2::ONE, &walls), Vec2::new(0.036, 0.027));
+        assert_eq!(wall_clearance(&points, -Vec2::ONE, &walls), Vec2::ZERO);
+        assert_eq!(wall_clearance(&[Vec3::new(-0.05, 0., 2.1)], Vec2::ONE, &walls), Vec2::ZERO);
     }
 }

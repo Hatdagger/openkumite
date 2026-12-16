@@ -3710,3 +3710,16 @@ fn tag_foot_placement_matches_uncached_geometry_on_t4_stages() {
         eprintln!("stage {id} {} faces, cached {cached:?}, direct {direct:?}", stage.ground.len());
     }
 }
+
+#[test]
+fn browser_warmup_follows_the_selected_teams_motion_lists() {
+    let Some(assets) = assets() else { return };
+    let one = tekken::tag_warmup_files(&assets, &[PAUL]);
+    assert!(!one.is_empty());
+    assert_eq!(one, tekken::tag_warmup_files(&assets, &[PAUL, PAUL]));
+    let two = tekken::tag_warmup_files(&assets, &[PAUL, LEI]);
+    assert!(two.len() > one.len());
+    assert!(two.windows(2).all(|w| w[0] < w[1]));
+    assert!(two.iter().any(|p| p.starts_with(assets.root.join("motions"))));
+    assert!(two.iter().all(|p| p.is_file()));
+}

@@ -234,7 +234,14 @@ impl Data {
 
     /// The arenas a fight is drawn on: Tekken Tag's, and the arcade and Tekken 4 packs' once OPTIONS turned them on.
     pub fn pool(&self, p: &Progress) -> Vec<usize> {
-        self.arenas.iter().chain(self.arcade.iter().filter(|a| p.extra_on(a.0))).map(|a| a.0).collect()
+        self.enabled_arenas(p).map(|a| a.0).collect()
+    }
+
+    fn enabled_arenas(&self, p: &Progress) -> impl Iterator<Item = &(usize, String)> {
+        // A save travels between machines. Keep a playable pool if the optional pack is absent.
+        let only = p.t4_on && p.t4_only && self.arcade.iter().any(|a| a.0 >= T4_ARENA);
+        let (arcade, t4) = (p.arcade_on, p.t4_on);
+        self.arenas.iter().filter(move |_| !only).chain(self.arcade.iter().filter(move |a| if a.0 >= T4_ARENA { t4 } else { arcade && !only }))
     }
 
     /// Character `c` is selectable (kind 1) or in the CPU pool (kind 0) at unlock stage `stage` (0x3BFBB0).
@@ -388,6 +395,24 @@ pub fn arcade_arenas(root: &std::path::Path) -> Vec<(usize, String)> {
         .collect()
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum T4Arenas {
+    Off,
+    On,
+    Only,
+}
+
+impl T4Arenas {
+    fn cycle(self, right: bool) -> Self {
+        use T4Arenas::*;
+        match (self, right) {
+            (Off, true) | (Only, false) => On,
+            (On, true) | (Off, false) => Only,
+            (Only, true) | (On, false) => Off,
+        }
+    }
+}
+
 /// What the Tekken Tag save keeps (FRONTEND.md 7: the config's unlock stage, play points, endings, options).
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -404,6 +429,7 @@ pub struct Progress {
     pub arcade_on: bool,
     /// OPTIONS' TEKKEN 4 ARENAS (OpenKumite's: the Tekken 4 pack's) set ON.
     pub t4_on: bool,
+    pub t4_only: bool,
     /// Tekken Bowl's TOP 5 BOWLERS (save block 0x46BC70; None: bowl.json's defaults), and its bonuses kept: a
     /// 200-point game (+0x202, JUKEBOX's), a 300 (+0x204).
     pub bowlers: Option<Vec<tekken::bowl::Record>>,
@@ -449,6 +475,7 @@ static PROGRESS: std::sync::Mutex<Progress> = std::sync::Mutex::new(Progress {
     options: None,
     arcade_on: false,
     t4_on: false,
+    t4_only: false,
     bowlers: None,
     bowl_bonus: [false; 2],
     bowl_off: [false; 2],
@@ -481,12 +508,11 @@ impl Progress {
         Self { stage: LAST_STAGE, seen: u64::MAX, ..Self::default() }
     }
 
-    /// An arcade (Tekken 3 arcade's) or Tekken 4 arena `id` is on: OPTIONS' row of its pack set ON.
-    fn extra_on(&self, id: usize) -> bool {
-        if id >= T4_ARENA {
-            self.t4_on
-        } else {
-            self.arcade_on
+    fn t4_choice(&self) -> T4Arenas {
+        match (self.t4_on, self.t4_only) {
+            (false, _) => T4Arenas::Off,
+            (true, false) => T4Arenas::On,
+            (true, true) => T4Arenas::Only,
         }
     }
 
@@ -751,6 +777,12 @@ impl Run {
         tag(self.mode).then_some([*partner(0)?, *partner(1)?])
     }
 
+    /// Resolve the actual reserve pair for this match, including CPU teams
+    /// and solo bosses. Loading and browser prefetch must use the same models.
+    pub fn bench_models(&self, roster: &Roster) -> Option<[usize; 2]> {
+        self.bench().map(|bench| bench.map(|(c, k)| roster.characters.get(c).and_then(|ch| ch.costumes.get(k).or(ch.costumes.first())).copied().unwrap_or(0)))
+    }
+
     /// The tag arcade's final (0x3AE210, settings +0x1A 1, fight 8): the CPU's Unknown fights the tag battle alone.
     pub fn solo(&self) -> [bool; 2] {
         let last = matches!(self.mode, ARCADE | TIME_ATTACK) && self.fight + 1 == self.ladder.len();
@@ -942,6 +974,17 @@ fn ladder(d: &Data, roster: &Roster, stage: u32, pool: &[usize], players: &Team,
     let n = if tag { 2 } else { 1 };
     let fights = int(&a["fights"]).max(2);
     let mut arenas: Vec<usize> = pool.iter().copied().filter(|&x| x != int(&a["rival_arena"]) && x != int(&a["boss_arena"])).collect();
+    let exclusive = !pool.is_empty() && pool.iter().all(|&stage| stage >= T4_ARENA);
+    let mut next_arena = |seed: &mut u32| {
+        if exclusive && arenas.is_empty() {
+            arenas.extend_from_slice(pool);
+        }
+        if arenas.is_empty() {
+            0
+        } else {
+            arenas.remove(lcg(seed, arenas.len()))
+        }
+    };
     let mut out = vec![];
     let paired = lcg(seed, fights - 2);
     let costume = |i: usize, seed: &mut u32| lcg(seed, roster.characters[i].costumes.len().min(5));
@@ -957,7 +1000,7 @@ fn ladder(d: &Data, roster: &Roster, stage: u32, pool: &[usize], players: &Team,
                 team = vec![(x, costume(x, seed)), (y, costume(y, seed))];
             }
         }
-        let arena = if arenas.is_empty() { 0 } else { arenas.remove(lcg(seed, arenas.len())) };
+        let arena = next_arena(seed);
         out.push((team, arena));
     }
     // the rival team: the first free of the front character's three, then the fallback
@@ -973,9 +1016,9 @@ fn ladder(d: &Data, roster: &Roster, stage: u32, pool: &[usize], players: &Team,
             rival.push((i, costume(i, seed)));
         }
     }
-    out.push((rival, int(&a["rival_arena"])));
+    out.push((rival, if exclusive { next_arena(seed) } else { int(&a["rival_arena"]) }));
     let boss = roster.index_of(int(&a["boss"])).unwrap_or(0);
-    out.push((vec![(boss, lcg(seed, 2).min(roster.characters.get(boss).map_or(1, |c| c.costumes.len()) - 1))], int(&a["boss_arena"])));
+    out.push((vec![(boss, lcg(seed, 2).min(roster.characters.get(boss).map_or(1, |c| c.costumes.len()) - 1))], if exclusive { next_arena(seed) } else { int(&a["boss_arena"]) }));
     out
 }
 
@@ -1043,7 +1086,7 @@ pub enum Page {
         cursor: usize,
         values: Vec<usize>,
         arcade: bool,
-        t4: bool,
+        t4: T4Arenas,
         reset: Option<bool>,
     },
     Select(Box<Select>),
@@ -1555,7 +1598,7 @@ impl Front {
                         OPT_GAME => {
                             sfx::play(sound(&d, "decide"));
                             let values = (0..option_count(&d)).map(|r| progress.setting(&d, r)).collect();
-                            Some(Page::GameOptions { cursor: 0, values, arcade: progress.arcade_on, t4: progress.t4_on, reset: None })
+                            Some(Page::GameOptions { cursor: 0, values, arcade: progress.arcade_on, t4: progress.t4_choice(), reset: None })
                         }
                         // (OpenKumite's KEY CONFIGURATION and GRAPHICS stand for the PS2's pages)
                         OPT_CONTROLLER => {
@@ -1597,7 +1640,7 @@ impl Front {
                         if *yes && key != Key::Back {
                             sfx::play(sound(&d, "decide"));
                             *values = (0..values.len()).map(|r| d.option(r).0).collect();
-                            (*arcade, *t4) = (false, false);
+                            (*arcade, *t4) = (false, T4Arenas::Off);
                         } else {
                             sfx::play(sound(&d, "cancel"));
                         }
@@ -1612,8 +1655,11 @@ impl Front {
                     }
                     (None, Key::Left | Key::Right) if row == ARCADE_ROW || row == T4_ROW => {
                         sfx::play(sound(&d, "cursor"));
-                        let on = if row == ARCADE_ROW { arcade } else { t4 };
-                        *on = !*on;
+                        if row == ARCADE_ROW {
+                            *arcade = !*arcade;
+                        } else {
+                            *t4 = t4.cycle(key == Key::Right);
+                        }
                         None
                     }
                     // (a list goes round; a number 0-10 stops at its ends)
@@ -1642,7 +1688,9 @@ impl Front {
                         sfx::play(sound(&d, "cancel"));
                         progress.options = Some(OPTION_ROWS.map(|r| values.get(r).copied().unwrap_or(0)));
                         progress.settings = values.iter().skip(OPTION_ROWS.len()).copied().collect();
-                        (progress.arcade_on, progress.t4_on) = (*arcade, *t4);
+                        progress.arcade_on = *arcade;
+                        progress.t4_on = *t4 != T4Arenas::Off;
+                        progress.t4_only = *t4 == T4Arenas::Only;
                         set_progress(progress.clone());
                         self.page = Page::Options { cursor: OPT_GAME };
                         return Outcome::TttSaved;
@@ -2033,7 +2081,7 @@ impl Front {
             }
             Page::GameOptions { cursor, values, arcade, t4, reset } => {
                 options_backdrop(painter, v, art, d, num(&d.raw["menu"]["dim"]));
-                draw_game_options(painter, v, art, d, *cursor, values, [*arcade, *t4], *reset);
+                draw_game_options(painter, v, art, d, *cursor, values, [usize::from(*arcade), *t4 as usize], *reset);
             }
             Page::Stage { cursor, .. } => {
                 backdrop(painter, v, art);
@@ -2374,7 +2422,7 @@ const STAGE_ROWS: usize = 11;
 /// The stage select's list: RANDOM, then Tekken Tag's arenas, then the arcade and Tekken 4 packs' once OPTIONS turned
 /// them on (their ids and names).
 fn stage_list(d: &Data, p: &Progress) -> Vec<(Option<usize>, String)> {
-    std::iter::once((None, "RANDOM".to_string())).chain(d.arenas.iter().chain(d.arcade.iter().filter(|a| p.extra_on(a.0))).map(|(id, name)| (Some(*id), name.clone()))).collect()
+    std::iter::once((None, "RANDOM".to_string())).chain(d.enabled_arenas(p).map(|(id, name)| (Some(*id), name.clone()))).collect()
 }
 
 /// OPTIONS' rows: the game's, then ARCADE ARENAS with the arcade pack.
@@ -2663,7 +2711,7 @@ fn bar(painter: &egui::Painter, v: &View, d: &Data, [x0, x1, x2]: [f32; 3], y: f
 /// once taken; the cursor row's help line with its value's alternative. OpenKumite's ARCADE ARENAS and TEKKEN 4 ARENAS
 /// (`extra`: on) are rows of their own before DEFAULT.
 #[allow(clippy::too_many_arguments)]
-fn draw_game_options(painter: &egui::Painter, v: &View, art: &Art, d: &Data, cursor: usize, values: &[usize], extra: [bool; 2], reset: Option<bool>) {
+fn draw_game_options(painter: &egui::Painter, v: &View, art: &Art, d: &Data, cursor: usize, values: &[usize], extra: [usize; 2], reset: Option<bool>) {
     let ours = |row: usize| row == ARCADE_ROW || row == T4_ROW;
     let g = &d.raw["options_menu"]["game"];
     title(painter, v, art, d, g);
@@ -2725,13 +2773,13 @@ fn draw_game_options(painter: &egui::Painter, v: &View, art: &Art, d: &Data, cur
             continue;
         }
         let (value, default) = if ours(row) {
-            (usize::from(extra[usize::from(row == T4_ROW)]), 0)
+            (extra[usize::from(row == T4_ROW)], 0)
         } else {
             let default = d.option(row).0;
             (values.get(row).copied().unwrap_or(default), default)
         };
         let text = match (row, kind) {
-            (ARCADE_ROW | T4_ROW, _) => ["OFF", "ON"][value.min(1)].to_string(),
+            (ARCADE_ROW | T4_ROW, _) => ["OFF", "ON", "ONLY"][value.min(2)].to_string(),
             (_, 1) if value == 0 => " OFF".into(),
             (_, 1) => format!(" {value}"),
             _ => o["values"][value].as_str().unwrap_or_default().to_string(),
@@ -6181,6 +6229,8 @@ mod tests {
         let mut rival = run.clone();
         rival.fight = 6;
         assert_eq!(rival.bench().map(|b| (b[0], r.characters[b[1].0].id)), Some(((1, 0), 3)));
+        let (cpu, costume) = rival.ladder[6].0[1];
+        assert_eq!(rival.bench_models(&r), Some([11, r.characters[cpu].costumes[costume]]));
         // (the boss alone: her own partner, PCSX2's team 0x440940 Unknown twice, +0x402 on her)
         assert_eq!((last.bench().map(|b| b[1]), last.solo(), run.solo()), (Some(last.ladder[7].0[0]), [false, true], [false; 2]));
         // a lost fight: CONTINUE?; a won one: the next fight; the eighth won: the clear, the unlock
@@ -6478,15 +6528,26 @@ mod tests {
         let list = stage_list(&d, &p);
         assert_eq!((list.len(), list[21].0, list[22].0), (23, Some(200), Some(216)));
         assert!((0..300).any(|_| Run::new(&d, &roster(), &p, SURVIVAL, [vec![(0, 0)], vec![]], &mut seed).stage >= T4_ARENA));
+        p.arcade_on = true;
+        p.t4_only = true;
+        assert_eq!(d.pool(&p), vec![200, 216]);
+        assert_eq!(stage_list(&d, &p).iter().map(|a| a.0).collect::<Vec<_>>(), [None, Some(200), Some(216)]);
+        assert!(ladder(&d, &roster(), p.stage, &d.pool(&p), &vec![(0, 0)], true, &mut seed).iter().all(|a| a.1 >= T4_ARENA));
+        assert_eq!(serde_json::from_str::<Progress>(r#"{"t4_on":true}"#).unwrap().t4_choice(), T4Arenas::On);
+        assert!(!every().pool(&p).is_empty());
         // GAME OPTIONS: left / right on its row turns it on (EXIT keeps it in the save, as ARCADE ARENAS)
         let (r, d) = (roster(), Arc::new(d));
         let mut r = r;
         r.ttt = Some(d.clone());
         let at = game_rows(&d).iter().position(|&x| x == T4_ROW).unwrap();
         let values = (0..option_count(&d)).map(|k| d.option(k).0).collect();
-        let mut front = Front { page: Page::GameOptions { cursor: at, values, arcade: false, t4: false, reset: None }, frame: 0 };
+        let mut front = Front { page: Page::GameOptions { cursor: at, values, arcade: false, t4: T4Arenas::Off, reset: None }, frame: 0 };
         front.key(0, Key::Right, &r, &mut seed);
-        assert!(matches!(front.page, Page::GameOptions { t4: true, arcade: false, .. }));
+        assert!(matches!(front.page, Page::GameOptions { t4: T4Arenas::On, arcade: false, .. }));
+        front.key(0, Key::Right, &r, &mut seed);
+        assert!(matches!(front.page, Page::GameOptions { t4: T4Arenas::Only, .. }));
+        front.key(0, Key::Right, &r, &mut seed);
+        assert!(matches!(front.page, Page::GameOptions { t4: T4Arenas::Off, .. }));
     }
 
     #[test]

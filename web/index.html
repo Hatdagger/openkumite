@@ -131,6 +131,8 @@
   #drop .sun { --d: 260px; }
 
   /* the data this browser keeps: a button over the game, its dialog */
+  #bind-start { position: fixed; right: 16px; top: 52px; z-index: 3; padding: 7px 12px; border: 1px solid var(--line); border-radius: 20px; background: var(--ink); color: var(--paper); cursor: pointer; }
+  body.data #bind-start { display: none; }
   #data-btn { position: fixed; top: 12px; right: 16px; z-index: 3; display: inline-flex; align-items: center; gap: 8px;
               padding: 7px 14px 7px 9px; border-radius: 999px; border: 1px solid var(--line); cursor: pointer;
               background: rgba(13, 13, 18, .72); color: var(--paper); font: 500 13px/1 var(--text); opacity: .55;
@@ -189,11 +191,73 @@
 <div id="drop" hidden>
   <div class="sun"><div class="sun-face"><p class="sun-main">Drop to replace the game data</p></div></div>
 </div>
+<button id="bind-start" type="button" hidden>Set Start</button>
 <button id="data-btn" type="button" hidden>Game data</button>
 <div id="loading">LOADING<div class="bar"><div class="fill"></div></div></div>
 <script type="module">
   // a failure shows on the page, not only in the console
   const fail = (m) => { document.getElementById('error').textContent += `${m}\n`; };
+  // Unmapped controllers expose vendor button numbers. Learn Start on the
+  // next pad pressed, without treating the binding gesture as a menu command.
+  {
+    const button = document.getElementById('bind-start');
+    const bindings = window.__okRawStart = Object.create(null);
+    const pads = new Map();
+    const key = p => 'openkumite.rawStart.' + JSON.stringify([p.id, p.buttons.length, p.axes.length]);
+    let learning = false;
+    const refresh = () => {
+      button.hidden = !pads.size;
+      button.textContent = learning ? 'Press Start · click to cancel' : 'Set Start';
+      for (const [i, p] of pads) {
+        delete bindings[i];
+        if (learning) { bindings[i] = -1; continue; }
+        let value = p.start;
+        try { value ??= localStorage.getItem(p.key); } catch { /* session only */ }
+        if (value != null && Number.isInteger(+value) && +value >= 0 && +value < p.count) bindings[i] = +value;
+      }
+    };
+    const connect = p => {
+      if (!p || p.mapping === 'standard') return;
+      pads.set(p.index, { key: key(p), count: p.buttons.length });
+      refresh();
+    };
+    addEventListener('gamepadconnected', e => connect(e.gamepad));
+    addEventListener('gamepaddisconnected', e => {
+      pads.delete(e.gamepad.index);
+      delete bindings[e.gamepad.index];
+      if (!pads.size) learning = false;
+      refresh();
+    });
+    try { for (const p of navigator.getGamepads?.() ?? []) connect(p); } catch { /* no Gamepad API */ }
+    button.onclick = () => {
+      learning = !learning;
+      refresh();
+      button.blur();
+      if (!learning) return;
+      let armed = false, chosen = false;
+      const sample = () => {
+        if (!learning) return;
+        let pressed = false;
+        for (const pad of navigator.getGamepads()) {
+          if (!pad || !pads.has(pad.index)) continue;
+          const k = pad.buttons.findIndex(b => b.pressed);
+          if (k < 0) continue;
+          pressed = true;
+          if (!armed || chosen) continue;
+          const model = pads.get(pad.index).key;
+          for (const p of pads.values()) if (p.key === model) p.start = k;
+          try { localStorage.setItem(model, String(k)); } catch { /* session only */ }
+          chosen = true;
+          button.textContent = 'Release button ' + (k + 1);
+        }
+        if (!pressed && chosen) { learning = false; refresh(); return; }
+        if (!pressed) armed = true;
+        requestAnimationFrame(sample);
+      };
+      requestAnimationFrame(sample);
+    };
+  }
+
   // the service worker (sw.js): the installed game starts offline too (none on a page without https or localhost)
   navigator.serviceWorker?.register('sw.js').catch((e) => console.warn(`no offline copy: ${e}`));
   addEventListener('error', (e) => fail(e.message));

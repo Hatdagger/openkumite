@@ -2626,10 +2626,17 @@ mod window {
                 el.set_control_flow(ControlFlow::Wait);
                 return;
             }
-            el.set_control_flow(ControlFlow::Poll);
+            // Web redraws already schedule requestAnimationFrame. Busy polling
+            // here reads every gamepad thousands of times between frames.
             if let Some(w) = &self.window {
                 w.request_redraw();
+                #[cfg(target_arch = "wasm32")]
+                {
+                    el.set_control_flow(ControlFlow::Wait);
+                    return;
+                }
             }
+            el.set_control_flow(ControlFlow::Poll);
         }
     }
 

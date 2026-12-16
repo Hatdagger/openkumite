@@ -40,6 +40,7 @@ struct State {
 pub struct Gamepads {
     /// The browser's pad indices in the order they were first seen (index = player).
     order: Vec<u32>,
+    hats: std::cell::RefCell<std::collections::HashMap<(u32, String), u32>>,
     /// Each player's pad as last read (for the presses).
     last: [State; PORTS],
     /// Buttons pressed since the last step (a tap shorter than a frame is not lost).
@@ -54,7 +55,7 @@ pub struct Gamepads {
 const RENEW_MS: u128 = 300;
 
 /// The pads connected now: (browser index, state).
-fn read() -> Vec<(u32, State)> {
+fn read(hats: &mut std::collections::HashMap<(u32, String), u32>) -> Vec<(u32, State)> {
     let mut out = Vec::new();
     // (a page that is not a secure context, e.g. plain http on the local network, has no Gamepad API: the
     // on-screen pad still plays)
@@ -64,12 +65,19 @@ fn read() -> Vec<(u32, State)> {
         if !pad.connected() {
             continue;
         }
-        let buttons = pad.buttons();
-        let held = STANDARD.iter().enumerate().filter(|(i, _)| buttons.get(*i as u32).dyn_into::<web_sys::GamepadButton>().is_ok_and(|b| b.pressed())).map(|(_, b)| *b).collect();
+        let buttons = super::browser_buttons(&pad);
         let axes = pad.axes();
-        let axis = |i: u32| axes.get(i).as_f64().unwrap_or(0.0) as f32;
-        out.push((pad.index(), State { held, stick: (axis(0), -axis(1)) }));
+        let (pressed, stick) = if pad.mapping() == web_sys::GamepadMappingType::Standard {
+            let axis = |i| axes.get(i).as_f64().unwrap_or(0.) as f32;
+            (std::array::from_fn(|i| buttons.get(i).copied().unwrap_or_default()), (axis(0), -axis(1)))
+        } else {
+            let values: Vec<_> = axes.iter().map(|v| v.as_f64().unwrap_or_default()).collect();
+            super::pad_layout::raw_layout(&buttons, &values, hats.entry((pad.index(), pad.id())).or_default())
+        };
+        let held = STANDARD.into_iter().zip(pressed).filter_map(|(b, on)| on.then_some(b)).collect();
+        out.push((pad.index(), State { held, stick }));
     }
+    hats.retain(|(index, _), _| out.iter().any(|(id, _)| index == id));
     // the page's on-screen pad (touch screens): `window.__oktouch`, the standard layout's buttons held
     if let Some(held) = touch_pad() {
         out.push((TOUCH_INDEX, State { held, stick: (0.0, 0.0) }));
@@ -98,13 +106,13 @@ pub fn show_target(on: bool) {
 
 impl Gamepads {
     pub fn new() -> Self {
-        Self { order: Vec::new(), last: Default::default(), tapped: [Pad::default(); PORTS], steps: [Step::default(); PORTS], rumble: [(0, 0.0, None); PORTS] }
+        Self { hats: Default::default(), order: Vec::new(), last: Default::default(), tapped: [Pad::default(); PORTS], steps: [Step::default(); PORTS], rumble: [(0, 0.0, None); PORTS] }
     }
 
     /// The buttons pressed since the last poll (player, button, its menu key); taps latched for the next step.
     pub fn poll(&mut self, controls: &Controls) -> Vec<(usize, PadButton, Option<Key>)> {
         let mut out = Vec::new();
-        let now = read();
+        let now = read(&mut self.hats.borrow_mut());
         let connected = |index| now.iter().any(|(id, _)| *id == index);
         // A replacement pad must see its first press even if the old one
         // disconnected while holding the same button. Leave P2 in place.
@@ -197,14 +205,14 @@ impl Gamepads {
 
     /// Each player's gamepad: the buttons held as last read (None: no pad).
     pub fn held(&self) -> [Option<Vec<PadButton>>; PORTS] {
-        let now = read();
+        let now = read(&mut self.hats.borrow_mut());
         std::array::from_fn(|p| self.order.get(p).and_then(|i| now.iter().find(|(x, _)| x == i)).map(|(_, s)| s.held.clone()))
     }
 
     /// Current pad of each player who has a gamepad, up to four (taps since the last call included).
     pub fn frame_pads(&mut self, controls: &Controls) -> [Option<Pad>; PORTS] {
         let mut out = [None; PORTS];
-        let now = read();
+        let now = read(&mut self.hats.borrow_mut());
         for (player, index) in self.order.iter().enumerate().take(PORTS) {
             if let Some((_, s)) = now.iter().find(|(i, _)| i == index) {
                 let (state, steps) = controls.pad(player).pad(s.held.iter().copied(), s.stick);

@@ -15,6 +15,20 @@ fn browser_pads() -> Option<js_sys::Array> {
     web_sys::window()?.navigator().get_gamepads().ok()
 }
 
+/// The page can bind Start for a raw device. A negative value means the
+/// browser is learning a button, so the press must not reach the game.
+#[cfg(target_arch = "wasm32")]
+fn browser_buttons(pad: &web_sys::Gamepad) -> Vec<bool> {
+    use wasm_bindgen::JsCast;
+    let mut buttons: Vec<_> = pad.buttons().iter().map(|b| b.dyn_into::<web_sys::GamepadButton>().is_ok_and(|b| b.pressed())).collect();
+    if pad.mapping() != web_sys::GamepadMappingType::Standard
+        && let Some(start) = web_sys::window().and_then(|w| js_sys::Reflect::get(&w, &"__okRawStart".into()).ok()).and_then(|o| js_sys::Reflect::get_u32(&o, pad.index()).ok()).and_then(|b| b.as_f64())
+    {
+        pad_layout::map_raw_start(&mut buttons, start as i32);
+    }
+    buttons
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 type Hub = std::rc::Rc<std::cell::RefCell<Controllers>>;
 

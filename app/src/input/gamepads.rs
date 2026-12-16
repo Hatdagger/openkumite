@@ -320,7 +320,7 @@ impl Pads {
             let name = gp.id();
             let key = (gp.index(), pad_layout::model_hash(&[name.as_bytes()]));
             seen.push(key);
-            let buttons: Vec<bool> = gp.buttons().iter().map(|b| b.unchecked_into::<web_sys::GamepadButton>().pressed()).collect();
+            let buttons = super::browser_buttons(&gp);
             let axes: Vec<f64> = gp.axes().iter().map(|a| a.as_f64().unwrap_or(0.0)).collect();
             let k = match self.known.iter().position(|p| p.key == key) {
                 Some(k) => k,

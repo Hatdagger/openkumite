@@ -995,6 +995,57 @@ struct App {
 /// Fight states kept for rewinding (20 s).
 const REWIND_FRAMES: usize = 1200;
 
+/// Keep the director's lens and distance through entrances, combat and authored
+/// throws. Translate the sight line by the part of the terrain height the
+/// director hasn't already included. A flat arena leaves the shot untouched.
+fn tag_arena_camera(cam: &mut Camera, feet: [glam::Vec3; 2], rise: f32) {
+    use glam::Vec3;
+    let forward = (cam.target - cam.eye).normalize_or_zero();
+    let mid = (feet[0] + feet[1]) * 0.5;
+    let depth = (mid + Vec3::Y - cam.eye).dot(forward);
+    if depth <= 0.01 {
+        return;
+    }
+    let aim = cam.eye + forward * depth;
+    let offset = (mid.y + 1.04 - aim.y).clamp(mid.y.min(0.), mid.y.max(0.));
+    let shift = Vec3::Y * offset;
+    cam.eye += shift;
+    cam.target += shift;
+    if rise > 0.0 {
+        let raised = (cam.eye + Vec3::Y * 1.2 * rise - (aim + shift)).normalize_or_zero();
+        cam.eye = aim + shift + raised * depth;
+        cam.target = aim + shift - Vec3::Y * 0.009 * rise;
+    }
+}
+
+#[cfg(test)]
+mod tag_arena_camera_tests {
+    use super::*;
+    use glam::Vec3;
+
+    #[test]
+    fn opening_and_throw_keep_the_directors_framing_on_flat_ground() {
+        let feet = [-Vec3::X, Vec3::X];
+        for eye in [Vec3::new(0., 1.043, 4.564), Vec3::new(6.033, 2.415, 0.945)] {
+            let mut camera = Camera::new(eye, Vec3::Y, 0.6);
+            tag_arena_camera(&mut camera, feet, 0.);
+            assert_eq!((camera.eye, camera.target, camera.fov_y), (eye, Vec3::Y, 0.6));
+        }
+    }
+
+    #[test]
+    fn slope_lifts_both_ends_of_the_shot_only_once() {
+        let feet = [Vec3::new(-0.5, 0.50, 0.), Vec3::new(0.5, 0.70, 0.)];
+        let eye = Vec3::new(0., 1.076, 4.5);
+        let mut camera = Camera::new(eye, eye - Vec3::Z, 0.6);
+        for _ in 0..2 {
+            tag_arena_camera(&mut camera, feet, 0.);
+            assert!((camera.eye.y - 1.64).abs() < 0.001);
+            assert!((camera.eye - camera.target - Vec3::Z).length() < 0.001);
+        }
+    }
+}
+
 /// A Tekken 4 arena's solid mesh of no node (`opaque`, a `sky` mesh) and its ghost (`faint`, the same blended at
 /// [`GHOST`]), one of them shown: the ghost while the mesh's box stands between the eye and a fighter (PCSX2, Statue:
 /// its pillars, which the converter leaves in the world mesh, faint before the camera).
@@ -1391,10 +1442,9 @@ impl App {
         let ttt = self.ttt_run.clone().filter(|_| setup.is_some());
         let mut ttt_rounds = None;
         if let (Some(run), Some(d)) = (&ttt, self.roster.ttt.as_ref()) {
-            let model = |(c, k): (usize, usize)| self.roster.characters.get(c).and_then(|ch| ch.costumes.get(k).or(ch.costumes.first())).copied().unwrap_or(0);
-            if let Some(b) = run.bench() {
+            if let Some([a, b]) = run.bench_models(&self.roster) {
                 (game.tag_carry, game.solo) = (run.carry, run.solo());
-                game.start_tag([tekken::Actor::load(&self.assets, model(b[0]))?, tekken::Actor::load(&self.assets, model(b[1]))?]);
+                game.start_tag([tekken::Actor::load(&self.assets, a)?, tekken::Actor::load(&self.assets, b)?]);
             }
             let (r, clock) = run.rules(&d.round_frames);
             game.round_frames = clock.unwrap_or(u32::MAX / 2);
@@ -6409,7 +6459,7 @@ impl App {
             menu::distinct_models(&self.roster, &mut setup);
         }
         // (a browser: the fight's files arrive while the VS screen shows)
-        kumite_fs::prefetch(&self.fight_files(&setup));
+        kumite_fs::prefetch(&self.fight_files(&setup, true));
         let run = self.run.as_ref().filter(|r| r.mode() == setup.mode);
         let number = run.map_or(self.vs_fights, |r| r.number());
         let humans = match setup.mode {
@@ -6899,7 +6949,7 @@ impl App {
 
     /// The files a fight reads beyond the shared game data (what a browser fetches ahead): both fighters' models
     /// and movesets, the stage; Force's soldiers.
-    fn fight_files(&self, setup: &FightSetup) -> Vec<std::path::PathBuf> {
+    fn fight_files(&self, setup: &FightSetup, warmup: bool) -> Vec<std::path::PathBuf> {
         let mut records: Vec<usize> = setup
             .players
             .iter()
@@ -6923,10 +6973,21 @@ impl App {
             let ch = &self.roster.characters[c];
             records.push(ch.costumes[costume.min(ch.costumes.len() - 1)]);
         }
+        if let Some(pair) = self.ttt_run.as_ref().and_then(|run| run.bench_models(&self.roster)) {
+            records.extend(pair);
+        }
         let mut files: Vec<std::path::PathBuf> = records.iter().flat_map(|&r| tekken::model_files(&self.assets, r)).collect();
         // the HUD's name plates
         files.extend(records.iter().map(|r| self.assets.root.join(format!("pictures/names/model_{r:03}_index.png"))));
         files.push(self.assets.root.join(self.ttt_arcade(setup.stage).unwrap_or_else(|| format!("stages/stage_{:02}.glb", setup.stage))));
+        // Queue the stage and mandatory files first. Only the VS warmup asks
+        // for the optional motion set. Its cache entries can be evicted.
+        if cfg!(target_arch = "wasm32") && warmup && self.roster.ttt.is_some() {
+            if ttt::t4_file(setup.stage).is_some() {
+                files.push(self.assets.root.join("t4/walls.glb"));
+            }
+            files.extend(tekken::tag_warmup_files(&self.assets, &records));
+        }
         files
     }
 
@@ -7172,7 +7233,7 @@ impl App {
     /// Load the fight (after the VS screen).
     fn load_fight(&mut self, setup: FightSetup, ladder: Vec<usize>) {
         // (a browser: once its files have arrived; meanwhile the screen stays, NOW LOADING over it)
-        let files = self.fight_files(&setup);
+        let files = self.fight_files(&setup, false);
         if !kumite_fs::ready(&files) {
             kumite_fs::prefetch(&files);
             self.waiting = Some(Waiting::Fight(Box::new(setup), ladder));
@@ -7889,27 +7950,12 @@ impl App {
                         None => Camera { roll: view.roll as f32 * std::f32::consts::TAU / 4096.0, ..Camera::new(eye, eye + forward, fov_y) },
                     },
                 };
-                // a Tekken 4 arena's fight camera: the eye at Tekken 4's distance from the aim (0x218310: 4 m, and
-                // 4.5 m more per 5.4 m the fighters stand more than 2 m apart; Tekken Tag's framing stands it 0.4-0.6 m
-                // further, behind walls Tekken 4's stays before), and its rise (0x2189A8): of r = rise / 60 the eye
-                // 1.2 r m up, the aim 9 r mm down, the eye then put back at that distance (0x218B8C); the aim on the
-                // line of sight abreast the fighters' midpoint chest high. (Tekken Tag's own shots, the fly-in and
-                // the moves' cameras, as Tekken Tag's: Tekken 4 frames those by other cameras of its own)
-                if game.fight.floor.is_some()
-                    && matches!(game.camera_mode, tekken::CameraMode::Fight)
-                    && game.camera.special() == 1
-                    && !game.camera.in_intro()
-                    && self.debug.free_cam.is_none()
-                    && cutscene.is_none()
-                    && ranking.is_none()
-                {
-                    let r = f32::from(game.t4_rise) / 60.0;
-                    let f = &game.fight.fighters;
-                    let mid = (f[0].root() + f[1].root()) / (2.0 * tekken::UNITS);
-                    let sep = f[0].root().distance(f[1].root()) / tekken::UNITS;
-                    let dist = 4.0 + (sep - 2.0).max(0.0) * 4.5 / 5.4;
-                    let aim = eye + forward * (mid + glam::Vec3::Y - eye).dot(forward);
-                    cam = Camera { roll: cam.roll, ..Camera::new(aim + (eye + glam::Vec3::Y * 1.2 * r - aim).normalize_or_zero() * dist, aim - glam::Vec3::Y * 0.009 * r, fov_y) };
+                if game.fight.floor.is_some() && matches!(game.camera_mode, tekken::CameraMode::Fight) && self.debug.free_cam.is_none() && cutscene.is_none() && ranking.is_none() {
+                    let feet = [0, 1].map(|i| {
+                        let p = game.fight.fighters[i].root() / tekken::UNITS;
+                        glam::Vec3::new(p.x, game.shown_floor(i), p.z)
+                    });
+                    tag_arena_camera(&mut cam, feet, f32::from(game.t4_rise) / 60.);
                 }
                 // ... and its K.O. shots and replay: Tekken 4's replay camera stands 3.7-4.5 m off what it looks at,
                 // -8 to 36 degrees above it, the fighters whole (PCSX2, every 0.1 s of replays: Statue 20-35, Parking
@@ -11660,7 +11706,8 @@ fn screenshot(app: &mut App, path: &str, frames: u64, ui: bool, screen: Option<&
         if let Some(s) = app.scene.as_ref().filter(|s| !s.ground.is_empty()) {
             for i in 0..2 {
                 let (mut pose, place) = g.pose(i);
-                let place = tekken::feet::plant(&g.bodies[i], &mut pose, place, s.ground.as_chunks::<3>().0, g.shown_floor(i));
+                fight.sway(i, &mut pose, place);
+                let place = g.plant_feet(i, &mut pose, place);
                 let feet = pose.iter().map(|m| (place * *m).w_axis.y).fold(f32::MAX, f32::min);
                 let ground = kumite_assets::ground_at(s.ground.as_chunks::<3>().0, place.w_axis.x, place.w_axis.z, 0.6);
                 let (root, floor) = (f.fighters[i].root(), f.fighters[i].floor);
@@ -11670,7 +11717,7 @@ fn screenshot(app: &mut App, path: &str, frames: u64, ui: bool, screen: Option<&
                 // its lowest vertex over the fight's floor in the motion as it is, its own clearance)
                 let ch = &g.bodies[i].character;
                 let (own_pose, own_place) = g.pose(i);
-                for foot in ["foot_A", "foot_B"] {
+                for foot in ["foot_A", "foot_B", "head", "forearm_A", "forearm_B"] {
                     let Some(j) = ch.joints.iter().position(|&n| ch.nodes.get(n).is_some_and(|n| n.name == foot)) else { continue };
                     let skinned = |skin: &[glam::Mat4]| {
                         (ch.vertices.iter())
@@ -11679,11 +11726,32 @@ fn screenshot(app: &mut App, path: &str, frames: u64, ui: bool, screen: Option<&
                             .collect::<Vec<_>>()
                     };
                     let own = skinned(&ch.skin_matrices(&own_pose, own_place)).iter().map(|p| p.y).fold(f32::MAX, f32::min) - g.shown_floor(i);
-                    let low = skinned(&ch.skin_matrices(&pose, place))
+                    let points = skinned(&ch.skin_matrices(&pose, place));
+                    let actor = g.display.map_or(root, |d| d[i].root) / tekken::UNITS;
+                    let mut wall = f32::INFINITY;
+                    for &[x, z, bx, bz, nx, nz] in f.walls.iter().flat_map(|w| &w.segments) {
+                        let a = glam::Vec2::new(x, z);
+                        let n = glam::Vec2::new(nx, nz);
+                        let ab = glam::Vec2::new(bx, bz) - a;
+                        if (glam::Vec2::new(actor.x, actor.z) - a).dot(n) < 0. || ab.length_squared() < 1e-9 {
+                            continue;
+                        }
+                        for p in &points {
+                            let q = glam::Vec2::new(p.x, p.z) - a;
+                            if (0.0..=ab.length_squared()).contains(&q.dot(ab)) {
+                                wall = wall.min(q.dot(n));
+                            }
+                        }
+                    }
+                    let low = points
                         .into_iter()
                         .map(|p| (p, kumite_assets::ground_at(s.ground.as_chunks::<3>().0, p.x, p.z, p.y + 0.6).unwrap_or(0.0)))
                         .min_by(|a, b| (a.0.y - a.1).total_cmp(&(b.0.y - b.1)));
                     if let Some((p, gr)) = low {
+                        log::info!("skin contact {i} {foot} floor {:.4} wall {wall:.4}", p.y - gr);
+                        if !foot.starts_with("foot_") {
+                            continue;
+                        }
                         log::info!("sole {i} {foot}: {:.3} ground {gr:.3} gap {:.3} own {own:.3} at {:.2} {:.2}", p.y, p.y - gr, p.x, p.z);
                     }
                 }

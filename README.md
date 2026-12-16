@@ -125,6 +125,12 @@ keep separate records in `openkumite_save_ttt.json`, `openkumite_save_t4.json`,
 Tekken Tag Tournament and Tekken 4 are full games on desktop, web and Android.
 Virtua Fighter 4 Evolution still carries the **alpha** label in Game data and on its title screen.
 
+In Tekken Tag Tournament, open **Options → Game Options → Tekken 4 Arenas** after installing the
+Tekken 4 pack. Choose **On** to mix the arenas, **Only** to use just the Tekken 4 arenas for
+stage selection and the Arcade ladder, or **Off** to leave them out. If you remove the pack,
+the game falls back to its regular arenas. The browser starts loading the selected teams’ motions
+during the VS screen.
+
 Tekken 4 uses its own move data, menus, arenas, walls and uneven floors. Choose STORY BATTLE, ARCADE,
 TIME ATTACK, VS BATTLE, TEAM BATTLE, SURVIVAL, PRACTICE or TEKKEN FORCE. Enable **Game options → Extra fighters**
 to add Tekken Tag Tournament fighters to the select screen outside Story Battle and Tekken Force.
@@ -177,6 +183,11 @@ Use Start to pause. In a Command Training demonstration, L2/LT and R2/RT select 
 next exercises. In Versus, each controller picks its own fighter. Press a guard, punch or kick button
 to lock in. Select/Back cancels your choice if locked in, otherwise it opens your profile menu.
 On the keyboard, Backspace opens the P1 profile menu and V opens P2's.
+
+In a browser, press a button with the game page active. If the browser reports an unmapped
+controller, **Set Start** appears. Click it, release all buttons, then press and release the
+button you want to use for Start. The browser remembers the choice for that controller model.
+Click the prompt again to cancel. Unmapped pads use HID button order and support directional hats.
 
 Android and the browser also have on-screen controls. On Android, using a gamepad hides
 the touch buttons until the next tap. VF4 loads fighter and stage models in the background.
