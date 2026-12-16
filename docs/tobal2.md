@@ -5,11 +5,11 @@
 Select **Game data → Main game → Tobal 2**. Convert your SLPM-86033
 disc locally, then choose Play. Keep the CUE and BIN together. The build
 was tested with the English v1.01b patch. It reads the original models,
-motion banks, palettes and arena from the converted files. The desktop,
+motion banks, palettes and scenery from the converted files. The desktop,
 browser and Android hosts share the Rust simulation and renderer.
 
-Convert older packs again for the roster catalog, battle models and move
-banks. The current pack has 200 battle entries. The ten starters appear
+Convert older packs again for the roster catalog, battle models, move
+banks, arenas and title demos. The current pack has 200 battle entries. The ten starters appear
 immediately. Bosses and monsters require progress in OpenKumite. Installing
 data or facing a monster does not unlock it.
 
@@ -68,7 +68,7 @@ to Chuji against Epon. Use quotes around `"Doctor V"` on the command line.
 openkumite --tobal2 /path/to/export
 openkumite --tobal2 /path/to/export --title --shot title.png
 openkumite --tobal2 /path/to/export --vs --select --p2 Gren --shot select.png
-openkumite --tobal2 /path/to/export --p1 Mary --p1-alt --p2 Chaco --frames 23 --shot contact.png
+openkumite --tobal2 /path/to/export --arena 645 --p1 Mary --p1-alt --p2 Chaco --frames 23 --shot contact.png
 ```
 
 ## Title and character select
@@ -103,12 +103,20 @@ respectively. Separate rewards track no-continue clears, monster clears
 and all ten starter endings at each difficulty. The native build records
 clears and has no ending movies yet.
 
+New fights use 256 HP per fighter, matching the starting fields of all
+106 recordings. Older Quest saves scale once from 100 to 256. VS replays
+retain their saved starting health.
+
 VS automatically keeps the last completed round of up to 36,000 input
 frames. Playback uses both players' recorded directions and buttons.
 SLPM-86033 checks the incremented counters at 0x8006f134 and 0x80070aa8
 against 101 for Tri Horn and Spike Shield. The 14 demo groups in ALLBIN
-1108 contain 106 matches. The native demo uses CPU fights and counts
-completed matches toward Black Chocobo. The Green and Gray monster
+1108 contain 106 matches. Leave the title screen idle for ten seconds to
+start the next recording. The game reads the stage, both outfits and
+both players' inputs from your disc. Across the full rotation the decoder
+reproduced all 156,656 input pairs. The native simulation still produces
+different contacts, movement and winners. Completed demonstrations count
+toward Black Chocobo. Interrupting one returns to the title. The Green and Gray monster
 features and their special rewards are still missing. No PS1 save imports
 or unlock-all shortcuts are used.
 
@@ -126,6 +134,14 @@ The [match view](../app/src/games/tobal2/frame.rs) projects the models from
 your pack into a 512×480 frame. OpenKumite scales that frame to 4:3 with
 nearest sampling and adds black borders when necessary. The original
 pixel aspect matters for the apparent height of the fighters.
+
+Tournament uses the disc's 13-stage sequence. VS chooses from 15 arenas
+and tries to avoid the last 11. Training uses 635. A saved VS round keeps
+its original stage. Use `--arena` with one of the archive numbers 632,
+633, 635, 636, 637, 639, 641, 642, 645, 646, 647, 648, 649, 651 or 653
+for a comparison shot. Packs missing the extra scenery fall back to 632.
+The [panorama reader](../app/src/games/tobal2/backdrop.rs) places the sky
+tiles separately from the arena mesh and scrolls them with the camera.
 
 Arena 632 combines three rows of panorama tiles, the ring and the spires.
 The floor uses the color of each tile. The spires use the colors of their
@@ -160,8 +176,8 @@ secondary joints. The render path uses a depth buffer. Polygon ordering,
 lighting, shadows, camera tracking and effect timing can still differ from
 the PS1 game. Collision volumes, hit reactions, guard, CPU decisions,
 damage trails and synthesized impact sounds are provisional.
-Original sound events, throws, complete move scripts, additional battle
-arenas, netplay and Cross-fight are missing. Training uses the title scenery.
+Original sound events, throws, complete move scripts, netplay and
+Cross-fight are missing. Quest encounters still use arena 632.
 Options still lacks the original memory card, movie, screen and control menus.
 The reference comparisons below only cover the specified routines.
 

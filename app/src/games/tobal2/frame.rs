@@ -10,7 +10,7 @@ use ok_tobal2_converter::{
     texture,
     vram::Vram,
 };
-use std::{f32::consts::TAU, path::Path};
+use std::path::Path;
 
 fn vector(p: [i32; 3]) -> Vec3 {
     Vec3::from_array(p.map(|x| x as f32))
@@ -193,48 +193,26 @@ impl Camera {
 struct Stage {
     lights: Lights,
     mesh: Model,
-    sky: Vec<Vec<u8>>,
+    sky: super::backdrop::Backdrop,
+    id: usize,
 }
 impl Stage {
-    fn load(root: &Path) -> Result<Self> {
-        let data = kumite_fs::read(&root.join("raw/0632.bin"))?;
+    fn load(root: &Path, id: usize) -> Result<Self> {
+        let data = kumite_fs::read(&root.join(format!("raw/{id:04}.bin")))?;
         let blocks = parts(&data);
-        let lights = Lights::read(blocks.first().context("Missing arena settings")?)?;
+        let header = blocks.first().context("Missing arena settings")?;
+        let lights = Lights::read(header)?;
         let g = Geometry::arena(&blocks).context("Invalid Tobal 2 arena")?;
         let mut mem = Vram::default();
-        let mut sky = Vec::new();
-        for (i, (_, t)) in texture::scan(&data).take(30).enumerate() {
-            mem.tim(&t)?;
-            if i >= 3 {
-                ensure!((t.width, t.height) == (128, 64), "Invalid Tobal 2 sky strip");
-                sky.push(t.rgba(0).context("Invalid Tobal 2 sky palette")?);
-            }
+        let maps = texture::scan(blocks.get(3).context("Missing arena textures")?).take(64).map(|(_, tex)| tex).collect::<Vec<_>>();
+        for t in &maps {
+            mem.tim(t)?;
         }
-        ensure!(sky.len() == 27, "Missing Tobal 2 panorama");
-        Ok(Self { lights, mesh: Model::new(g, mem), sky })
+        let sky = super::backdrop::Backdrop::new(id, header, &maps)?;
+        Ok(Self { id, lights, mesh: Model::new(g, mem), sky })
     }
     fn draw(&mut self, out: &mut Frame, cam: &Camera) {
-        out.rect([0, 0, W, 294], [132, 156, 198]);
-        out.rect([0, 294, W, H - 294], [222, 222, 231]);
-        let shift = (cam.right.to_angle() * 2048. / TAU).round() as i32;
-        // Each of the three rows has a different seventh tile on its return sweep.
-        for (base, y) in [(3, 104), (21, 168), (12, 232)] {
-            for j in 0..16 {
-                let dx = (j * 128 - 192 + shift + 128).rem_euclid(2048) - 128;
-                if dx >= W as i32 {
-                    continue;
-                }
-                let tile = base - 3 + if j == 14 { 8 } else { j as usize % 8 };
-                for (v, row) in self.sky[tile].as_chunks::<512>().0.iter().enumerate() {
-                    for u in (-dx).max(0)..128.min(W as i32 - dx) {
-                        let at = u as usize * 4;
-                        if row[at + 3] != 0 {
-                            out.pixels[(y + v) * W + (dx + u) as usize] = [row[at], row[at + 1], row[at + 2], 255];
-                        }
-                    }
-                }
-            }
-        }
+        self.sky.draw(out, cam.right.to_angle());
         for (dst, &(_, p)) in self.mesh.projected.iter_mut().zip(&self.mesh.vertices) {
             // The spires use a longer camera distance than the ring plane.
             let spire = p.x.abs().max(p.z.abs()) > 1536.;
@@ -309,7 +287,7 @@ impl MatchScene {
         }
         Ok(Self {
             frame: Frame::new(),
-            stage: Stage::load(root)?,
+            stage: Stage::load(root, 632)?,
             hud,
             picks: DEFAULT_MATCH,
             bodies: [Body::load(root, kumite_game::tobal2::fight::STARTERS[0].models[0])?, Body::load(root, kumite_game::tobal2::fight::STARTERS[1].models[0])?],
@@ -328,6 +306,13 @@ impl MatchScene {
         }
         &self.frame.pixels
     }
+    pub fn environment(&mut self, root: &Path, id: usize) -> Result<()> {
+        let id = if kumite_fs::exists(&root.join(format!("raw/{id:04}.bin"))) { id } else { 632 };
+        if self.stage.id != id {
+            self.stage = Stage::load(root, id)?;
+        }
+        Ok(())
+    }
     pub fn select(&mut self, root: &Path, fight: &Fight) -> Result<()> {
         let picks = fight.players.each_ref().map(|p| p.pick);
         for (i, pick) in picks.into_iter().enumerate() {
@@ -337,15 +322,6 @@ impl MatchScene {
             }
         }
         Ok(())
-    }
-    pub fn battle(&mut self, f: &Fight, ready: bool, art: &super::art::Art) -> &[Pixel] {
-        if f.training {
-            let cam = Camera::new(f);
-            let out = &mut self.frame;
-            out.pixels.copy_from_slice(&art.title);
-            return self.actors(f, ready, cam);
-        }
-        self.render(f, ready)
     }
     pub fn render(&mut self, f: &Fight, ready: bool) -> &[Pixel] {
         let out = &mut self.frame;
@@ -381,6 +357,22 @@ impl MatchScene {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "needs OK_TOBAL2_EXPORT"]
+    fn each_demo_stage_has_its_own_backdrop() -> Result<()> {
+        let path = std::env::var_os("OK_TOBAL2_EXPORT").context("set OK_TOBAL2_EXPORT")?;
+        let root = Path::new(&path);
+        let mut scene = MatchScene::load(root)?;
+        let fight = Fight::load(root)?;
+        let mut frames = std::collections::HashSet::new();
+        for id in kumite_game::tobal2::quest::STAGES {
+            scene.environment(root, id)?;
+            let pixels = scene.render(&fight, true);
+            assert!(frames.insert(pixels[..W * 150].to_vec()), "repeated sky on stage {id}");
+        }
+        Ok(())
+    }
 
     #[test]
     #[ignore = "needs OK_TOBAL2_EXPORT"]

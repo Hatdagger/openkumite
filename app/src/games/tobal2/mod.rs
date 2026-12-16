@@ -1,5 +1,6 @@
 //! Tobal 2 standalone match, sharing the launcher, renderer and pad layouts.
 mod art;
+mod backdrop;
 mod menu;
 mod session;
 use menu::{Action, Menu, Mode, Screen};
@@ -208,7 +209,7 @@ impl Play {
         let mut fight = Fight::matchup(&self.root, self.menu.picks)?;
         self.round.start(&mut fight, &self.menu);
         if let Some(scene) = &mut self.scene {
-            scene.select(&self.root, &fight)?;
+            scene.select(&self.root, &fight, self.menu.arena)?;
         }
         self.fight = fight;
         self.countdown = if self.menu.training() { 0 } else { 45 };
@@ -225,7 +226,7 @@ impl Play {
             self.elapsed -= dt;
             self.tick = self.tick.wrapping_add(1);
             if self.menu.screen != Screen::Battle {
-                if self.menu.attract() == Action::Load {
+                if self.menu.attract(&self.root)? == Action::Load {
                     self.load_match()?;
                 }
                 if self.menu.screen == Screen::Select {
@@ -463,6 +464,11 @@ pub fn headless(root: &Path, args: &[String]) -> Result<()> {
     if let Some(path) = arg("--shot") {
         let mut r = Renderer::headless(640, 480)?;
         let mut scene = Scene::new(root, &fight)?;
+        if let Some(name) = arg("--arena") {
+            let id = name.parse::<usize>()?;
+            anyhow::ensure!(kumite_game::tobal2::quest::STAGES.contains(&id), "Unknown battle arena {id}");
+            scene.select(root, &fight, id)?;
+        }
         let mut layer = EguiLayer::new(r.device(), r.overlay_format(), None);
         let mut hud = layer.run(None, r.size(), |ctx| scene.paint(ctx, &fight, &menu, false, true, n));
         Scene::draw(&mut r, &mut hud)?;

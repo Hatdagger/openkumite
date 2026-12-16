@@ -21,14 +21,15 @@ pub struct Scene {
 impl Scene {
     pub fn new(root: &Path, f: &Fight) -> Result<Self> {
         let mut scene = Self { game: MatchScene::load(root)?, art: Art::load(root)?, texture: None };
-        scene.select(root, f)?;
+        scene.select(root, f, 632)?;
         Ok(scene)
     }
-    pub fn select(&mut self, root: &Path, f: &Fight) -> Result<()> {
+    pub fn select(&mut self, root: &Path, f: &Fight, id: usize) -> Result<()> {
+        self.game.environment(root, id)?;
         self.game.select(root, f)
     }
     pub fn paint(&mut self, ctx: &egui::Context, f: &Fight, menu: &Menu, paused: bool, ready: bool, tick: u32) {
-        let pixels = if menu.screen == Screen::Battle { self.game.battle(f, ready, &self.art) } else { self.game.menu(&self.art, menu, f, tick) };
+        let pixels = if menu.screen == Screen::Battle { self.game.render(f, ready) } else { self.game.menu(&self.art, menu, f, tick) };
         let image = ColorImage::from_rgba_unmultiplied([W, H], pixels.as_flattened());
         let opts = TextureOptions::NEAREST;
         let texture = match &mut self.texture {

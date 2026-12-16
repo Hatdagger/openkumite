@@ -12,7 +12,9 @@ use kumite_sim::input::Pad;
 use ok_tobal2_converter::attacks::Attacks;
 use std::{collections::BTreeMap, path::Path};
 
-pub const HEALTH: i32 = 100;
+/// All 106 original recordings store 0x100 in both health fields.
+/// Move scripts express damage in these units.
+pub const HEALTH: i32 = 256;
 pub const EDGE: f32 = 6144.;
 use ok_tobal2_converter::geometry::{Dimensions, Geometry};
 pub use ok_tobal2_converter::roster::{Character, CATALOG_FILE, PLAYABLE, QUEST_START, STARTERS};

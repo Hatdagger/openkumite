@@ -1,9 +1,22 @@
 //! Native Tobal 2 progression. Catalog slots 0..9 are starters, 10..14
 //! bosses and 15..199 correspond to Quest numbers 1..185. Acquiring data,
 //! seeing an opponent and earning control are separate operations.
-use super::fight::{PLAYABLE, QUEST_START, STARTERS};
+use super::fight::{HEALTH, PLAYABLE, QUEST_START, STARTERS};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+
+// Arena IDs in 0x800c482c and 0x800c483c. Tournament increments its
+// index before stage one and wraps after thirteen entries.
+pub const STAGES: [usize; 15] = {
+    let indices = [1, 4, 18, 5, 14, 10, 8, 11, 0, 3, 17, 15, 7, 16, 20];
+    let mut ids = [0; 15];
+    let mut i = 0;
+    while i < ids.len() {
+        ids[i] = ok_tobal2_converter::replay::ARENAS[indices[i]];
+        i += 1;
+    }
+    ids
+};
 
 pub const fn monster(number: usize) -> usize {
     QUEST_START - 1 + number
@@ -54,11 +67,16 @@ impl Default for Progress {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Replay {
+    #[serde(default = "first_arena")]
+    pub arena: usize,
     pub slots: [usize; 2],
     pub costumes: [bool; 2],
     pub frames: Vec<u16>,
     pub limit: u32,
     pub health: [i32; 2],
+}
+fn first_arena() -> usize {
+    632
 }
 impl Progress {
     pub fn sanitize(&mut self) {
@@ -68,14 +86,26 @@ impl Progress {
         self.recovery = self.recovery.min(5);
         self.controlled.retain(|id| (10..PLAYABLE).contains(id));
         self.seen.retain(|id| (QUEST_START..PLAYABLE).contains(id));
+        if let Some(q) = &mut self.quest
+            && !q.native_health
+            && q.hp <= 100
+        {
+            q.hp = (i32::from(q.hp) * HEALTH / 100) as u16;
+            q.native_health = true;
+        }
+        // Preserve health recorded by older VS tapes. Adapting it would
+        // change their ending tick. Only new rounds use the larger gauge.
+        if let Some(r) = &mut self.replay
+            && !STAGES.contains(&r.arena)
+        {
+            r.arena = 632;
+        }
         if self.quest.as_ref().is_some_and(|q| !q.valid()) {
             self.quest = None;
         }
-        if self
-            .replay
-            .as_ref()
-            .is_some_and(|r| r.health.iter().any(|hp| !(1..=100).contains(hp)) || r.limit > 99 * 60 || r.frames.is_empty() || r.frames.len() > 36000 || r.slots.iter().any(|&id| !self.available(id)))
-        {
+        if self.replay.as_ref().is_some_and(|r| {
+            r.health.iter().any(|hp| !(1..=HEALTH).contains(hp)) || r.limit > 99 * 60 || r.frames.is_empty() || r.frames.len() > 36000 || r.slots.iter().any(|&id| !self.available(id))
+        }) {
             self.replay = None;
         }
     }
@@ -155,7 +185,7 @@ impl Progress {
         if remaining <= 0 || q.enemy() != Some(slot) {
             return;
         }
-        q.hp = remaining.clamp(1, 100) as u8;
+        q.hp = remaining.clamp(1, HEALTH) as u16;
         if q.dungeon != 4 {
             q.experience = q.experience.saturating_add(1);
         }
@@ -190,7 +220,7 @@ impl Progress {
         if q.dungeon == 7 {
             q.experience = 0;
         }
-        q.hp = 100;
+        q.hp = HEALTH as u16;
     }
 }
 
@@ -202,7 +232,9 @@ pub struct Quest {
     pub phase: u8,
     pub cell: u8,
     pub stones: u8,
-    pub hp: u8,
+    pub hp: u16,
+    #[serde(default)]
+    native_health: bool,
     pub experience: u16,
     pub key: bool,
     pub seed: u32,
@@ -222,10 +254,14 @@ pub const HEIGHT: u8 = 7;
 const EXIT: u8 = WIDTH * HEIGHT - 1;
 impl Quest {
     pub fn new(hero: usize, seed: u32) -> Self {
-        Self { hero, dungeon: 0, floor: 0, phase: 0, cell: 0, stones: 0, hp: 100, experience: 0, key: false, seed, defeated: 0 }
+        Self { hero, dungeon: 0, floor: 0, phase: 0, cell: 0, stones: 0, hp: HEALTH as u16, native_health: true, experience: 0, key: false, seed, defeated: 0 }
     }
     fn valid(&self) -> bool {
-        self.hero < 10 && self.dungeon <= DEPTH.len() && (self.finished() || (self.floor <= DEPTH[self.dungeon] && self.phase < self.boss_count())) && self.cell <= EXIT && (1..=100).contains(&self.hp)
+        self.hero < 10
+            && self.dungeon <= DEPTH.len()
+            && (self.finished() || (self.floor <= DEPTH[self.dungeon] && self.phase < self.boss_count()))
+            && self.cell <= EXIT
+            && (1..=HEALTH as u16).contains(&self.hp)
     }
     pub fn finished(&self) -> bool {
         self.dungeon == DUNGEONS.len()
@@ -262,7 +298,7 @@ impl Quest {
         self.floor = 0;
         self.phase = 0;
         self.stones = 0;
-        self.hp = 100;
+        self.hp = HEALTH as u16;
         self.reset();
     }
     pub fn enemy(&self) -> Option<usize> {
@@ -359,7 +395,7 @@ impl Quest {
             }
             Tile::Exit => return,
             Tile::Food => {
-                self.hp = (self.hp + 30).min(100);
+                self.hp = (self.hp + 30).min(HEALTH as u16);
                 self.defeated |= 1 << cell;
             }
             Tile::Stone => {
@@ -438,7 +474,7 @@ mod tests {
 #[test]
 fn replay_unlocks_use_separate_post_increment_counters() {
     let mut p = Progress::default();
-    let replay = Replay { slots: [0, 1], costumes: [false; 2], frames: vec![1], limit: 3600, health: [100; 2] };
+    let replay = Replay { arena: 632, slots: [0, 1], costumes: [false; 2], frames: vec![1], limit: 3600, health: [100; 2] };
     p.play_replay();
     assert_eq!(p.watched, 0);
     for _ in 0..100 {
@@ -456,4 +492,16 @@ fn replay_unlocks_use_separate_post_increment_counters() {
     assert!(p.available(monster(158)));
     p.finish_demo();
     assert!(p.available(monster(136)));
+}
+
+#[test]
+fn old_quest_health_is_converted_once() {
+    let mut q = Quest::new(0, 1);
+    q.hp = 50;
+    q.native_health = false;
+    let mut p = Progress { quest: Some(q), ..Default::default() };
+    for _ in 0..2 {
+        p.sanitize();
+        assert_eq!(p.quest.as_ref().map(|q| q.hp), Some(128));
+    }
 }

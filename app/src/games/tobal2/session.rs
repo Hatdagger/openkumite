@@ -13,6 +13,18 @@ fn encode(p: Pad) -> u8 {
 fn decode(b: u8) -> Pad {
     Pad { buttons: b >> 4, left: b & 1 != 0, right: b & 2 != 0, up: b & 4 != 0, down: b & 8 != 0, start: false }
 }
+fn demo_pad(word: u16) -> Pad {
+    use kumite_sim::input::console::*;
+    let has = |bit: u16| u8::from(word & bit != 0);
+    Pad {
+        left: word & LEFT != 0,
+        right: word & RIGHT != 0,
+        up: word & UP != 0,
+        down: word & DOWN != 0,
+        buttons: has(SQUARE) | has(TRIANGLE) << 1 | has(CROSS) << 2 | has(R1) << 3 | has(L1) << 4,
+        start: false,
+    }
+}
 #[derive(Default)]
 pub struct Round {
     tape: Vec<u16>,
@@ -85,7 +97,16 @@ impl Round {
                     self.tape.push(u16::from_le_bytes(input.map(encode)));
                 }
             }
-            Mode::Demo => input = [f.cpu(0), f.cpu(1)],
+            Mode::Demo => {
+                let Some(pair) = m.demo.get(self.index) else {
+                    m.progress.finish_demo();
+                    m.dirty = true;
+                    m.leave();
+                    return;
+                };
+                input = pair.map(demo_pad);
+                self.index += 1;
+            }
             Mode::Replay => {
                 let Some(word) = m.progress.replay.as_ref().and_then(|r| r.frames.get(self.index)) else {
                     m.leave();
@@ -125,7 +146,14 @@ impl Round {
                 }
             }
             Mode::Vs if self.tape.len() <= 36000 => {
-                p.save_replay(Replay { slots: m.picks.map(|a| a.slot), costumes: m.picks.map(|a| a.alternate), frames: std::mem::take(&mut self.tape), limit: f.limit, health: m.starting_hp });
+                p.save_replay(Replay {
+                    arena: m.arena,
+                    slots: m.picks.map(|a| a.slot),
+                    costumes: m.picks.map(|a| a.alternate),
+                    frames: std::mem::take(&mut self.tape),
+                    limit: f.limit,
+                    health: m.starting_hp,
+                });
             }
             Mode::Demo => p.finish_demo(),
             _ => return,
@@ -152,6 +180,36 @@ mod match_tests {
     use anyhow::{Context, Result};
     use kumite_game::tobal2::fight::catalog;
     use std::path::PathBuf;
+    #[test]
+    #[ignore = "needs OK_TOBAL2_EXPORT"]
+    fn original_demo_rotation_selects_both_outfits_and_all_stages() -> Result<()> {
+        use kumite_game::tobal2::quest::STAGES;
+        let root = PathBuf::from(std::env::var_os("OK_TOBAL2_EXPORT").context("Tobal 2")?);
+        let mut m = Menu::new(false);
+        let mut arenas = std::collections::BTreeSet::new();
+        let mut ticks = 0;
+        for j in 0..106 {
+            m.progress.demos = j;
+            m.screen = Screen::Title;
+            m.idle = 598;
+            assert_eq!(m.attract(&root)?, Action::None);
+            assert_eq!(m.attract(&root)?, Action::Load);
+            assert_eq!(m.mode, Mode::Demo);
+            let mut f = Fight::matchup(&root, m.picks)?;
+            let mut r = Round::default();
+            r.start(&mut f, &m);
+            assert_eq!(f.players.each_ref().map(|p| p.hp), [256; 2]);
+            ticks += m.demo.len();
+            arenas.insert(m.arena);
+            r.step(&mut f, &mut m, [Pad::default(); 2]);
+            assert_eq!(r.index, 1);
+            m.leave();
+            assert_eq!(m.progress.demos, j);
+        }
+        assert_eq!(ticks, 156_656);
+        assert_eq!(arenas, STAGES.into_iter().collect());
+        Ok(())
+    }
     #[test]
     #[ignore = "needs OK_TOBAL2_EXPORT"]
     fn save_and_play_back_a_round_without_new_inputs() -> Result<()> {

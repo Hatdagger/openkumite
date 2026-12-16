@@ -92,7 +92,7 @@ the conversion log or drop a disc image onto the corresponding game.
 | Tekken Tag Tournament (PlayStation 2, USA v2.00, SLUS-20001) | its disc image | Tekken Tag Tournament with its own menus, modes, HUD and OpenKumite's Tag Brawl. |
 | Tekken 4 (PlayStation 2, Europe, SCES-50878) | its disc image and the Tekken Tag Tournament pack | Tekken 4 and 12 optional arenas for Tag Tournament. Enable them in **Options → Game options → Tekken 4 arenas**. |
 | Virtua Fighter 4 Evolution (PlayStation 2, USA, SLUS-20616) | its disc image | a game of its own, in **alpha**. |
-| Tobal 2 (PlayStation, Japan) | its disc image | [Native modes and save progress](docs/tobal2.md). Convert again for the 200-entry roster. |
+| Tobal 2 (PlayStation, Japan) | its disc image | [Native modes and save progress](docs/tobal2.md). Convert again for all 200 entries, 15 arenas and 106 recorded fights. |
 | Dead or Alive 2 Hardcore (PlayStation 2, USA or Japan) | its disc image | a game of its own, in **alpha**. Adds DOA2 fighters and stages to crossover matches. |
 | Bloody Roar (PlayStation, USA, SCUS-94199) | its disc image and the Bloody Roar 2 pack | Four fighters and eleven stages in a dedicated versus mode. Also adds them to Bloody Roar 2. |
 | Bloody Roar 2 (PlayStation, USA, SCUS-94424) | its disc image | Bloody Roar 2 and the base pack for Bloody Roar. |
@@ -725,7 +725,9 @@ The ten starting fighters have two costumes each. Left and Right select
 a fighter. Up or Down changes the costume. Start confirms.
 [The Tobal 2 guide](docs/tobal2.md) explains how to earn hidden fighters,
 replay a VS round, change settings and resume a Quest. Convert an older pack
-again to get the full roster. Quest currently uses a temporary dungeon map.
+again to get the full roster, 15 battle arenas and the original title demos.
+Leave the title screen idle for ten seconds to watch one. Any game button
+returns to the title. Quest currently uses a temporary dungeon map.
 Combat and graphics still differ from the PlayStation version.
 
 Start with [`Game::family`](crates/kumite_catalog/src/lib.rs) to see which titles share a front end.
