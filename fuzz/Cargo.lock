@@ -1010,7 +1010,7 @@ dependencies = [
 
 [[package]]
 name = "kumite_assets"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -1034,11 +1034,11 @@ dependencies = [
 
 [[package]]
 name = "kumite_catalog"
-version = "0.9.2"
+version = "0.9.3"
 
 [[package]]
 name = "kumite_fs"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "js-sys",
  "wasm-bindgen",
@@ -1048,7 +1048,7 @@ dependencies = [
 
 [[package]]
 name = "kumite_game"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "anyhow",
  "ciborium",
@@ -1069,7 +1069,7 @@ dependencies = [
 
 [[package]]
 name = "kumite_net"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "anyhow",
  "bincode",
@@ -1082,7 +1082,7 @@ dependencies = [
 
 [[package]]
 name = "kumite_sim"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "anyhow",
  "glam",

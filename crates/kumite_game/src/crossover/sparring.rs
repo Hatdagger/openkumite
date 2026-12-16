@@ -56,16 +56,19 @@ pub const PAUL: &[Technique] = &[
 pub const YOSHIMITSU: &[Technique] = &[
     Technique { command: "u+2", steps: &[(5, 0, 4), (8, 2, 1)] },
     Technique { command: "qcf+1", steps: &[(5, 0, 4), (2, 0, 2), (3, 0, 2), (6, 1, 2)] },
-    Technique { command: "d/f+1", steps: &[(5, 0, 2), (3, 1, 1)] },
-    Technique { command: "d/f+2", steps: &[(5, 0, 2), (3, 2, 1)] },
-    Technique { command: "d/f+4", steps: &[(5, 0, 3), (3, 8, 1)] },
-    Technique { command: "u/f+4", steps: &[(5, 0, 3), (9, 8, 1)] },
-    Technique { command: "f+3", steps: &[(5, 0, 3), (6, 4, 1)] },
-    Technique { command: "f+4", steps: &[(5, 0, 3), (6, 8, 1)] },
-    Technique { command: "d/b+3", steps: &[(5, 0, 2), (1, 4, 1)] },
-    Technique { command: "d+4", steps: &[(5, 0, 2), (2, 8, 1)] },
-    Technique { command: "1+3", steps: &[(5, 0, 2), (5, 5, 3)] },
-    Technique { command: "2+4", steps: &[(5, 0, 2), (5, 10, 3)] },
+    Technique { command: "d/f+1", steps: &[(5, 0, 1), (3, 1, 1)] },
+    Technique { command: "d/f+2", steps: &[(5, 0, 1), (3, 2, 1)] },
+    Technique { command: "d/f+4", steps: &[(5, 0, 1), (3, 8, 1)] },
+    Technique { command: "u/f+4", steps: &[(5, 0, 1), (9, 8, 1)] },
+    Technique { command: "f+3", steps: &[(5, 0, 1), (6, 4, 1)] },
+    Technique { command: "f+4", steps: &[(5, 0, 1), (6, 8, 1)] },
+    Technique { command: "d/b+3", steps: &[(5, 0, 1), (1, 4, 1)] },
+    Technique { command: "d+4", steps: &[(5, 0, 1), (2, 8, 1)] },
+    Technique { command: "1+3", steps: &[(5, 0, 1), (5, 5, 3)] },
+    Technique { command: "2+4", steps: &[(5, 0, 1), (5, 10, 3)] },
+    Technique { command: "d+1", steps: &[(5, 0, 1), (2, 1, 1)] },
+    Technique { command: "d/b+2", steps: &[(5, 0, 1), (1, 2, 1)] },
+    Technique { command: "4", steps: &[(5, 0, 1), (5, 8, 1)] },
     Technique { command: "2", steps: &[(5, 0, 1), (5, 2, 1)] },
     Technique { command: "1", steps: &[(5, 0, 1), (5, 1, 1)] },
 ];
@@ -287,6 +290,42 @@ impl Driver {
         self.history.pop_front()
     }
 
+    // Tag moveset 4, moves.json indices and cancels.json input windows.
+    // Check the actual move and its own frame, so a whiff or interruption
+    // cannot start a queued finisher in neutral. Some(neutral) releases
+    // the previous button between taps. None defers to the native Tag AI.
+    fn yoshimitsu_chain(&mut self, motion: usize, frame: u32, seen: Observation, right: bool) -> Option<Pad> {
+        let (at, range) = match motion {
+            806 | 841 => (4, 1.48),
+            911 | 1020 | 1375 | 2346 => (7, 1.75),
+            2436 | 2437 | 2347 | 2367 | 2378 => (6, 1.75),
+            _ => return None,
+        };
+        if frame != at || seen.down || seen.gap > range || (matches!(motion, 2437 | 2378 | 2367) && (seen.attacking || self.pressure > 0)) {
+            return Some(Pad::default());
+        }
+        let pressure = seen.guarding || self.pressure > 0;
+        let roll = self.random(100);
+        let (dir, buttons) = match motion {
+            806 => (5, 2),                          // 1,2
+            841 if pressure || roll < 50 => (2, 4), // 2,d+3 against standing guard
+            841 => (5, 4),
+            911 | 1020 => (5, 8),
+            1375 | 2367 => (1, 2),
+            2346 if roll < 60 || seen.crouching => (5, 1), // d/f+1,1,1 or d/f+1,2,d/b+2
+            2346 => (5, 2),
+            2347 | 2436 => (5, 1),
+            2437 => (5, 8),              // 1,2,1,4
+            2378 if roll < 55 => (5, 8), // 4,4,4 or 4,4,2
+            2378 => (5, 2),
+            _ => return None,
+        };
+        self.stats.followups += 1;
+        self.stats.kick_strings += u32::from(matches!(motion, 911 | 1020));
+        self.stats.lows += u32::from(dir == 2);
+        Some(pads(dir, buttons, right).0)
+    }
+
     fn yoshimitsu_weight(&self, t: &Technique, seen: Observation) -> u32 {
         let cmd = t.command;
         // The downward arc reaches a deep crouch where a level mid
@@ -303,6 +342,13 @@ impl Driver {
         if seen.airborne {
             return if quick { 24 } else { 0 };
         }
+        if seen.attacking && !seen.crouching {
+            return match cmd {
+                "d+1" | "1" => 54,
+                "d/f+4" | "d/f+2" | "2" => 24,
+                _ => 0,
+            };
+        }
         if seen.crouching {
             return if mid { 28 } else { 0 };
         }
@@ -311,6 +357,8 @@ impl Driver {
                 36
             } else if t.low() {
                 29
+            } else if cmd == "2" {
+                46
             } else {
                 3
             };
@@ -320,23 +368,25 @@ impl Driver {
         }
         if self.confirm > 0 {
             return match cmd {
-                "d/f+1" | "d/f+4" | "f+4" | "2" => 28,
+                "1" | "2" | "d/f+1" | "d/f+4" | "f+4" => 28,
                 "f+3" | "u/f+4" => 18,
                 _ => 0,
             };
         }
         if self.punish > 0 {
             return match cmd {
-                "d/f+2" | "d/f+1" => 34,
-                "2" | "1" => 24,
-                "d/f+4" | "u/f+4" => 16,
+                "d/f+1" | "d/f+4" | "d/b+2" => 20,
+                "2" => 76,
+                "1" | "d+1" | "d+4" => 27,
+                "d/f+2" | "u/f+4" | "f+4" => 14,
                 _ => 3,
             };
         }
-        // Avoid trading with Beast strikes. Check an approach with a
-        // quick mid or play at the outside of his kick range.
+        // Alternate fast starters, lows and mids as the gap closes.
         match cmd {
-            "d/f+1" | "f+4" if seen.beast => 28,
+            "2" | "d+4" => 56,
+            "d/f+4" | "d/b+2" => 24,
+            "1" | "d/f+1" | "f+4" => 22,
             "f+3" | "u/f+4" if seen.gap > 1.35 => 24,
             _ if t.grab() => 5,
             _ => 12,
@@ -625,7 +675,11 @@ impl Sparring {
                 d.was_ready = false;
                 d.pending = None;
                 d.approach = None;
-                d.wait = d.wait.max(8);
+                d.wait = if yoshi { 0 } else { d.wait.max(8) };
+                if yoshi && struck {
+                    d.confirm = 0;
+                    d.pressure = 0;
+                }
                 if me.down {
                     if tekken {
                         out[k] = pads(8, 0, right).0;
@@ -667,11 +721,15 @@ impl Sparring {
                 Fighter::Doa(x, _) => x.f.sides[0].state <= 1,
                 Fighter::Virtua(v) => v.fight.f[0].state.free(),
             };
-            let guard_chance = if yoshi && seen.beast { 91 } else { 78 };
+            let guard_chance = match (yoshi, seen.beast) {
+                (true, true) => 96,
+                (true, false) => 90,
+                _ => 78,
+            };
             if d.pending.is_none() && ready && seen.attacking && (threat || !d.was_ready) && seen.gap < 1.8 && d.random(100) < guard_chance {
                 d.approach = None;
-                d.guard = 16 + d.random(10);
-                d.guard_low = seen.low || (yoshi && seen.crouching);
+                d.guard = if yoshi { 11 + d.random(5) } else { 16 + d.random(10) };
+                d.guard_low = seen.low;
                 d.stats.guards += 1;
                 d.hold = controller.title() == Title::Doa2 && d.random(100) < 45;
             }
@@ -686,6 +744,16 @@ impl Sparring {
             let retreat_safe = game.vf().and_then(|v| v.setup.stage.ring).is_none_or(|[x0, x1, z0, z1]| retreat_to.x > x0 && retreat_to.x < x1 && retreat_to.z > z0 && retreat_to.z < z1)
                 && game.walls.as_ref().is_none_or(|walls| !walls.blocked(retreat_to * 1000.0))
                 && game.cage_position(retreat_to).distance_squared(retreat_to) < 1e-8;
+            let chain = if let Fighter::Tekken(Title::Ttt, t) = controller
+                && yoshi
+                && !ready
+                && d.pending.is_none()
+            {
+                let f = &t.fight.fighters[0];
+                d.yoshimitsu_chain(f.current_move(&t.fight.data).index, f.frame, seen, right)
+            } else {
+                None
+            };
             let input = if let Some((index, frame)) = d.pending {
                 let t = &profiles[k][index];
                 d.pending = (frame + 1 < t.frames()).then_some((index, frame + 1));
@@ -728,6 +796,8 @@ impl Sparring {
                     if !tekken { 4 } else { 0 },
                     right,
                 )
+            } else if let Some(pad) = chain {
+                (pad, Buttons::default())
             } else if let Some(pad) = tag.filter(|p| tag_seat == Some(k) && !ready && *p != Pad::default()) {
                 d.stats.tag_inputs += 1;
                 (pad, Buttons::default())
@@ -735,7 +805,8 @@ impl Sparring {
                 pads(5, 0, right)
             } else if seen.down {
                 // Close for wake-up pressure, but do not throw or jab a lying body.
-                pads(if seen.gap > 1.25 { 6 } else { 5 }, 0, right)
+                let wake_range = if yoshi { 0.92 } else { 1.25 };
+                pads(if seen.gap > wake_range { 6 } else { 5 }, 0, right)
             } else if d.wait == 0 {
                 // Choose the intended technique before closing distance. Always
                 // selecting only currently reachable moves degenerates into the
@@ -750,7 +821,7 @@ impl Sparring {
                     let gap = if yoshi && seen.gap >= 2.85 && closing < 0.018 && !seen.airborne {
                         seen.gap.min(3.65)
                     } else if yoshi && !seen.guarding && d.pressure == 0 {
-                        seen.gap.min(1.55)
+                        seen.gap.min(1.24)
                     } else {
                         seen.gap.min(0.85)
                     };
@@ -763,7 +834,9 @@ impl Sparring {
                     let t = &profiles[k][index];
                     if seen.gap > t.distance(!tekken, styles[k]) {
                         if tekken {
-                            out[k] = pads(6, 0, right).0;
+                            // A single release between forward taps starts the native dash.
+                            let dash = yoshi && age == 2 && seen.gap > 1.85 && !seen.attacking;
+                            out[k] = pads(if dash { 5 } else { 6 }, 0, right).0;
                         } else {
                             out[k] = action_pad(pads(6, 0, right).1);
                         }
@@ -772,7 +845,7 @@ impl Sparring {
                     d.approach = None;
                     let t = &profiles[k][index];
                     d.pending = Some((index, 1));
-                    d.wait = t.frames() + if yoshi { 8 + d.random(11) } else { 12 + d.random(15) };
+                    d.wait = t.frames() + if yoshi { 2 } else { 12 + d.random(15) };
                     d.stats.attacks += 1;
                     d.uses[index] += 1;
                     d.stats.throws += u32::from(t.grab());
@@ -862,7 +935,9 @@ mod tests {
             let crouch = choose(&mut driver, Observation { crouching: true, ..close });
             assert!(matches!(crouch.command, "u+2" | "d/f+1" | "d/f+2" | "d/f+4" | "u/f+4"));
             let guard = choose(&mut driver, Observation { guarding: true, ..close });
-            pressure += usize::from(guard.grab() || guard.low());
+            // The right punch can now branch into d+3 against guard.
+            let low_branch = guard.command == "2" && driver.yoshimitsu_chain(841, 4, Observation { guarding: true, ..close }, true) == Some(pads(2, 4, true).0);
+            pressure += usize::from(guard.grab() || guard.low() || low_branch);
             assert_ne!(choose(&mut driver, close).command, "qcf+1");
         }
         assert!(pressure > 145);
@@ -873,6 +948,27 @@ mod tests {
         }
         driver.reset();
         assert_eq!((driver.pressure, driver.confirm), (0, 0));
+    }
+
+    #[test]
+    fn yoshimitsu_branches_only_inside_the_current_moves_window() {
+        let mut d = Driver::new(23);
+        let close = Observation { gap: 1., ..Default::default() };
+        for right in [false, true] {
+            let tap = |d: &mut Driver, motion, frame, seen| d.yoshimitsu_chain(motion, frame, seen, right);
+            assert_eq!(tap(&mut d, 806, 3, close), Some(Pad::default()));
+            assert_eq!(tap(&mut d, 806, 4, close), Some(pads(5, 2, right).0));
+            assert_eq!(tap(&mut d, 2436, 6, close), Some(pads(5, 1, right).0));
+            assert_eq!(tap(&mut d, 2437, 6, close), Some(pads(5, 8, right).0));
+            assert_eq!(tap(&mut d, 2367, 6, close), Some(pads(1, 2, right).0));
+            assert_eq!(tap(&mut d, 841, 4, Observation { guarding: true, ..close }), Some(pads(2, 4, right).0));
+            let before = d.stats.followups;
+            assert_eq!(tap(&mut d, 2378, 6, Observation { attacking: true, ..close }), Some(Pad::default()));
+            assert_eq!(tap(&mut d, 2346, 7, Observation { down: true, ..close }), Some(Pad::default()));
+            assert_eq!(tap(&mut d, 841, 4, Observation { gap: 2., ..close }), Some(Pad::default()));
+            assert_eq!(tap(&mut d, 6, 4, close), None);
+            assert_eq!(d.stats.followups, before);
+        }
     }
 
     #[test]

@@ -634,8 +634,10 @@ In crossover, **H** requests Beast change. Both players can move while the chang
 plays, and the burst can hit a nearby opponent. In Beast form, **H** sends the Beast
 attack button. The BR3 fighter uses the command, animation, hit volume and energy
 scripts from your converted disc. With `--ai 2`, the fighter's CPU runs those same
-moves. CPU Yoshimitsu uses 14 opening commands and Tekken Tag’s CPU tables for
-follow-ups, throws and punishes.
+moves. CPU Yoshimitsu picks from 17 openers, dashes into range and branches into
+punch and kick strings. He can switch to a low kick against standing guard or
+stop a string when an opponent counters. His inputs use Tekken Tag’s normal
+timing, recovery and damage.
 
 Choose any of the 14 BR3 fighters and three costumes. For example,
 `--opponent br3:BAK:2` selects Bakuryu's second costume. A crossover runs at 60 Hz

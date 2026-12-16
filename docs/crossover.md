@@ -294,11 +294,17 @@ attacking when caught back-facing. Native command acceptance, recovery, hitboxes
 throw pairing and damage remain authoritative. `--report` includes `cpu_decisions`
 for checking policy activity alongside actual hits, blocks, throws and motions.
 The seed is fixed for reproducible demonstrations; this is not frame-perfect defense.
-Yoshimitsu uses a dedicated set of 14 commands in Tekken Tag crossover. He keeps
-`qcf+1` for distant opponents, tries `u+2` against deep crouches, and mixes throws and lows
-when a rival blocks his pressure. A hit opens a short window for follow-ups. He guards more
-often against Beast attacks. His decisions use observations delayed by ten frames and the
-same command parser as the player. Human and scripted seats do not accumulate CPU decisions.
+Tekken Tag Yoshimitsu chooses from 17 opening commands. He can dash in, use
+`qcf+1` from a distance or try `u+2` against a deep crouch. He leaves two frames
+between command attempts and can act as soon as his native recovery allows.
+He still sees opponents with a ten-frame delay.
+
+The CPU checks which move actually started before tapping the next button.
+The jab can become `1,2,1,4`. After a right punch he can choose `2,3` or
+`2,d+3` against standing guard. A mid can lead to `d/f+1,1,1` or
+`d/f+1,2,d/b+2`, and a kick string can end in `4,4,4` or `4,4,2`.
+He can break off longer strings under pressure. Range, blocking and interruption
+still determine which hits land. Human and scripted seats keep their own inputs.
 
 Directional inputs follow the opponent when the fighters exchange sides. A hit interruption
 clears the pending sequence. Fighters without a dedicated profile use basic punch, kick and low inputs.
@@ -314,7 +320,7 @@ drawn, heard or hit-tested.
 
 | Fighter | Exhibition commands |
 | --- | --- |
-| Yoshimitsu | `qcf+1`, `u+2`, `d/f+1`, `d/f+2`, `d/f+4`, `u/f+4`, `f+3`, `f+4`, `d/b+3`, `d+4`, `1+3`, `2+4`, `1`, `2` |
+| Yoshimitsu | `qcf+1`, `u+2`, `d/f+1`, `d/f+2`, `d/f+4`, `u/f+4`, `f+3`, `f+4`, `d/b+3`, `d+4`, `1+3`, `2+4`, `d+1`, `d/b+2`, `4`, `1`, `2` |
 | Paul | `qcf+2`, `d/f+2`, `d+4`, `qcb+4`, `u/f+4`, `1,2` |
 | Akira | `214P`, `46P`, `2K`, `K+G`, `43P`, `P,P` |
 | Jin | `f,n,d,d/f+2`, `d/f+1`, `d+4`, `b+2,1`, `u/f+4`, `1,2,3` |

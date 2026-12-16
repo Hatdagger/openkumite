@@ -448,7 +448,10 @@ fn crossover_roster_stature() -> Result<()> {
 #[ignore = "needs European BR3, Tag, DOA2 and HUD packs in OPENKUMITE_ASSETS and a GPU"]
 fn yoshimitsu_skin_follows_both_bakuryu_drives_and_replay() -> Result<()> {
     let root = PathBuf::from(std::env::var_os("OPENKUMITE_ASSETS").context("OPENKUMITE_ASSETS")?);
-    let args = ["--player", "br3:bakuryu", "--opponent", "ttt:yoshimitsu", "--stage", "doa2:stage44", "--ai", "1,2", "--rounds", "2"].map(String::from);
+    // Keep the Tag inputs from the original reproduction. Changes to the
+    // exhibition CPU should not decide which Beast Drives we exercise.
+    let pad = include_str!("../../../tests/inputs/yoshimitsu-night-rig.txt");
+    let args = ["--player", "br3:bakuryu", "--opponent", "ttt:yoshimitsu", "--stage", "doa2:stage44", "--ai", "1", "--p2", pad, "--rounds", "2"].map(String::from);
     let mut run = Runtime::load(&root, &args, Renderer::headless(320, 180)?, None)?;
     let mut drives = std::collections::BTreeSet::new();
     let mut replay_frames = 0;
