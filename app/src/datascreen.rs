@@ -33,7 +33,7 @@ pub struct Root {
 }
 
 enum Now {
-    Cross(Box<crate::crossover::Play>, crate::gamedata::cross::Menu),
+    Cross(Box<crate::crossover::Play>, Box<crate::gamedata::cross::Menu>),
     Data(Box<Data>),
     Game(Session),
 }
@@ -54,7 +54,10 @@ impl Root {
 
     /// The Game data screen first.
     pub fn data(root: PathBuf, args: Vec<String>) -> Self {
-        let d = Data::new(&root, None, None);
+        let mut d = Data::new(&root, None, None);
+        if args.iter().any(|a| a == "--cross-fight-menu") {
+            d.screen.open_cross(crate::crossover::menu(&root), &Status::default());
+        }
         Self { root, args, now: Now::Data(Box::new(d)) }
     }
 
@@ -75,17 +78,18 @@ impl Root {
             Now::Cross(game, menu) if game.leaving() => {
                 let (window, renderer, message) = game.leave();
                 let mut d = Data::new(&self.root, window, renderer);
-                d.screen.open_cross(std::mem::take(menu), &Status::default());
+                game.return_pads(&mut d.screen);
+                d.screen.open_cross(std::mem::take(menu.as_mut()), &Status::default());
                 d.message = message;
                 self.now = Now::Data(Box::new(d));
             }
             Now::Data(d) if d.cross.is_some() => {
                 let (Some(args), Some(window), Some(renderer)) = (d.cross.take(), d.window.clone(), d.renderer.take()) else { return };
-                match crate::crossover::Play::launch(self.root.clone(), args, window, renderer) {
+                match crate::crossover::Play::launch(self.root.clone(), args, window, renderer, &mut d.screen.gamepads) {
                     Ok(game) => {
                         #[cfg(target_arch = "wasm32")]
                         d.host.leave();
-                        self.now = Now::Cross(Box::new(game), d.screen.take_cross());
+                        self.now = Now::Cross(Box::new(game), Box::new(d.screen.take_cross()));
                     }
                     Err(e) => {
                         d.message = Some(format!("Cross-fight could not start. {e:#}"));
@@ -364,8 +368,7 @@ impl Data {
                 }
             }
         });
-        let cam = kumite_render::Camera::new(glam::Vec3::Z, glam::Vec3::ZERO, 1.0);
-        if let Err(e) = r.render_with(&cam, &[], &[], &[], None, &[], Some(&mut frame)) {
+        if let Err(e) = screen.render(r, &mut frame, &commands) {
             log::error!("render: {e:#}");
         }
         drop(frame);

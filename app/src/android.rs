@@ -155,7 +155,7 @@ struct Root {
 enum Now {
     Data(Box<Data>),
     Game(Session),
-    Cross(Box<crate::crossover::Play>, crate::gamedata::cross::Menu),
+    Cross(Box<crate::crossover::Play>, Box<crate::gamedata::cross::Menu>),
 }
 
 impl Root {
@@ -185,14 +185,15 @@ impl Root {
             Now::Cross(game, menu) if game.leaving() && !game.suspended => {
                 let (window, renderer, message) = game.leave();
                 let mut d = Data::new(&self.files, window, renderer);
-                d.screen.open_cross(std::mem::take(menu), &d.jobs.status(CAN));
+                game.return_pads(&mut d.screen);
+                d.screen.open_cross(std::mem::take(menu.as_mut()), &d.jobs.status(CAN));
                 d.jobs.message = message;
                 self.now = Now::Data(Box::new(d));
             }
             Now::Data(d) if d.cross.is_some() && !d.suspended => {
                 let (Some(args), Some(window), Some(renderer)) = (d.cross.take(), d.window.clone(), d.renderer.take()) else { return };
-                match crate::crossover::Play::launch(self.files.join("assets"), args, window, renderer) {
-                    Ok(play) => self.now = Now::Cross(Box::new(play), d.screen.take_cross()),
+                match crate::crossover::Play::launch(self.files.join("assets"), args, window, renderer, &mut d.screen.gamepads) {
+                    Ok(play) => self.now = Now::Cross(Box::new(play), Box::new(d.screen.take_cross())),
                     Err(e) => {
                         d.set_message(format!("Cross-fight could not start. {e:#}"));
                         d.resumed(event_loop);
@@ -232,6 +233,10 @@ impl ApplicationHandler for Root {
             Now::Cross(app, _) => app.suspended(event_loop),
             Now::Data(d) => {
                 d.suspended = true;
+                d.screen.suspend_cross(true);
+                if let Some(pads) = &mut d.screen.gamepads {
+                    pads.release_all();
+                }
                 if let Some(r) = d.renderer.as_mut() {
                     let _ = r.set_surface(None, 0, 0);
                 }
@@ -314,6 +319,7 @@ impl Data {
     }
 
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        self.screen.suspend_cross(false);
         if let (Some(w), Some(r)) = (self.window.clone(), self.renderer.as_mut()) {
             if std::mem::take(&mut self.suspended) {
                 let size = w.inner_size();
@@ -435,8 +441,7 @@ impl Data {
         let screen = &mut self.screen;
         let mut commands = Vec::new();
         let mut frame = egui.run(self.window.as_deref(), r.size(), |ctx| commands = screen.frame(ctx, &status));
-        let cam = kumite_render::Camera::new(glam::Vec3::Z, glam::Vec3::ZERO, 1.0);
-        if let Err(e) = r.render_with(&cam, &[], &[], &[], None, &[], Some(&mut frame)) {
+        if let Err(e) = screen.render(r, &mut frame, &commands) {
             log::error!("render: {e:#}");
         }
         drop(frame);

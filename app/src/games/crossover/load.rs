@@ -1,6 +1,15 @@
 //! Resolve assets for a fighter or stage once. No hidden Tag or VF controller.
 use super::*;
 
+pub(super) fn load_scene(renderer: &Renderer, base: &Path, id: usize) -> Scene {
+    let gd = base.join("gamedata");
+    SceneSource { assets: &kumite_assets::Assets { root: base.to_owned() }, tag: true, arcade_stages: false, stage_lights: &stage_lights(&gd), scene_lights: &scene_lights(&gd) }
+        .stage_scene(renderer, id)
+}
+pub(super) fn t4_spawn(root: &Path, stage: usize) -> Result<Option<[Vec3; 2]>> {
+    let entry = ttt::t4_entry(root, stage).context("missing arena metadata")?;
+    Ok(ttt::t4_area(root, stage, entry["start"].as_u64().unwrap_or(0) as usize).map(|p| [Vec3::new(p[0], 0., p[1]) / 1000., Vec3::new(p[2], 0., p[3]) / 1000.]))
+}
 struct Loader<'a> {
     root: &'a Path,
     renderer: &'a Renderer,
@@ -140,7 +149,18 @@ impl Runtime {
         ensure!(!args.iter().any(|s| ["--host", "--join"].contains(&s.as_str())), "use --online CODE or --net-local PORT --net-peer ADDRESS:PORT --net-player 0|1");
         let player = arg(args, "--player").unwrap_or_else(|| "ttt:paul".into());
         let opponent = arg(args, "--opponent").unwrap_or_else(|| "vf4:AKI".into());
-        let br3 = [&player, &opponent].iter().any(|s| s.starts_with("br3:"));
+        let mut picks = vec![Choice::parse(&player)?, Choice::parse(&opponent)?];
+        for (i, key) in [(2, "--player3"), (3, "--player4")] {
+            if let Some(value) = arg(args, key) {
+                ensure!(picks.len() == i, "--player4 requires --player3");
+                picks.push(Choice::parse(&value)?)
+            }
+        }
+        let group = picks.len() > 2;
+        let teams = args.iter().any(|s| s == "--teams");
+        ensure!(!teams || picks.len() == 4, "--teams needs four players");
+        ensure!(!group || !args.iter().any(|s| s.starts_with("--net-") || matches!(s.as_str(), "--online" | "--signal" | "--host-room")), "online Cross-fight requires two fighters");
+        let br3 = picks.iter().any(|p| p.title == Title::Br3);
         let doa_root = assets(root, Title::Doa2);
         let ttt_root = assets(root, Title::Ttt);
         let vf4_root = assets(root, Title::Vf4);
@@ -158,20 +178,29 @@ impl Runtime {
                 "vf4:ARE".into()
             }
         });
-        let lineup = Lineup::new(&player, &opponent, &requested)?;
+        let lineup = if group { Lineup::party(&picks, &requested)? } else { Lineup::new(&player, &opponent, &requested)? };
+        if group {
+            // Use the pack's canonical choices. Different T4 buttons can name the same costume.
+            let menu = menu(root);
+            for pick in &picks {
+                ensure!(
+                    menu.games.iter().filter(|g| g.game == pick.title).flat_map(|g| &g.fighters).flat_map(|f| &f.choices).any(|id| id.split_once(':').is_some_and(|(_, name)| name == pick.name)),
+                    "choose a listed fighter and outfit for {}",
+                    pick.title.part().name()
+                );
+            }
+        }
         for part in lineup.packs() {
             let title = Title::from_part(part).context("missing game")?;
             ensure!(installed(root, title), "missing {} converted pack", part.kind());
         }
-        let has = |title| lineup.players.iter().any(|p| p.title == title);
-        let mut ai = [false; 2];
+        let has = |title| picks.iter().any(|p| p.title == title);
+        let mut ai = [false; MAX];
         if let Some(list) = arg(args, "--ai") {
             for s in list.split(',') {
-                match s {
-                    "1" => ai[0] = true,
-                    "2" => ai[1] = true,
-                    _ => bail!("--ai expects 1, 2, or 1,2"),
-                }
+                let n = s.parse::<usize>().context("--ai expects player numbers")?;
+                ensure!((1..=picks.len()).contains(&n), "--ai needs an active player");
+                ai[n - 1] = true;
             }
         }
 
@@ -180,12 +209,6 @@ impl Runtime {
         let tag = kumite_assets::Assets { root: ttt_root.clone() };
         let sound = if has(Title::Ttt) || title_id == Title::Ttt { tekken::sound::SoundData::load(&tag).ok() } else { None };
         renderer.set_settings(kumite_render::RenderSettings { smooth_textures: true, ..Default::default() });
-        let load_scene = |base: &Path, id: usize| {
-            let gd = base.join("gamedata");
-            SceneSource { assets: &kumite_assets::Assets { root: base.to_owned() }, tag: true, arcade_stages: false, stage_lights: &stage_lights(&gd), scene_lights: &scene_lights(&gd) }
-                .stage_scene(&renderer, id)
-        };
-
         let mut vf_code = None;
         let mut vf_arena = None;
         let mut spawn = None;
@@ -213,7 +236,7 @@ impl Runtime {
                 let code = record["code"].as_str().context("VF4 stage code missing")?;
 
                 vf_code = Some(code.to_owned());
-                if !has(Title::Vf4) {
+                if group || !has(Title::Vf4) {
                     let stage_actor = manifest["fighters"][0]["dir"].as_str().context("missing VF4 arena data")?;
                     vf_arena = Some(Box::new(Virtua::load(&vf4_root, stage_actor, Some(code))?));
                 }
@@ -228,7 +251,7 @@ impl Runtime {
                     .find(|s| s["name"].as_str().is_some_and(|n| norm(n) == norm(stage_name)) || s["id"].as_u64().is_some_and(|id| stage_name.parse::<u64>().ok() == Some(id)))
                     .context("no such TTT arena")?;
                 let id = stage["id"].as_u64().context("TTT arena id missing")? as usize;
-                let scene = load_scene(&ttt_root, id);
+                let scene = load_scene(&renderer, &ttt_root, id);
                 ensure!(!scene.sky.is_empty() || !scene.statics.is_empty(), "TTT arena did not load");
 
                 let track = sound.as_ref().and_then(|s| s.arena_music(id)).cloned();
@@ -241,12 +264,9 @@ impl Runtime {
                     .find(|(id, n)| norm(n) == norm(stage_name) || stage_name.parse::<usize>().ok().is_some_and(|k| k == *id || k + 200 == *id))
                     .cloned()
                     .context("no such Tekken 4 arena in the converted pack")?;
-                let scene = load_scene(&t4_root, stage);
+                let scene = load_scene(&renderer, &t4_root, stage);
                 ensure!(!scene.sky.is_empty() || !scene.statics.is_empty(), "Tekken 4 arena did not load");
-                let entry = ttt::t4_entry(&t4_root, stage).context("missing arena metadata")?;
-                if let Some(p) = ttt::t4_area(&t4_root, stage, entry["start"].as_u64().unwrap_or(0) as usize) {
-                    spawn = Some([Vec3::new(p[0], 0.0, p[1]) / 1000.0, Vec3::new(p[2], 0.0, p[3]) / 1000.0]);
-                }
+                spawn = t4_spawn(&t4_root, stage)?;
                 let track = ttt::t4_music(&t4_root, stage).map(|p| tekken::sound::Track::plain(&t4_root.join(p), true));
 
                 (Some(scene), track, title)
@@ -265,6 +285,13 @@ impl Runtime {
         };
         let (f0, b0, n0) = loader.player(&lineup.players[0], ai[0]).context("loading player one")?;
         let (f1, b1, n1) = loader.player(&lineup.players[1], ai[1]).context("loading player two")?;
+        let mut guests = Vec::new();
+        let mut extra_fighters = Vec::new();
+        for (i, pick) in picks.iter().enumerate().skip(2) {
+            let (fighter, body, name) = loader.player(pick, ai[i]).with_context(|| format!("loading player {}", i + 1))?;
+            guests.push((body, name));
+            extra_fighters.push(fighter);
+        }
         let names = [n0, n1];
         let bodies = [b0, b1];
         let mut game = Match::new([f0, f1], vf_arena, vf_code.is_some());
@@ -304,10 +331,15 @@ impl Runtime {
         }
         game.spawn = positions;
         ensure!(game.spawn.iter().all(|&p| p.distance_squared(game.cage_position(p)) < 1e-8), "spawn lies outside the DOA2 boundary");
-        game.reset_round();
-        if !args.iter().any(|a| a == "--no-intros") {
-            game.start_intros();
-        }
+        let party = if group {
+            Some(Box::new(Party::new(&mut game, extra_fighters, if teams { Rules::Teams } else { Rules::Free })?))
+        } else {
+            game.reset_round();
+            if !args.iter().any(|a| a == "--no-intros") {
+                game.start_intros();
+            }
+            None
+        };
 
         let ui = debug::EguiLayer::new(renderer.device(), renderer.overlay_format(), window);
         let (overlay, announcer) = overlay::Overlay::load(&ui.ctx, root, args, &names, br3)?;
@@ -327,17 +359,21 @@ impl Runtime {
             sparring.enable_tag_followups(tekken::ai_data(&tag)?, t.copy_seed);
         }
         let script = |i: usize| -> Result<Vec<Pad>> {
-            let value = arg(args, if i == 0 { "--p1" } else { "--p2" }).unwrap_or_default();
+            if i >= picks.len() {
+                return Ok(vec![]);
+            }
+            let value = arg(args, &format!("--p{}", i + 1)).unwrap_or_default();
+            let fighter = if let Some(p) = &party { p.fighter(&game, i) } else { &game.fighters[i] };
             if value.is_empty() {
                 return Ok(vec![]);
             }
-            if game.fighters[i].tekken_buttons() {
+            if fighter.tekken_buttons() {
                 tekken::parse_script(&value)
             } else {
-                action_script(&value, game.fighters[i].title())
+                action_script(&value, fighter.title())
             }
         };
-        let scripts = [script(0)?, script(1)?];
+        let scripts = [script(0)?, script(1)?, script(2)?, script(3)?];
         let mut audio = if args.iter().any(|a| a == "--mute") {
             None
         } else if args.iter().any(|a| a == "--shot" || a == "--video") {
@@ -363,7 +399,7 @@ impl Runtime {
             let table = |name: &str| kumite_fs::read(&vf4_root.join(name)).with_context(|| format!("missing VF4 {name}, reconvert the VF4 pack"));
             (serde_json::from_slice(&table("audio/se.json")?)?, serde_json::from_slice(&table("gameplay/sounds.json")?)?)
         };
-        let net = network::Network::load(args, root, &lineup, &game, ai)?;
+        let net = if group { None } else { network::Network::load(args, root, &lineup, &game, [ai[0], ai[1]])? };
         Ok(Self {
             net,
             scene,
@@ -372,6 +408,8 @@ impl Runtime {
             effect_root: ttt_root,
             game,
             bodies,
+            party,
+            guests,
             doa_stage,
             vf_stage,
 
@@ -386,6 +424,7 @@ impl Runtime {
             replay_start: None,
             audio,
             paused: false,
+            skip: false,
             sound_state: Default::default(),
             announcer,
             vf_root: vf4_root,
@@ -400,7 +439,7 @@ impl Runtime {
             grapple_camera_frames: [0; 2],
             preparation_frames: 0,
             sound_count: 0,
-            voice_count: [0; 2],
+            voice_count: [0; MAX],
         })
     }
 }
@@ -421,7 +460,7 @@ fn yoshimitsu_skin_follows_both_bakuryu_drives_and_replay() -> Result<()> {
     let mut drives = std::collections::BTreeSet::new();
     let mut replay_frames = 0;
     for frame in 0..8000 {
-        run.step([Pad::default(); 2])?;
+        run.step_all([Pad::default(); MAX])?;
         let game = &run.game;
         if game.phase == CrossPhase::Over {
             break;
@@ -569,5 +608,113 @@ fn all_guest_legs_follow_a_ramp_without_changing_contacts() -> Result<()> {
         }
         assert_eq!(game.checksum(0), before);
     }
+    Ok(())
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+#[ignore = "needs local T3, BR1, BR2, DOA2, Tag packs and a GPU"]
+fn group_knockouts_survive_native_recovery_until_rematch() -> Result<()> {
+    let root = PathBuf::from(std::env::var_os("OPENKUMITE_ASSETS").context("OPENKUMITE_ASSETS")?);
+    let args = ["--player", "t3:0:1", "--opponent", "br1:MIT:1", "--player3", "br2:YUG:1", "--player4", "doa2:kasumi:00", "--stage", "ttt:1", "--ai", "1,2,3,4", "--rounds", "1"].map(String::from);
+    let mut run = Runtime::load(&root, &args, Renderer::headless(320, 180)?, None)?;
+    let mut defeated = [false; MAX];
+    for _ in 0..4200 {
+        run.step_all([Pad::default(); MAX])?;
+        let party = run.party.as_ref().context("missing party")?;
+        for (i, ko) in defeated.iter_mut().enumerate() {
+            let hp = party.health(&run.game, i);
+            ensure!(!*ko || hp == 0, "defeated seat {} regained life", i + 1);
+            *ko = hp == 0;
+        }
+        if run.game.phase == CrossPhase::Over {
+            break;
+        }
+    }
+    assert!(run.game.phase == CrossPhase::Over);
+    assert!(defeated.contains(&true));
+    assert_eq!(run.party.as_ref().context("missing party")?.out, defeated);
+    run.restart();
+    let party = run.party.as_ref().context("missing party")?;
+    assert_eq!(party.out, [false; MAX]);
+    assert_eq!(party.wins, [0; MAX]);
+    assert!((0..MAX).all(|i| party.health(&run.game, i) > 0));
+    Ok(())
+}
+
+#[cfg(all(test, not(any(target_arch = "wasm32", target_os = "android"))))]
+#[test]
+#[ignore = "needs local BR3 and VF4 packs and a GPU"]
+fn uranus_vs_dural_on_castle_has_music_and_audible_contacts() -> Result<()> {
+    let root = PathBuf::from(std::env::var_os("OPENKUMITE_ASSETS").context("OPENKUMITE_ASSETS")?);
+    let args = ["--player", "br3:URA:1", "--opponent", "vf4:DUR:1", "--stage", "vf4:CAS", "--ai", "1,2", "--shot", "capture"].map(String::from);
+    let mut run = Runtime::load(&root, &args, Renderer::headless(320, 180)?, None)?;
+    assert_eq!(run.names[0], "URANUS");
+    let mut contacts = 0;
+    let mut sounded = 0;
+    for _ in 0..1400 {
+        let before = run.sound_count;
+        run.step_all([Pad::default(); MAX])?;
+        if run.game.phase == CrossPhase::Fight && !run.game.displayed_hits().is_empty() {
+            contacts += 1;
+            sounded += usize::from(run.sound_count > before);
+        }
+    }
+    ensure!(run.voice_count[0] > 0, "no BR3 fighter voice");
+    ensure!(contacts > 0 && sounded == contacts, "{sounded} of {contacts} contact frames produced audio");
+    let audio = run.audio.as_ref().context("missing audio")?;
+    let events = &audio.capture.as_ref().context("missing audio capture")?.events;
+    let peak = |samples: &[f32]| samples.iter().map(|v| v.abs()).fold(0.0_f32, f32::max);
+    let effects = video::mix(events, 1400, 0.);
+    let mix = video::mix(events, 1400, audio.music_volume);
+    let music = effects.iter().zip(&mix).map(|(a, b)| (a - b).abs()).fold(0.0_f32, f32::max);
+    println!("Uranus vs Dural: {sounded}/{contacts} contact frames with sound, peaks {} (effects) and {music} (music)", peak(&effects));
+    ensure!(peak(&effects) > 0.01 && music > 0.01, "silent effects or music");
+    Ok(())
+}
+
+#[cfg(all(test, not(any(target_arch = "wasm32", target_os = "android"))))]
+#[test]
+#[ignore = "needs local BR3 and VF4 packs and a GPU"]
+fn skip_one_scene_without_resetting_a_live_match() -> Result<()> {
+    let root = PathBuf::from(std::env::var_os("OPENKUMITE_ASSETS").context("OPENKUMITE_ASSETS")?);
+    let args = ["--player", "br3:URA:1", "--opponent", "vf4:DUR:1", "--stage", "vf4:CAS", "--rounds", "2", "--ai", "1,2", "--mute"].map(String::from);
+    let mut r = Runtime::load(&root, &args, Renderer::headless(320, 180)?, None)?;
+    let pads = [Pad::default(); MAX];
+    for i in 0..2 {
+        assert_eq!(r.game.intro_focus(), Some(i));
+        assert!(r.request_skip());
+        r.step_all(pads)?;
+    }
+    assert!(r.game.phase == CrossPhase::Ready);
+    assert!(!r.request_skip());
+    let (mut active, mut results) = (0, 0);
+    for _ in 0..14000 {
+        match r.game.phase {
+            CrossPhase::Over => break,
+            CrossPhase::Fight => {
+                let tick = r.input_frame;
+                assert!(!r.request_skip());
+                assert_eq!(r.input_frame, tick);
+                active += 1;
+            }
+            CrossPhase::Replay => {
+                assert!(r.request_skip());
+                r.step_all(pads)?;
+                assert!(r.game.phase == CrossPhase::Result);
+                continue;
+            }
+            CrossPhase::Result => {
+                assert!(r.request_skip());
+                results += 1;
+            }
+            CrossPhase::Intro => bail!("match restarted"),
+            _ => {}
+        }
+        r.step_all(pads)?;
+    }
+    assert!(r.game.phase == CrossPhase::Over && r.game.wins.contains(&2));
+    assert!(!r.request_skip());
+    assert!(active > 0 && results >= 2);
     Ok(())
 }

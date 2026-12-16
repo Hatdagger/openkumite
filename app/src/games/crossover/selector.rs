@@ -112,9 +112,10 @@ pub(crate) fn menu(root: &Path) -> Menu {
             games.push(Selection { game: title, fighters });
         }
     }
-    // Prefer the night rig when all its assets are installed.
-    stages.sort_by_key(|s| s.1 != "doa2:stage44");
-    Menu::new(games, stages)
+    // Show a mix of installed games on the first page.
+    let featured = ["vf4:NOH", "t4:205", "ttt:1", "vf4:GDN", "doa2:stage44", "t4:204", "vf4:CAS", "ttt:6", "t4:203", "vf4:SUI"];
+    stages.sort_by_key(|s| featured.iter().position(|&id| id == s.1).unwrap_or(featured.len()));
+    Menu::new(games, stages).with_art(root)
 }
 
 #[test]

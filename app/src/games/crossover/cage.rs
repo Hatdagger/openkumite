@@ -63,20 +63,21 @@ fn clear_deck(cam: &mut Camera, focus: Vec3, min_y: f32) {
 
 impl Arena {
     pub(super) fn load(r: &Renderer, root: &Path, game: &mut Match, number: u8) -> Result<Self> {
+        let arena = Self::preview(r, root, number)?;
+        let ground = &arena.ground;
+        let boundary = if number == 36 { ground.cage(0.45) } else { ground.rig(0.45) };
+        game.doa2_cage = Some(boundary.context("incomplete DOA2 stage boundary")?);
+        game.doa2_ground = Some(ground.clone());
+        Ok(arena)
+    }
+    pub(super) fn preview(r: &Renderer, root: &Path, number: u8) -> Result<Self> {
         let index: serde_json::Value =
             serde_json::from_slice(&kumite_fs::read(&root.join("stage_data/index.json")).context("DOA2 stages require a converted Dead or Alive 2 Hardcore pack in Game data")?)?;
         let st = &index[format!("stage{number}")];
         let bytes = kumite_fs::read(&root.join(format!("stage_data/s{number}_dat.bin")))?;
         let ground = Arc::new(Ground::new(&st["ground"][0], &bytes).context("missing DOA2 ground")?);
         let fight = stage_fight(number);
-        let (boundary, storm) = if number == 36 {
-            (ground.cage(0.45), None)
-        } else {
-            let storm = stage::StormTables::from_json(&st["storm"]).context("missing DOA2 storm tables")?;
-            (ground.rig(0.45), Some(storm))
-        };
-        game.doa2_cage = Some(boundary.context("incomplete DOA2 stage boundary")?);
-        game.doa2_ground = Some(ground.clone());
+        let storm = if number == 36 { None } else { Some(stage::StormTables::from_json(&st["storm"]).context("missing DOA2 storm tables")?) };
         let model = Stage::load(&root.join(format!("models/stage/stage{number}.glb")))?;
         let scenery = doa2front::stage(r, &model, &stage::walls(&st["walls"]), number);
         let common: serde_json::Value = serde_json::from_slice(&kumite_fs::read(&root.join("gameplay/common.json"))?)?;
@@ -167,6 +168,9 @@ impl Arena {
         serde_json::json!({ "tick": self.tick, "spin": f.s38.spin, "clouds": f.rig.clouds, "arm_y": f.rig.arm_y, "wheel_y": f.rig.wheel_y, "flash": f.s38.flash, "bolts": f.s38.bolts, "rings": f.water.rings.len(), "splashes": f.water.order.len() })
     }
 
+    pub(super) fn preview_floor(&self) -> f32 {
+        self.ground.height(0., 0.)
+    }
     pub(super) fn camera(&self, cam: &mut Camera, pair: [Vec3; 2], focus: Vec3) {
         let l = light::stage(&self.lights, &self.fight);
         let mut light = doa2front::fighter_light(&l);

@@ -20,20 +20,32 @@ impl Choice {
 
 #[derive(Clone, Debug)]
 pub struct Lineup {
-    pub players: [Choice; 2],
+    pub players: Vec<Choice>,
     pub stage: Choice,
 }
 impl Lineup {
     pub fn new(first: &str, second: &str, stage: &str) -> Result<Self> {
-        let players = [Choice::parse(first)?, Choice::parse(second)?];
+        let players = vec![Choice::parse(first)?, Choice::parse(second)?];
         ensure!(players[0].title != players[1].title, "select two different games for crossover");
+        let stage = Self::arena(stage)?;
+        Ok(Self { players, stage })
+    }
+    pub fn arena(stage: &str) -> Result<Choice> {
         let stage = Choice::parse(stage)?;
         ensure!(matches!(stage.title, Title::Ttt | Title::T4 | Title::Vf4 | Title::Doa2), "unsupported crossover arena {stage:?}");
-        Ok(Self { players, stage })
+        Ok(stage)
+    }
+    pub fn party(players: &[Choice], stage: &str) -> Result<Self> {
+        ensure!((3..=super::party::MAX).contains(&players.len()), "expected three or four fighters");
+        ensure!(players.iter().any(|p| p.title != players[0].title), "select at least two different games");
+        for (i, p) in players.iter().enumerate() {
+            ensure!(!players[..i].contains(p), "this fighter and outfit are already selected");
+        }
+        Ok(Self { players: players.to_vec(), stage: Self::arena(stage)? })
     }
     pub fn packs(&self) -> Vec<Part> {
         let mut result = Vec::new();
-        for title in [self.players[0].title, self.players[1].title, self.stage.title] {
+        for title in self.players.iter().map(|p| p.title).chain([self.stage.title]) {
             if title == Title::Br1 && !result.contains(&Part::Br2) {
                 result.push(Part::Br2);
             }
@@ -48,6 +60,18 @@ impl Lineup {
 mod tests {
     use super::*;
     #[test]
+    fn group_packs_include_guests_and_their_dependencies() -> Result<()> {
+        let mut players = ["t4:Paul:1", "t4:Paul:2", "br1:FOX:1", "ttt:7:1"].map(Choice::parse).into_iter().collect::<Result<Vec<_>>>()?;
+        let group = Lineup::party(&players, "vf4:NOH")?;
+        assert_eq!(group.players, players);
+        assert_eq!(group.packs(), [Part::T4, Part::Br2, Part::Br1, Part::Ttt, Part::Vf4]);
+        players[3] = players[0].clone();
+        assert!(Lineup::party(&players, "vf4:NOH").is_err());
+        players[2] = Choice::parse("t4:Jin:1")?;
+        assert!(Lineup::party(&players[..3], "vf4:NOH").is_err());
+        Ok(())
+    }
+    #[test]
     fn every_mixed_pair_resolves_both_ways() -> Result<()> {
         for a in Title::ALL {
             for b in Title::ALL {
@@ -59,7 +83,7 @@ mod tests {
                     continue;
                 }
                 let lineup = result?;
-                assert_eq!(lineup.players.each_ref().map(|v| v.title), [a, b]);
+                assert_eq!(lineup.players.iter().map(|v| v.title).collect::<Vec<_>>(), [a, b]);
                 let packs = lineup.packs();
                 for p in Part::ALL {
                     assert_eq!(packs.contains(&p), [a.part(), b.part(), Part::Doa2].contains(&p) || p == Part::Br2 && [a, b].contains(&Title::Br1));

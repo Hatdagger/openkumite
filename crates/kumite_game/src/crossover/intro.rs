@@ -115,11 +115,14 @@ impl Match {
         }
         self.refresh();
         if finished {
-            if self.state.intro_seat == 0 {
-                self.start_intro(1);
-            } else {
-                self.reset_round();
-            }
+            self.finish_intro()
+        }
+    }
+    pub(super) fn finish_intro(&mut self) {
+        if self.state.intro_seat == 0 {
+            self.start_intro(1);
+        } else {
+            self.reset_round();
         }
     }
 }

@@ -420,21 +420,38 @@ impl StageModel {
 
 impl Arena {
     pub(crate) fn load(r: &Renderer, root: &Path, stage_code: &str, setup: &Setup, training: bool) -> Result<Self> {
-        Self::upload(r, root, stage_code, setup, training, StageModel::read(root, stage_code)?)
+        Self::upload(r, root, stage_code, Some(setup), training, StageModel::read(root, stage_code)?)
     }
 
-    fn upload(r: &Renderer, root: &Path, stage_code: &str, setup: &Setup, training: bool, stage_model: StageModel) -> Result<Self> {
+    /// The picker needs the same arena geometry, but no fighter rigs or move tables.
+    pub(crate) fn preview(r: &Renderer, root: &Path, code: &str) -> Result<(Self, f32)> {
+        let model = StageModel::read(root, code)?;
+        let floor = model.record["floor_y"].as_f64().context("missing stage floor")? as f32;
+        let mut arena = Self::upload(r, root, code, None, false, model)?;
+        if code.starts_with("VF1_") {
+            // The panoramic scenery on these rings is about 3 km away.
+            arena.camera.clip = Some((0.1, 5000.));
+        }
+        Ok((arena, floor))
+    }
+    fn upload(r: &Renderer, root: &Path, stage_code: &str, setup: Option<&Setup>, training: bool, stage_model: StageModel) -> Result<Self> {
         let StageModel { record, model: st } = stage_model;
+        let floor = if let Some(setup) = setup { setup.stage.floor_y } else { record["floor_y"].as_f64().context("missing stage floor")? as f32 };
         let stage_data: serde_json::Value = kumite_fs::read(&root.join("gameplay/stages.json")).ok().and_then(|data| serde_json::from_slice(&data).ok()).unwrap_or_default();
         let stage_rules = stage_data["stages"].as_array().and_then(|stages| stages.iter().find(|stage| stage["code"].as_str() == Some(stage_code)));
         let mode = if training { "free_training" } else { "normal" };
         let display_groups = stage_rules.and_then(|stage| stage["display_groups"][mode].as_array());
+        // The VF1 light grid lives in the effect group. In the picker draw
+        // its exported animated tiles directly over the dark ring.
+        let preview_grid = setup.is_none() && stage_code == "VF1_03";
         let stage_parts: Vec<_> = st
             .parts
             .iter()
             .filter(|p| {
                 !p.indices.is_empty()
-                    && p.display.is_none_or(|g| display_groups.map_or_else(|| vf4::stage_draws(stage_code, g), |groups| groups.iter().any(|value| value.as_u64() == Some(u64::from(g)))))
+                    && p.display.is_none_or(|g| {
+                        (preview_grid && g == 1) || display_groups.map_or_else(|| vf4::stage_draws(stage_code, g), |groups| groups.iter().any(|value| value.as_u64() == Some(u64::from(g))))
+                    })
             })
             // NYC group 2 is the Free Training overlay (disp_stage 0x2917b0).
             .filter(|p| stage_code != "NYC" || p.display != Some(2) || training)
@@ -444,11 +461,17 @@ impl Arena {
             // (an alpha-list object of flag 0x800 with an opaque picture, TRA1's windows and wall band: PCSX2 shows the
             // control room and the beige panels behind them, not their dark room pictures) shortcut: not drawn; find
             // the pass that gives them their run-time picture
-            .filter(|p| !(p.display_flags & 8 == 0 && p.display_flags & 0x80_0800 == 0x80_0800 && p.texture.as_ref().is_some_and(|t| t.rgba.iter().skip(3).step_by(4).all(|&a| a == 255))))
+            .filter(|p| {
+                preview_grid || !(p.display_flags & 8 == 0 && p.display_flags & 0x80_0800 == 0x80_0800 && p.texture.as_ref().is_some_and(|t| t.rgba.iter().skip(3).step_by(4).all(|&a| a == 255)))
+            })
             .collect();
         let light: Option<serde_json::Value> = kumite_fs::read(&root.join("gameplay/stage_light.json")).ok().and_then(|b| serde_json::from_slice(&b).ok());
-        let scenery_light = light.as_ref().and_then(|v| stage_light(v, stage_code, "STAGE_LIGHT"));
-        let fences = stage_fences(r, root, stage_code, setup.stage.floor_y, scenery_light.as_ref())?;
+        // Legacy rings with no static lighting rely on in-match effects.
+        // Preserve the exported baked vertex colours in their absence.
+        let scenery_light = light.as_ref().and_then(|v| stage_light(v, stage_code, "STAGE_LIGHT")).filter(|l| {
+            setup.is_some() || !stage_code.ends_with("_OLD") || l.ambient != Vec3::ZERO || l.key != Vec3::ZERO || l.more.is_some_and(|lights| lights.iter().any(|(color, _)| *color != Vec3::ZERO))
+        });
+        let fences = stage_fences(r, root, stage_code, floor, scenery_light.as_ref())?;
         let stage_animations = stage_animations(r, root, &record, &stage_parts)?;
         let fence_group = stage_rules.and_then(|stage| stage["fence_groups"][mode].as_u64()).or_else(|| (stage_code == "NYC").then_some(0));
         let lighting = lighting::Lighting::load(r, root, stage_code, &stage_parts, scenery_light, fence_group)?;
@@ -490,9 +513,9 @@ impl Arena {
             })
             .collect();
         let tunnel = dural::Tunnel::load(r, root, stage_code)?;
-        let reflection = reflections::receivers(r, stage_code, &stage_parts, setup.stage.floor_y);
-        let water = reflections::WaterSurface::load(r, root, stage_code, setup.stage.floor_y)?;
-        let reflection_height = water.as_ref().map(|w| w.height()).or_else(|| reflection.is_some().then_some(setup.stage.floor_y));
+        let reflection = reflections::receivers(r, stage_code, &stage_parts, floor);
+        let water = reflections::WaterSurface::load(r, root, stage_code, floor)?;
+        let reflection_height = water.as_ref().map(|w| w.height()).or_else(|| reflection.is_some().then_some(floor));
         stage.extend(reflection);
         for animation in &stage_animations {
             for &target in &animation.targets {
@@ -513,8 +536,8 @@ impl Arena {
             log::warn!("no ROB_LIGHT for stage {stage_code} in gameplay/stage_light.json");
         }
         // (collision.json's stage records name the stage "TRA1 STAGE", the pack's code TRA1)
-        let shadow_vec = setup.common.collision["stages"]
-            .as_array()
+        let shadow_vec = setup
+            .and_then(|s| s.common.collision["stages"].as_array())
             .into_iter()
             .flatten()
             .find(|s| s["name"].as_str().and_then(|n| n.split(' ').next()) == Some(stage_code))
@@ -533,6 +556,15 @@ impl Arena {
         if let Some(lighting) = &mut self.lighting {
             lighting.step(fight, &self.camera);
         }
+        self.animate_textures();
+    }
+    pub(crate) fn preview_step(&mut self) {
+        if let Some(tunnel) = &mut self.tunnel {
+            tunnel.step([vf4::fight::MAX_HP; 2], vf4::fight::Phase::Ready);
+        }
+        self.animate_textures();
+    }
+    fn animate_textures(&mut self) {
         for animation in &mut self.stage_animations {
             let before = animation.clock.frame();
             animation.clock.step();
@@ -560,11 +592,17 @@ impl Arena {
     }
 
     pub(crate) fn meshes(&mut self, r: &Renderer, setup: &Setup, fight: &Fight) -> Vec<&StaticMesh> {
+        self.visible(r, self.camera.eye, [0, 1].map(|i| setup.hips(i, &fight.f[i])), |at| fight.fence_broken(at))
+    }
+    pub(crate) fn preview_meshes(&mut self, r: &Renderer, eye: Vec3, pair: [Vec3; 2]) -> Vec<&StaticMesh> {
+        self.visible(r, eye, pair, |_| false)
+    }
+    fn visible(&mut self, r: &Renderer, eye: Vec3, pair: [Vec3; 2], broken: impl Fn(Vec3) -> bool) -> Vec<&StaticMesh> {
         if let Some(water) = &mut self.water {
             water.update(r);
         }
         if let Some(lighting) = &mut self.lighting {
-            lighting.update(r, &mut self.stage, [0, 1].map(|i| setup.hips(i, &fight.f[i])), self.camera.eye);
+            lighting.update(r, &mut self.stage, pair, eye);
         }
         self.stage
             .iter()
@@ -575,7 +613,7 @@ impl Arena {
                 self.fences
                     .iter()
                     .filter(|p| {
-                        let state = usize::from(fight.fence_broken(p.panels[0])) + 2 * usize::from(fight.fence_broken(p.panels[1]));
+                        let state = usize::from(broken(p.panels[0])) + 2 * usize::from(broken(p.panels[1]));
                         p.states & (1 << state) != 0
                     })
                     .map(|p| &p.mesh),
@@ -650,7 +688,7 @@ impl Scene {
         let FightData { setup, models: [a, b], stage, stage_code, command_demo, command_mode } = data;
         let bodies = [a.upload(r, &setup.fighters[0]), b.upload(r, &setup.fighters[1])];
         let training = command_mode || args.iter().any(|a| a == "--training");
-        let Arena { stage, fences, stage_animations, lighting, water, tunnel, camera, shadow_vec } = Arena::upload(r, root, &stage_code, &setup, training, stage)?;
+        let Arena { stage, fences, stage_animations, lighting, water, tunnel, camera, shadow_vec } = Arena::upload(r, root, &stage_code, Some(&setup), training, stage)?;
         let mut fight = if training { Fight::training(&setup) } else { Fight::new(&setup) };
         if let Some(seconds) = arg(args, "--round-time") {
             fight.set_round_seconds(seconds.parse()?)?;

@@ -207,8 +207,8 @@ impl Runtime {
         m.ram.w16(me + 0xa, if cpu { 0x10 } else { 0 });
         m.ram.w16(other + 0xa, 0);
         m.pads_update([Some(pad), Some(0), None, None]);
-        m.front_frame();
         m.sound_cmds.clear();
+        m.front_frame();
         if cpu {
             let p = m.ram.r16(me + 0x36e);
             let edge = p & !self.previous_pad;
@@ -278,6 +278,7 @@ impl Runtime {
 
     pub fn step(&mut self, s: &mut State, bones: &[Vec<Bone>; 2], pad: Buttons, v: &View, right: Vec3, phase: Phase) {
         let [me, other] = self.slots;
+        self.vm.sound_cmds.clear();
         let live = phase == Phase::Fight && s.health > 0;
         let heading = (v.position - s.position).with_y(0.);
         let previous_drive = s.live.as_ref().and_then(|a| a.drive.as_ref()).filter(|d| !d.finished);
@@ -476,5 +477,25 @@ impl Runtime {
         self.previous_pad = s.previous_pad;
         self.cpu = s.cpu;
         self.decisions = s.decisions;
+    }
+}
+
+impl super::Fighter {
+    /// The guest has a real player in bank 2 and a hidden stand-in in
+    /// bank 3. Only send this player's lines and shared move effects.
+    /// The referee owns contact sounds and the form-change timeline.
+    pub fn take_move_sounds(&mut self) -> impl Iterator<Item = (bool, u32)> + '_ {
+        use kumite_assets::console::output::br3_sound::SoundCmd;
+        self.runtime.iter_mut().flat_map(|r| r.vm.sound_cmds.drain(..)).filter_map(|c| {
+            let SoundCmd::Play { number, param: Some(param), .. } = c else { return None };
+            if param.flags & 32 == 0 {
+                return None;
+            }
+            match param.bank {
+                1 if (16..39).contains(&number) => Some((false, number)),
+                2 => Some((true, number)),
+                _ => None,
+            }
+        })
     }
 }

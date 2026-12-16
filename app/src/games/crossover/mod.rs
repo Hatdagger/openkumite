@@ -6,13 +6,17 @@ mod cage;
 mod framing;
 mod load;
 mod network;
+mod preview;
 mod psx;
 mod selector;
+pub(crate) use preview::Preview;
 pub(crate) use selector::menu;
 mod overlay;
+mod party;
 use crate::*;
 use anyhow::{bail, ensure};
 use glam::Vec3;
+use kumite_game::crossover::party::{Party, Rules, MAX};
 use kumite_game::crossover::{
     action_pad,
     registry::{Choice, Lineup},
@@ -140,6 +144,8 @@ struct Runtime {
     game: Match,
     feet: kumite_game::crossover::FootPlacement,
     bodies: [Body; 2],
+    party: Option<Box<Party>>,
+    guests: Vec<(Body, String)>,
     doa_stage: Option<cage::Arena>,
     vf_stage: Option<vf4front::Arena>,
 
@@ -147,13 +153,14 @@ struct Runtime {
     ui: debug::EguiLayer,
     names: [String; 2],
     stage_name: String,
-    ai: [bool; 2],
+    ai: [bool; MAX],
     sparring: kumite_game::crossover::sparring::Sparring,
-    scripts: [Vec<Pad>; 2],
+    scripts: [Vec<Pad>; MAX],
     input_frame: usize,
     replay_start: Option<u64>,
     audio: Option<audio::Audio>,
     paused: bool,
+    skip: bool,
     sound_state: tekken::sound::SoundState,
     announcer: Option<tekken::sound::SoundData>,
     vf_root: PathBuf,
@@ -167,14 +174,28 @@ struct Runtime {
     grapple_camera_frames: [u64; 2],
     preparation_frames: u64,
     sound_count: u64,
-    voice_count: [u64; 2],
+    voice_count: [u64; MAX],
 }
 
 impl Runtime {
+    fn restart(&mut self) {
+        if let Some(p) = self.party.as_mut() {
+            p.restart(&mut self.game)
+        } else {
+            self.game.rematch();
+            self.game.start_intros()
+        }
+    }
+    fn request_skip(&mut self) -> bool {
+        let scene = !self.paused && matches!(self.game.phase, CrossPhase::Intro | CrossPhase::Replay | CrossPhase::Result);
+        self.skip |= scene;
+        scene
+    }
     fn pause(&mut self, paused: bool) {
         if self.net.is_some() {
             return;
         }
+        self.skip = false;
         self.paused = paused;
         if let Some(a) = &mut self.audio {
             #[cfg(not(target_arch = "wasm32"))]
@@ -184,71 +205,79 @@ impl Runtime {
         }
     }
 
-    fn step(&mut self, mut pads: [Pad; 2]) -> Result<bool> {
+    fn step_all(&mut self, mut pads: [Pad; MAX]) -> Result<bool> {
         if self.paused {
             return Ok(false);
         }
         let frame = self.input_frame;
         let active = self.game.phase == CrossPhase::Fight;
 
-        let mut assisted = [false; 2];
-        for (i, f) in self.game.fighters.iter_mut().enumerate() {
-            let cpu = self.ai[i] && self.scripts[i].get(frame).is_none();
-            match f {
-                Fighter::Tekken4(t) => t.fight.cpu_control = cpu && active,
-                Fighter::Doa(d, _) => d.f.sides[0].b0 = u8::from(!cpu || !active),
-                Fighter::BloodyRoar(b) => b.set_cpu(cpu),
-                Fighter::Psx(b) => b.set_cpu(cpu),
-                _ => assisted[i] = cpu,
+        let auto: [bool; MAX] = std::array::from_fn(|i| self.ai[i] && self.scripts[i].get(frame).is_none());
+        if self.party.is_none() {
+            let assisted = std::array::from_fn(|i| self.game.fighters[i].set_cpu(auto[i], active));
+            let automated = self.sparring.pads(&self.game, assisted);
+            for i in 0..2 {
+                if self.ai[i] {
+                    pads[i] = automated[i]
+                }
             }
         }
-        let automated = self.sparring.pads(&self.game, assisted);
-        for i in 0..2 {
-            if self.ai[i] {
-                pads[i] = automated[i];
-            }
+        for (i, pad) in pads.iter_mut().enumerate() {
             if let Some(p) = self.scripts[i].get(frame).or_else(|| if self.ai[i] { None } else { self.scripts[i].last() }) {
-                pads[i] = *p;
+                *pad = *p;
             }
         }
-        let before = self
-            .game
-            .vf()
-            .map(|v| {
-                let m = &v.fight.f[0].mot;
-                (m.name.clone(), m.f)
-            })
-            .unwrap_or_default();
+        if std::mem::take(&mut self.skip) {
+            let seat = self.net.as_ref().map_or(0, network::Network::local);
+            pads[seat].start = true;
+        }
+        let before: [Option<(String, f32)>; MAX] = std::array::from_fn(|i| {
+            if i >= 2 + self.guests.len() {
+                return None;
+            }
+            let Fighter::Virtua(v) = self.party.as_ref().map_or_else(|| &self.game.fighters[i], |p| p.fighter(&self.game, i)) else { return None };
+            let m = &v.fight.f[0].mot;
+            Some((m.name.clone(), m.f))
+        });
         let phase = self.game.phase;
 
         let vf = self.game.seat(Title::Vf4);
         let vf_was = vf.map(|i| (i, self.game.views[i].air, self.game.views[i].down));
-        let gauge = self.game.beast().map(|(_, b)| (b.energy(), b.change_frame()));
-        if let Some(net) = &mut self.net {
-            if !net.step(&mut self.game, pads)? {
+        let gauge = std::array::from_fn(|i| {
+            if i >= 2 + self.guests.len() {
+                return None;
+            }
+            let Fighter::BloodyRoar(b) = self.party.as_ref().map_or_else(|| &self.game.fighters[i], |p| p.fighter(&self.game, i)) else { return None };
+            Some((b.energy(), b.change_frame()))
+        });
+        if let Some(p) = &mut self.party {
+            p.step(&mut self.game, pads, auto);
+        } else if let Some(net) = &mut self.net {
+            if !net.step(&mut self.game, [pads[0], pads[1]])? {
                 return Ok(false);
             }
         } else {
-            self.game.step_pads(pads);
+            self.game.step_pads([pads[0], pads[1]]);
         }
         self.input_frame += usize::from(active);
         self.preparation_frames += u64::from(phase == CrossPhase::Ready);
         if phase != CrossPhase::Replay && self.game.phase == CrossPhase::Replay {
             self.replay_start = Some(self.game.frame);
         }
-        self.feet.update(&self.game, self.scene.as_ref().map(|s| &s.ground));
-        for (i, (body, f)) in self.bodies.iter_mut().zip(&self.game.fighters).enumerate() {
+        self.feet.update_all(&self.game, self.party.as_deref(), self.scene.as_ref().map(|s| &s.ground));
+        for (i, body) in self.bodies.iter_mut().chain(self.guests.iter_mut().map(|g| &mut g.0)).enumerate() {
+            let f = self.party.as_ref().map_or_else(|| &self.game.fighters[i], |p| p.fighter(&self.game, i));
+            let pose = self.party.as_ref().and_then(|p| p.pose(&self.game, i)).or_else(|| self.feet.pose(&self.game, i));
             match (body, f) {
-                (Body::Doa(b), Fighter::Doa(d, _)) => {
-                    let cut = phase != self.game.phase && matches!(self.game.phase, CrossPhase::Ready | CrossPhase::Replay | CrossPhase::Result);
-                    b.step(d, self.feet.pose(&self.game, i), cut);
-                }
-                (Body::Virtua(b), Fighter::Virtua(v)) => b.step(&v.setup, &v.fight, self.feet.pose(&self.game, i)),
+                (Body::Doa(b), Fighter::Doa(d, _)) => b.step(d, pose, phase != self.game.phase && matches!(self.game.phase, CrossPhase::Ready | CrossPhase::Replay | CrossPhase::Result)),
+                (Body::Virtua(b), Fighter::Virtua(v)) => b.step(&v.setup, &v.fight, pose),
                 _ => {}
             }
         }
         let landed = vf_was.is_some_and(|(i, air, down)| (air && !self.game.views[i].air) || (!down && self.game.views[i].down));
-        self.overlay.step(&self.game);
+        if self.party.is_none() {
+            self.overlay.step(&self.game);
+        }
         self.effects(landed);
         self.sounds(phase, before, gauge);
         if let (Some(stage), Some(v)) = (&mut self.vf_stage, self.game.vf()) {
@@ -278,7 +307,7 @@ impl Runtime {
         let start = Instant::now();
         loop {
             let now = Instant::now();
-            let advanced = self.step([Pad::default(); 2])?;
+            let advanced = self.step_all([Pad::default(); MAX])?;
             if peer {
                 std::thread::sleep(std::time::Duration::from_secs_f64(1. / 60.).saturating_sub(now.elapsed()));
             }
@@ -289,7 +318,7 @@ impl Runtime {
         }
     }
 
-    fn sounds(&mut self, phase: CrossPhase, before: (String, f32), gauge: Option<(i32, Option<u32>)>) {
+    fn sounds(&mut self, phase: CrossPhase, before: [Option<(String, f32)>; MAX], gauge: [Option<(i32, Option<u32>)>; MAX]) {
         let Some(audio) = &mut self.audio else {
             return;
         };
@@ -297,13 +326,34 @@ impl Runtime {
         if let Some(c) = &mut audio.capture {
             c.step = self.game.frame.saturating_sub(1);
         }
-        let g = &self.game;
-        if g.phase == CrossPhase::Replay {
+        if self.game.phase == CrossPhase::Replay {
             return;
         }
-        if let Some((seat, b)) = g.beast()
-            && let Body::Beast(body) = &self.bodies[seat]
-        {
+        // Drain once per simulated frame. A held pose or a skipped PAL tick
+        // must never retrigger the last cry or swing.
+        for i in 0..2 + self.guests.len() {
+            let actor = if let Some(p) = &mut self.party { p.fighter_mut(&mut self.game, i) } else { &mut self.game.fighters[i] };
+            let model = if i < 2 { &self.bodies[i] } else { &self.guests[i - 2].0 };
+            let (Fighter::BloodyRoar(b), Body::Beast(body)) = (actor, model) else { continue };
+            let Some(sounds) = &body.sounds else { continue };
+            for (voice, id) in b.take_move_sounds() {
+                if phase != CrossPhase::Fight {
+                    continue;
+                }
+                let pcm = if voice { sounds.voices.get(&id) } else { sounds.effects.get(id as usize) };
+                if let Some(samples) = pcm.filter(|s| !s.is_empty()) {
+                    audio.pcm(samples);
+                    self.voice_count[i] += u64::from(voice);
+                    self.sound_count += 1;
+                }
+            }
+        }
+        let g = &self.game;
+        let actor = |i: usize| self.party.as_ref().map_or_else(|| &g.fighters[i], |p| p.fighter(g, i));
+        let model = |i: usize| if i < 2 { &self.bodies[i] } else { &self.guests[i - 2].0 };
+        let n = self.guests.len() + 2;
+        for (seat, &last) in gauge.iter().enumerate().take(n) {
+            let (Fighter::BloodyRoar(b), Body::Beast(body)) = (actor(seat), model(seat)) else { continue };
             if matches!(g.phase, CrossPhase::Intro | CrossPhase::Result)
                 && let (Some(b), Some(sounds)) = (b.presenting().then_some(b), body.sounds.as_ref())
             {
@@ -319,7 +369,7 @@ impl Runtime {
             }
             if phase == CrossPhase::Fight
                 && g.phase == CrossPhase::Fight
-                && let (Some((previous, change)), Some(b), Some(sounds)) = (gauge, Some(b), body.sounds.as_ref())
+                && let (Some((previous, change)), Some(b), Some(sounds)) = (last, Some(b), body.sounds.as_ref())
             {
                 use kumite_game::crossover::br3::{FULL, READY};
                 if b.change_frame() == Some(0) && change != Some(0) {
@@ -333,9 +383,9 @@ impl Runtime {
             }
         }
         if g.phase != CrossPhase::Over {
-            let mut events = Self::hit_events(g);
-            for (i, f) in g.fighters.iter().enumerate() {
-                match f {
+            let events = Self::hit_events(g, self.party.as_deref());
+            for i in 0..n {
+                match actor(i) {
                     Fighter::Tekken4(t) => {
                         for sound in &t.sounds {
                             audio.sound(sound);
@@ -345,12 +395,16 @@ impl Runtime {
                     }
                     Fighter::Tekken(Title::Ttt, t) => {
                         if let Some(data) = self.tag_sound.as_ref() {
-                            if i == 1 {
-                                for h in &mut events {
-                                    h.attacker ^= 1;
-                                    h.victim ^= 1;
-                                }
-                            }
+                            let events = events
+                                .iter()
+                                .filter(|h| h.attacker == i || h.victim == i)
+                                .cloned()
+                                .map(|mut h| {
+                                    h.attacker = usize::from(h.attacker != i);
+                                    h.victim = 1 - h.attacker;
+                                    h
+                                })
+                                .collect::<Vec<_>>();
                             for sound in data.crossover(t, &events, &mut self.sound_state) {
                                 audio.sound(&sound);
                                 self.sound_count += 1;
@@ -360,14 +414,38 @@ impl Runtime {
                     _ => {}
                 }
             }
-            if !g.fighters.iter().any(Fighter::tekken_buttons)
-                && let Some(data) = &self.announcer
-            {
-                for (h, c) in events.iter().zip(g.displayed_hits()) {
-                    if let Some(sound) = data.crossover_impact(h, c.attack.kick.unwrap_or(false), self.sound_state.arena) {
-                        audio.sound(&sound);
-                        self.sound_count += 1;
-                    }
+            // Tag and Tekken 4's duel controller already handle both sides.
+            // A mixed BR3 pair can resolve hits directly from GAME10 even
+            // with no Tekken HUD or Tag sound pack installed.
+            for (index, h) in events.iter().enumerate() {
+                if [h.attacker, h.victim].iter().any(|&seat| actor(seat).title() == Title::Ttt || (self.party.is_none() && actor(seat).title() == Title::T4)) {
+                    continue;
+                }
+                let c = self.party.as_ref().map_or_else(|| &g.displayed_hits()[index], |p| &p.hits[index].2);
+                let impact = [h.attacker, h.victim].into_iter().find_map(|i| {
+                    let Body::Beast(body) = model(i) else { return None };
+                    use kumite_sim::crossover::Level;
+                    // BR3's motion opcode 0x17, ordinary and heavy hit classes.
+                    let level = match c.attack.level {
+                        Level::Low | Level::Ground => 0,
+                        Level::High => 2,
+                        _ => 1,
+                    };
+                    let effect = if h.blocked {
+                        3
+                    } else if h.counter || c.attack.knockdown {
+                        11 + level
+                    } else {
+                        level
+                    };
+                    body.sounds.as_ref()?.effects.get(effect).filter(|pcm| !pcm.is_empty())
+                });
+                if let Some(samples) = impact {
+                    audio.pcm(samples);
+                    self.sound_count += 1;
+                } else if let Some(sound) = self.tag_sound.as_ref().or(self.announcer.as_ref()).and_then(|data| data.crossover_impact(h, c.attack.kick.unwrap_or(false), self.sound_state.arena)) {
+                    audio.sound(&sound);
+                    self.sound_count += 1;
                 }
             }
         }
@@ -397,16 +475,18 @@ impl Runtime {
             && g.phase == CrossPhase::Ko
             && g.ring_out.is_none()
             && let Some(announcer) = &self.announcer
-            && let Some(sound) = announcer.announce(g.announcement(), [true; 2])
+            && let Some(sound) = announcer.announce(if self.party.is_some() && g.clock > 0 { tekken::bout::Announcement::Ko } else { g.announcement() }, [true; 2])
         {
             audio.sound(&sound);
             self.sound_count += 1;
         }
         let focus = g.intro_focus().or_else(|| g.result_focus());
-        if let Some(i) = g.doa2_seat().filter(|&i| focus.is_none_or(|f| f == i))
-            && let (Fighter::Doa(x, _), Body::Doa(body)) = (&g.fighters[i], &self.bodies[i])
-            && let Some(s) = &body.sounds
-        {
+        for i in 0..n {
+            if focus.is_some_and(|f| f != i) {
+                continue;
+            }
+            let (Fighter::Doa(x, _), Body::Doa(body)) = (actor(i), model(i)) else { continue };
+            let Some(s) = &body.sounds else { continue };
             // the sounds the DOA2 side's move scripts asked for this frame (0x29CA40, at most 4)
             let d = &x.f.sides[0];
             for sound in d.sc.sounds.iter().take(d.sc.sn as usize).flat_map(|&id| s.of(id, [d.chr; 2])) {
@@ -415,14 +495,13 @@ impl Runtime {
                 self.sound_count += 1;
             }
         }
-        if let Some(seat) = g.seat(Title::Vf4)
-            && let Some(v) = g.vf()
-        {
+        for (seat, prev) in before.iter().enumerate().take(n) {
+            let (Fighter::Virtua(v), Some(before)) = (actor(seat), prev) else { continue };
             let m = &v.fight.f[0].mot;
             let from = if m.name == before.0 { before.1 } else { -1.0 };
             if let Some(info) = v.setup.info(0, &m.name) {
                 for e in info.timeline.iter().filter(|e| e.kind == "sound2" && e.frame as f32 > from && e.frame as f32 <= m.f) {
-                    if let Some(voice) = vf4front::character_voice(&self.vf_root, &self.sound_ids, &self.se, v.setup.fighters[0].char_id, seat, e.id) {
+                    if let Some(voice) = vf4front::character_voice(&self.vf_root, &self.sound_ids, &self.se, v.setup.fighters[0].char_id, seat % 2, e.id) {
                         audio.sound(&voice);
                         self.voice_count[seat] += 1;
                         self.sound_count += 1;
@@ -447,34 +526,36 @@ impl Runtime {
         }
     }
 
-    fn hit_events(g: &Match) -> Vec<kumite_sim::HitEvent> {
-        g.displayed_hits()
-            .iter()
-            .map(|h| {
-                let delta = h.attack.volumes.iter().map(|s| s.to - s.from).max_by(|a, b| a.length_squared().total_cmp(&b.length_squared())).unwrap_or(Vec3::ZERO);
-                let strike = if delta.length_squared() > 0.000001 { delta } else { g.views[h.attacker].forward * 0.1 };
-                kumite_sim::HitEvent {
-                    attacker: h.attacker,
-                    victim: 1 - h.attacker,
-                    anim: h.attack.name.clone(),
-                    zone: 0,
-                    damage: if h.counter { h.attack.native_damage * 120 / 100 } else { h.attack.native_damage },
-                    base_damage: h.attack.native_damage,
-                    mask: 0,
-                    blocked: h.blocked,
-                    counter: h.counter,
-                    clean: false,
-                    strike: strike * 1000.0,
-                    limb: h.attack.limb,
-                    ki: false,
-                    point: h.point * 1000.0,
-                    health: g.views[1 - h.attacker].health,
-                    throw: false,
-                }
-            })
-            .collect()
+    fn hit_events(g: &Match, party: Option<&Party>) -> Vec<kumite_sim::HitEvent> {
+        let build = |attacker: usize, victim: usize, h: &kumite_sim::crossover::Contact| {
+            let view = |i: usize| party.map_or_else(|| &g.views[i], |p| p.view(g, i));
+            let delta = h.attack.volumes.iter().map(|s| s.to - s.from).max_by(|a, b| a.length_squared().total_cmp(&b.length_squared())).unwrap_or(Vec3::ZERO);
+            let strike = if delta.length_squared() > 0.000001 { delta } else { view(attacker).forward * 0.1 };
+            kumite_sim::HitEvent {
+                attacker,
+                victim,
+                anim: h.attack.name.clone(),
+                zone: 0,
+                damage: if h.counter { h.attack.native_damage * 120 / 100 } else { h.attack.native_damage },
+                base_damage: h.attack.native_damage,
+                mask: 0,
+                blocked: h.blocked,
+                counter: h.counter,
+                clean: false,
+                strike: strike * 1000.0,
+                limb: h.attack.limb,
+                ki: false,
+                point: h.point * 1000.0,
+                health: view(victim).health,
+                throw: false,
+            }
+        };
+        if let Some(p) = party {
+            p.hits.iter().map(|(a, b, h)| build(*a, *b, h)).collect()
+        } else {
+            g.displayed_hits().iter().map(|h| build(h.attacker, 1 - h.attacker, h)).collect()
+        }
     }
-
     fn effects(&mut self, vf_landed: bool) {
         let g = &self.game;
         if (g.phase == CrossPhase::Ready && g.phase_frame <= 1) || (matches!(g.phase, CrossPhase::Intro | CrossPhase::Replay | CrossPhase::Result) && g.phase_frame == 0) {
@@ -485,25 +566,30 @@ impl Runtime {
         if g.phase == CrossPhase::Replay && g.phase_frame > 1 && g.phase_frame % 2 == 1 {
             return;
         }
-        let events = Self::hit_events(g);
-        let actors: Vec<_> = g
-            .fighters
+        let events = Self::hit_events(g, self.party.as_deref());
+        let fighters: [Option<&Fighter>; MAX] = std::array::from_fn(|i| {
+            if i >= self.guests.len() + 2 {
+                return None;
+            }
+            Some(self.party.as_ref().map_or_else(|| &g.fighters[i], |p| p.fighter(g, i)))
+        });
+        let actors: Vec<_> = fighters
             .iter()
             .enumerate()
             .filter_map(|(i, f)| match f {
-                Fighter::Tekken(_, t) if matches!(g.phase, CrossPhase::Fight | CrossPhase::Ko) => Some((&t.fight.fighters[0], i, 1 - i)),
+                Some(Fighter::Tekken(_, t)) if matches!(g.phase, CrossPhase::Fight | CrossPhase::Ko) => Some((&t.fight.fighters[0], i, self.party.as_ref().map_or(i ^ 1, |p| p.targets[i]))),
                 _ => None,
             })
             .collect();
-        let poses = g.fighters.each_ref().map(|f| if let Fighter::Tekken(_, t) = f { Some(t.pose(0)) } else { None });
-        let models = g.fighters.each_ref().map(|f| if let Fighter::Tekken(_, t) = f { t.bodies[0].model_record } else { usize::MAX });
+        let poses = fighters.map(|f| if let Some(Fighter::Tekken(_, t)) = f { Some(t.pose(0)) } else { None });
+        let models = fighters.map(|f| if let Some(Fighter::Tekken(_, t)) = f { t.bodies[0].model_record } else { usize::MAX });
         self.vfx.step_actors(
             &events,
             &models,
             &actors,
             self.eye,
             &|i, n| poses.get(i)?.as_ref().and_then(|(pose, place)| pose.get(n).map(|p| place.transform_point3(p.w_axis.truncate()))),
-            &|i, name| if let Fighter::Tekken(_, g) = g.fighters.get(i)? { g.bodies[0].character.nodes.iter().position(|n| n.name == name) } else { None },
+            &|i, name| if let Fighter::Tekken(_, g) = (*fighters.get(i)?)? { g.bodies[0].character.nodes.iter().position(|n| n.name == name) } else { None },
             false,
         );
         if vf_landed && let Some(i) = g.seat(Title::Vf4) {
@@ -618,7 +704,9 @@ impl Runtime {
         let pitch = self.vfx.shake_pitch() as f32 * std::f32::consts::TAU / 4096.0;
         cam.target = cam.eye + glam::Quat::from_axis_angle(game.screen_right, pitch) * (cam.target - cam.eye);
         cam.hit_light = self.vfx.hit_light().map(|(c, k, p)| (c.map(|v| v * k), p));
-        if celebrating.is_none() && game.result_camera.is_none() {
+        if let Some(p) = &self.party {
+            party::camera(&mut cam, p, game, r.aspect());
+        } else if celebrating.is_none() && game.result_camera.is_none() {
             let points = std::array::from_fn(|i| {
                 let mut joints = self.feet.joints(game, i);
                 // Allow for hair, horns and ears above the head joint.
@@ -637,11 +725,15 @@ impl Runtime {
             }
         }
         let mut models = vec![];
-        for (i, (body, f)) in self.bodies.iter().zip(&game.fighters).enumerate() {
+        for (i, body) in self.bodies.iter().chain(self.guests.iter().map(|g| &g.0)).enumerate() {
+            if self.party.as_ref().is_some_and(|p| p.out[i]) {
+                continue;
+            }
+            let f = self.party.as_ref().map_or_else(|| &game.fighters[i], |p| p.fighter(game, i));
             if celebrating.is_some_and(|seat| seat != i) && !game.result_paired() {
                 continue;
             }
-            let paired = self.feet.pose(game, i);
+            let paired = self.party.as_ref().and_then(|p| p.pose(game, i)).or_else(|| self.feet.pose(game, i));
             match (body, f) {
                 (Body::Doa(b), Fighter::Doa(d, _)) => models.extend(b.draw(r, d, paired, cam.light.as_ref())),
                 (Body::Psx(b), Fighter::Psx(f)) => models.extend(b.draw(r, f, paired)),
@@ -665,7 +757,7 @@ impl Runtime {
                     }
                     let skin = character.skin_matrices(&pose, place);
                     r.update_bones(model, &skin);
-                    if self.doa_stage.is_some() && game.beast().is_some() && intro.is_none() && game.pose_override[1 - i].is_none() {
+                    if self.party.is_none() && self.doa_stage.is_some() && game.beast().is_some() && intro.is_none() && game.pose_override[1 - i].is_none() {
                         if celebrating == Some(i) {
                             let points =
                                 character.vertices.iter().map(|v| v.joints.iter().zip(v.weights).filter(|(_, w)| *w > 0.).map(|(&j, w)| skin[usize::from(j)].transform_point3(v.pos.into()) * w).sum());
@@ -686,7 +778,7 @@ impl Runtime {
         if let Some(scene) = scene.as_deref_mut() {
             scene.eye = cam.eye;
             scene.view_proj = cam.projection(r.aspect()) * cam.view();
-            scene.fighters = pair.map(|p| p + Vec3::Y).to_vec();
+            scene.fighters = if let Some(p) = &self.party { (0..p.count()).map(|i| p.view(game, i).position + Vec3::Y).collect() } else { pair.map(|p| p + Vec3::Y).to_vec() };
             scene.update_ghosts(&pair);
             scene.place_people(r, Vec3::ZERO, None, None);
             scene.animate(r);
@@ -696,7 +788,11 @@ impl Runtime {
         }
         let size = r.size();
         let mut ui = self.ui.run(window, size, |ctx| {
-            self.overlay.draw(ctx, game, &self.names, self.paused);
+            if let Some(p) = &self.party {
+                party::hud(ctx, game, p, &self.names, &self.guests, self.paused);
+            } else {
+                self.overlay.draw(ctx, game, &self.names, self.paused);
+            }
             #[cfg(target_os = "android")]
             if let Some(pads) = controls {
                 crate::games::mobile::draw(pads, ctx, size);
@@ -725,12 +821,23 @@ impl Runtime {
                 }
             }
         }
-        if let Some((i, f)) = game.beast()
+        if self.party.is_none()
+            && let Some((i, f)) = game.beast()
             && let Body::Beast(body) = &self.bodies[i]
             && game.pose_override[i].is_none()
             && (matches!(game.phase, CrossPhase::Fight | CrossPhase::Ko | CrossPhase::Replay) || game.result_focus() == Some(i))
         {
             body.change.draw(f, game.views[i].position, &mut cam, &mut sheets);
+        }
+        if let Some(p) = &self.party {
+            for (i, body) in self.bodies.iter().chain(self.guests.iter().map(|g| &g.0)).enumerate() {
+                if let (Body::Beast(b), Fighter::BloodyRoar(f)) = (body, p.fighter(game, i))
+                    && !p.out[i]
+                    && p.pose(game, i).is_none()
+                {
+                    b.change.draw(f, p.view(game, i).position, &mut cam, &mut sheets)
+                }
+            }
         }
         let particles =
             kumite_render::Particles { texture: &self.effect_texture, alpha: &alpha, additive: &add, flat_alpha: &[], flat_add: &[], soft_alpha: &soft, soft_add: &[], sheets: &sheets, under: &[] };
@@ -765,7 +872,7 @@ impl Runtime {
             "frame":g.frame,"phase":format!("{:?}",g.phase),"health":g.views.each_ref().map(|v|v.health),
             "wins":g.wins,"hits":g.hit_count,"attacks_observed":g.attacks_seen,
             "air_frames":g.air_frames,"down_frames":g.down_frames,"blocks":g.blocked_count,
-            "walls":g.wall_contacts,"sounds":self.sound_count,"voice_events":self.voice_count,
+            "walls":g.wall_contacts,"sounds":self.sound_count,"voice_events":&self.voice_count[..2+self.guests.len()],
             "ring_outs":g.ring_outs,"throws":g.throws,"effect_frames":self.effect_frames,
             "grapple_camera_frames":self.grapple_camera_frames,"preparation_frames":self.preparation_frames,
             "hud":self.overlay.name(),"camera_eye":self.eye.to_array(),
@@ -791,6 +898,16 @@ impl Runtime {
             });
         }
         log::info!("crossover result: {report}");
+        if let Some(p) = &self.party {
+            report["rules"] = serde_json::json!(format!("{:?}", p.rules));
+            report["wins"] = serde_json::json!(p.wins);
+            report["winner"] = serde_json::json!(p.winner);
+            report["players"] = serde_json::Value::Array(
+                (0..p.count())
+                    .map(|i| serde_json::json!({"game":p.fighter(g,i).title().part().kind(),"hp":p.health(g,i),"position":p.view(g,i).position.to_array(),"target":p.targets[i]+1,"out":p.out[i]}))
+                    .collect(),
+            );
+        }
         if let Some(p) = arg(args, "--report") {
             std::fs::write(p, serde_json::to_vec_pretty(&report)?)?;
         }
@@ -912,7 +1029,7 @@ pub(crate) struct Play {
     error: Option<anyhow::Error>,
 }
 impl Play {
-    pub(crate) fn launch(root: PathBuf, args: Vec<String>, window: Arc<Window>, renderer: Renderer) -> Result<Self> {
+    pub(crate) fn launch(root: PathBuf, args: Vec<String>, window: Arc<Window>, renderer: Renderer, pads: &mut Option<crate::gamepad::Gamepads>) -> Result<Self> {
         #[cfg(not(target_arch = "wasm32"))]
         let size = renderer.size().into();
         let run = Runtime::load(&root, &args, renderer, Some(&window))?;
@@ -930,7 +1047,7 @@ impl Play {
             window: Some(window),
             keys: HashSet::new(),
             controls: crate::save::Records::load(&[], &[]).controls,
-            pads: crate::gamepad::Gamepads::new(),
+            pads: pads.take().unwrap_or_else(crate::gamepad::Gamepads::new),
             #[cfg(target_os = "android")]
             suspended: false,
             #[cfg(target_arch = "wasm32")]
@@ -940,6 +1057,12 @@ impl Play {
             error: None,
         })
     }
+    pub(crate) fn return_pads(&mut self, screen: &mut crate::gamedata::Screen) {
+        #[cfg(target_os = "android")]
+        self.pads.release_all();
+        std::mem::swap(&mut self.pads, screen.gamepads.get_or_insert_with(crate::gamepad::Gamepads::new));
+    }
+
     pub(crate) fn leaving(&self) -> bool {
         self.back
     }
@@ -1052,17 +1175,9 @@ impl ApplicationHandler for Play {
                                         r.pause(!r.paused);
                                     }
                                 }
-                                KeyCode::Enter => {
-                                    if let Some(r) = &mut self.run
-                                        && r.net.is_none()
-                                    {
-                                        r.pause(false);
-                                        r.game.rematch();
-                                        if let Some(stage) = &mut r.doa_stage {
-                                            stage.restart();
-                                        }
-                                        r.game.start_intros();
-                                        r.input_frame = 0;
+                                KeyCode::Enter | KeyCode::NumpadEnter => {
+                                    if let Some(r) = &mut self.run {
+                                        r.request_skip();
                                     }
                                 }
                                 _ => {}
@@ -1081,7 +1196,10 @@ impl ApplicationHandler for Play {
                 let Some(run) = &mut self.run else {
                     return;
                 };
-                let keys: [Pad; 2] = std::array::from_fn(|i| {
+                let keys: [Pad; MAX] = std::array::from_fn(|i| {
+                    if i >= 2 {
+                        return Pad::default();
+                    }
                     use KeyCode::*;
                     let [up, down, left, right, b1, b2, b3, b4] =
                         if i == 0 { [KeyW, KeyS, KeyA, KeyD, KeyU, KeyI, KeyO, KeyP] } else { [ArrowUp, ArrowDown, ArrowLeft, ArrowRight, KeyJ, KeyK, KeyL, KeyH] };
@@ -1097,19 +1215,29 @@ impl ApplicationHandler for Play {
                 });
                 while self.lag >= 1.0 / 60.0 {
                     let controllers = self.pads.frame_pads(&self.controls);
-                    let first = run.net.as_ref().filter(|net| net.peer).map_or(usize::from(run.ai[0] && !run.ai[1]), network::Network::local);
+                    let first =
+                        if run.party.is_some() { 0 } else { run.net.as_ref().filter(|net| net.peer).map_or(usize::from(run.ai[0] && !run.ai[1] && controllers[1].is_none()), network::Network::local) };
                     let pads = std::array::from_fn(|i| {
+                        if i >= 2 + run.guests.len() {
+                            return Pad::default();
+                        }
                         let mut pad = controllers[i ^ first].unwrap_or_default();
-                        if run.game.fighters[i].title() == Title::Br3 && pad.buttons & 8 != 0 {
+                        if run.party.as_ref().map_or_else(|| run.game.fighters[i].title(), |p| p.fighter(&run.game, i).title()) == Title::Br3 && pad.buttons & 8 != 0 {
                             pad.buttons = pad.buttons & !8 | 6;
                         }
                         crate::controls::merge(keys[i], pad)
                     });
-                    if let Err(e) = run.step(pads) {
+                    if let Err(e) = run.step_all(pads) {
                         self.fail(el, e);
                         return;
                     }
                     self.lag -= 1.0 / 60.0;
+                    // Over follows the final KO, replay and result. Hand the
+                    // next frame to the picker before drawing a rematch prompt.
+                    if self.embedded && run.game.phase == CrossPhase::Over {
+                        self.back = true;
+                        return;
+                    }
                 }
                 if let Err(e) = run.draw(
                     self.window.as_deref(),
@@ -1159,14 +1287,15 @@ impl ApplicationHandler for Play {
             }
             if key == Some(crate::menu::Key::Start)
                 && let Some(r) = self.run.as_mut()
+                && !r.request_skip()
                 && r.net.is_none()
             {
                 if r.game.phase == CrossPhase::Over {
-                    r.game.rematch();
+                    r.restart();
                     if let Some(stage) = &mut r.doa_stage {
                         stage.restart();
                     }
-                    r.game.start_intros();
+
                     r.input_frame = 0;
                     r.pause(false);
                 } else {

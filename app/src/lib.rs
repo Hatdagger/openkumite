@@ -11870,7 +11870,7 @@ pub fn main() -> Result<()> {
         log::warn!("the packs in {} are not installed: Tekken 3 alone", root.display());
     }
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-    if !batch && (!state.ready() || args.iter().any(|a| a == "--game-data")) {
+    if !batch && (!state.ready() || args.iter().any(|a| a == "--game-data" || a == "--cross-fight-menu")) {
         return datascreen::Root::data(root, args).run();
     }
     let game_root = packs::game_root(&root, state.game);
@@ -12040,6 +12040,7 @@ Headless (no window; the save is not written):
   --variant N, --coop, --chicken, --boss
                                ... the screen's variant (some screens)
 
+  --cross-fight-menu           open the Cross-fight fighter picker
   --game-data                  open the Game data screen (convert, add or remove games) first
   -h, --help                   this help
 

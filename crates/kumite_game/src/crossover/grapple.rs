@@ -90,7 +90,7 @@ impl Fighter {
             Self::BloodyRoar(b) => b.rig(),
         })
     }
-    fn pose(&self, role: usize) -> Vec<glam::Mat4> {
+    pub(super) fn pose(&self, role: usize) -> Vec<glam::Mat4> {
         let (pose, place) = match self {
             Self::Tekken(_, g) => g.pose(role),
             Self::Tekken4(t) => t.crossover_pose(role),
@@ -128,8 +128,8 @@ impl Match {
 
     // Keep authored grip spacing when a wall moves a paired action. Separation
     // is deliberately disabled, but walls and low-body ring-out remain active.
-    pub(super) fn grapple_boundaries(&mut self, before: [Vec3; 2]) {
-        let Some(attacker) = self.grappling() else { return };
+    pub(super) fn grapple_boundaries(&mut self, before: [Vec3; 2]) -> Option<usize> {
+        let attacker = self.grappling()?;
         for seat in 0..2 {
             let view = &self.state.views[seat];
             let mut push = self.cage_position(view.position) - view.position;
@@ -229,8 +229,9 @@ impl Match {
         {
             self.grapple_pose();
             self.release_grapple();
-            self.award_ringout(loser);
+            return Some(loser);
         }
+        None
     }
 
     pub fn grappling(&self) -> Option<usize> {
@@ -295,7 +296,7 @@ impl Match {
             break;
         }
     }
-    fn begin_pair(&mut self, i: usize, name: String, connected: bool) {
+    pub(super) fn begin_pair(&mut self, i: usize, name: String, connected: bool) {
         self.state.pose_fade = None;
         self.state.pose_override = [None, None];
         let rigs = self.fighters[i].rig(1).zip(self.fighters[1 - i].rig(0));

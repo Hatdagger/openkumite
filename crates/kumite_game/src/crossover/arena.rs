@@ -15,6 +15,36 @@ impl Match {
         Vec3::new(x, p.y, z)
     }
 
+    pub(super) fn bound_position(&self, from: Vec3, mut to: Vec3) -> (Vec3, bool) {
+        let mut contact = false;
+        if self.state.enclosed || self.state.doa2_cage.is_some() {
+            let corrected = if self.state.enclosed { self.vf().map_or(to, |v| v.setup.stage.crossover_wall_position(from, to, 0.35)) } else { self.cage_position(to) };
+            if corrected.distance_squared(to) > 1e-8 {
+                contact = true;
+            }
+            to = corrected;
+        }
+        if let Some(w) = &self.state.walls {
+            // Sweep the root through the walk grid so a fast lunge cannot tunnel.
+
+            let steps = (from.distance(to) / 0.05).ceil().clamp(1.0, 512.0) as u32;
+            let mut safe = from;
+            for j in 1..=steps {
+                let p = from.lerp(to, j as f32 / steps as f32);
+                // A millimetre of clearance prevents root-offset rounding from
+                // putting the corrected fighter back across a cell boundary.
+                if [Vec3::ZERO, Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z].iter().any(|d| w.blocked(p * 1000.0 + *d)) {
+                    contact = true;
+                    break;
+                }
+                safe = p;
+            }
+            to.x = safe.x;
+            to.z = safe.z;
+        }
+        (to, contact)
+    }
+
     pub(super) fn constrain(&mut self, before: [Vec3; 2]) {
         if self.state.ring_out.is_some() || self.state.pair.is_some() {
             return;
@@ -40,32 +70,9 @@ impl Match {
         now[0] -= axis * distance * share;
         now[1] += axis * distance * (1.0 - share);
         for k in 0..2 {
-            if self.state.enclosed || self.state.doa2_cage.is_some() {
-                let corrected = if self.state.enclosed { self.vf().map_or(now[k], |v| v.setup.stage.crossover_wall_position(before[k], now[k], 0.35)) } else { self.cage_position(now[k]) };
-                if corrected.distance_squared(now[k]) > 1e-8 {
-                    self.state.wall_contacts[k] += 1;
-                }
-                now[k] = corrected;
-            }
-            if let Some(w) = &self.state.walls {
-                // Sweep the root through the walk grid so a fast lunge cannot tunnel.
-                let from = before[k];
-                let to = now[k];
-                let steps = (from.distance(to) / 0.05).ceil().clamp(1.0, 512.0) as u32;
-                let mut safe = from;
-                for j in 1..=steps {
-                    let p = from.lerp(to, j as f32 / steps as f32);
-                    // A millimetre of clearance prevents root-offset rounding from
-                    // putting the corrected fighter back across a cell boundary.
-                    if [Vec3::ZERO, Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z].iter().any(|d| w.blocked(p * 1000.0 + *d)) {
-                        self.state.wall_contacts[k] += 1;
-                        break;
-                    }
-                    safe = p;
-                }
-                now[k].x = safe.x;
-                now[k].z = safe.z;
-            }
+            let (p, hit) = self.bound_position(before[k], now[k]);
+            self.state.wall_contacts[k] += u32::from(hit);
+            now[k] = p;
             let old = self.fighters[k].position();
             self.shift(k, now[k] - old);
             let floor = self.ground_height(now[k], k);
@@ -74,7 +81,9 @@ impl Match {
     }
     pub(super) fn stage_boundaries(&mut self, before: [Vec3; 2]) {
         if self.state.pair.is_some() && self.state.ring_out.is_none() {
-            self.grapple_boundaries(before);
+            if let Some(loser) = self.grapple_boundaries(before) {
+                self.award_ringout(loser);
+            }
             return;
         }
         if !self.state.vf4_walls || self.state.enclosed || self.state.ring_out.is_some() {

@@ -554,10 +554,20 @@ The [fighter height reference](docs/fighter-heights.md) compares published
 profiles with measured poses across all eight games and marks gaps in the sources.
 
 Use [Game data](#assets) to convert the fighters’ games and the arena pack into one asset folder.
-Choose **Cross-fight** on that screen, pick both fighters, their costumes, player or CPU
-control and an arena, then choose **Fight**. Escape or Android Back returns to the picker.
-For [two-player rollback](docs/crossover.md#two-player-netplay), choose **Online** on both
-devices. Enter the same Matchbox server and room code, then host as P1 or join as P2.
+Choose **Cross-fight** on the Game data screen. Two to four local players can browse fighters
+and outfits at the same time. Press **Start** on an extra controller during fighter select to join.
+Choose fighters from at least two games, with a different outfit for each copy of the same fighter.
+Press **A** to get ready. Once everyone is ready, browse the arenas in 3D.
+Press **A** on an arena to fight immediately. After the final result, the picker reopens with
+everyone’s last fighter selected and unlocked.
+
+With three or four fighters, play a free-for-all. Four players can also choose **2 vs 2**
+(P1 and P3 against P2 and P4). Each player has a separate life bar and keeps their controller
+throughout the match. **Menu** has independent switches for selection music, sound effects
+and visual effects. On desktop, `openkumite --cross-fight-menu` opens the picker directly.
+See [controls and local match rules](docs/crossover.md#local-play).
+For [two-player rollback](docs/crossover.md#two-player-netplay), select **Online** on the arena
+screen on both devices. Enter the same Matchbox server and room code, then host as P1 or join as P2.
 
 All eight games can initiate and receive standing throws. During a throw or hold,
 the attacker's game directs the action and camera. Between throws, VF4 Evolution's
@@ -565,7 +575,7 @@ camera follows both fighters. On uneven ground, foot IK bends each supporting
 leg and tilts the foot to match the surface. [See how it works](docs/crossover.md#throws-cameras-and-foot-placement).
 
 Kasumi versus Jenny on a DOA2 arena needs only DOA2 and BR3. With BR3 installed,
-Cross-fight uses its life bars, timer and round markers for every matchup. The optional
+two-player Cross-fight uses its life bars, timer and round markers. The optional
 Tekken 3 pack supplies the announcer and round calls. Without BR3, Cross-fight uses
 the Tekken 3 bars when available or the built-in HUD.
 Replace `/path/to/assets` with the folder that contains `packs/` and run the following from the repository root.

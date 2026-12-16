@@ -214,7 +214,13 @@ impl Match {
         }
     }
 
-    pub(super) fn step_result(&mut self) {
+    pub(super) fn step_result(&mut self, skip: bool) {
+        if skip {
+            // A timeout's defeat and victory are separate scenes. Preserve
+            // the normal score check and round handoff at the end.
+            self.state.phase_frame =
+                if self.state.timeout_loser_frames > 0 && self.state.phase_frame <= self.state.timeout_loser_frames { self.state.timeout_loser_frames } else { self.state.result_frames };
+        }
         for f in &mut self.fighters {
             if let Fighter::Tekken4(t) = f {
                 t.sounds.clear();

@@ -1,6 +1,12 @@
 //! Same row navigation, pointer hit testing and gamepad as the Game data screen.
 //! A page of ten entries keeps large rosters reachable on small windows.
 use super::*;
+mod art;
+mod feedback;
+mod paint;
+mod picks;
+use picks::{Op, Phase, Picker, MAX};
+
 const PER_PAGE: usize = 10;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Field {
@@ -12,6 +18,7 @@ pub(super) enum Field {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Action {
     Open,
+    Leave,
     Edit(Field),
     Pick(usize),
     Next(usize),
@@ -48,7 +55,8 @@ pub(super) const COLUMNS: usize = 10;
 pub(crate) struct Menu {
     pub games: Vec<Roster>,
     pub stages: Vec<(String, String)>,
-    seats: [Seat; 2],
+    seats: [Seat; MAX],
+    picker: Picker,
     stage: usize,
     editing: Option<Field>,
     start: usize,
@@ -60,11 +68,18 @@ pub(crate) struct Menu {
 
 impl Menu {
     pub fn new(games: Vec<Roster>, stages: Vec<(String, String)>) -> Self {
-        let seats = [Seat::default(), Seat { game: 1, cpu: true, ..Default::default() }];
+        let seats = std::array::from_fn(|i| Seat { game: i % games.len().max(1), cpu: i == 1, ..Default::default() });
         Self { games, stages, seats, signal: kumite_net::online::DEFAULT_SIGNAL.into(), ..Default::default() }
     }
     fn fighter(&self, s: Seat) -> &Character {
         &self.games[s.game].fighters[s.fighter]
+    }
+    fn count(&self) -> usize {
+        self.picker.count.max(2)
+    }
+    fn pick(&self, i: usize) -> &str {
+        let seat = self.seats[i];
+        &self.fighter(seat).choices[seat.costume]
     }
     fn ready(&self) -> bool {
         self.games.len() >= 2 && !self.stages.is_empty()
@@ -102,7 +117,7 @@ impl Menu {
         }
     }
     fn args(&self, host: Option<bool>) -> Vec<String> {
-        let [a, b] = self.seats.map(|s| self.fighter(s).choices[s.costume].clone());
+        let [a, b] = [0, 1].map(|i| self.pick(i).to_owned());
         let mut args = vec!["openkumite".into(), "--mode".into(), "crossover".into(), "--player".into(), a, "--opponent".into(), b, "--stage".into(), self.stages[self.stage].1.clone()];
         if let Some(host) = host {
             args.extend(["--online".into(), self.room.clone(), "--signal".into(), self.signal.clone()]);
@@ -111,7 +126,13 @@ impl Menu {
             }
             return args;
         }
-        let ai: Vec<_> = self.seats.iter().enumerate().filter(|(_, s)| s.cpu).map(|(i, _)| (i + 1).to_string()).collect();
+        for i in 2..self.count() {
+            args.extend([format!("--player{}", i + 1), self.pick(i).to_owned()]);
+        }
+        if self.count() == MAX && self.picker.teams {
+            args.push("--teams".into())
+        }
+        let ai: Vec<_> = self.seats[..self.count()].iter().enumerate().filter(|(_, s)| s.cpu).map(|(i, _)| (i + 1).to_string()).collect();
         if !ai.is_empty() {
             args.extend(["--ai".into(), ai.join(",")]);
         }
@@ -229,7 +250,7 @@ impl Menu {
                 push("PREVIOUS PAGE".into(), Action::Next((page + pages - 1) % pages), None);
             }
         } else if self.ready() {
-            for (i, s) in self.seats.iter().copied().enumerate() {
+            for (i, s) in self.seats[..2].iter().copied().enumerate() {
                 let key = format!("P{}", i + 1);
                 push(format!("{key} GAME"), Action::Edit(Field::Game(i)), Some(self.games[s.game].game.part().name().into()));
                 push(format!("{key} FIGHTER"), Action::Edit(Field::Fighter(i)), Some(self.fighter(s).label.to_uppercase()));
@@ -248,9 +269,18 @@ impl Menu {
     }
 }
 impl Screen {
+    pub(crate) fn suspend_cross(&mut self, inactive: bool) {
+        self.cross.picker.fx.suspend(inactive);
+    }
     /// Keep a successful launch's choices across the renderer handoff.
     /// No live window, input state or game data jobs belong to this menu.
     pub(crate) fn take_cross(&mut self) -> Menu {
+        self.cross.picker.clear_session();
+        self.cross.online = false;
+        if self.cross.show_picker() {
+            self.cross.picker.phase = Phase::Fighters;
+            self.cross.picker.ready.fill(false);
+        }
         std::mem::take(&mut self.cross)
     }
     pub(crate) fn open_cross(&mut self, menu: Menu, status: &Status) {
@@ -263,6 +293,9 @@ impl Screen {
         } else if self.cross.online {
             self.cross.online = false;
             self.go(Page::Cross, Some(Act::Cross(Action::Online)), status);
+        } else if self.cross.picker.list && self.cross.editing.is_none() {
+            self.cross.picker.list = false;
+            self.go(Page::Cross, None, status);
         } else if let Some(f) = self.cross.editing.take() {
             self.go(Page::Cross, Some(Act::Cross(Action::Edit(f))), status);
         } else {
@@ -271,6 +304,7 @@ impl Screen {
     }
     pub(super) fn select_cross(&mut self, a: Action, status: &Status) {
         match a {
+            Action::Leave => self.go(Page::Home, Some(Act::Cross(Action::Open)), status),
             Action::Open => self.commands.push(Command::Cross),
             Action::Edit(f) => {
                 self.cross.editing = Some(f);
@@ -319,5 +353,32 @@ impl Screen {
                 }
             }
         }
+    }
+}
+
+pub(crate) fn color(i: usize) -> Color32 {
+    let [r, g, b] = [[100, 203, 255], [255, 115, 89], [97, 231, 176], [198, 153, 255]][i];
+    Color32::from_rgb(r, g, b)
+}
+
+impl Screen {
+    pub(crate) fn render(&mut self, r: &mut kumite_render::Renderer, ui: &mut dyn kumite_render::Overlay, commands: &[Command]) -> anyhow::Result<()> {
+        // Hand the renderer straight to the fight. The highlight may have
+        // just settled, so avoid loading the same arena twice on this frame.
+        if commands.iter().any(|c| matches!(c, Command::PlayCross(_))) {
+            self.cross.picker.art.preview = None;
+            return Ok(());
+        }
+        if self.visual_cross()
+            && self.cross.picker.phase != Phase::Fighters
+            && let Some(root) = self.cross.picker.root.as_deref()
+        {
+            let id = &self.cross.stages[self.cross.stage].1;
+            return crate::crossover::Preview::show(&mut self.cross.picker.art.preview, r, ui, root, id, self.cross.picker.fx.still);
+        }
+        self.cross.picker.art.preview = None;
+        let cam = kumite_render::Camera::new(glam::Vec3::Z, glam::Vec3::ZERO, 1.);
+        r.render_with(&cam, &[], &[], &[], None, &[], Some(ui))?;
+        Ok(())
     }
 }

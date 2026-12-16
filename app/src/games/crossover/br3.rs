@@ -163,6 +163,7 @@ pub(super) struct Sounds {
     pub revert: Arc<[f32]>,
     pub ready: Arc<[f32]>,
     pub release: Arc<[f32]>,
+    pub effects: Vec<Arc<[f32]>>,
     pub voices: BTreeMap<u32, Arc<[f32]>>,
 }
 
@@ -180,22 +181,24 @@ fn load_audio(root: &Path, code: &str, fighter: &Fighter) -> Option<Sounds> {
     let mut pcm = mixer.render_offline(22 * 800);
     driver.apply(&mut mixer, [cue(18)]);
     pcm.extend(mixer.render_offline(48000));
+    let trim = |mut samples: Vec<f32>| -> Arc<[f32]> {
+        let end = samples.iter().rposition(|s| s.abs() > 0.00001).map_or(0, |i| (i + 2) & !1);
+        samples.truncate(end);
+        samples.into()
+    };
     let mut effect = |number| {
         driver.apply(&mut mixer, [SoundCmd::StopAll, cue(number)]);
-        mixer.render_offline(48000).into()
+        trim(mixer.render_offline(48000))
     };
     // BR3 sound requests 0x12b (revert) and 0x12d (either threshold).
-    let mut sounds = Sounds { change: pcm.into(), revert: effect(43), ready: effect(45), release: effect(44), voices: BTreeMap::new() };
+    let mut sounds = Sounds { change: pcm.into(), revert: effect(43), ready: effect(45), release: effect(44), effects: (0..39).map(effect).collect(), voices: BTreeMap::new() };
     if let Some(voice) = bank(2, &format!("CHR/{code}10")) {
         driver.apply(&mut mixer, [voice]);
-        for number in fighter.voice_entries() {
+        for number in (0..40).chain(fighter.voice_entries()) {
             sounds.voices.entry(number).or_insert_with(|| {
                 let line = SoundCmd::Play { number, bank: 0, param: Some(SeParam { flags: 32, bank: 2, ..Default::default() }) };
                 driver.apply(&mut mixer, [SoundCmd::StopAll, line]);
-                let mut samples = mixer.render_offline(3 * 48000);
-                let end = samples.iter().rposition(|s| s.abs() > 0.00001).map_or(0, |i| (i + 2) & !1);
-                samples.truncate(end);
-                samples.into()
+                trim(mixer.render_offline(3 * 48000))
             });
         }
     }

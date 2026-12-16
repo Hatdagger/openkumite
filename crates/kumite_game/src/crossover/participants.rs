@@ -54,6 +54,17 @@ impl Fighter {
         g.bodies[1] = g.bodies[0].clone();
         Ok(Self::Tekken(title, Box::new(g)))
     }
+    /// True if this adapter needs the shared sparring driver.
+    pub fn set_cpu(&mut self, enabled: bool, fighting: bool) -> bool {
+        match self {
+            Self::Tekken4(t) => t.fight.cpu_control = enabled && fighting,
+            Self::Doa(d, _) => d.f.sides[0].b0 = u8::from(!enabled || !fighting),
+            Self::BloodyRoar(b) => b.set_cpu(enabled),
+            Self::Psx(b) => b.set_cpu(enabled),
+            _ => return enabled,
+        }
+        false
+    }
     pub(super) fn form_index(&self) -> usize {
         match self {
             Self::BloodyRoar(b) => usize::from(b.shown_beast()),
@@ -183,7 +194,7 @@ impl Fighter {
             Self::BloodyRoar(g) => g.state.position.y = height,
         }
     }
-    fn confirm(&mut self, h: &mut Contact) {
+    pub(super) fn confirm(&mut self, h: &mut Contact) {
         match self {
             Self::Tekken(_, g) => g.fight.crossover_connected(h.blocked, h.counter),
             Self::Tekken4(g) => g.fight.p[0].crossover_connected(h.blocked, h.counter),

@@ -1,18 +1,74 @@
 # Experimental crossover
 
-Play a mixed match on desktop, Android or the web. Pick fighters from two different games in either order.
-Both slots accept Tekken 3, Tekken Tag Tournament, Tekken 4, Virtua Fighter 4 Evolution,
+Play a mixed match on desktop, Android or the web. Pick fighters from at least two games.
+All player slots accept Tekken 3, Tekken Tag Tournament, Tekken 4, Virtua Fighter 4 Evolution,
 Dead or Alive 2 Hardcore, Bloody Roar, Bloody Roar 2 and Bloody Roar 3. Use a keyboard, controllers or touch controls. Either side can also be CPU controlled.
 
 Open [Game data](../README.md#assets) in OpenKumite, or run `openkumite --game-data`.
 Convert your chosen games and arena into the same asset root. For example, a DOA2 fighter
 against a BR3 fighter on the DOA2 rig only needs the DOA2 and BR3 packs. Tekken 4 arenas load directly from the Tekken 4 pack.
 
-Choose **Cross-fight** on the Game data screen. Select a game, fighter, costume
-and control type for each side, then choose an arena and **Fight**. Use Next page
-and Previous page for larger lists. Picking the game already on the other side swaps
-both fighters and outfits while leaving control assignments in place. P2 starts on CPU.
-Escape returns to the picker. For direct launches use the commands below.
+## Local play
+
+Choose **Cross-fight** on the Game data screen or launch the picker directly on desktop
+with `openkumite --cross-fight-menu`. Select **2P**, **3P** or **4P**, or press
+**Start** on an extra controller during fighter selection. The first two seats start as humans.
+Each player can browse a different game, roster page and outfit at the same time.
+
+| Action | Controller | P1 keys | P2 keys | P3 keys | P4 numeric keypad |
+| --- | --- | --- | --- | --- | --- |
+| Move | D-pad or left stick | WASD | Arrows | IJKL | 8, 4, 5, 6 |
+| Change game | LB / RB | Q / E | [ / ] | U / O | 7 / 9 |
+| Game list | L3 | T | Apostrophe | P | 2 |
+| Change page | LT / RT | Z / C | Page Up / Down | B / V | − / + |
+| Outfit | X | X | Slash | H | 1 |
+| Random | Y | R | Period | Y | 3 |
+| Ready or confirm | A | F | Enter | N | 0 |
+| Unlock or back | B | G | Backspace | M | Decimal |
+
+Use the D-pad or left stick to browse. On a touchscreen, swipe left or right
+inside your panel to move to the next or previous fighter. Swipe up or down
+to move by row. Each finger stays with the panel where it started. Swiping
+also browses arenas. Tap **Ready** or **Fight** to confirm.
+
+Tap a control label or use the number keys 1–4 to switch a seat between human and CPU.
+With one controller, click the right stick to assign a free seat to the CPU. Lock in your fighter
+and choose for the CPU. **Start** opens the menu for an active player. **F1** opens it on a
+keyboard. The two-player **Text menu** retains the list picker and its swap shortcut.
+
+Use **Menu** to switch **Music**, **SFX** and **VFX** on or off independently for this
+selection session. Music comes from an installed arena pack. Each player has a distinct
+confirmation note and a highlight in their panel. The menu music stops as soon as you confirm the arena.
+The switches leave the fight audio and effects unchanged.
+
+In a duel, the first ready player reserves their game. In larger groups, multiple players may
+pick the same fighter in different outfits. Each costume is available once per fighter,
+including CPU picks. Simultaneous requests for the same outfit leave both players free to
+choose again. After everyone is ready, browse the arenas with the D-pad or tap a tile.
+The camera orbits the highlighted arena. Turn **VFX** off for a stationary view.
+Press **A**, tap **Fight** or tap the highlighted tile again to start immediately.
+The final result returns everyone to fighter select with the same lineup unlocked.
+**Escape** during a fight also returns to the picker.
+Use **Start** or **Enter** to skip one entrance, KO replay or result scene.
+During combat **Start** pauses local play and **Enter** leaves the fight running.
+
+Three and four players can fight in a free-for-all. **2 vs 2** pairs P1 with P3 and P2
+with P4. Each fighter targets a nearby opponent. Team members cannot damage each other.
+A knockout or ring-out removes a fighter from contention. The last player or team standing
+wins the round. At time up, the game compares remaining life, summed by team in 2 vs 2.
+Tied leaders draw. Group matches use a shared camera, individual life and Beast meters
+and a group result screen. The two-player mode retains cinematic intros, replays and victory poses.
+For multiplayer gameplay, bring a gamepad for each player beyond the two keyboard controls.
+
+The local command line accepts the exact fighter and outfit identifiers from the picker.
+Add `--player3` for three fighters and `--player4` for four. Add `--teams` for 2 vs 2.
+For example, this starts a match with two CPU players.
+
+```sh
+openkumite --assets ROOT --mode crossover \
+  --player t4:Yoshimitsu:1 --opponent br3:BAK:1 \
+  --player3 ttt:7:1 --player4 vf4:AKI:1 --teams --ai 3,4 --stage vf4:NOH
+```
 
 Pass the directory marked `ROOT` below to `--assets`. These are the individual pack locations.
 
@@ -27,7 +83,7 @@ ROOT/packs/br2/             (with engine/tables.okt)
 ROOT/packs/br3/             (with manifest.json, models/, game/ and audio/)
 ```
 
-With the BR3 pack installed, every Cross-fight uses BR3’s mirrored life bars, timer,
+With the BR3 pack installed, two-player Cross-fight uses BR3’s mirrored life bars, timer,
 name plates and round markers. A red strip holds the damage from a combo for 60 ticks
 after the last hit, then drains. Only BR3 fighters get the BR3 Beast gauge.
 These graphics come from your converted disc. Both players can use different HUD packs online.
@@ -48,7 +104,7 @@ VF4 converter pack format 10 (or its `export_cameras ELF OUTPUT` example to refr
 ### WebRTC rooms
 
 1. On each device, select the same fighters in the same order, outfits and arena in **Game data → Cross-fight**. Both devices need the same build and matching game data.
-2. Choose **Online** and enter the same room code of 1 to 16 letters or digits. Use the on-screen keys or a keyboard. **Done** keeps your entry.
+2. On the two-player arena screen choose **Online** and enter the same room code of 1 to 16 letters or digits. Use the on-screen keys or a keyboard. **Done** keeps your entry.
 3. Set **Server** to a Matchbox signalling endpoint reachable by both players. The default `ws://127.0.0.1:3536` works for two clients on one computer running `matchbox_server`. For separate devices, use a shared address. A page served over HTTPS needs `wss://`.
 4. Choose **Host as P1** on one side and **Join as P2** on the other. Each side plays one fighter. Online play overrides the local CPU selections for this match.
 
@@ -178,8 +234,7 @@ At maximum energy, add Guard to the change input for Hyper Beast. The gauge disa
 at the burst. Energy drops by 21 units per BR3 tick after the change. When it expires or the round ends, the
 fighter returns to human form and the gauge stays unavailable until a rematch.
 
-Space pauses, Enter starts
-a rematch and Escape exits. Omit `--ai 1` to play locally against a second person or use
+Space pauses. Enter skips the current entrance, replay or result scene. Escape exits. Omit `--ai 1` to play locally against a second person or use
 `--ai 2` to control Yoshimitsu. For an exhibition, use `--ai 1,2`.
 
 Choose any of the 14 BR3 fighters by name or three-letter pack code. For example,
@@ -345,7 +400,7 @@ whiffs, so a requested special that failed to come out is not counted.
 | Guard, punch, kick | U I O | J K L |
 | Beast change or Beast attack | P or I + O | H or K + L |
 
-Space pauses, Enter restarts the match and Escape exits. Losing window focus pauses and releases held keys.
+Space pauses. Enter skips one entrance, replay or result scene. It has no effect during combat. Escape exits. Losing window focus pauses and releases held keys.
 Both `--p1` and `--p2` use the selected fighter’s command notation. A match leaves the selected main game
 and progression records unchanged. Use `t3:NAME[:COSTUME]`, `ttt:NAME[:COSTUME]`, `t4:NAME[:BUTTON]`
 or `vf4:CODE`. For example, swap `--player br3:jenny --opponent vf4:JDK` to reverse their positions.

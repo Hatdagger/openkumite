@@ -438,6 +438,21 @@ impl Screen {
 
     /// A window event (in the window's pixels); true when the screen took it.
     pub fn event(&mut self, event: &WindowEvent) -> bool {
+        if let WindowEvent::Focused(active) = event {
+            self.suspend_cross(!active);
+        }
+        // On Android controller identity travels with the key event. Route
+        // those keys before interpreting a d-pad as keyboard arrows.
+        #[cfg(target_os = "android")]
+        if self.page == Page::Cross
+            && let WindowEvent::KeyboardInput { device_id, event, .. } = event
+            && self.gamepads.get_or_insert_with(crate::gamepad::Gamepads::new).key(*device_id, event.physical_key, event.state == ElementState::Pressed, event.repeat)
+        {
+            return true;
+        }
+        if self.visual_cross() && self.cross.pointer_event(event, self.input_scale(), self.pointer) {
+            return true;
+        }
         match event {
             WindowEvent::CursorMoved { position, .. } => {
                 let p = pos2(position.x as f32, position.y as f32) * self.input_scale();
@@ -503,6 +518,9 @@ impl Screen {
                 return false;
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                if self.visual_cross() && self.cross.key_press(&event.physical_key, event.repeat) {
+                    return true;
+                }
                 if self.page == Page::Cross && self.cross.text_key(&event.physical_key, event.text.as_deref()) {
                     return true;
                 }
@@ -537,6 +555,9 @@ impl Screen {
 
     /// A key pressed (or repeating); true when the screen took it.
     pub fn key(&mut self, physical: &PhysicalKey) -> bool {
+        if self.visual_cross() && self.cross.key_press(physical, false) {
+            return true;
+        }
         let Some(mut n) = key_nav(physical) else { return false };
         if self.shift && *physical == PhysicalKey::Code(KeyCode::Tab) {
             n = Nav::Up;
@@ -571,8 +592,12 @@ impl Screen {
     pub fn frame(&mut self, ctx: &egui::Context, status: &Status) -> Vec<Command> {
         install_fonts(ctx);
         self.ppp = ctx.pixels_per_point();
-        self.pads();
         self.follow(status);
+        if self.visual_cross() && status.outcome.is_none() && status.job.is_none() && status.copy.is_none() && status.pending.is_none() && !self.log {
+            self.cross_frame(ctx, status);
+            return std::mem::take(&mut self.commands);
+        }
+        self.pads();
         let rows = self.rows(status);
         // On entry highlight the disc that will unblock Play. Preserve explicit navigation and pointer focus.
         let acts: Vec<Act> = rows.iter().map(|r| r.act).collect();

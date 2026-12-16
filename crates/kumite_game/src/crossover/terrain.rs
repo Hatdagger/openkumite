@@ -1,6 +1,9 @@
 //! Render-only leg targets on the selected arena. Sample the same world pose
 //! for the skin and its accessories without feeding corrections into combat.
-use super::{Fighter, Match, Phase};
+use super::{
+    party::{Party, MAX},
+    Fighter, Match, Phase,
+};
 use crate::tekken::feet;
 use glam::{Mat4, Quat, Vec3};
 use std::{
@@ -36,23 +39,26 @@ impl Leg {
 #[derive(Default)]
 pub struct FootPlacement {
     grid: feet::GroundIndex,
-    legs: [[OnceLock<Option<[Leg; 2]>>; 2]; 2],
-    poses: [Option<Vec<Mat4>>; 2],
+    legs: [[OnceLock<Option<[Leg; 2]>>; 2]; MAX],
+    poses: [Option<Vec<Mat4>>; MAX],
 }
 
 impl FootPlacement {
     pub fn update(&mut self, game: &Match, ground: Option<&Arc<Vec<Vec3>>>) {
+        self.update_all(game, None, ground)
+    }
+    pub fn update_all(&mut self, game: &Match, party: Option<&Party>, ground: Option<&Arc<Vec<Vec3>>>) {
         let ground = ground.filter(|g| !g.is_empty());
-        self.poses = [None, None];
+        self.poses = Default::default();
         if ground.is_none() && game.doa2_ground.is_none() && game.floor.is_none() {
             return;
         }
         let surface = ground.map(|g| self.grid.surface(g));
-        for (i, f) in game.fighters.iter().enumerate() {
-            let v = &game.views[i];
+        for i in 0..party.map_or(2, Party::count) {
+            let (f, v, paired) = if let Some(p) = party { (p.fighter(game, i), p.view(game, i), p.pose(game, i)) } else { (&game.fighters[i], &game.views[i], game.pose_override[i].as_deref()) };
             // Authored partner poses must follow the thrower's hands. A replay
             // preserves these overrides and both fighters' airborne state.
-            if v.air || v.down || game.pose_override[i].is_some() {
+            if v.air || v.down || paired.is_some() {
                 continue;
             }
             if let (Fighter::Tekken(_, t), Some(surface)) = (f, surface.as_ref()) {
@@ -66,17 +72,17 @@ impl FootPlacement {
                 continue;
             }
             let Some(legs) = self.legs[i][f.form_index()].get_or_init(|| Leg::pair(f)) else { continue };
-            let floor = game.ground_height(v.position, i);
+            let floor = game.ground_height(v.position, i % 2);
             let sample = |p: Vec3| {
                 if let Some(g) = &game.doa2_ground {
                     (g.height(p.x, p.z), Vec3::from(g.normal(p.x, p.z)))
                 } else if let Some(surface) = &surface {
                     surface.under(p, floor + 0.6).unwrap_or((floor, Vec3::Y))
                 } else {
-                    (game.ground_height(p, i), Vec3::Y)
+                    (game.ground_height(p, i % 2), Vec3::Y)
                 }
             };
-            let mut pose = game.own_world_pose(i);
+            let mut pose = f.pose(0);
             if plant(&mut pose, legs, floor, v.forward, sample) {
                 f.finish_paired_skin(&mut pose);
                 self.poses[i] = Some(pose);
@@ -89,7 +95,7 @@ impl FootPlacement {
     }
 
     pub fn pose<'a>(&'a self, game: &'a Match, seat: usize) -> Option<&'a [Mat4]> {
-        game.pose_override[seat].as_deref().or(self.poses[seat].as_deref())
+        game.pose_override.get(seat).and_then(Option::as_deref).or(self.poses[seat].as_deref())
     }
 }
 
