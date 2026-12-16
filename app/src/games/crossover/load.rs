@@ -436,6 +436,7 @@ impl Runtime {
             eye: Vec3::new(0.0, 1.5, 4.5),
             effect_frames: 0,
             feet: Default::default(),
+            sway: Default::default(),
             grapple_camera_frames: [0; 2],
             preparation_frames: 0,
             sound_count: 0,
@@ -716,5 +717,66 @@ fn skip_one_scene_without_resetting_a_live_match() -> Result<()> {
     assert!(r.game.phase == CrossPhase::Over && r.game.wins.contains(&2));
     assert!(!r.request_skip());
     assert!(active > 0 && results >= 2);
+    Ok(())
+}
+
+#[cfg(all(test, not(any(target_arch = "wasm32", target_os = "android"))))]
+#[test]
+#[ignore = "needs local BR3, TTT and VF4 packs and a GPU"]
+fn uranus_chain_and_devil_tail_on_castle() -> Result<()> {
+    let root = PathBuf::from(std::env::var_os("OPENKUMITE_ASSETS").context("OPENKUMITE_ASSETS")?);
+    let args = ["--player", "br3:URA:1", "--opponent", "ttt:DevilAngel:1", "--stage", "vf4:CAS", "--no-intros"].map(String::from);
+    let mut run = Runtime::load(&root, &args, Renderer::headless(640, 360)?, None)?;
+    let (mut motion, mut fx) = (0.0f32, 0);
+    let mut actions = std::collections::BTreeSet::new();
+    for _ in 0..480 {
+        let mut pads = [Pad::default(); MAX];
+        let t = run.input_frame;
+        if t == 0 || (85..218).contains(&t) && t % 8 < 3 {
+            pads[0].buttons = 6;
+        }
+        run.step_all(pads)?;
+        if run.game.phase != CrossPhase::Fight {
+            continue;
+        }
+        run.draw(None)?;
+        let Fighter::Tekken(Title::Ttt, g) = &run.game.fighters[1] else { anyhow::bail!("missing Devil") };
+        let ch = &g.bodies[0].character;
+        assert_eq!(ch.cloth.len(), 5);
+        let (mut pose, mut place) = g.pose(0);
+        if let Some(world) = run.feet.pose(&run.game, 1) {
+            pose = world.to_vec();
+            place = glam::Mat4::IDENTITY;
+        }
+        let floor = run.game.ground_height(run.game.views[1].position, 1);
+        ensure!(floor > 3.);
+        let local = glam::Mat4::from_translation(Vec3::NEG_Y * floor) * place;
+        let old = pose[102].w_axis;
+        // A second draw at the same frame reads the cached chain.
+        let mut held = run.sway[1].clone();
+        held.apply(ch, run.game.frame, local, &mut pose, &[]);
+        motion = motion.max(old.distance(pose[102].w_axis));
+        let tail = pose[102];
+        held.apply(ch, run.game.frame, local, &mut pose, &[]);
+        assert!(tail.abs_diff_eq(pose[102], 1e-5));
+        let Some((_, f)) = run.game.beast() else { anyhow::bail!("missing Uranus") };
+        actions.insert(f.action());
+        if f.attack_effects().iter().any(|e| e.id == 1041) {
+            let Body::Beast(body) = &run.bodies[0] else { unreachable!() };
+            let mut sheets = vec![];
+            body.attacks.draw(&run.renderer, f, run.game.views[0].position, &mut sheets);
+            let points: Vec<_> = sheets.iter().flat_map(|s| s.1.iter().chain(&s.2)).map(|p| Vec3::from(p.pos)).collect();
+            ensure!(!points.is_empty() && points.iter().all(|p| p.is_finite() && p.distance(run.game.views[0].position) < 5.), "invalid effect vertices at frame {t}");
+            if let Some(dir) = std::env::var_os("OK_PICKER_SHOTS") {
+                write_png(&PathBuf::from(dir).join(format!("ura-{fx}.png")), &run.renderer.capture()?)?;
+            }
+            fx += 1;
+        }
+        if t >= 246 {
+            break;
+        }
+    }
+    eprintln!("Uranus actions {actions:?}, {fx} effect frames, Devil tail displacement {motion}");
+    ensure!(motion > 0.04 && fx > 0);
     Ok(())
 }

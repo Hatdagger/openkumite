@@ -3,6 +3,7 @@ use kumite_game::bloody_roar::{
     self,
     fight::br3::{GameImage, Machine},
 };
+mod attacks;
 mod change;
 
 use super::{norm, Context, Path, Renderer, Result, SkinVertex, SkinnedModel};
@@ -17,6 +18,7 @@ mod director;
 pub(super) struct Body {
     pub name: String,
 
+    pub(super) attacks: attacks::Attacks,
     pub(super) change: change::Change,
     pub(super) sounds: Option<Sounds>,
     forms: [Vec<SkinnedModel>; 2],
@@ -211,7 +213,7 @@ impl Body {
         let shots = director::Shots::new(&fighter, &models);
         let forms = [upload(r, &models[0], look)?, upload(r, &models[1], look)?];
         let sounds = if sound { load_audio(root, &code, &fighter) } else { None };
-        Ok((Self { name, forms, shots, height: top, change: change::Change::load(r, root).context("load BR3 transformation effects")?, sounds }, fighter))
+        Ok((Self { name, forms, shots, height: top, attacks: attacks::Attacks::new(root), change: change::Change::load(r, root).context("load BR3 transformation effects")?, sounds }, fighter))
     }
 
     pub fn draw(&self, r: &Renderer, f: &Fighter, paired: Option<&[Mat4]>) -> Vec<&SkinnedModel> {

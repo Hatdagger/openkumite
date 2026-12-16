@@ -5,7 +5,28 @@ use super::{title::FightChoice, Machine};
 
 const SLOTS: u32 = 0x001f_54f8;
 
+// The stage, body, shadow and HUD belong to the host. The form-change
+// ring, two flares and electricity have their own camera-aware pass.
+fn move_model(key: &[u8]) -> Option<([u8; 3], u16)> {
+    if key.len() != 12 || !key[..4].eq_ignore_ascii_case(b"chr/") || key[7] != b'/' || !key[4..7].iter().all(u8::is_ascii_alphabetic) || !key[8..].iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let set = [key[4], key[5], key[6]].map(|c| c.to_ascii_uppercase());
+    let id = std::str::from_utf8(&key[8..]).ok()?.parse::<u16>().ok()?;
+    if id < 1000 || (set == *b"CMN" && matches!(id, 1017 | 1018 | 1025)) {
+        return None;
+    }
+    Some((set, id))
+}
+
 impl Machine {
+    pub(crate) fn guest_effects(&self) -> impl Iterator<Item = ([u8; 3], u16, &super::draw::Draw3d)> {
+        self.draws3d.iter().filter_map(|d| {
+            let (set, id) = move_model(self.ram.slice(d.set + super::texsets::R_NAME, 12))?;
+            Some((set, id, d))
+        })
+    }
+
     pub(crate) fn guest_start(&mut self, code: &str, costume: u8) -> Option<[u32; 2]> {
         let id = (1..=14).find(|i| self.ram.cstr(self.ram.r32(0x001f_8de0 + i * 4)) == code)?;
         // Keep BR3's script branches and hit confirms. Use its highest skill
@@ -111,5 +132,14 @@ mod tests {
         vm.finish_contact(fighter, other);
         assert_eq!(vm.ram.r32(fighter + 0x12c), 0x1001_4000);
         assert_eq!(vm.ram.r32(other + 0x14c), 0);
+    }
+}
+
+#[test]
+fn attack_draws_exclude_the_source_scene_and_transformation() {
+    assert_eq!(move_model(b"chr/cmn/1041"), Some((*b"CMN", 1041)));
+    assert_eq!(move_model(b"CHR/URA/1854"), Some((*b"URA", 1854)));
+    for name in ["CHR/ALI/0000", "CHR/URA/0011", "chr/cmn/1017", "CHR/CMN/1025", "STG/001/0000", "chr/../foo", "chr/../a/123", "chr/ura/1/00"] {
+        assert!(move_model(name.as_bytes()).is_none());
     }
 }

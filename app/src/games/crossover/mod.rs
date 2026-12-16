@@ -143,6 +143,7 @@ struct Runtime {
     effect_root: PathBuf,
     game: Match,
     feet: kumite_game::crossover::FootPlacement,
+    sway: [tekken::Cloth; MAX],
     bodies: [Body; 2],
     party: Option<Box<Party>>,
     guests: Vec<(Body, String)>,
@@ -179,6 +180,7 @@ struct Runtime {
 
 impl Runtime {
     fn restart(&mut self) {
+        self.sway = Default::default();
         if let Some(p) = self.party.as_mut() {
             p.restart(&mut self.game)
         } else {
@@ -263,6 +265,9 @@ impl Runtime {
         self.preparation_frames += u64::from(phase == CrossPhase::Ready);
         if phase != CrossPhase::Replay && self.game.phase == CrossPhase::Replay {
             self.replay_start = Some(self.game.frame);
+        }
+        if phase != self.game.phase && matches!(self.game.phase, CrossPhase::Ready | CrossPhase::Replay | CrossPhase::Result) {
+            self.sway = Default::default();
         }
         self.feet.update_all(&self.game, self.party.as_deref(), self.scene.as_ref().map(|s| &s.ground));
         for (i, body) in self.bodies.iter_mut().chain(self.guests.iter_mut().map(|g| &mut g.0)).enumerate() {
@@ -595,7 +600,7 @@ impl Runtime {
         if vf_landed && let Some(i) = g.seat(Title::Vf4) {
             self.vfx.burst_at(3, g.views[i].position, None, false, 0.0);
         }
-        if !self.vfx.sprites().is_empty() || g.beast().and_then(|(_, b)| b.change_frame()).is_some() {
+        if !self.vfx.sprites().is_empty() || g.beast().is_some_and(|(_, b)| b.change_frame().is_some() || !b.attack_effects().is_empty()) {
             self.effect_frames += 1;
         }
     }
@@ -755,6 +760,14 @@ impl Runtime {
                         pose = world.to_vec();
                         place = glam::Mat4::IDENTITY;
                     }
+                    if matches!(f, Fighter::Tekken(Title::Ttt, _)) && !character.cloth.is_empty() {
+                        let pos = self.party.as_ref().map_or_else(|| game.views[i].position, |p| p.view(game, i).position);
+                        // Tag solves the chain against y = 0. Only the simulation
+                        // transform is floor-relative, including paired world poses.
+                        let local = glam::Mat4::from_translation(Vec3::NEG_Y * game.ground_height(pos, i % 2)) * place;
+                        let walls = game.walls.as_ref().map_or(&[][..], |w| &w.segments[..]);
+                        self.sway[i].apply(character, game.frame, local, &mut pose, walls);
+                    }
                     let skin = character.skin_matrices(&pose, place);
                     r.update_bones(model, &skin);
                     if self.party.is_none() && self.doa_stage.is_some() && game.beast().is_some() && intro.is_none() && game.pose_override[1 - i].is_none() {
@@ -827,6 +840,7 @@ impl Runtime {
             && game.pose_override[i].is_none()
             && (matches!(game.phase, CrossPhase::Fight | CrossPhase::Ko | CrossPhase::Replay) || game.result_focus() == Some(i))
         {
+            body.attacks.draw(r, f, game.views[i].position, &mut sheets);
             body.change.draw(f, game.views[i].position, &mut cam, &mut sheets);
         }
         if let Some(p) = &self.party {
@@ -835,6 +849,7 @@ impl Runtime {
                     && !p.out[i]
                     && p.pose(game, i).is_none()
                 {
+                    b.attacks.draw(r, f, p.view(game, i).position, &mut sheets);
                     b.change.draw(f, p.view(game, i).position, &mut cam, &mut sheets)
                 }
             }

@@ -8,7 +8,7 @@ use kumite_game::tekken::vfx::{Blend, Sprite};
 use kumite_render::{Camera, StaticVertex, Texture};
 use std::sync::Arc;
 
-type Sheet = (Arc<Texture>, Vec<StaticVertex>, Vec<StaticVertex>, Vec<StaticVertex>);
+pub(super) type Sheet = (Arc<Texture>, Vec<StaticVertex>, Vec<StaticVertex>, Vec<StaticVertex>);
 
 struct Mesh(Vec<(Arc<Texture>, Vec<StaticVertex>)>);
 

@@ -52,6 +52,12 @@ The final result returns everyone to fighter select with the same lineup unlocke
 Use **Start** or **Enter** to skip one entrance, KO replay or result scene.
 During combat **Start** pauses local play and **Enter** leaves the fight running.
 
+Tekken Tag costumes use their original per-joint sway settings, including
+Devil’s five tail joints. The chain follows the displayed pose and uses the
+local arena floor. BR3 fighters keep the attack models drawn by their move
+scripts alongside each replay pose. For example, Uranus’s Beast chain draws
+a flash on each fist. Transformations and contact sparks remain separate.
+
 Three and four players can fight in a free-for-all. **2 vs 2** pairs P1 with P3 and P2
 with P4. Each fighter targets a nearby opponent. Team members cannot damage each other.
 A knockout or ring-out removes a fighter from contention. The last player or team standing

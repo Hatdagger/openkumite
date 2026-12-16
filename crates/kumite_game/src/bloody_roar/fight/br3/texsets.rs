@@ -41,7 +41,7 @@ pub const R_TABLE: u32 = 0xb * 4;
 const R_SIZE: u32 = 0xc * 4;
 pub const R_IMAGES: u32 = 0xd * 4;
 const R_CLUTS: u32 = 0xe * 4;
-const R_NAME: u32 = 0x13 * 4;
+pub(super) const R_NAME: u32 = 0x13 * 4;
 
 /// A power of two at least `n` (the GS's texture sizes), 2..0x400.
 fn pow2(n: i32) -> i32 {

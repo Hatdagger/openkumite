@@ -9,6 +9,18 @@ use kumite_sim::crossover::{Attack, Level, Sweep};
 use presentation::Presentation;
 use std::{collections::BTreeMap, sync::Arc};
 
+/// One native move effect, in the same metre space as the fighter's live
+/// skin. Kept with the presentation sample so replay needs no running VM.
+pub struct AttackEffect {
+    pub set: [u8; 3],
+    pub id: u16,
+    pub matrices: Vec<Mat4>,
+    pub hidden: Vec<bool>,
+    pub part: Option<u32>,
+    pub additive: bool,
+    pub alpha: f32,
+}
+
 /// Slots in the BR3 skeleton are stable across costumes. The glTF joint indices are not.
 pub struct Pose {
     pub slots: [Vec3; 21],
@@ -251,6 +263,10 @@ impl Fighter {
 
     pub fn changing(&self) -> bool {
         self.state.live.as_ref().is_some_and(|l| l.action == 0xbe)
+    }
+
+    pub fn attack_effects(&self) -> &[AttackEffect] {
+        self.state.live.as_ref().map_or(&[], |s| &s.effects)
     }
 
     pub fn effect_joints(&self) -> [Vec3; 21] {

@@ -53,6 +53,7 @@ pub(super) struct Sample {
     pub pose: Pose,
     pub view: View,
     pub action: u32,
+    pub effects: Vec<AttackEffect>,
     pub stunned: bool,
     pub free: bool,
     pub form: bool,
@@ -64,12 +65,15 @@ fn point(r: &Ram, a: u32) -> Vec3 {
 }
 
 fn matrix(r: &Ram, a: u32) -> Mat4 {
-    let mut m = Mat4::from_cols_array_2d(&std::array::from_fn(|k| r.rv4(a + 16 * k as u32)));
+    game_matrix(&std::array::from_fn(|k| r.rv4(a + 16 * k as u32)))
+}
+fn game_matrix(raw: &[[f32; 4]; 4]) -> Mat4 {
+    let mut m = Mat4::from_cols_array_2d(raw);
     let flip = Vec3::new(1., -1., -1.).extend(1.);
     m.x_axis *= flip;
     m.y_axis *= -flip;
     m.z_axis *= -flip;
-    m.w_axis = point(r, a + 48).extend(1.);
+    m.w_axis = (m.w_axis * flip * 0.01).truncate().extend(1.);
     m
 }
 
@@ -386,7 +390,15 @@ impl Runtime {
         s.connected = false;
         s.transition = None;
         let linked = drive.as_ref().is_some_and(|d| !d.finished);
-        s.live = Some(Arc::new(Sample { drive, pose, view, action, stunned: flags & 0x38000 != 0, free: state & 0x10000 != 0 && flags & 0x8000_0000 == 0, form: shown }));
+        let effects = self
+            .vm
+            .guest_effects()
+            .map(|(set, id, draw)| {
+                let matrices = draw.matrices.iter().map(|raw| local * game_matrix(raw)).collect();
+                AttackEffect { set, id, matrices, part: draw.part, hidden: draw.hidden.clone(), additive: draw.additive(), alpha: draw.fixed_alpha().map_or(1., |a| f32::from(a) / 128.) }
+            })
+            .collect();
+        s.live = Some(Arc::new(Sample { drive, pose, view, action, effects, stunned: flags & 0x38000 != 0, free: state & 0x10000 != 0 && flags & 0x8000_0000 == 0, form: shown }));
         // Keep the internal arena centred without changing world displacement.
         // Translating just the attacker would break a paired motion.
         if linked {
