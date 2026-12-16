@@ -559,8 +559,12 @@ T4 Hwoarang exposed a separate mismatch: his standing head-to-ankle span is
 The crossover now derives a fixed ratio from these bind skeleton landmarks
 (head and both ankles): 0.946058 for Hwoarang, about a 5.4% reduction. This
 excludes hair and shoes and never resizes a fighter according to a crouched pose.
-The matching TTT roster entry is already required by the experimental T4
-crossover loader. Missing or implausible landmarks retain native units.
+The launcher applies the same calibration before uploading either seat's
+vertices. The shared Tag reference spans are measured in metres and checked
+against the converted packs. They are independent of which packs a peer has
+mounted. Eddy uses his own reference on Christie's third model. Fighters
+without a comparable rig and models with invalid landmarks keep native units.
+The network handshake includes the scale and the rig revision.
 
 This ratio applies at the T4 adapter boundary to rendering, attack/defense/body
 volumes, movement, incoming force limits, throw placement and retargeting,
@@ -578,7 +582,27 @@ models stand at their profile heights, so every TTT fighter keeps its own size
 relative to the others. The owned-pack test `ttt_scale_is_the_packs_median`
 checks the constant.
 
-DOA2 needs no calibration: its unit is the metre. Against the profile heights of the
+The PlayStation Bloody Roar renderer and paired animations use the same
+BR1 conversion, 256/300, for both bone lengths and mesh offsets. The partner's
+hip stays at the original world position. BR2 uses the scene scale directly.
+Tag poses identify knees and elbows by the joints carrying the feet and hands
+when a costume reverses the usual twist nodes, as on Jin's model 702.
+
+The [DOA2 manual](https://db.hfsplay.fr/files/2020/01/09/Dead_or_Alive_2_Limited_Edition_Jap_jKaVij0.pdf#page=29)
+lists Ayane at 157 cm. On the US Hardcore disc all eight costumes have a
+1.2768 m head-joint to ankle span, shared with Kasumi. The converter copies
+the coordinates of all 23 bone offsets per skeleton from the executable
+(table at 0x52ED40). Costumes, footwear and posture change the silhouette.
+The original skeleton sets each fighter's proportions.
+
+Run the full picker through the live loader with all eight converted packs
+and a graphics device using the following command.
+
+```
+OPENKUMITE_ASSETS=ROOT cargo test --release -p openkumite --lib crossover_roster_stature -- --ignored
+```
+
+DOA2 needs no calibration. Its unit is the metre. Against the profile heights of the
 [Dreamcast manual](https://archive.org/download/Dead_or_Alive_2_2000_Tecmo_US/Dead_or_Alive_2_2000_Tecmo_US.pdf#page=11)
 (Kasumi and Ayane 5'2", Lei Fang 5'4", Jann Lee 5'8", Tina 5'9", Hayabusa 5'10", Zack
 5'11", Bass 6'5"), the converted models' standing opaque meshes (sole to crown; the hair is

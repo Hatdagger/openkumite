@@ -84,7 +84,7 @@ impl Fighter {
             Self::Tekken4(t) => Rig::character(&t.characters[role], Some(t.crossover_scale())),
             Self::Virtua(v) => Rig::vf4(&v.setup.fighters[role].joints),
             Self::Doa(_, ch) => Rig::doa2(ch),
-            Self::Psx(b) => Rig::psx(b.model()),
+            Self::Psx(b) => Rig::psx(b.model(), b.title),
             Self::BloodyRoar(b) => b.rig(),
         })
     }

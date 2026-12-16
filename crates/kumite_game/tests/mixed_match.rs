@@ -26,9 +26,7 @@ impl Fixture for Match {
         g
     }
     fn use_t4(&mut self, mut t: tekken::t4::T4Fight) {
-        if let Fighter::Tekken(_, g) = &self.fighters[0] {
-            t.crossover_calibrate(&g.bodies[0].character);
-        }
+        t.crossover_calibrate();
         self.replace(0, Fighter::Tekken4(Box::new(t)));
     }
     fn t4(&self) -> Option<&tekken::t4::T4Fight> {

@@ -131,8 +131,23 @@ impl Network {
 
 // Exclude local paths, music, HUD, controls, display options and player number.
 fn fingerprint(root: &Path, lineup: &Lineup, game: &Match) -> Result<u64> {
-    let mut key =
-        format!("cross-v1|{}|{:?}|{:?}|{:?}|{:?}|{}|{}|{:?}", env!("CARGO_PKG_VERSION"), lineup.players[0], lineup.players[1], lineup.stage, game.spawn, game.rounds, game.round_frames, game.phase);
+    let mut key = format!(
+        "cross-v1-rig2|{}|{:?}|{:?}|{:?}|{:?}|{}|{}|{:?}",
+        env!("CARGO_PKG_VERSION"),
+        lineup.players[0],
+        lineup.players[1],
+        lineup.stage,
+        game.spawn,
+        game.rounds,
+        game.round_frames,
+        game.phase
+    );
+    // A size mismatch also changes attack volumes, displacement and throw contacts.
+    for f in &game.fighters {
+        if let Fighter::Tekken4(t) = f {
+            key.push_str(&format!("|t4-scale={}", t.crossover_scale().to_bits()));
+        }
+    }
     for part in lineup.packs() {
         let pack = root.join("packs").join(part.kind());
         let mut path = pack.join("manifest.json");

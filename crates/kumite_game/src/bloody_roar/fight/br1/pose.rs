@@ -19,6 +19,18 @@ pub type M = [[i32; 3]; 3];
 
 pub const IDENTITY: M = [[0x1000, 0, 0], [0, 0x1000, 0], [0, 0, 0x1000]];
 
+/// BR1 stores 256 game units per model unit. The shared PS1 scene uses 300 units per metre.
+pub const MODEL_SCALE: f32 = 256.0 / 300.0;
+
+/// A node's world (4.12 matrix, game units) → glTF space of the renderer, the model in 1/256 units.
+pub fn to_gltf(wm: &M, wt: [i32; 3]) -> glam::Mat4 {
+    use glam::{Mat4, Vec4};
+    let k = MODEL_SCALE / 4096.0;
+    let s = [1.0, -1.0, -1.0];
+    let col = |j: usize| Vec4::new(wm[0][j] as f32 * s[0] * s[j] * k, wm[1][j] as f32 * s[1] * s[j] * k, wm[2][j] as f32 * s[2] * s[j] * k, 0.0);
+    Mat4::from_cols(col(0), col(1), col(2), Vec4::new(wt[0] as f32 / 300.0, -wt[1] as f32 / 300.0, -wt[2] as f32 / 300.0, 1.0))
+}
+
 /// Nodes 0..18 of every form: the base skeleton the sampler and the matrices run on (19.. are chain nodes).
 pub const BASE_NODES: usize = 19;
 

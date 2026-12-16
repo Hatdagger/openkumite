@@ -230,7 +230,7 @@ impl Rig {
     pub fn doa2(c: &Character) -> Self {
         Self { kind: c.nodes.iter().map(|n| doa2(&n.name)).collect(), ..Self::character(c, None) }
     }
-    pub fn psx(m: &crate::bloody_roar::formats::gltf_model::ModelData) -> Self {
+    pub fn psx(m: &crate::bloody_roar::formats::gltf_model::ModelData, title: super::Title) -> Self {
         use Joint::*;
         let parent: Vec<_> = m.joints.iter().map(|&i| m.nodes[i].parent.and_then(|p| m.joints.iter().position(|&n| n == p))).collect();
         let slots = [
@@ -252,15 +252,20 @@ impl Rig {
             Some(ElbowR),
             Some(HandR),
         ];
-        Self {
-            slots: Default::default(),
-            order: order(&parent),
-            parent,
-            units: 1.,
-            bind: m.inverse_bind.iter().map(|b| b.inverse()).collect(),
-            kind: (0..m.joints.len()).map(|i| slots.get(i).copied().flatten()).collect(),
-            torso_driver: None,
-        }
+        // BR1 imports are authored at 1/256. The regular PS1 pose converts
+        // to 1/300, and the paired pose must do so for both bone lengths
+        // and skinned vertex offsets, leaving the world-space hip anchor alone.
+        let units = if title == super::Title::Br1 { crate::bloody_roar::fight::br1::pose::MODEL_SCALE } else { 1. };
+        let bind = m
+            .inverse_bind
+            .iter()
+            .map(|b| {
+                let mut joint = b.inverse();
+                joint.w_axis = (joint.w_axis.truncate() * units).extend(1.);
+                joint
+            })
+            .collect();
+        Self { slots: Default::default(), order: order(&parent), parent, units, bind, kind: (0..m.joints.len()).map(|i| slots.get(i).copied().flatten()).collect(), torso_driver: None }
     }
     pub fn br3(bones: &[super::br3::Bone]) -> Self {
         // The arm and leg chains are adjacent slots in the original BR3 rig.
@@ -333,5 +338,29 @@ impl Rig {
         }
         // The model's inverse binds and vertices remain in their own units.
         world.into_iter().map(|m| m * Mat4::from_scale(Vec3::splat(self.units))).collect()
+    }
+}
+
+#[test]
+fn paired_ps1_rigs_keep_their_native_scale_about_the_hips() {
+    use super::Title;
+    use crate::bloody_roar::formats::gltf_model::{ModelData, Node};
+    let mut model = ModelData::empty();
+    // Real PS1 slot indices: hips 4, thigh 5, knee 6. Nonzero hip
+    // coordinates catch accidentally scaling the source's world position.
+    for i in 0usize..=6 {
+        model.nodes.push(Node { name: format!("bone_{i:02}"), parent: i.checked_sub(1), t: Vec3::ZERO, r: Quat::IDENTITY, s: Vec3::ONE });
+        model.joints.push(i);
+        model.inverse_bind.push(Mat4::from_translation(Vec3::Y * i as f32 * 0.5));
+    }
+    let source = Rig::psx(&model, Title::Br2);
+    let origin = Vec3::new(3., 5., -4.);
+    let pose = [Mat4::from_rotation_translation(Quat::from_rotation_z(0.7), origin); 7];
+    for (title, scale) in [(Title::Br1, 256. / 300.), (Title::Br2, 1.)] {
+        let mapped = Rig::psx(&model, title).map(&source, &pose);
+        assert!(mapped[4].w_axis.truncate().abs_diff_eq(origin, 0.00001));
+        let leg = mapped[5].w_axis.distance(mapped[6].w_axis);
+        assert!((leg - 0.5 * scale).abs() < 0.00001);
+        assert!((mapped[6].x_axis.length() - scale).abs() < 0.00001);
     }
 }

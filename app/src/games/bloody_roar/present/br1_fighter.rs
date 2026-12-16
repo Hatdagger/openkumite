@@ -18,9 +18,10 @@
 //! state starts them again from rest.
 
 use crate::games::bloody_roar::fight::br1::object::Br1Fighter;
+use crate::games::bloody_roar::fight::br1::pose::to_gltf;
 use crate::games::bloody_roar::fight::br1::res::Br1Res;
 use crate::games::bloody_roar::formats::gltf_model::ModelData;
-use glam::{Mat4, Vec4};
+use glam::Mat4;
 
 type Mi = [[i64; 3]; 3];
 const IDI: Mi = [[4096, 0, 0], [0, 4096, 0], [0, 0, 4096]];
@@ -62,14 +63,6 @@ impl Rig {
         }
         Self { node, obj }
     }
-}
-
-/// A node's world (4.12 matrix, game units) → glTF space of the renderer, the model in 1/256 units.
-fn to_gltf(wm: &[[i32; 3]; 3], wt: [i32; 3]) -> Mat4 {
-    let k = 256.0 / 300.0 / 4096.0;
-    let s = [1.0, -1.0, -1.0];
-    let col = |j: usize| Vec4::new(wm[0][j] as f32 * s[0] * s[j] * k, wm[1][j] as f32 * s[1] * s[j] * k, wm[2][j] as f32 * s[2] * s[j] * k, 0.0);
-    Mat4::from_cols(col(0), col(1), col(2), Vec4::new(wt[0] as f32 / 300.0, -wt[1] as f32 / 300.0, -wt[2] as f32 / 300.0, 1.0))
 }
 
 /// The joint matrices of `m` (rig `rig`) for core `f`'s current form, the chain nodes' worlds from `chains`, and the

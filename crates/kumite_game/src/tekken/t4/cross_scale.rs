@@ -4,10 +4,32 @@ use super::*;
 use crate::tekken;
 use kumite_sim::crossover::{Contact, Grab, Sweep, View};
 
+// Cross-fight can load T4 without mounting Tag. These are head-to-ankle
+// distances in metres measured on the shared Tag rigs, rounded to 0.01 mm.
+// The pack test checks them against the original model records. Keeping them
+// independent of locally installed games also keeps rollback deterministic.
+pub(super) fn tag_span(character: u16, costume: u8) -> Option<f32> {
+    Some(match character {
+        0 | 2 => 1.462,              // Paul, Lei
+        1 | 6 | 9 => 1.442,          // Law, Hwoarang, Jin
+        3 => 1.54972,                // King
+        4 => 1.48715,                // Yoshimitsu
+        5 => 1.43892,                // Nina
+        7 => 1.36246,                // Xiaoyu
+        8 if costume == 2 => 1.5351, // Eddy, only on Christie's third model
+        10 => 1.3754,                // Julia
+        12 => 1.49124,               // Bryan
+        13 | 15 => 1.41316,          // Heihachi, Lee / Violet
+        14 => 1.45012,               // Kazuya
+        _ => return None,
+    })
+}
+
 fn stature(c: &Character, names: [&str; 3]) -> Option<f32> {
     let joint = |name| {
         let j = c.joints.iter().position(|&n| c.nodes[n].name == name)?;
-        Some(c.inverse_bind.get(j)?.inverse().w_axis.y)
+        let m = c.inverse_bind.get(j)?;
+        (m.is_finite() && m.determinant().abs() > f32::EPSILON).then(|| m.inverse().w_axis.y)
     };
     Some(joint(names[0])? - (joint(names[1])? + joint(names[2])?) * 0.5)
 }
@@ -23,9 +45,9 @@ fn sweeps(volumes: &mut [Sweep], scale: f32) {
 impl T4Fight {
     /// Match the same fighter's standing head-to-ankle span in the metre-based
     /// TTT roster. Hair, footwear and animated crouching never affect this ratio.
-    pub fn crossover_calibrate(&mut self, reference: &Character) {
+    pub fn crossover_calibrate(&mut self) {
         let previous = self.crossover_scale;
-        let target = stature(reference, ["head", "foot_A", "foot_B"]);
+        let target = tag_span(self.lists[0].character, self.costume[0]);
         let source = stature(&self.characters[0], ["bone_003", "bone_015", "bone_019"]);
         self.crossover_scale = target.zip(source).map_or(1.0, |(a, b)| a / (b / tekken::UNITS));
         if !self.crossover_scale.is_finite() || !(0.75..=1.25).contains(&self.crossover_scale) {

@@ -597,6 +597,23 @@ pub fn tag_warmup_files(assets: &Assets, records: &[usize]) -> Vec<std::path::Pa
     files.into_iter().collect()
 }
 
+/// Tag's numbered twist copies normally sit next to the animated joint.
+/// In some costumes (Jin, model 702), the numbered joint carries the hand
+/// or foot, with the unsuffixed node under it. Follow that chain for motion,
+/// contacts and foreign poses. Leave child helpers in their local bind frames.
+fn tag_limb_names(nodes: &mut [kumite_assets::Node]) {
+    for (end, joint) in [("hand_A", "forearm_A"), ("hand_B", "forearm_B"), ("foot_A", "shin_A"), ("foot_B", "shin_B")] {
+        let Some(driver) = nodes.iter().find(|n| n.name == end).and_then(|n| n.parent) else { continue };
+        let Some(parent) = nodes.get(driver) else { continue };
+        if parent.name.split_once('.').is_some_and(|(stem, _)| stem == joint)
+            && let Some(helper) = nodes.iter().position(|n| n.name == joint && n.parent == Some(driver))
+        {
+            nodes[driver].name = joint.into();
+            nodes[helper].name = format!("{joint}_helper");
+        }
+    }
+}
+
 /// `common`: the common set's move count.
 fn load_body(assets: &Assets, record: usize, rules: &serde_json::Value, index: &MovesetIndex, common: usize) -> Result<(Body, Arc<Moveset>)> {
     let gd = assets.root.join("gamedata");
@@ -637,6 +654,9 @@ fn load_body(assets: &Assets, record: usize, rules: &serde_json::Value, index: &
         && let Err(e) = character.add_t4_clips(&bytes)
     {
         log::warn!("the Tekken 4 wall motions on model {record}: {e:#}");
+    }
+    if tag {
+        tag_limb_names(&mut character.nodes);
     }
     let hands = entry.hands.as_ref().and_then(|h| hands::Poses::new(&character, h));
     let face = entry.face.as_ref().and_then(|f| tagface::Poses::new(&character, f));
@@ -2993,4 +3013,26 @@ pub fn parse_script(s: &str) -> Result<Vec<Pad>> {
         out.extend(std::iter::repeat_n(p, n));
     }
     Ok(out)
+}
+
+#[test]
+fn tag_limb_driver_is_the_parent_of_the_hand_or_foot() {
+    let node = |name: &str, parent| kumite_assets::Node { name: name.into(), parent, translation: Vec3::ZERO, rotation: glam::Quat::IDENTITY };
+    let mut nodes = [
+        node("forearm_A", Some(1)),
+        node("forearm_A.1", None),
+        node("hand_A", Some(1)),
+        node("shin_B", Some(4)),
+        node("shin_B.1", None),
+        node("foot_B", Some(4)),
+        node("shin_A", None),
+        node("shin_A.1", None),
+        node("foot_A", Some(6)),
+    ];
+    tag_limb_names(&mut nodes);
+    assert_eq!(nodes[1].name, "forearm_A");
+    assert_eq!(nodes[4].name, "shin_B");
+    assert!(!nodes[0].name.contains('.') && !nodes[3].name.contains('.'));
+    assert_eq!(nodes[6].name, "shin_A");
+    assert_eq!(nodes[7].name, "shin_A.1");
 }

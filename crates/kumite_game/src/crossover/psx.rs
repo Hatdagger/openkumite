@@ -287,7 +287,7 @@ impl Guest {
                 .iter()
                 .map(|&i| {
                     let n = m.nodes[i].name.strip_prefix("bone_").and_then(|s| s.parse::<usize>().ok()).unwrap_or(0);
-                    md.get(n).map_or(xf, |d| xf * joint(&d.wm, d.wt))
+                    md.get(n).map_or(xf, |d| xf * fight::br1::pose::to_gltf(&d.wm, d.wt))
                 })
                 .collect();
         }
@@ -299,13 +299,6 @@ impl Guest {
         let place = xf * Mat4::from_translation(Vec3::new(o[0], -o[1], -o[2]) / 300.) * self.sim.transform(0);
         m.joints.iter().map(|&i| place * globals[i]).collect()
     }
-}
-
-pub fn joint(wm: &[[i32; 3]; 3], wt: [i32; 3]) -> Mat4 {
-    let k = 256.0 / 300.0 / 4096.0;
-    let s = [1., -1., -1.];
-    let col = |j: usize| glam::Vec4::new(wm[0][j] as f32 * s[0] * s[j] * k, wm[1][j] as f32 * s[1] * s[j] * k, wm[2][j] as f32 * s[2] * s[j] * k, 0.);
-    Mat4::from_cols(col(0), col(1), col(2), metres(wt).extend(1.))
 }
 
 #[test]

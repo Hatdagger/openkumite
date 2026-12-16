@@ -702,10 +702,17 @@ mod tests {
             .filter_map(|&(m, i)| {
                 let a = Character::load(&ttt.join(format!("characters/model_{m}.glb"))).ok()?;
                 let b = Character::load(&t4.join(format!("assets/t4/fighters/{i:02}.glb"))).ok()?;
-                Some(span(&b, ["bone_003", "bone_015", "bone_019"])? / tekken::UNITS / span(&a, ["head", "foot_A", "foot_B"])?)
+                let target = span(&a, ["head", "foot_A", "foot_B"])?;
+                let reference = super::cross_scale::tag_span(i, 0)?;
+                assert!((target - reference).abs() < 0.00001, "Tag model {m}, T4 fighter {i}: {target} vs {reference}");
+                Some(span(&b, ["bone_003", "bone_015", "bone_019"])? / tekken::UNITS / target)
             })
             .collect();
         assert_eq!(r.len(), pairs.len());
+        let eddy = Character::load(&ttt.join("characters/model_456.glb")).unwrap();
+        let target = span(&eddy, ["head", "foot_A", "foot_B"]).unwrap();
+        assert!((super::cross_scale::tag_span(8, 2).unwrap() - target).abs() < 0.00001);
+        assert_eq!(super::cross_scale::tag_span(8, 0), None);
         r.sort_by(f32::total_cmp);
         let median = (r[r.len() / 2 - 1] + r[r.len() / 2]) / 2.0;
         assert!((median - TTT_SCALE).abs() < 0.001, "{median} of {r:?}");

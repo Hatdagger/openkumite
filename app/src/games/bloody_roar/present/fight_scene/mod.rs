@@ -132,7 +132,7 @@ pub struct FightView {
 /// engine addition, the import S8), the team battle's enlarged stage (`team_scale`), else none.
 fn stage_xf(data: &Loaded) -> glam::Mat4 {
     if data.br1_stage.is_some() {
-        glam::Mat4::from_scale(glam::Vec3::splat(256.0 / 300.0))
+        glam::Mat4::from_scale(glam::Vec3::splat(crate::games::bloody_roar::fight::br1::pose::MODEL_SCALE))
     } else {
         team_scale(data)
     }
