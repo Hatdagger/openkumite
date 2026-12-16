@@ -196,6 +196,8 @@ the touch buttons until the next tap. VF4 loads fighter and stage models in the 
 `--player`, `--opponent`, `--stage`, `--cpu`, `--vs` and `--training` select a direct fight.
 It remains **alpha**: Quest, other training activities, original replay behavior and full audiovisual parity
 are unfinished. Stage effects, facial gaze and some camera/lighting behavior still differ from the PS2 game.
+In standalone VF4 and Cross-fight, Castle has falling snow, persistent tracks
+and sprays of powder when fighters disturb the surface.
 See [the VF4 audit](docs/vf4_completion.md) for the implemented behavior and remaining work.
 
 Dead or Alive 2 Hardcore is in **alpha**. Install its disc from **Game data**.

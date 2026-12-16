@@ -90,6 +90,25 @@ impl FootPlacement {
         }
     }
 
+    /// World-space ankles and hip centre for terrain effects, including extra
+    /// seats and paired moves. Airborne actors leave no marks.
+    pub fn ground_contacts(&self, game: &Match, party: Option<&Party>, i: usize) -> Option<[Vec3; 3]> {
+        let (f, v, paired) = if let Some(p) = party { (p.fighter(game, i), p.view(game, i), p.pose(game, i)) } else { (&game.fighters[i], &game.views[i], game.pose_override[i].as_deref()) };
+        if v.air {
+            return None;
+        }
+        let legs = self.legs[i][f.form_index()].get_or_init(|| Leg::pair(f)).as_ref()?;
+        let own;
+        let pose = if let Some(pose) = paired.or(self.poses[i].as_deref()) {
+            pose
+        } else {
+            own = f.pose(0);
+            &own
+        };
+        let joint = |side: usize, at: usize| pose.get(legs[side].joints[at]).map(|m| m.w_axis.truncate());
+        Some([joint(0, 2)?, joint(1, 2)?, (joint(0, 0)? + joint(1, 0)?) * 0.5])
+    }
+
     pub fn joints(&self, game: &Match, seat: usize) -> [Vec3; 6] {
         game.pose_joints(seat, self.pose(game, seat))
     }

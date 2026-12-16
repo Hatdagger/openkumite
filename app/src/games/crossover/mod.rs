@@ -296,6 +296,10 @@ impl Runtime {
                 _ => Phase::Ko,
             };
             stage.step(&v.setup, &v.fight, hp, phase);
+            let party = self.party.as_deref();
+            stage.snow_contacts(
+                (0..party.map_or(2, Party::count)).filter(|&i| party.is_none_or(|p| !p.out[i])).filter_map(|i| self.feet.ground_contacts(&self.game, party, i).map(|points| (i, points))),
+            );
         } else if let Some(stage) = &mut self.doa_stage {
             stage.step(&self.game, &self.feet);
         } else if let Some(scene) = &mut self.scene {
@@ -861,7 +865,7 @@ impl Runtime {
         } else if let Some(stage) = &mut self.vf_stage {
             {
                 let v = game.vf().context("VF4 arena missing")?;
-                (vec![], stage.meshes(r, &v.setup, &v.fight))
+                (vec![], stage.meshes(r, &v.setup, &v.fight, cam.eye))
             }
         } else {
             let scene = scene.as_ref().context("crossover stage missing")?;

@@ -1902,7 +1902,7 @@ mesh has no vertex colours. Asset and converter regressions cover these cases.
 
 This is an initial lighting repair. Material specular, New York's separate
 per-character search-light code, dynamic lights/shadows, mirrors/reflections,
-Castle snow and other stage effect passes still need implementation and matched
+other stage effect passes and the Castle snow comparison still need matched
 reference checks. The Castle comparison is not pixel-aligned. Low-fence vault
 reactions, region-specific outer-floor selection, downed ring-out variants,
 KO replay and full finish-camera parity also remain open. Do not describe
@@ -2110,8 +2110,8 @@ pass with the retail ISO, including material extras and Rome table extraction.
 Strict engine and converter Clippy pass. The rendering preview is
 `target/vf4-run/vf4-glass-water-lightning.mp4`.
 
-**Still open — do not call graphical parity complete:** Castle's deformable
-snow/falling snow, Rome statue destruction and its event light, helicopter
+**Still open — do not call graphical parity complete:** Castle snow timing and depth
+against the PS2 reference, Rome statue destruction and its event light, helicopter
 appearance rules/flight/search-light integration, fence debris and distance
 substitution, curved mirmap surfaces, exact glass/water mapping and blending,
 per-stage reflection strength, the remaining material/fighter highlights,
@@ -2227,3 +2227,24 @@ pin converter commit `8ef28f7830bd010a96452c1d5f06fc62dabc32ff`
 Pack format 13 includes the training and graphics metadata above. Root and
 fuzz lockfiles also update serde_json to 1.0.157, as required by the dependency
 audit. Full original-game parity remains open.
+
+
+### Castle snow
+
+The current Castle ring (`CAS`) reads the existing `stages/effects/evoef_cas.glb`
+export. Group 64 supplies the snow texture. Groups 65–96 and 97–128 supply
+two animated sprays of powder. Groups 129 and 130 supply the falling flakes.
+A pack without the optional effect file keeps its base stage.
+
+The shared VF4 renderer samples contacts on simulation ticks, including
+ticks with no draw. A 129 × 129 grid stores the compressed surface and
+raised edges in ring coordinates. The next frame joins nearby contacts of
+the same foot or hip. Airborne frames break the track. Fresh contacts can
+start a spray, and resting on the same spot does not keep emitting particles.
+The arena preview runs the snowfall without fighter contacts. This is a
+visual approximation. Wind, depth, displacement and particle triggers still
+need matched PS2 measurements.
+
+With a converted pack and a GPU, set `OPENKUMITE_ASSETS` to the installation
+root and run `cargo test --release -p openkumite --lib vf4front::snow -- --include-ignored`.
+The Castle test moves Lion out and back over 100 ticks before the first draw.

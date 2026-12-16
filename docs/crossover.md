@@ -425,6 +425,12 @@ VF4 arenas share the standalone renderer's geometry, stage and fighter lighting,
 fog, shadows and animated textures, with their own music. Both fighters sweep
 against the original collision polygons and stand on the stage's floor height.
 
+Castle (`--stage vf4:CAS`) uses the same snow as standalone VF4. All active
+fighters leave tracks when their feet slide through fresh snow. A grounded
+hip leaves a wider depression. The marks stay in the ring when the camera
+turns, and a jump or a camera cut cannot connect two distant footprints.
+Snow is visual and does not change the collision surface.
+
 On Dural’s Stage (`--stage vf4:DUR`), the difference in remaining life controls
 the direction and speed of the moving tunnel. The platform and ring-out boundary
 stay in place. Both standalone VF4 and Cross-fight use the scenery in

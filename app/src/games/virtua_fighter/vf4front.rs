@@ -19,6 +19,7 @@ mod destruction;
 mod dural;
 mod lighting;
 mod reflections;
+mod snow;
 mod thunder;
 
 /// One drawn part of a fighter: its mesh on the fighter's bones, its hand-shape group (`hand_l_3`...).
@@ -173,6 +174,7 @@ pub struct Scene {
     lighting: Option<lighting::Lighting>,
     water: Option<reflections::WaterSurface>,
     tunnel: Option<dural::Tunnel>,
+    snow: Option<snow::Snow>,
     search_lights: Option<vf4::lighting::SearchLights>,
     camera: Camera,
     vf4cam: Option<vf4::camera::Camera>,
@@ -396,6 +398,7 @@ pub(crate) struct Arena {
     lighting: Option<lighting::Lighting>,
     water: Option<reflections::WaterSurface>,
     tunnel: Option<dural::Tunnel>,
+    snow: Option<snow::Snow>,
     camera: Camera,
     shadow_vec: Vec3,
 }
@@ -513,6 +516,7 @@ impl Arena {
             })
             .collect();
         let tunnel = dural::Tunnel::load(r, root, stage_code)?;
+        let snow = snow::Snow::load(r, root, stage_code, floor)?;
         let reflection = reflections::receivers(r, stage_code, &stage_parts, floor);
         let water = reflections::WaterSurface::load(r, root, stage_code, floor)?;
         let reflection_height = water.as_ref().map(|w| w.height()).or_else(|| reflection.is_some().then_some(floor));
@@ -543,10 +547,13 @@ impl Arena {
             .find(|s| s["name"].as_str().and_then(|n| n.split(' ').next()) == Some(stage_code))
             .and_then(|s| s["shadow_vec"].as_array().map(|v| Vec3::from_slice(&v.iter().filter_map(|x| x.as_f64()).map(|x| x as f32).chain([0.0; 3]).take(3).collect::<Vec<_>>())))
             .unwrap_or(Vec3::new(1.0, -1.0, 0.2));
-        Ok(Self { stage, fences, stage_animations, lighting, water, tunnel, camera, shadow_vec })
+        Ok(Self { stage, fences, stage_animations, lighting, water, tunnel, snow, camera, shadow_vec })
     }
 
     pub(crate) fn step(&mut self, setup: &Setup, fight: &Fight, hp: [i32; 2], phase: vf4::fight::Phase) {
+        if let Some(snow) = &mut self.snow {
+            snow.advance();
+        }
         if let Some(tunnel) = &mut self.tunnel {
             tunnel.step(hp, phase);
         }
@@ -558,7 +565,20 @@ impl Arena {
         }
         self.animate_textures();
     }
+    pub(crate) fn snow_contacts(&mut self, points: impl Iterator<Item = (usize, [Vec3; 3])>) {
+        if let Some(snow) = &mut self.snow {
+            for (seat, contacts) in points {
+                for (probe, p) in contacts.into_iter().enumerate() {
+                    snow.contact(seat, probe, p)
+                }
+            }
+        }
+    }
+
     pub(crate) fn preview_step(&mut self) {
+        if let Some(snow) = &mut self.snow {
+            snow.advance();
+        }
         if let Some(tunnel) = &mut self.tunnel {
             tunnel.step([vf4::fight::MAX_HP; 2], vf4::fight::Phase::Ready);
         }
@@ -586,13 +606,16 @@ impl Arena {
         cam.fog = self.camera.fog;
         // The mixed match can face the foreground scaffolding from outside the
         // native camera paths. Keep geometry above the floor out of its view.
-        cam.cutaway = Some((pair.map(|p| p.with_y(floor)), 0.35));
+        // The raised banks are part of the floor. A cut at the bare stone
+        // height punches holes into the snow between the camera and fighters.
+        let surface = self.snow.as_ref().map_or(floor, snow::Snow::surface_top);
+        cam.cutaway = Some((pair.map(|p| p.with_y(surface)), 0.35));
         cam.cutaway_all = true;
         cam.shadow = Some(kumite_render::Shadow { toward: -self.shadow_vec.normalize_or(Vec3::NEG_Y), floor, colour: Vec3::ZERO, alpha: Some(0.2), around: Some(pair.map(|p| p.with_y(floor))) });
     }
 
-    pub(crate) fn meshes(&mut self, r: &Renderer, setup: &Setup, fight: &Fight) -> Vec<&StaticMesh> {
-        self.visible(r, self.camera.eye, [0, 1].map(|i| setup.hips(i, &fight.f[i])), |at| fight.fence_broken(at))
+    pub(crate) fn meshes(&mut self, r: &Renderer, setup: &Setup, fight: &Fight, eye: Vec3) -> Vec<&StaticMesh> {
+        self.visible(r, eye, [0, 1].map(|i| setup.hips(i, &fight.f[i])), |at| fight.fence_broken(at))
     }
     pub(crate) fn preview_meshes(&mut self, r: &Renderer, eye: Vec3, pair: [Vec3; 2]) -> Vec<&StaticMesh> {
         self.visible(r, eye, pair, |_| false)
@@ -604,8 +627,12 @@ impl Arena {
         if let Some(lighting) = &mut self.lighting {
             lighting.update(r, &mut self.stage, pair, eye);
         }
+        if let Some(snow) = &mut self.snow {
+            snow.update(r, eye);
+        }
         self.stage
             .iter()
+            .chain(self.snow.iter().flat_map(snow::Snow::meshes))
             .chain(self.tunnel.iter_mut().flat_map(|tunnel| tunnel.meshes(r)))
             .chain(self.lighting.iter().flat_map(|l| l.meshes()))
             .chain(self.water.iter().flat_map(|w| [&w.refraction, &w.mesh]))
@@ -688,7 +715,7 @@ impl Scene {
         let FightData { setup, models: [a, b], stage, stage_code, command_demo, command_mode } = data;
         let bodies = [a.upload(r, &setup.fighters[0]), b.upload(r, &setup.fighters[1])];
         let training = command_mode || args.iter().any(|a| a == "--training");
-        let Arena { stage, fences, stage_animations, lighting, water, tunnel, camera, shadow_vec } = Arena::upload(r, root, &stage_code, Some(&setup), training, stage)?;
+        let Arena { stage, fences, stage_animations, lighting, water, tunnel, snow, camera, shadow_vec } = Arena::upload(r, root, &stage_code, Some(&setup), training, stage)?;
         let mut fight = if training { Fight::training(&setup) } else { Fight::new(&setup) };
         if let Some(seconds) = arg(args, "--round-time") {
             fight.set_round_seconds(seconds.parse()?)?;
@@ -775,6 +802,7 @@ impl Scene {
             lighting,
             water,
             tunnel,
+            snow,
             camera,
             vf4cam: None,
             motion_camera: Default::default(),
@@ -801,6 +829,9 @@ impl Scene {
         }
         if self.command.as_ref().is_some_and(|t| t.paused()) || self.training.as_mut().is_some_and(|t| !t.advance(&self.fight)) {
             return;
+        }
+        if let Some(snow) = &mut self.snow {
+            snow.advance();
         }
         if let Some(tunnel) = &mut self.tunnel {
             tunnel.step(self.fight.f.each_ref().map(|f| f.hp), self.fight.phase);
@@ -846,6 +877,21 @@ impl Scene {
         self.fight.step(&self.setup, pads);
         for i in 0..2 {
             self.bodies[i].step_cloth(&self.setup, &self.fight, i, None);
+            let f = &self.fight.f[i];
+            if let Some(snow) = &mut self.snow
+                && !f.air
+            {
+                let pose = self.setup.pose(i, f);
+                for (node, m) in self.setup.fighters[i].joints.iter().zip(&pose) {
+                    let probe = match node.name.as_str() {
+                        "k_asi_r" => 0,
+                        "k_asi_l" => 1,
+                        "k_kosi" => 2,
+                        _ => continue,
+                    };
+                    snow.contact(i, probe, m.w_axis.truncate());
+                }
+            }
         }
         if let Some(command) = &mut self.command {
             command.input_history.tick(pads[0], command.input_display, 7);
@@ -1149,9 +1195,13 @@ impl Scene {
         if let Some(lighting) = &mut self.lighting {
             lighting.update(r, &mut self.stage, [0, 1].map(|i| self.setup.hips(i, &self.fight.f[i])), self.camera.eye);
         }
+        if let Some(snow) = &mut self.snow {
+            snow.update(r, self.camera.eye);
+        }
         let stage: Vec<&StaticMesh> = self
             .stage
             .iter()
+            .chain(self.snow.iter().flat_map(snow::Snow::meshes))
             .chain(self.tunnel.iter_mut().flat_map(|tunnel| tunnel.meshes(r)))
             .chain(self.lighting.iter().flat_map(|l| l.meshes()))
             .chain(self.water.iter().flat_map(|w| [&w.refraction, &w.mesh]))
