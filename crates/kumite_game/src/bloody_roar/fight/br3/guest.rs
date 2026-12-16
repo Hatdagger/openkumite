@@ -8,7 +8,10 @@ const SLOTS: u32 = 0x001f_54f8;
 impl Machine {
     pub(crate) fn guest_start(&mut self, code: &str, costume: u8) -> Option<[u32; 2]> {
         let id = (1..=14).find(|i| self.ram.cstr(self.ram.r32(0x001f_8de0 + i * 4)) == code)?;
-        self.cpu_skill[0] = Some(200);
+        // Keep BR3's script branches and hit confirms. Use its highest skill
+        // and the same half-strength weight adjustment as standalone BR3.
+        self.cpu_skill[0] = Some(255);
+        self.cpu_variety = 2;
         self.fight_start(FightChoice { fighters: [(id, costume), (if id == 1 { 2 } else { 1 }, 0)], stage: 1 });
         let [me, target] = [SLOTS, SLOTS + 4].map(|at| self.ram.r32(at));
         if me == 0 || target == 0 {
@@ -40,7 +43,9 @@ impl Machine {
             self.ram.w32(f, self.ram.r32(f) | 0x400);
             self.f_1380fc(f);
             self.f_1384e0(f);
+            self.begin_contact(f);
             self.f_13a5f4(f);
+            self.finish_contact(f, self.ram.r32(f + 0x24));
         }
         self.f_1376f8(f);
     }
@@ -69,5 +74,29 @@ impl Machine {
         if blocked {
             self.ram.w32(victim + 0x128, stance);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn contact_flags_expire_only_when_the_reaction_ends() {
+        let mut vm = Machine::with_ram(Default::default(), Box::new(super::super::GameImage(Default::default())));
+        let (fighter, other) = (0x400000, 0x402000);
+        vm.ram.w32(fighter + 0x128, 0x1080_8000);
+        vm.ram.w32(fighter + 0x12c, 0x3001_4000);
+        vm.ram.w32(other + 0x14c, 0x1234_5678);
+        vm.begin_contact(fighter);
+        vm.finish_contact(fighter, other);
+        assert_eq!(vm.ram.r32(fighter + 0x12c), 0x7001_6000);
+        assert_eq!(vm.ram.r32(other + 0x14c), 0x1234_5678);
+
+        vm.ram.w32(fighter + 0x128, 1);
+        vm.begin_contact(fighter);
+        vm.finish_contact(fighter, other);
+        assert_eq!(vm.ram.r32(fighter + 0x12c), 0x1001_4000);
+        assert_eq!(vm.ram.r32(other + 0x14c), 0);
     }
 }

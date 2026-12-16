@@ -185,7 +185,11 @@ Use `p+k+g` at full charge to request Hyper Beast. Release between taps. For exa
 the second punch can follow the first. Standing still can auto-guard a high strike. Walking
 forward leaves the fighter exposed.
 
-With `--ai 2`, the chosen fighter runs `CHR/<code>/0010.SEQ` at skill 200 out of 255.
+With `--ai 2`, the chosen fighter runs `CHR/<code>/0010.SEQ` at skill 255 out of 255.
+BR3 shifts positive choice weights halfway toward their mean, keeping unavailable
+options disabled. The native CPU keeps its decision seed across throws and rounds.
+A fresh match starts from the original seed. The guest runs BR3’s guard and hit
+recovery cleanup even when the Cross-fight referee handles collisions.
 It reads the opponent’s distance, attack timing, posture and health through a BR3 stand-in.
 A scripted seat takes priority and returns to the CPU after its last input.
 The JSON report includes `br3.energy`, `br3.ready`, `br3.beast`, `br3.hyper`, `br3.spent`,
@@ -453,9 +457,13 @@ foreign fighter stands. Crossover decisions for DOA2 rules with no counterpart:
 - Her parts keep DOA2's own lighting formula but take the VF4 arena's lights; the arena's ambient
   counts by half, as VF4 materials take a share of it. Her drop shadow is the VF4 fighters' kind
   (her opaque triangles flattened on the floor). She raises no TTT landing dust.
-- With the DOA2 seat in `--ai`, DOA2's own CPU plays her (`kumite_game::dead_or_alive::doa2::cpu`, 0x2040C8, VS at NORMAL as
-  `round::start` sets a CPU side): it picks her strings, follow-ups, guards and holds itself and
-  learns the opponent's habits from the stand-in's actions. Otherwise the pad drives her.
+- With the DOA2 seat in `--ai`, DOA2's own CPU plays her (`kumite_game::dead_or_alive::doa2::cpu`, 0x2040C8).
+  Against BR3 the CPU uses VS difficulty 2 at stage index 2 (level 6). It chooses strings,
+  follow-ups, guards and holds from the opponent’s actions and carries its random sequence
+  into the next round. A fresh match resets the sequence. Other matchups retain normal
+  VS difficulty. With AI off, the pad drives her.
+  The DOA2 startup timer tells BR3 how long remains before contact. Strike volumes
+  appear only on live frames.
   A T4 opponent plays with Tekken 4's own CPU (above).
 - DOA2's own CPU: what it reads of its foe is the stand-in, kept in step with the foreign
   fighter each frame (crossover decisions):

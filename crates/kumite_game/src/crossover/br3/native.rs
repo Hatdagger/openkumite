@@ -156,7 +156,11 @@ impl Runtime {
         let initial = vm.ram.bytes.clone().into_boxed_slice();
         Ok(Self { clock: Clock::new(vm.frame_rate()), vm, slots, brain, initial, cpu: false, decisions: Default::default(), previous_pad: 0 })
     }
-    pub(super) fn reset(&mut self, beast: bool, hyper: bool, charge: i32) {
+    pub(super) fn reset(&mut self, beast: bool, hyper: bool, charge: i32, resume: bool) {
+        // A foreign throw and a new round both restore the ready snapshot.
+        // Preserve the native decision stream (0x1399BC) through either
+        // interruption. A fresh match always starts at the original seed.
+        let seed = (resume && self.cpu).then(|| self.vm.ram.r32(self.brain + 0x10));
         self.vm.ram.bytes.copy_from_slice(&self.initial);
         self.previous_pad = 0;
         self.clock = Clock::new(self.vm.frame_rate());
@@ -177,6 +181,9 @@ impl Runtime {
             }
         }
         self.vm.ram.wi32(me + 0x264, charge);
+        if let Some(seed) = seed {
+            self.vm.ram.w32(self.brain + 0x10, seed);
+        }
     }
     pub fn restore_health(&mut self, health: i32) {
         // Resume after a paired animation without healing all past damage.

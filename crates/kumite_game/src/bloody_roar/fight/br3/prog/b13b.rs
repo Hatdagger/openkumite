@@ -118,26 +118,8 @@ impl Machine {
     /// 0x13bc1c's body for the fighters `s1` and `s0` (engine: the 4-fighter fights run it for every pair of
     /// enemies, `move_spheres` false there as each fighter's attack spheres (0x13a5f4) are moved once a frame).
     pub(crate) fn attacks_between(&mut self, s1: u32, s0: u32, move_spheres: bool) {
-        let or = |m: &mut Machine, a: u32, v: u32| {
-            let x = m.ram.r32(a);
-            m.ram.w32(a, x | v);
-        };
-        let and = |m: &mut Machine, a: u32, v: u32| {
-            let x = m.ram.r32(a);
-            m.ram.w32(a, x & v);
-        };
-        if self.ram.r32(s1 + 0x128) & 0x1000_0000 != 0 {
-            or(self, s1 + 0x12c, 0x4000_0000);
-        }
-        if self.ram.r32(s0 + 0x128) & 0x1000_0000 != 0 {
-            or(self, s0 + 0x12c, 0x4000_0000);
-        }
-        if self.ram.r32(s1 + 0x128) & 0x80_0000 != 0 {
-            or(self, s1 + 0x12c, 0x2000);
-        }
-        if self.ram.r32(s0 + 0x128) & 0x80_0000 != 0 {
-            or(self, s0 + 0x12c, 0x2000);
-        }
+        self.begin_contact(s1);
+        self.begin_contact(s0);
         if move_spheres {
             self.f_13a5f4(s1);
             self.f_13a5f4(s0);
@@ -180,27 +162,37 @@ impl Machine {
             self.f_13aab4(s0, s1, s7, s2, sp + 0x20);
         }
         frame_leave(&mut self.ram, sp, 0xc0);
-        const M1: u64 = 0x0400_0000_0004_8000;
-        const M2: u64 = 0x0200_0000_1000_0000;
-        if self.ram.r64(s1 + 0x128) & M1 == 0 {
-            and(self, s1 + 0x12c, 0xdfff_ffff);
+        self.finish_contact(s1, s0);
+        self.finish_contact(s0, s1);
+    }
+
+    /// Guard and clash bookkeeping from 0x13bc1c. The external referee
+    /// replaces the pair's hit test but still needs both per-fighter steps.
+    pub(crate) fn begin_contact(&mut self, fighter: u32) {
+        let stance = self.ram.r32(fighter + 0x128);
+        let mut flags = self.ram.r32(fighter + 0x12c);
+        if stance & 0x1000_0000 != 0 {
+            flags |= 0x4000_0000;
         }
-        if self.ram.r64(s1 + 0x128) & M2 == 0 {
-            and(self, s1 + 0x12c, 0xbfff_dfff);
+        if stance & 0x80_0000 != 0 {
+            flags |= 0x2000;
         }
-        if self.ram.r64(s0 + 0x128) & M1 == 0 {
-            and(self, s0 + 0x12c, 0xdfff_ffff);
+        self.ram.w32(fighter + 0x12c, flags);
+    }
+
+    pub(crate) fn finish_contact(&mut self, fighter: u32, opponent: u32) {
+        let state = self.ram.r64(fighter + 0x128);
+        let mut flags = self.ram.r32(fighter + 0x12c);
+        if state & 0x0400_0000_0004_8000 == 0 {
+            flags &= 0xdfff_ffff;
         }
-        if self.ram.r64(s0 + 0x128) & M2 == 0 {
-            and(self, s0 + 0x12c, 0xbfff_dfff);
+        if state & 0x0200_0000_1000_0000 == 0 {
+            flags &= 0xbfff_dfff;
         }
-        if self.ram.r32(s1 + 0x12c) & 0x6000_0000 == 0 {
-            self.ram.w16(s0 + 0x14c, 0);
-            self.ram.w16(s0 + 0x14e, 0);
-        }
-        if self.ram.r32(s0 + 0x12c) & 0x6000_0000 == 0 {
-            self.ram.w16(s1 + 0x14c, 0);
-            self.ram.w16(s1 + 0x14e, 0);
+        self.ram.w32(fighter + 0x12c, flags);
+        if flags & 0x6000_0000 == 0 {
+            self.ram.w16(opponent + 0x14c, 0);
+            self.ram.w16(opponent + 0x14e, 0);
         }
     }
 

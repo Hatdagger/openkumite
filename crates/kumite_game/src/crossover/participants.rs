@@ -86,7 +86,8 @@ impl Fighter {
                 v.fight = Fight::new(&v.setup);
                 v.fight.crossover_place(&v.setup, spawn, other);
             }
-            Self::Doa(d, _) => d.reset(spawn, other),
+            Self::Doa(d, _) if first => d.reset(spawn, other),
+            Self::Doa(d, _) => d.next_round(spawn, other),
             Self::Psx(b) => b.reset(spawn, other),
             Self::BloodyRoar(b) => {
                 if first {

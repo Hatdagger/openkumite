@@ -100,13 +100,13 @@ impl Fighter {
     }
 
     pub(super) fn reset(&mut self, position: Vec3, other: Vec3) {
-        self.start_round(position, other, false, READY);
+        self.start_round(position, other, false, READY, false);
     }
 
-    fn start_round(&mut self, position: Vec3, other: Vec3, beast: bool, gauge: i32) {
+    fn start_round(&mut self, position: Vec3, other: Vec3, beast: bool, gauge: i32, resume: bool) {
         self.state = State { position, forward: (other - position).with_y(0.).normalize_or(Vec3::NEG_X), health: 10000, beast, gauge, ..Default::default() };
         if let Some(rt) = &mut self.runtime {
-            rt.reset(beast, false, gauge);
+            rt.reset(beast, false, gauge, resume);
         }
         self.state.previous = self.joints();
     }
@@ -116,7 +116,7 @@ impl Fighter {
         // expires even if the round ended before its timer did.
         let beast = self.beast() && !self.hyper();
         let energy = if self.hyper() || self.spent() { SPENT } else { self.energy().max(0) };
-        self.start_round(position, other, beast, energy);
+        self.start_round(position, other, beast, energy, true);
     }
 
     fn clip(&self) -> &Clip {
@@ -201,7 +201,7 @@ impl Fighter {
             self.state.gauge = 0;
         }
         if let Some(rt) = &mut self.runtime {
-            rt.reset(self.state.beast, self.state.hyper, self.state.gauge);
+            rt.reset(self.state.beast, self.state.hyper, self.state.gauge, true);
             rt.restore_health(self.state.health);
         }
         if victim.health <= 0 {

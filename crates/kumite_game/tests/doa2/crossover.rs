@@ -326,3 +326,33 @@ fn ayane_skirt_hangs_and_moves_on_foreign_floors() {
         assert!(offsets.iter().any(|offset| (offset - offsets[0]).abs() > 0.0001));
     }
 }
+
+#[test]
+fn ayane_signals_the_first_active_frame_without_an_early_hitbox() {
+    let Some(root) = std::env::var_os("OK_DOA2_ASSETS") else { return };
+    let mut x = Cross::load_for_br3(std::path::Path::new(&root), "ayane", 13, 0, 0.25, false).unwrap();
+    for button in [1, 2] {
+        x.reset(Vec3::new(0.8, 0.25, 0.), Vec3::new(-0.8, 0.25, 0.));
+        idle(&mut x, 10, [false; 3], [false; 4]);
+        let mut first = None;
+        let mut landed = false;
+        for frame in 0..60 {
+            let mut pad = [false; 3];
+            pad[button] = frame < 3;
+            x.step(pad, [false; 4], &foe(&x), Vec3::NEG_X);
+            let v = x.view();
+            if let Some((a, remaining)) = v.windup {
+                assert!(v.attack.is_none() && a.volumes.is_empty() && remaining > 0);
+                let expected = (a.name, frame + remaining);
+                assert_eq!(first.get_or_insert_with(|| expected.clone()), &expected);
+            }
+            if let Some(a) = v.attack {
+                assert!(!a.volumes.is_empty());
+                assert_eq!(first, Some((a.name, frame)));
+                landed = true;
+                break;
+            }
+        }
+        assert!(landed);
+    }
+}

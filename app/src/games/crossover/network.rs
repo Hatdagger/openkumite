@@ -149,6 +149,10 @@ fn fingerprint(root: &Path, lineup: &Lineup, game: &Match) -> Result<u64> {
         }
     }
     for part in lineup.packs() {
+        if part == kumite_catalog::Part::Br3 {
+            // Older guests keep stale guard and impact flags after recovery.
+            key.push_str("|br3-contact=2");
+        }
         let pack = root.join("packs").join(part.kind());
         let mut path = pack.join("manifest.json");
         if part == kumite_catalog::Part::T3 && !kumite_fs::exists(&path) {

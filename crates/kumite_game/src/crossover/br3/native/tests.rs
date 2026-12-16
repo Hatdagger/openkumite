@@ -83,7 +83,7 @@ fn jenny_matches_practice_attack_ticks_and_change() {
     let kick = Buttons { k: true, ..Default::default() };
     for (pad, id, first, damage, level) in [(punch, 144, 9, 9, Level::High), (kick, 160, 11, 20, Level::High), (Buttons { k: true, ..punch }, 190, 23, 5, Level::Mid)] {
         let mut state = State { health: 10000, gauge: READY, ..Default::default() };
-        rt.reset(false, false, READY);
+        rt.reset(false, false, READY, false);
         let mut frames = std::collections::BTreeSet::new();
         let mut change = None;
         for i in 0..75 {
@@ -131,4 +131,44 @@ fn jenny_can_chain_a_second_punch_and_confirm_once() {
         }
     }
     assert_eq!(moves, [(144, 9, 9), (295, 10, 10)]);
+}
+
+#[test]
+#[ignore = "requires BR3_EXPORT from a local game disc"]
+fn cpu_continues_after_a_throw_or_round_and_restarts_with_a_fresh_match() {
+    let mut rt = disc("JEN");
+    rt.cpu = true;
+    let seed = rt.brain + 0x10;
+    let initial = rt.vm.ram.r32(seed);
+    let mut state = State { health: 10000, gauge: READY, ..Default::default() };
+    for _ in 0..180 {
+        advance(&mut rt, &mut state, Buttons::default());
+    }
+    let advanced = rt.vm.ram.r32(seed);
+    assert_ne!(advanced, initial);
+    for beast in [false, true] {
+        rt.reset(beast, false, READY, true);
+        assert_eq!(rt.vm.ram.r32(seed), advanced);
+    }
+    rt.reset(false, false, READY, false);
+    assert_eq!(rt.vm.ram.r32(seed), initial);
+}
+
+#[test]
+#[ignore = "requires BR3_EXPORT from a local game disc"]
+fn a_cpu_can_attack_after_recovering_from_a_foreign_hit() {
+    let mut rt = disc("JEN");
+    let mut state = State { health: 10000, gauge: READY, ..Default::default() };
+    let me = rt.slots[0];
+    // A recovered standing guest used to carry both impact flags through
+    // every remaining tick. 0x162118 then abandons its attack scripts.
+    rt.vm.ram.w32(me + 0x12c, 0x7001_4000);
+    rt.cpu = true;
+    let attacked = (0..360).any(|_| {
+        let other = View { position: state.position + Vec3::X, forward: Vec3::NEG_X, health: 10000, ..Default::default() };
+        rt.step(&mut state, &[vec![], vec![]], Buttons::default(), &other, Vec3::X, Phase::Fight);
+        state.live.as_ref().is_some_and(|sample| sample.view.attack.is_some())
+    });
+    assert!(attacked, "CPU did not return to attacking after recovery");
+    assert_eq!(rt.vm.ram.r32(me + 0x12c) & 0x6000_0000, 0);
 }

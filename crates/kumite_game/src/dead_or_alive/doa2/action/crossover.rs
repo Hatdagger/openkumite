@@ -26,6 +26,7 @@ pub struct Cross {
     pub c: Arc<Common>,
     /// The fight at its first fighting frame, both standing: a round's start.
     start: Fight,
+    br3_cpu: bool,
     tiers: Arc<Vec<Ground>>,
     floor: f32,
     /// Health in basis points of the full health (the external match's).
@@ -77,7 +78,7 @@ impl Cross {
         Self::load_inner(root, name, chr, costume, floor, cpu, true)
     }
 
-    fn load_inner(root: &Path, name: &str, chr: u8, costume: u8, floor: f32, cpu: bool, measure_stun: bool) -> Result<Self> {
+    fn load_inner(root: &Path, name: &str, chr: u8, costume: u8, floor: f32, cpu: bool, versus_br3: bool) -> Result<Self> {
         let index = json(root, "motion/index.json")?;
         let mot = |n: &str| -> Result<doa2::mot::Mot> {
             let file = index[n].as_str().with_context(|| format!("motion/index.json: no {n}"))?;
@@ -95,6 +96,12 @@ impl Cross {
         let tiers = vec![flat(floor)?];
         let m = doa2::round::Match { chr: [chr; 2], costume: [costume; 2], stage: STAGE, seed: 0xE3FB_C9E7, blink: [54, 120], cpu: [cpu, false] };
         let mut f = doa2::round::start(&m, &c, &tiers[0]);
+        let br3_cpu = cpu && versus_br3;
+        if br3_cpu {
+            // Use the native input task's higher difficulty and its VS progression
+            // (SLUS-20071 0x4F05D8: difficulty 2, stage index 2 gives level 6).
+            (f.e520, f.e4cc, f.e4d5) = (2, 2, 6);
+        }
         // the intro and GET READY, both sides idle, until the fight's first frame with both standing
         for _ in 0..3000 {
             doa2::frame(&mut f, [&d[0], &d[1]], &c, &tiers, [Pad::default(); 2], None);
@@ -103,6 +110,7 @@ impl Cross {
             }
         }
         anyhow::ensure!(f.e4e1 == 1, "the Dead or Alive 2 fight did not start");
+        let measure_stun = versus_br3;
         let mut proxies = Vec::new();
         let mut recovery = vec![[0; 2]; d[0].actions.len()];
         let down = (0..d[0].actions.len() as u16).find(|&a| d[0].actions[usize::from(a)][2] == 0xC).unwrap_or(0);
@@ -162,6 +170,7 @@ impl Cross {
         }
         let mut x = Self {
             start: f.clone(),
+            br3_cpu,
             f,
             d: Arc::new(d),
             c: Arc::new(c),
@@ -198,6 +207,15 @@ impl Cross {
         (self.paired, self.blow, self.throw, self.held, self.struck, self.live, self.before_in, self.touched) = (false, None, false, false, false, None, 0, false);
         self.set_floor(at.y);
         self.place(at, opponent);
+    }
+
+    /// Reset the fighters and keep the CPU's decision stream across rounds.
+    pub(crate) fn next_round(&mut self, at: Vec3, opponent: Vec3) {
+        let rng = self.f.rng;
+        self.reset(at, opponent);
+        if self.br3_cpu {
+            self.f.rng = rng;
+        }
     }
 
     pub fn set_floor(&mut self, floor: f32) {
@@ -528,12 +546,16 @@ impl Cross {
     /// Side `p`'s view: 1 the stand-in (the partner of this side's throw or hold).
     pub fn view_of(&self, p: usize) -> View {
         let s = self.f.sides[p];
-        let active = p == 0 && !self.paired && (2..=3).contains(&s.state) && s.b39 == 1 && s.sc.e438 == 0;
-        let attack = self.d[0].attacks.get(usize::from(self.d[0].actions.get(usize::from(s.action)).map_or(0xFF, |r| r[3]))).filter(|_| active && s.b32 == 0).map(|at| {
+        let striking = p == 0 && !self.paired && (2..=3).contains(&s.state) && s.sc.e438 == 0;
+        let active = striking && s.b39 == 1;
+        // DOA2's input task decrements 0x64DD18 during startup. The
+        // first sample of a new action can still contain the old timer.
+        let starting = striking && s.b39 == 0 && s.action == s.gd40 && (1..=s.gd00).contains(&s.gd18);
+        let attack = self.d[0].attacks.get(usize::from(self.d[0].actions.get(usize::from(s.action)).map_or(0xFF, |r| r[3]))).filter(|_| (active || starting) && s.b32 == 0).map(|at| {
             let pair = |i: usize| if s.sc.e440 == -1 { usize::from(*doa2::skeleton::PAIRS.get(i).unwrap_or(&(i as u8))) } else { i };
             let damage = i32::from(at.damage) * 10000 / HEALTH;
             let [stun, guard_stun] = self.recovery.get(usize::from(s.action)).copied().unwrap_or_default();
-            let limbs = (0..15).filter(|&i| s.sc.hp19[pair(i)][0] == 1 && s.sk.hit_radius[i] >= 0.0);
+            let limbs = (0..15).filter(|&i| active && s.sc.hp19[pair(i)][0] == 1 && s.sk.hit_radius[i] >= 0.0);
             let knocks = self.proxies.iter().any(|x| x.2 == s.action && x.1);
             Attack {
                 name: format!("doa2_{:03x}", s.action),
@@ -560,6 +582,7 @@ impl Cross {
                 volumes: limbs.map(|i| self.sweep(p, i, Vec3::from_slice(&s.sk.hits[i][..3]), s.sk.hit_radius[i])).collect(),
             }
         });
+        let (attack, windup) = if starting { (None, attack.map(|a| (a, u32::from(s.gd18)))) } else { (attack, None) };
         let way = s.b1c as i32;
         let floor = self.floor;
         // a knocked side (state 9) is in the air until its pelvis is low
@@ -577,7 +600,7 @@ impl Cross {
             hurt: self.hurt(p),
             attack,
             head: Some(Vec3::from_slice(&s.sk.bones[1].0[3][..3])),
-            windup: None,
+            windup,
         }
     }
 
@@ -690,6 +713,26 @@ mod tests {
             assert_eq!(g.cell_height(-1.2, 1.5), floor);
         }
         assert!(flat(f32::NAN).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires OK_DOA2_ASSETS from a local game disc"]
+    fn only_the_cpu_continues_its_decisions_between_rounds() {
+        let root = std::env::var_os("OK_DOA2_ASSETS").unwrap();
+        for cpu in [true, false] {
+            let mut d = Cross::load_for_br3(Path::new(&root), "ayane", 13, 0, 0., cpu).unwrap();
+            if cpu {
+                assert_eq!((d.f.e520, d.f.e4cc, d.f.e4d5), (2, 2, 6));
+            }
+            let initial = d.f.rng;
+            d.f.rand();
+            let advanced = d.f.rng;
+            assert_ne!(initial, advanced);
+            d.next_round(Vec3::X, Vec3::NEG_X);
+            assert_eq!(d.f.rng, if cpu { advanced } else { initial });
+            d.reset(Vec3::X, Vec3::NEG_X);
+            assert_eq!(d.f.rng, initial);
+        }
     }
 
     #[test]
