@@ -432,7 +432,7 @@ fn crossover_roster_stature() -> Result<()> {
                     }
                     None => bout.insert(Match::new([fighter, partner.take().context("missing opponent")?], None, false)),
                 };
-                let [hip, head, right, left, ..] = m.water_joints(0);
+                let [hip, head, right, left, ..] = m.presentation_joints(0);
                 // A head/ankle span in a live stance can be short (Gon, deep
                 // crouches). Check the scale and skeleton, not a profile height.
                 let span = head.y - (right.y + left.y) * 0.5;

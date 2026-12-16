@@ -207,7 +207,7 @@ impl Match {
     /// Replacing a fighter must keep an independently selected VF4 arena alive.
     /// Signatures for paired actions and the previous replay expire at a round reset.
     pub fn replace(&mut self, seat: usize, fighter: Fighter) {
-        self.state.water[seat] = Default::default();
+        self.state.presentation_slots[seat] = Default::default();
         if let Fighter::Virtua(v) = std::mem::replace(&mut self.fighters[seat], fighter)
             && self.state.vf4_walls
         {

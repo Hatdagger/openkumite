@@ -156,9 +156,9 @@ fn br3_joint(b: &super::br3::Bone) -> Option<Joint> {
 }
 
 impl super::Match {
-    /// DOA2 water tracks the pelvis, head, feet and hands. Read the displayed
+    /// Camera and water track the pelvis, head, feet and hands. Read the displayed
     /// skeleton so lifted partners, form changes and replay use the same pose.
-    pub fn water_joints(&self, seat: usize) -> [Vec3; 6] {
+    pub fn presentation_joints(&self, seat: usize) -> [Vec3; 6] {
         use Joint::*;
         let own;
         let pose = if let Some(paired) = &self.pose_override[seat] {
@@ -169,8 +169,8 @@ impl super::Match {
         };
         use super::Fighter;
         let player = &self.fighters[seat];
-        let form = usize::from(matches!(player,Fighter::BloodyRoar(b) if b.beast()));
-        let slots = self.water[seat][form].get_or_init(|| {
+        let form = usize::from(matches!(player,Fighter::BloodyRoar(b) if b.shown_beast()));
+        let slots = self.presentation_slots[seat][form].get_or_init(|| {
             let rig = player.rig(0);
             [Hips, Head, FootR, FootL, HandR, HandL].map(|joint| rig.as_ref().and_then(|r| r.slot(joint)))
         });
@@ -178,7 +178,7 @@ impl super::Match {
     }
 }
 
-pub(super) type Water = std::sync::OnceLock<[Option<usize>; 6]>;
+pub(super) type PresentationSlots = std::sync::OnceLock<[Option<usize>; 6]>;
 
 #[derive(Clone)]
 pub(crate) struct Rig {

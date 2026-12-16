@@ -3,6 +3,7 @@ use kumite_game::dead_or_alive::doa2;
 use kumite_game::tekken;
 mod br3;
 mod cage;
+mod framing;
 mod load;
 mod network;
 mod psx;
@@ -611,16 +612,18 @@ impl Runtime {
         let pitch = self.vfx.shake_pitch() as f32 * std::f32::consts::TAU / 4096.0;
         cam.target = cam.eye + glam::Quat::from_axis_angle(game.screen_right, pitch) * (cam.target - cam.eye);
         cam.hit_light = self.vfx.hit_light().map(|(c, k, p)| (c.map(|v| v * k), p));
-        if self.doa_stage.is_some() {
-            let beast = game.beast().map(|(i, _)| i);
-            if celebrating.is_none() {
-                let partner = if let Some(i) = beast { game.pose_override[i].as_deref() } else { game.pose_override.iter().find_map(Option::as_deref) };
-                let height = self.bodies.iter().find_map(|b| if let Body::Beast(body) = b { Some(body.height) } else { None }).unwrap_or_default();
-                cage::frame_duel(&mut cam, r.aspect(), pair, height, partner);
-                if game.doa2_seat().is_some() {
-                    cage::frame_fighter(&mut cam, game.views.iter().flat_map(|v| v.hurt.iter().map(|s| s.to)), false);
-                }
-            }
+        if celebrating.is_none() && game.action_camera.is_none() && game.result_camera.is_none() {
+            let points = (0..2).flat_map(|i| {
+                let mut joints = game.presentation_joints(i);
+                // Allow for hair, horns and ears above the head joint.
+                joints[1].y += 0.12;
+                let top = match &self.bodies[i] {
+                    Body::Beast(b) if b.height > 0. && game.pose_override[i].is_none() => Some(pair[i] + Vec3::Y * b.height),
+                    _ => None,
+                };
+                joints.into_iter().chain(top)
+            });
+            framing::frame_duel(&mut cam, r.aspect(), pair, points);
         }
         let mut models = vec![];
         for (i, (body, f)) in self.bodies.iter().zip(&game.fighters).enumerate() {
@@ -657,9 +660,9 @@ impl Runtime {
                         if celebrating == Some(i) {
                             let points =
                                 character.vertices.iter().map(|v| v.joints.iter().zip(v.weights).filter(|(_, w)| *w > 0.).map(|(&j, w)| skin[usize::from(j)].transform_point3(v.pos.into()) * w).sum());
-                            cage::frame_fighter(&mut cam, points, true);
+                            framing::frame_fighter(&mut cam, points, true);
                         } else {
-                            cage::frame_fighter(&mut cam, pose.iter().map(|m| place.transform_point3(m.w_axis.truncate())), false);
+                            framing::frame_fighter(&mut cam, pose.iter().map(|m| place.transform_point3(m.w_axis.truncate())), false);
                         }
                     }
                     models.push(&**model);

@@ -693,6 +693,12 @@ Evolution CTRL back-facing tests read F+0x1d0 (confirmed in SLUS-20616
 supported. Mapping the Evolution field lets forward taps select the converted
 `VFX_TA_DTURN` instead of repeatedly dashing with the fighter facing away.
 
+The shared fight camera tracks the displayed pelvis, head, hands and feet of
+both players. It leaves room above a partner lifted by a DOA2 hold even when
+both roots stay on the floor. Aerial attacks and KO replays use the same
+framing. The intro, victory pose and authored action cameras retain their
+own shots.
+
 Paired actions now drive the source game's camera: T4's event director,
 TTT's throw director, and VF4's pelvis tracking or authored throw curves.
 VF4 requires converter pack format 11 for authored cuts. Camera poses are
