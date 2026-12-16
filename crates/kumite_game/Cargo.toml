@@ -12,6 +12,7 @@ ciborium.workspace = true
 postcard.workspace = true
 image.workspace = true
 ok_vf4_converter.workspace = true
+ok_tobal2_converter.workspace = true
 libm.workspace = true
 kumite_fs.workspace = true
 anyhow.workspace = true
@@ -25,6 +26,7 @@ kumite_sim.workspace = true
 pollster.workspace = true
 
 [dev-dependencies]
+sha2 = "0.10"
 kumite_assets = {workspace=true, features=["test-data"]}
 png.workspace = true
 # the crossover's test installs Tekken Tag's extras

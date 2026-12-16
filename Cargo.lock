@@ -2914,12 +2914,14 @@ dependencies = [
  "libm",
  "log",
  "ok_converter_common",
+ "ok_tobal2_converter",
  "ok_vf4_converter",
  "png",
  "pollster",
  "postcard",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -4159,6 +4161,14 @@ dependencies = [
  "png",
  "serde_json",
  "sha2 0.11.1",
+]
+
+[[package]]
+name = "ok_tobal2_converter"
+version = "0.1.0"
+source = "git+https://github.com/openkumite/ok_tobal2_converter?rev=5fdc8175e424750166d7ac6a69f38300e227238b#5fdc8175e424750166d7ac6a69f38300e227238b"
+dependencies = [
+ "anyhow",
 ]
 
 [[package]]

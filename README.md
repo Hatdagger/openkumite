@@ -715,6 +715,10 @@ anything that comes from outside: the game must never crash on bad files or netw
 
 ### Working on a game family
 
+[Tobal 2](docs/tobal2.md) is in development. Its native Rust motion sampler
+has been checked against the PS1 disc. Chuji and Epon in one arena are
+the first playable target. There is no launcher entry yet.
+
 Start with [`Game::family`](crates/kumite_catalog/src/lib.rs) to see which titles share a front end.
 [Session::start](app/src/games/mod.rs) handles both startup and Play from Game data on desktop,
 web and Android. Each session receives the selected game ID and its resolved data directory.
@@ -784,6 +788,7 @@ OpenKumite links these libraries at build time.
 - [ok_vf4_converter](https://github.com/openkumite/ok_vf4_converter): Virtua Fighter 4 Evolution
 - [ok_doa2_converter](https://github.com/openkumite/ok_doa2_converter): Dead or Alive 2 Hardcore
 - [ok_br1_converter](https://github.com/openkumite/ok_br1_converter), [ok_br2_converter](https://github.com/openkumite/ok_br2_converter) and [ok_br3_converter](https://github.com/openkumite/ok_br3_converter) convert the three Bloody Roar discs
+- [ok_tobal2_converter](https://github.com/openkumite/ok_tobal2_converter) provides the Tobal 2 motion reader and offline resource gallery.
 - [ok_converter_common](https://github.com/openkumite/ok_converter_common): what they share (disc images, archives)
 
 For the simulation rules and camera behavior, see the
