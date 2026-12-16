@@ -1,0 +1,319 @@
+//! Native match view. Stage coordinates are one quarter of motion units.
+use super::raster::{Frame, Page, Pixel, Vertex, H, W};
+use anyhow::{ensure, Context, Result};
+use glam::{Mat3, Vec2, Vec3};
+use kumite_game::tobal2::fight::{Fight, Fighter};
+use kumite_game::tobal2::rig;
+use ok_tobal2_converter::{
+    blocks::parts,
+    geometry::{Dimensions, Geometry},
+    texture,
+    vram::Vram,
+};
+use std::{f32::consts::TAU, path::Path};
+
+fn vector(p: [i32; 3]) -> Vec3 {
+    Vec3::from_array(p.map(|x| x as f32))
+}
+// Arena block zero contains three directional lights and an ambient
+// term. Directions and RGB weights are separate padded triplets.
+struct Lights {
+    directions: Mat3,
+    colors: Mat3,
+    ambient: Vec3,
+}
+impl Lights {
+    fn read(data: &[u8]) -> Result<Self> {
+        ensure!(data.len() >= 168, "Incomplete Tobal 2 arena lights");
+        let at = |byte: usize| {
+            let mut a = [0; 3];
+            for (value, raw) in a.iter_mut().zip(data[byte..byte + 12].as_chunks::<4>().0) {
+                *value = i32::from_le_bytes(*raw);
+            }
+            vector(a)
+        };
+        let directions = Mat3::from_cols_array_2d(&[60, 76, 92].map(|i| at(i).normalize_or_zero().to_array())).transpose();
+        let colors = Mat3::from_cols(at(108), at(124), at(140)) / 4096.;
+        Ok(Self { directions, colors, ambient: at(156) / 4096. })
+    }
+}
+struct ActorLight<'a> {
+    stage: &'a Lights,
+    local: [Mat3; 65],
+}
+impl ActorLight<'_> {
+    fn shade(&self, joint: usize, normal: Vec3) -> Vec3 {
+        let intensity = (self.local[joint] * (normal / 4096.)).max(Vec3::ZERO);
+        self.stage.ambient + self.stage.colors * intensity
+    }
+}
+
+struct Corner {
+    index: usize,
+    uv: Vec2,
+    normal: Option<Vec3>,
+    color: Vec3,
+}
+struct Polygon {
+    corners: Vec<Corner>,
+    page: Option<Page>,
+}
+struct Model {
+    vertices: Vec<(usize, Vec3)>,
+    faces: Vec<Polygon>,
+    mem: Vram,
+    projected: Vec<Vec3>,
+}
+impl Model {
+    fn new(g: Geometry<'_>, mem: Vram) -> Self {
+        let projected = vec![Vec3::ZERO; g.vertices.len()];
+        let vertices = g.vertices.iter().map(|v| (v.bone, vector(v.position))).collect();
+        let faces = g
+            .faces
+            .iter()
+            .map(|f| {
+                let data = match f.opcode {
+                    28..=31 => &f.packet[8..],
+                    34 | 35 => &f.packet[4..],
+                    _ => &[],
+                };
+                let page = (!data.is_empty()).then(|| Page { page: u16::from_le_bytes([data[6], data[7]]), clut: u16::from_le_bytes([data[2], data[3]]) });
+                let corners = f
+                    .indices()
+                    .iter()
+                    .enumerate()
+                    .map(|(j, &index)| {
+                        let v = &g.vertices[index];
+                        let p = [0, 4, 8, 10][j];
+                        let uv = if page.is_some() { Vec2::new(data[p] as f32, data[p + 1] as f32) } else { Vec2::ZERO };
+                        let color = f.shades[j].or(f.color).or(v.color).unwrap_or([128; 3]);
+                        Corner { index, uv, color: Vec3::from_array(color.map(f32::from)), normal: f.normal.or(v.normal).map(vector) }
+                    })
+                    .collect();
+                Polygon { corners, page }
+            })
+            .collect();
+        Self { vertices, faces, mem, projected }
+    }
+    fn draw(&self, out: &mut Frame, light: Option<&ActorLight<'_>>, shadow: bool) {
+        for face in &self.faces {
+            let mut points = [Vertex::default(); 4];
+            let mut visible = true;
+            for (vertex, c) in points.iter_mut().zip(&face.corners) {
+                vertex.pos = self.projected[c.index];
+                if vertex.pos.z <= 0. {
+                    visible = false;
+                    break;
+                }
+                vertex.uv = c.uv;
+                vertex.color = if shadow {
+                    Vec3::ZERO
+                } else if let (Some(light), Some(normal)) = (light, c.normal) {
+                    c.color * light.shade(self.vertices[c.index].0, normal)
+                } else {
+                    c.color
+                };
+            }
+            if !visible {
+                continue;
+            }
+            let page = if shadow { None } else { face.page };
+            let [a, b, c, d] = points;
+            if face.corners.len() == 4 {
+                out.triangle(&self.mem, page, [a, b, d]);
+                out.triangle(&self.mem, page, [b, c, d]);
+            } else {
+                out.triangle(&self.mem, page, [a, b, c])
+            }
+        }
+    }
+}
+struct Body {
+    model: Model,
+    dimensions: Dimensions,
+}
+impl Body {
+    fn load(root: &Path, id: usize) -> Result<Self> {
+        let read = |j| kumite_fs::read(&root.join(format!("parts/{id:04}_{j:03}.bin")));
+        let bytes = read(0)?;
+        let (dimensions, g) = Geometry::fighter(&bytes).context("Invalid Tobal 2 fighter mesh")?;
+        ensure!(g.vertices.iter().all(|v| v.bone < 65), "Invalid fighter joint");
+        let mut mem = Vram::default();
+        mem.upload(&read(2)?)?;
+        Ok(Self { model: Model::new(g, mem), dimensions })
+    }
+    fn draw(&mut self, out: &mut Frame, camera: &Camera, p: &Fighter, stage: &Lights) {
+        let joints = rig::solve(p, &self.dimensions);
+        let light = ActorLight { stage, local: joints.map(|j| stage.directions * Mat3::from(j.matrix3)) };
+        for shadow in [true, false] {
+            for (dst, &(bone, local)) in self.model.projected.iter_mut().zip(&self.model.vertices) {
+                let mut point = joints[bone].transform_point3(local);
+                if shadow {
+                    point.x += point.y * 0.035;
+                    point.z -= point.y * 0.11;
+                    point.y = 0.;
+                }
+                *dst = camera.actor(point);
+            }
+            self.model.draw(out, Some(&light), shadow);
+        }
+    }
+}
+
+struct Camera {
+    center: Vec2,
+    right: Vec2,
+    distance: f32,
+}
+impl Camera {
+    fn new(f: &Fight) -> Self {
+        let [a, b] = f.players.each_ref().map(|p| p.pos);
+        let right = (b - a).try_normalize().unwrap_or(Vec2::X);
+        Self { center: (a + b) * 0.5, right, distance: 768. + ((a - b).length() - 2048.).max(0.) * 0.38 }
+    }
+    fn project(&self, p: Vec3, h: f32, v: f32, height: f32) -> Vec3 {
+        let delta = Vec2::new(p.x, p.z) - self.center;
+        let z = self.distance - delta.dot(self.right.perp()) * h;
+        let k = 512. / z.max(1.);
+        Vec3::new((255.999 + k * delta.dot(self.right) * h).floor(), (240. + k * (height - p.y * v)).floor(), z)
+    }
+    fn actor(&self, p: Vec3) -> Vec3 {
+        // At the opening shot the actor plane is 4112 motion units
+        // away. Y includes the pixel aspect correction for a 4:3 display.
+        let scale = 768. / 4112.;
+        self.project(p, scale, scale * 1.25, 310.)
+    }
+}
+struct Stage {
+    lights: Lights,
+    mesh: Model,
+    sky: Vec<Vec<u8>>,
+}
+impl Stage {
+    fn load(root: &Path) -> Result<Self> {
+        let data = kumite_fs::read(&root.join("raw/0632.bin"))?;
+        let blocks = parts(&data);
+        let lights = Lights::read(blocks.first().context("Missing arena settings")?)?;
+        let g = Geometry::arena(&blocks).context("Invalid Tobal 2 arena")?;
+        let mut mem = Vram::default();
+        let mut sky = Vec::new();
+        for (i, (_, t)) in texture::scan(&data).take(30).enumerate() {
+            mem.tim(&t)?;
+            if i >= 3 {
+                ensure!((t.width, t.height) == (128, 64), "Invalid Tobal 2 sky strip");
+                sky.push(t.rgba(0).context("Invalid Tobal 2 sky palette")?);
+            }
+        }
+        ensure!(sky.len() == 27, "Missing Tobal 2 panorama");
+        Ok(Self { lights, mesh: Model::new(g, mem), sky })
+    }
+    fn draw(&mut self, out: &mut Frame, cam: &Camera) {
+        out.rect([0, 0, W, 294], [132, 156, 198]);
+        out.rect([0, 294, W, H - 294], [222, 222, 231]);
+        let shift = (cam.right.to_angle() * 2048. / TAU).round() as i32;
+        // Each of the three rows has a different seventh tile on its return sweep.
+        for (base, y) in [(3, 104), (21, 168), (12, 232)] {
+            for j in 0..16 {
+                let dx = (j * 128 - 192 + shift + 128).rem_euclid(2048) - 128;
+                if dx >= W as i32 {
+                    continue;
+                }
+                let tile = base - 3 + if j == 14 { 8 } else { j as usize % 8 };
+                for (v, row) in self.sky[tile].as_chunks::<512>().0.iter().enumerate() {
+                    for u in (-dx).max(0)..128.min(W as i32 - dx) {
+                        let at = u as usize * 4;
+                        if row[at + 3] != 0 {
+                            out.pixels[(y + v) * W + (dx + u) as usize] = [row[at], row[at + 1], row[at + 2], 255];
+                        }
+                    }
+                }
+            }
+        }
+        for (dst, &(_, p)) in self.mesh.projected.iter_mut().zip(&self.mesh.vertices) {
+            // The spires use a longer camera distance than the ring plane.
+            let spire = p.x.abs().max(p.z.abs()) > 1536.;
+            let offset = if spire { 256. } else { 0. };
+            let view = Camera { center: cam.center * 0.25, distance: cam.distance + offset, ..*cam };
+            *dst = if spire { view.project(p, 1., 1.25, 414.) } else { view.project(p, 1., 1., 310.) };
+        }
+        self.mesh.draw(out, None, false);
+    }
+}
+pub(super) struct MatchScene {
+    frame: Frame,
+    stage: Stage,
+    hud: Vram,
+    bodies: [Body; 2],
+}
+impl MatchScene {
+    pub fn load(root: &Path) -> Result<Self> {
+        let mut hud = Vram::default();
+        for id in [1089, 1093] {
+            let bytes = kumite_fs::read(&root.join(format!("raw/{id}.bin"))).context("Reconvert Tobal 2 for the match graphics")?;
+            hud.hud(id, &bytes)?;
+        }
+        Ok(Self { frame: Frame::new(), stage: Stage::load(root)?, hud, bodies: [Body::load(root, 13)?, Body::load(root, 19)?] })
+    }
+    pub fn render(&mut self, f: &Fight, ready: bool) -> &[Pixel] {
+        let out = &mut self.frame;
+        let cam = Camera::new(f);
+        out.clear_depth();
+        self.stage.draw(out, &cam);
+        out.clear_depth();
+        for (body, p) in self.bodies.iter_mut().zip(&f.players) {
+            body.draw(out, &cam, p, &self.stage.lights);
+        }
+        if let Some((point, blocked, life)) = f.flash {
+            let pos = cam.actor(point);
+            super::hud::impact(out, &self.hud, pos.x as i32, pos.y as i32, blocked, life);
+        }
+        super::hud::draw(out, &self.hud, f, ready);
+        for y in [0, 470] {
+            out.rect([0, y, W, if y == 0 { 12 } else { 10 }], [0; 3])
+        }
+        &out.pixels
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opening_projection_and_tracking_share_a_frame_of_reference() {
+        let camera = Camera { center: Vec2::ZERO, right: Vec2::X, distance: 768. };
+        assert_eq!(camera.actor(Vec3::ZERO).truncate(), Vec2::new(255., 446.));
+        let left = camera.actor(Vec3::NEG_X * 1024.);
+        let right = camera.actor(Vec3::X * 1024.);
+        assert_eq!(left.x, 128.);
+        assert_eq!(right.x, 383.);
+        let moved = Camera { center: Vec2::new(342., -701.), right: Vec2::Y, ..camera };
+        assert_eq!(moved.actor(Vec3::new(342., 0., -701. - 1024.)), left);
+    }
+
+    #[test]
+    #[ignore = "needs OK_TOBAL2_EXPORT"]
+    fn disc_match_draws_both_bars_and_changes_on_contact() -> Result<()> {
+        let path = std::env::var_os("OK_TOBAL2_EXPORT").context("set OK_TOBAL2_EXPORT")?;
+        let root = Path::new(&path);
+        let mut f = Fight::load(root)?;
+        let mut scene = MatchScene::load(root)?;
+        let initial = scene.render(&f, true).to_vec();
+        assert_eq!(initial.len(), W * H);
+        assert!(initial[..12 * W].iter().all(|p| *p == [0, 0, 0, 255]));
+        for x in [26, 215, 296, 485] {
+            assert!(initial[59 * W + x][1] > 200);
+        }
+        assert_ne!(&scene.render(&f, false)[216 * W..256 * W], &initial[216 * W..256 * W]);
+        assert_eq!(scene.render(&f, true), initial);
+        for _ in 0..240 {
+            f.step([f.cpu(0), f.cpu(1)]);
+            if f.flash.is_some() {
+                break;
+            }
+        }
+        assert!(f.flash.is_some());
+        assert_ne!(&scene.render(&f, true)[160 * W..400 * W], &initial[160 * W..400 * W]);
+        Ok(())
+    }
+}

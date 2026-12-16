@@ -8,6 +8,11 @@ was tested with the English v1.01b patch. It reads the original models,
 motion banks, palettes and arena from the converted files. The desktop,
 browser and Android hosts share the Rust simulation and renderer.
 
+If Game data marks a previously working compact pack incomplete, convert
+your disc again. It needs `raw/1089.bin` and `raw/1093.bin` for the match
+graphics. It also uses the first-costume battle meshes in records 13 and 19. Full gallery exports that already contain these records work
+without another conversion.
+
 Chuji starts on the left and Epon on the right in arena 632. Move or attack
 to start. Epon is CPU controlled until the second player presses Start.
 Tab toggles local versus on the keyboard. Enter or Start pauses, resumes or
@@ -34,6 +39,33 @@ openkumite --tobal2 /path/to/export
 openkumite --tobal2 /path/to/export --frames 23 --shot contact.png
 ```
 
+## Match graphics
+
+The [match view](../app/src/games/tobal2/frame.rs) projects the models from
+your pack into a 512×480 frame. OpenKumite scales that frame to 4:3 with
+nearest sampling and adds black borders when necessary. The original
+pixel aspect matters for the apparent height of the fighters.
+
+Arena 632 combines three rows of panorama tiles, the ring and the spires.
+The floor uses the color of each tile. The spires use the colors of their
+individual corners. The model lighting reads directions, RGB weights and
+ambient color from the stage. Textured faces address the palette and texture page
+stored in the packet. The health gauges, names, timer, READY, K.O. and
+PERFECT use sprites from the two match records. OpenKumite still supplies
+pause and rematch controls.
+
+To compare against the PS1 version, select Chuji on the left and Epon on
+the right with their first costumes in this arena. Compare the same point
+in the idle cycle. The opening camera places the floor under the origin
+at row 446, the health strips on rows 54–65 and the top of the central
+spire near row 19. Check movement, contact and the round result separately.
+The local graphics tests check framing, both gauges, the READY overlay
+and a change at contact. Run them with a local pack or gallery export.
+
+```sh
+OK_TOBAL2_EXPORT=/path/to/export cargo test --release -p openkumite --lib games::tobal2 -- --include-ignored
+```
+
 ## Scope
 
 This is a local versus prototype. The [fight](../crates/kumite_game/src/tobal2/fight.rs)
@@ -43,8 +75,10 @@ tests use the animated hand and foot targets against body and leg capsules.
 A knockout, ring out or 60-second timeout ends the round.
 
 The [rig](../crates/kumite_game/src/tobal2/rig.rs) estimates bend planes and
-secondary joints. Camera tracking, collision volumes, hit reactions, guard,
-CPU decisions, effects, synthesized impact sounds and the HUD are provisional.
+secondary joints. The render path uses a depth buffer. Polygon ordering,
+lighting, shadows, camera tracking and effect timing can still differ from
+the PS1 game. Collision volumes, hit reactions, guard, CPU decisions,
+damage trails and synthesized impact sounds are provisional.
 The original sound events, throws, complete move scripts, Quest mode, other
 fighters and arenas, netplay and Cross-fight are outside this milestone.
 The reference comparisons below only cover the specified routines.

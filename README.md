@@ -721,8 +721,11 @@ anything that comes from outside: the game must never crash on bad files or netw
 
 [Tobal 2](docs/tobal2.md) starts a native Rust match between Chuji and Epon.
 Use **Game data → Main game → Tobal 2**. The first build supports a CPU opponent
-or a second local player. It uses the disc's motions, action windows, models and
-arena. Joint placement, collision and round rules are provisional.
+or a second local player. It uses the disc's motions, action windows, models,
+arena textures and match graphics. The native view uses a 512×480 frame
+displayed at 4:3. If you installed an earlier compact pack, convert the
+disc again for the match graphics. Joint placement, lighting, collision
+and round rules are provisional.
 
 Start with [`Game::family`](crates/kumite_catalog/src/lib.rs) to see which titles share a front end.
 [Session::start](app/src/games/mod.rs) handles both startup and Play from Game data on desktop,

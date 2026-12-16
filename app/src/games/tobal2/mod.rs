@@ -1,5 +1,7 @@
 //! Tobal 2 standalone match, sharing the launcher, renderer and pad layouts.
+mod frame;
 mod hud;
+mod raster;
 mod view;
 use crate::{controls::Controls, debug::EguiLayer, gamepad::Gamepads, menu::Key};
 use anyhow::Result;
@@ -102,7 +104,7 @@ impl Play {
         let size = w.inner_size();
         r.resize(size.width.max(1), size.height.max(1));
         self.layer = Some(EguiLayer::new(r.device(), r.overlay_format(), Some(&w)));
-        self.scene = match Scene::new(&r, &self.root) {
+        self.scene = match Scene::new(&self.root) {
             Ok(scene) => Some(scene),
             Err(e) => {
                 self.message = Some(format!("Tobal 2 could not start. {e:#}"));
@@ -168,13 +170,12 @@ impl Play {
         }
         if let (Some(r), Some(scene), Some(layer)) = (&mut self.renderer, &mut self.scene, &mut self.layer) {
             let size = r.size();
-            let cam = scene.camera(&self.fight, size);
             let mut overlay = layer.run(self.window.as_deref(), size, |ctx| {
-                hud::draw(ctx, &self.fight, self.versus, self.paused, self.ready, &cam);
+                scene.paint(ctx, &self.fight, self.versus, self.paused, self.ready);
                 #[cfg(target_os = "android")]
                 crate::games::mobile::draw(&self.pads, ctx, size);
             });
-            scene.draw(r, &self.fight, &cam, &mut overlay)?;
+            Scene::draw(r, &mut overlay)?;
         }
         Ok(())
     }
@@ -345,12 +346,11 @@ pub fn headless(root: &Path, args: &[String]) -> Result<()> {
     }
     log::info!("Tobal 2 hits {:?} health {:?} result {:?} ended {}", fight.hits, fight.players.each_ref().map(|p| p.hp), fight.winner, fight.ended);
     if let Some(path) = arg("--shot") {
-        let mut r = Renderer::headless(1280, 720)?;
-        let mut scene = Scene::new(&r, root)?;
+        let mut r = Renderer::headless(640, 480)?;
+        let mut scene = Scene::new(root)?;
         let mut layer = EguiLayer::new(r.device(), r.overlay_format(), None);
-        let cam = scene.camera(&fight, r.size());
-        let mut hud = layer.run(None, r.size(), |ctx| hud::draw(ctx, &fight, false, false, true, &cam));
-        scene.draw(&mut r, &fight, &cam, &mut hud)?;
+        let mut hud = layer.run(None, r.size(), |ctx| scene.paint(ctx, &fight, false, false, true));
+        Scene::draw(&mut r, &mut hud)?;
         crate::write_png(Path::new(path), &r.capture()?)?;
     }
     Ok(())

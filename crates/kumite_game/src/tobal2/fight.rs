@@ -15,7 +15,7 @@ use std::{collections::BTreeMap, path::Path};
 pub const HEALTH: i32 = 100;
 pub const EDGE: f32 = 6144.;
 pub const NAMES: [&str; 2] = ["CHUJI", "EPON"];
-const START: [Vec2; 2] = [Vec2::new(-940., 0.), Vec2::new(940., 0.)];
+const START: [Vec2; 2] = [Vec2::new(-1024., 0.), Vec2::new(1024., 0.)];
 const WALK: [u16; 4] = [8, 9, 11, 12];
 
 #[derive(Clone, Copy, Debug)]
@@ -25,6 +25,12 @@ pub struct Pose {
     phase: Phase,
 }
 impl Pose {
+    fn center(&mut self) {
+        let root = self.points[0];
+        for v in &mut self.points {
+            *v -= Vec3::new(root.x, 0., root.z)
+        }
+    }
     fn mix(mut self, to: &Self, weight: f32) -> Self {
         for (v, t) in self.points.iter_mut().zip(to.points) {
             *v = v.lerp(t, weight)
@@ -125,6 +131,7 @@ pub enum State {
 }
 pub struct Fighter {
     pub pos: Vec2,
+    target_scale: f32,
     pub face: Vec2,
     pub pose: Pose,
     pub hp: i32,
@@ -143,9 +150,13 @@ pub struct Fighter {
 }
 impl Fighter {
     fn new(lib: Library, i: usize) -> Self {
-        let pose = lib.clips[&lib.idle].frames[0];
+        let mut pose = lib.clips[&lib.idle].frames[0];
+        pose.center();
         Self {
             pos: START[i],
+            // Ratios between the idle motion channel and world-space pelvis
+            // across a full reference cycle for Chuji and Epon.
+            target_scale: [0.945, 0.929][i],
             face: -START[i].normalize(),
             pose,
             hp: HEALTH,
@@ -173,7 +184,7 @@ impl Fighter {
         self.queued = None;
     }
     pub fn target(&self, n: usize) -> Vec3 {
-        let p = self.pose.points[n];
+        let p = self.pose.points[n] * self.target_scale;
         let v = self.pos + self.face.perp() * p.x - self.face * p.z;
         Vec3::new(v.x, p.y, v.y)
     }
@@ -256,9 +267,7 @@ impl Fighter {
             let delta = root - previous;
             self.pos += self.face.perp() * delta.x - self.face * delta.z;
         }
-        for v in &mut pose.points {
-            *v -= Vec3::new(root.x, 0., root.z)
-        }
+        pose.center();
         self.pose = if self.blend > 0 {
             self.blend -= 1;
             self.source.mix(&pose, 1. - f32::from(self.blend) * 0.25)
