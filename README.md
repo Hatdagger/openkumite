@@ -548,6 +548,8 @@ Each game uses its own collision rules and move data.
 Choose any two different games in either order. The roster includes Tekken 3,
 Tekken Tag Tournament, Tekken 4, Virtua Fighter 4 Evolution, Dead or Alive 2 Hardcore,
 Bloody Roar, Bloody Roar 2 and Bloody Roar 3. The four imported Bloody Roar fighters need both PS1 packs.
+Cross-fight converts both PS1 games at 256 native units per metre for models,
+movement and hit detection. Existing conversions work without reimporting.
 
 Use [Game data](#assets) to convert the fighters’ games and the arena pack into one asset folder.
 Choose **Cross-fight** on that screen, pick both fighters, their costumes, player or CPU

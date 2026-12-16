@@ -759,6 +759,7 @@ impl Runtime {
         let mut report = serde_json::json!({
             "rules":"crossover-v1",
             "games":g.fighters.each_ref().map(|f|f.title().part().kind()),
+            "psx_scene_scale":g.fighters.each_ref().map(|f|matches!(f, Fighter::Psx(_)).then_some(kumite_game::crossover::psx::SCENE_SCALE)),
             "t4_body_scale":g.fighters.iter().find_map(|f|if let Fighter::Tekken4(t)=f{Some(t.crossover_scale())}else{None}),
             "cpu_decisions":decisions,"fighters":self.names,"stage":self.stage_name,
             "frame":g.frame,"phase":format!("{:?}",g.phase),"health":g.views.each_ref().map(|v|v.health),

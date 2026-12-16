@@ -608,9 +608,25 @@ models stand at their profile heights, so every TTT fighter keeps its own size
 relative to the others. The owned-pack test `ttt_scale_is_the_packs_median`
 checks the constant.
 
-The PlayStation Bloody Roar renderer and paired animations use the same
-BR1 conversion, 256/300, for both bone lengths and mesh offsets. The partner's
-hip stays at the original world position. BR2 uses the scene scale directly.
+The standalone PS1 Bloody Roar renderer uses 300 native units per scene unit.
+Cross-fight uses 256 native units per metre for both games. One conversion
+of 300/256 at the arena boundary preserves each fighter's proportions in
+human and Beast form. BR1 meshes already use 1/256 and the native renderer
+applies 256/300, so their net mesh scale is 1. BR2 meshes use 1/300 and their
+net scale is 300/256. Only local lengths scale. The arena origin, floor and
+the other fighter's world-space hip anchor stay fixed.
+
+This calibration comes from the converted standing skeletons. A BR2 pelvis
+at 243 or 271 native units sits at 0.949 or 1.059 m, within 2 mm of the same
+fighter in BR3. This holds for ten of the eleven shared human rigs. Stun's
+268-unit pelvis is about 13 mm lower than in BR3 and keeps that difference.
+The same conversion covers displacement, contact spheres, grab range, paired
+poses and throw cameras. Peers compare the scale before starting a match.
+Capture reports list `psx_scene_scale` for each seat.
+
+To compare the standing hip joints in all three converted packs, run
+`OPENKUMITE_ASSETS=ROOT cargo test --release -p kumite_game --lib ps1_standing_hips -- --ignored`.
+
 Tag poses identify knees and elbows by the joints carrying the feet and hands
 when a costume reverses the usual twist nodes, as on Jin's model 702.
 

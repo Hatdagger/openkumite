@@ -8,6 +8,24 @@ use crate::bloody_roar::{
 use glam::Mat4;
 use kumite_sim::crossover::{Attack, Level, Sweep};
 
+// The PS1 renderer divides native positions by 300 for its own scene.
+// The BR1 meshes and the shared BR2/BR3 standing hip landmarks put
+// 256 native units in a Cross-fight metre.
+const SCENE_UNITS: f32 = 300.;
+const UNITS_PER_METRE: f32 = 256.;
+/// Metres per standalone PS1 scene unit, shared by BR1 and BR2.
+pub const SCENE_SCALE: f32 = SCENE_UNITS / UNITS_PER_METRE;
+
+/// Conversion for the vertices and inverse bind matrices of a given pack.
+/// BR1's native renderer already applies 256/300 before entering the scene.
+pub(super) fn model_scale(title: Title) -> f32 {
+    if title == Title::Br1 {
+        fight::br1::pose::MODEL_SCALE * SCENE_SCALE
+    } else {
+        SCENE_SCALE
+    }
+}
+
 pub struct Guest {
     pub title: Title,
     pub data: Loaded,
@@ -30,8 +48,8 @@ pub(super) struct Display {
     core: Option<Box<fight::br1::object::Br1Fighter>>,
     pub(super) place: Place,
 }
-fn metres(p: [i32; 3]) -> Vec3 {
-    Vec3::new(p[0] as f32, -p[1] as f32, -p[2] as f32) / 300.
+fn scene_point(p: [i32; 3]) -> Vec3 {
+    Vec3::new(p[0] as f32, -p[1] as f32, -p[2] as f32) / SCENE_UNITS
 }
 impl Guest {
     pub fn new(title: Title, data: Loaded) -> anyhow::Result<Self> {
@@ -90,7 +108,7 @@ impl Guest {
         glam::Quat::from_rotation_y((-self.place.forward.z).atan2(self.place.forward.x))
     }
     pub fn transform(&self) -> Mat4 {
-        Mat4::from_rotation_translation(self.turn(), self.place.position) * Mat4::from_translation(-self.sim.world_pos(0).with_y(0.))
+        Mat4::from_scale_rotation_translation(Vec3::splat(SCENE_SCALE), self.turn(), self.place.position) * Mat4::from_translation(-self.sim.world_pos(0).with_y(0.))
     }
     pub(super) fn snapshot(&self) -> Display {
         Display { frame: self.sim.frame, face: self.sim.fighters[0].clone(), core: self.sim.br1.as_ref().map(|b| Box::new(b.fs[0].clone())), place: self.place }
@@ -149,20 +167,20 @@ impl Guest {
         let before = taken(&self.sim.fighters[1]);
         let motion = self.sim.fighters[0].move_cur;
         let allow = phase == Phase::Fight && other.health > 0 && !other.invulnerable && !other.down && !other.crouch && !other.air && !other.attacking;
-        let movement = self.sim.guest_step(&self.data, (delta.length() * 300.).round().clamp(1., 16000.) as i32, allow);
+        let movement = self.sim.guest_step(&self.data, (delta.length() * UNITS_PER_METRE).round().clamp(1., 16000.) as i32, allow);
         if held || self.sim.guest_holds() {
             let partner = &self.sim.fighters[1];
             let damage = (taken(partner) - before).max(0);
             self.place.partner_health = (self.place.partner_health - damage * 10000 / i32::from(partner.o_b0.max(1))).max(0);
         }
         self.sim.events.clear();
-        self.place.position += self.turn() * movement;
+        self.place.position += self.turn() * (movement * SCENE_SCALE);
         self.place.age = if self.sim.fighters[0].move_cur == motion { self.place.age.saturating_add(1) } else { 1 };
     }
     pub(super) fn paired_camera(&self) -> Option<super::ActionCamera> {
         let cam = &self.sim.cam;
         let axes = Mat4::from_scale(Vec3::new(1., -1., -1.));
-        let world = self.transform() * Mat4::from_scale(Vec3::splat(1. / 300.)) * axes * cam.view(&self.data.trig).inverse() * axes;
+        let world = self.transform() * Mat4::from_scale(Vec3::splat(1. / SCENE_UNITS)) * axes * cam.view(&self.data.trig).inverse() * axes;
         super::ActionCamera::from_world(world, 2. * (120. / f32::from(cam.h)).atan(), self.place.position)
     }
 
@@ -180,8 +198,8 @@ impl Guest {
             .iter()
             .filter(|s| s.radius > 1)
             .filter_map(|s| {
-                let to = xf.transform_point3(metres(*f.parts.get(s.node as usize)?));
-                Some(Sweep { from: to, to, radius: s.radius as f32 / 300. })
+                let to = xf.transform_point3(scene_point(*f.parts.get(s.node as usize)?));
+                Some(Sweep { from: to, to, radius: s.radius as f32 / UNITS_PER_METRE })
             })
             .collect();
         View {
@@ -190,7 +208,7 @@ impl Guest {
             health: self.place.partner_health,
             air: f.flags[F5C] & 0x80 != 0,
             down: f.flags[F58] & 0x7_0000 != 0 && f.flags[F5C] & 0x80 == 0,
-            head: Some(xf.transform_point3(metres(f.head))),
+            head: Some(xf.transform_point3(scene_point(f.head))),
             hurt,
             ..Default::default()
         }
@@ -218,8 +236,8 @@ impl Guest {
     }
     fn volume(&self, node: u8, radius: i32) -> Option<Sweep> {
         let p = *self.sim.fighters[0].parts.get(node as usize)?;
-        let to = self.transform().transform_point3(metres(p));
-        (radius > 1).then_some(Sweep { from: to, to, radius: radius as f32 / 300. })
+        let to = self.transform().transform_point3(scene_point(p));
+        (radius > 1).then_some(Sweep { from: to, to, radius: radius as f32 / UNITS_PER_METRE })
     }
     fn spheres(&self, hurt: bool) -> Vec<Sweep> {
         let n = self.form() + 2 * usize::from(hurt);
@@ -296,7 +314,7 @@ impl Guest {
             attacking: attack.is_some() || f.o_26 > 0,
             invulnerable: f.o_27 == -1 || f.flags[F60] & 4 != 0 || f.flags[F5C] & 0x8008_0000 != 0,
             hurt: self.spheres(true),
-            head: Some(self.transform().transform_point3(metres(f.head))),
+            head: Some(self.transform().transform_point3(scene_point(f.head))),
             attack,
             windup: None,
         }
@@ -370,7 +388,7 @@ impl Guest {
         let locals = fight::anim::pose::locals(f, &self.data.fighters[role].skels[form], &self.data.trig, &rsqrt);
         let globals = gltf_model::pose_locals_globals(m, &locals, &f.shape_render());
         let o = f.draw_off;
-        let place = xf * Mat4::from_translation(Vec3::new(o[0], -o[1], -o[2]) / 300.) * self.sim.transform(role);
+        let place = xf * Mat4::from_translation(Vec3::new(o[0], -o[1], -o[2]) / SCENE_UNITS) * self.sim.transform(role);
         m.joints.iter().map(|&i| place * globals[i]).collect()
     }
 }
@@ -394,6 +412,21 @@ fn psx_guest_moves() {
         let mut g = Guest::new(title, data).unwrap();
         let mut v = View { position: Vec3::X * 0.96, health: 10000, ..Default::default() };
         assert!(!g.view().hurt.is_empty() && !g.body().is_empty());
+        // Translate and rotate the arena. The scale must affect local lengths,
+        // never the spawn or floor. A 256-unit displacement is exactly 1 m.
+        let spawn = Vec3::new(-3., 4., 2.);
+        g.reset(spawn, spawn + Vec3::Z);
+        let base = g.sim.world_pos(0).with_y(0.);
+        let world = g.transform();
+        assert!(world.transform_point3(base).abs_diff_eq(spawn, 1e-5));
+        assert!(world.transform_point3(base + Vec3::X * (256. / 300.)).abs_diff_eq(spawn + Vec3::Z, 1e-5));
+        let sphere = g.volume(4, 32).unwrap();
+        assert_eq!(sphere.radius, 0.125);
+        let root = g.sim.fighters[0].m_t;
+        let [x, y, z] = g.sim.fighters[0].parts[4];
+        let wanted = spawn + Vec3::new((z - root[2]) as f32, -y as f32, (x - root[0]) as f32) / 256.;
+        assert!(sphere.to.abs_diff_eq(wanted, 1e-5), "{name} {sphere:?} vs {wanted:?}");
+        g.reset(Vec3::ZERO, Vec3::X);
         // A side swap must leave the attacker able to throw again.
         for n in 1..=2 {
             let mut held = false;

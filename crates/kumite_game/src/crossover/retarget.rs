@@ -271,10 +271,9 @@ impl Rig {
             Some(ElbowR),
             Some(HandR),
         ];
-        // BR1 imports are authored at 1/256. The regular PS1 pose converts
-        // to 1/300, and the paired pose must do so for both bone lengths
-        // and skinned vertex offsets, leaving the world-space hip anchor alone.
-        let units = if title == super::Title::Br1 { crate::bloody_roar::fight::br1::pose::MODEL_SCALE } else { 1. };
+        // Only the bind offsets and local vertices need conversion. The
+        // thrower's world-space hip anchor is already in arena metres.
+        let units = super::psx::model_scale(title);
         let bind = m
             .inverse_bind
             .iter()
@@ -416,6 +415,35 @@ impl Rig {
     }
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+#[ignore = "uses the three converted Bloody Roar packs in OPENKUMITE_ASSETS"]
+fn ps1_standing_hips_share_the_arena_metre_with_br3() {
+    use super::Title;
+    use crate::bloody_roar::formats::{br3_model::Br3Model, gltf_model::ModelData};
+    let packs = std::path::PathBuf::from(std::env::var_os("OPENKUMITE_ASSETS").unwrap()).join("packs");
+    let hip = |file: &str, title| {
+        let model = ModelData::from_glb(&std::fs::read(packs.join(file)).unwrap()).unwrap();
+        let rig = Rig::psx(&model, title);
+        rig.bind[rig.slot(Joint::Hips).unwrap()].w_axis.y
+    };
+    for (code, raw) in [("FOX", 271.), ("GRE", 243.), ("MIT", 271.), ("URI", 271.)] {
+        let y = hip(&format!("br1/models/{code}_human.glb"), Title::Br1);
+        assert!((y - raw / 256.).abs() < 1e-5, "{code} hip {y}");
+    }
+    for code in ["ALI", "BAK", "BUS", "GAD", "JEN", "LON", "MAR", "RON", "STU", "ULI", "YUG"] {
+        let y = hip(&format!("br2/characters/{code}_1P_human.glb"), Title::Br2);
+        let file = packs.join(format!("br3/models/CHR/{code}/0000.glb"));
+        let model = Br3Model::from_glb(&std::fs::read(file).unwrap()).unwrap();
+        let skin = &model.skins[0];
+        let index = skin.joints.iter().position(|&i| model.nodes[i].name.ends_with("_slot1")).unwrap();
+        let reference = skin.inverse_bind[index].inverse().w_axis.y;
+        // Stun's PS1 pelvis is three units lower than the other large rigs.
+        let tolerance = if code == "STU" { 0.014 } else { 0.002 };
+        assert!((y - reference).abs() < tolerance, "{code} BR2 {y}, BR3 {reference}");
+    }
+}
+
 #[test]
 fn paired_ps1_rigs_keep_their_native_scale_about_the_hips() {
     use super::Title;
@@ -431,7 +459,7 @@ fn paired_ps1_rigs_keep_their_native_scale_about_the_hips() {
     let source = Rig::psx(&model, Title::Br2);
     let origin = Vec3::new(3., 5., -4.);
     let pose = [Mat4::from_rotation_translation(Quat::from_rotation_z(0.7), origin); 7];
-    for (title, scale) in [(Title::Br1, 256. / 300.), (Title::Br2, 1.)] {
+    for (title, scale) in [(Title::Br1, 1.), (Title::Br2, 300. / 256.)] {
         let mapped = Rig::psx(&model, title).map(&source, &pose);
         assert!(mapped[4].w_axis.truncate().abs_diff_eq(origin, 0.00001));
         let leg = mapped[5].w_axis.distance(mapped[6].w_axis);
