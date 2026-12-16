@@ -442,3 +442,40 @@ fn crossover_roster_stature() -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+#[ignore = "needs European BR3, Tag, DOA2 and HUD packs in OPENKUMITE_ASSETS and a GPU"]
+fn yoshimitsu_skin_follows_both_bakuryu_drives_and_replay() -> Result<()> {
+    let root = PathBuf::from(std::env::var_os("OPENKUMITE_ASSETS").context("OPENKUMITE_ASSETS")?);
+    let args = ["--player", "br3:bakuryu", "--opponent", "ttt:yoshimitsu", "--stage", "doa2:stage44", "--ai", "1,2", "--rounds", "2"].map(String::from);
+    let mut run = Runtime::load(&root, &args, Renderer::headless(320, 180)?, None)?;
+    let mut drives = std::collections::BTreeSet::new();
+    let mut replay_frames = 0;
+    for frame in 0..8000 {
+        run.step([Pad::default(); 2])?;
+        let game = &run.game;
+        if game.phase == CrossPhase::Over {
+            break;
+        }
+        if game.grappling() == Some(0) {
+            ensure!(game.pose_override[1].is_some(), "missing partner pose on frame {frame}");
+            let (_, b) = game.beast().context("missing BR3 attacker")?;
+            drives.insert(b.motion());
+        }
+        let Some(pose) = game.pose_override[1].as_deref() else { continue };
+        replay_frames += usize::from(game.phase == CrossPhase::Replay);
+        let Fighter::Tekken(_, g) = &game.fighters[1] else { bail!("missing Tag fighter") };
+        let body = &g.bodies[0];
+        assert!(pose.iter().all(|m| m.is_finite()), "invalid pose on frame {frame}");
+        // On this costume the weighted sleeves and trousers have the same
+        // parents and offsets as the arm and leg slots they must follow.
+        assert!(!body.twins.is_empty());
+        for &(copy, joint) in &body.twins {
+            assert!(pose[copy].abs_diff_eq(pose[joint], 1e-4), "{} detached on frame {frame}", body.character.nodes[copy].name);
+        }
+    }
+    assert!(drives.contains(&399) && drives.contains(&391), "observed motions {drives:?}");
+    assert!(replay_frames > 0);
+    Ok(())
+}

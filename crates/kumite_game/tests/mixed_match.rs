@@ -514,7 +514,11 @@ fn t4_nina_sarah_on_a_raised_vf4_arena() {
     m.use_t4(tekken::t4::T4Fight::load(&root.join("packs/t4/assets"), [5, 5], [1, 1], None, std::sync::Arc::new(vec![])).unwrap());
     m.reset_round();
     assert_eq!(m.spawn[0].y, 4.0);
-    assert_eq!(m.t4().unwrap().crossover_position().y, 4.0, "T4 model must stand on the VF4 floor");
+    // The calibrated model converts metres to T4 units and back. Allow
+    // one representable step at the VF4 floor, including on ARM.
+    let floor = m.spawn[0].y;
+    let y = m.t4().unwrap().crossover_position().y;
+    assert!((floor.next_down()..=floor.next_up()).contains(&y), "T4 model at {y} must stand on the VF4 floor at {floor}");
     let mut ai = Sparring::default();
     let mut poses = std::collections::VecDeque::new();
     let mut replay_checked = 0;

@@ -1,6 +1,7 @@
 //! Boundary between the BR3 fighter scripts and a crossover seat.
 //! The hidden opponent supplies distances, guard and posture to the scripts.
 //! Only the common referee tests two real fighters for contact.
+mod drive;
 use super::*;
 use crate::bloody_roar::fight::br3::{menu::button, ram::Ram, Machine};
 use anyhow::Context;
@@ -48,6 +49,7 @@ impl Clock {
 }
 
 pub(super) struct Sample {
+    drive: Option<drive::Drive>,
     pub pose: Pose,
     pub view: View,
     pub action: u32,
@@ -59,6 +61,16 @@ pub(super) struct Sample {
 fn point(r: &Ram, a: u32) -> Vec3 {
     let [x, y, z, _] = r.rv4(a);
     Vec3::new(x, -y, -z) * 0.01
+}
+
+fn matrix(r: &Ram, a: u32) -> Mat4 {
+    let mut m = Mat4::from_cols_array_2d(&std::array::from_fn(|k| r.rv4(a + 16 * k as u32)));
+    let flip = Vec3::new(1., -1., -1.).extend(1.);
+    m.x_axis *= flip;
+    m.y_axis *= -flip;
+    m.z_axis *= -flip;
+    m.w_axis = point(r, a + 48).extend(1.);
+    m
 }
 
 fn palette(r: &Ram, f: u32, bones: &[Bone], axis: Mat4) -> Pose {
@@ -74,13 +86,7 @@ fn palette(r: &Ram, f: u32, bones: &[Bone], axis: Mat4) -> Pose {
                 return Mat4::IDENTITY;
             };
             let a = base + 64 * joint as u32;
-            let mut m = Mat4::from_cols_array_2d(&std::array::from_fn(|k| r.rv4(a + 16 * k as u32)));
-            let flip = Vec3::new(1., -1., -1.).extend(1.);
-            m.x_axis *= flip;
-            m.y_axis *= -flip;
-            m.z_axis *= -flip;
-            m.w_axis = point(r, a + 48).extend(1.);
-            let m = axis * m;
+            let m = axis * matrix(r, a);
             if let Some(s) = b.slot.and_then(|i| slots.get_mut(i)) {
                 *s = m.w_axis.truncate();
             }
@@ -274,12 +280,15 @@ impl Runtime {
         let [me, other] = self.slots;
         let live = phase == Phase::Fight && s.health > 0;
         let heading = (v.position - s.position).with_y(0.);
-        let forward = heading.normalize_or(s.forward);
+        let previous_drive = s.live.as_ref().and_then(|a| a.drive.as_ref()).filter(|d| !d.finished);
+        let forward = if previous_drive.is_some() { s.forward } else { heading.normalize_or(s.forward) };
         let rotation = Mat4::from_cols(forward.extend(0.), Vec3::Y.extend(0.), forward.cross(Vec3::Y).extend(0.), glam::Vec4::W);
         let Some((pad, cpu)) = self.clock.sample(command(pad, forward.dot(right) > 0.), self.cpu && live) else {
             return;
         };
-        self.opponent(v, heading.length());
+        if previous_drive.is_none() {
+            self.opponent(v, heading.length());
+        }
         let before = point(&self.vm.ram, me + 0x180).with_y(0.);
         let lost = self.vm.ram.ri32(me + 0x244);
         self.tick(pad, cpu);
@@ -307,6 +316,7 @@ impl Runtime {
         if s.live.as_ref().is_some_and(|l| l.form != shown) {
             s.last_hurt.clear();
         }
+        let drive = self.drive(previous_drive, v.health, local);
         let pose = palette(r, me, &bones[usize::from(shown)], local);
         let hurt = volumes(r, r.r32(me + 0x154), false, local).0;
         let mut view = View {
@@ -358,7 +368,7 @@ impl Runtime {
         } else {
             s.advance_change(beast || turning);
         }
-        if live {
+        if live || drive.is_some() {
             let next = r.ri32(me + 0x264);
             s.gauge_frame = if (s.gauge < READY && next >= READY) || (s.gauge < FULL && next >= FULL) { 0 } else { s.gauge_frame.wrapping_add(1) };
             s.gauge = next;
@@ -374,8 +384,13 @@ impl Runtime {
         s.forward = forward;
         s.connected = false;
         s.transition = None;
-        s.live = Some(Arc::new(Sample { pose, view, action, stunned: flags & 0x38000 != 0, free: state & 0x10000 != 0 && flags & 0x8000_0000 == 0, form: shown }));
+        let linked = drive.as_ref().is_some_and(|d| !d.finished);
+        s.live = Some(Arc::new(Sample { drive, pose, view, action, stunned: flags & 0x38000 != 0, free: state & 0x10000 != 0 && flags & 0x8000_0000 == 0, form: shown }));
         // Keep the internal arena centred without changing world displacement.
+        // Translating just the attacker would break a paired motion.
+        if linked {
+            return;
+        }
         if pos.length_squared() > 16. {
             self.vm.guest_position(me, 0., 0.);
         }

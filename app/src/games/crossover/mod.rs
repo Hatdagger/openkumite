@@ -613,7 +613,7 @@ impl Runtime {
         cam.target = cam.eye + glam::Quat::from_axis_angle(game.screen_right, pitch) * (cam.target - cam.eye);
         cam.hit_light = self.vfx.hit_light().map(|(c, k, p)| (c.map(|v| v * k), p));
         if celebrating.is_none() && game.action_camera.is_none() && game.result_camera.is_none() {
-            let points = (0..2).flat_map(|i| {
+            let points = std::array::from_fn(|i| {
                 let mut joints = game.presentation_joints(i);
                 // Allow for hair, horns and ears above the head joint.
                 joints[1].y += 0.12;
@@ -621,9 +621,9 @@ impl Runtime {
                     Body::Beast(b) if b.height > 0. && game.pose_override[i].is_none() => Some(pair[i] + Vec3::Y * b.height),
                     _ => None,
                 };
-                joints.into_iter().chain(top)
+                (joints, top)
             });
-            framing::frame_duel(&mut cam, r.aspect(), pair, points);
+            framing::frame_bodies(&mut cam, r.aspect(), pair, points);
         }
         let mut models = vec![];
         for (i, (body, f)) in self.bodies.iter().zip(&game.fighters).enumerate() {

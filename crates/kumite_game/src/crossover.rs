@@ -304,18 +304,19 @@ impl Match {
         let active = self.state.phase == Phase::Fight;
         let pads = if active { pads } else { [Pad::default(); 2] };
         let before = self.state.views.each_ref().map(|v| v.position);
-        let was_paired = self.state.pair.is_some();
-        if was_paired {
+        let paired = if self.state.pair.is_some() {
             self.step_grapple(pads);
+            true
         } else {
             for (i, f) in self.fighters.iter_mut().enumerate() {
                 f.advance(pads[i], &self.state.views[1 - i], self.state.screen_right, self.state.phase);
             }
-        }
+            self.begin_drive()
+        };
         // A VF4 stage may resample the poses several times while resolving
         // walls. Keep the last completed frame for the relative sweep.
         let previous = self.fighters.each_ref().map(Fighter::tekken_buttons);
-        let previous: [Vec<_>; 2] = std::array::from_fn(|i| if active && !was_paired && previous[i] { std::mem::take(&mut self.state.views[i].hurt) } else { Vec::new() });
+        let previous: [Vec<_>; 2] = std::array::from_fn(|i| if active && !paired && previous[i] { std::mem::take(&mut self.state.views[i].hurt) } else { Vec::new() });
         self.constrain(before);
         self.stage_boundaries(before);
         self.step_ringout_drop();
@@ -323,7 +324,12 @@ impl Match {
         // Crossing fighters exchange screen sides; the normal camera must
         // not orbit 180 degrees just to keep the same seat on the left.
         let axis = if axis.dot(self.state.screen_right) < 0.0 { -axis } else { axis };
-        self.state.screen_right = self.state.screen_right.lerp(axis, 0.06).normalize_or(axis);
+        // The two roots can coincide during a linked attack. Tiny differences
+        // between them are not camera directions.
+        let drive = self.beast().is_some_and(|(_, b)| b.driving());
+        if !drive {
+            self.state.screen_right = self.state.screen_right.lerp(axis, 0.06).normalize_or(axis);
+        }
         self.refresh();
         for i in 0..2 {
             self.state.air_frames[i] += u64::from(self.state.views[i].air);
@@ -336,7 +342,7 @@ impl Match {
                     seen.insert(a.name.clone());
                 }
             }
-            if !was_paired {
+            if !paired {
                 for (view, old) in self.state.views.iter_mut().zip(previous) {
                     view.sweep_from(&old);
                 }
@@ -401,13 +407,15 @@ impl Match {
         self.step_grapple_camera();
         self.record();
         // Tekken 3: 90 live KO frames, a half-speed replay, then the winner pose.
-        if self.state.phase == Phase::Ko && self.state.phase_frame >= 90 {
+        // A knockout can land early in a Beast Drive. Finish both roles
+        // before starting the replay and choosing the victory form.
+        if self.state.phase == Phase::Ko && self.state.phase_frame >= 90 && !drive {
             if self.state.clock == 0 || self.state.replay.len() < 2 {
                 self.begin_result();
             } else {
                 self.state.after_replay = Some(self.fighters.each_ref().map(Presentation::capture));
                 self.state.after_fences = self.fences();
-                let frames = (self.state.ko_move_frames + 30 + 90).max(150) as usize;
+                let frames = (self.state.ko_move_frames + 30 + self.state.phase_frame).max(150) as usize;
                 self.state.replay_start = self.state.replay.len().saturating_sub(frames);
                 self.state.phase = Phase::Replay;
                 self.state.phase_frame = 0;

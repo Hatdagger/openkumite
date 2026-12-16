@@ -54,7 +54,7 @@ pub const READY: i32 = 0x1e00;
 pub const FULL: i32 = 0x3bff;
 const EXHAUSTED: i32 = -1;
 const SPENT: i32 = -2;
-const HP_SCALE: i32 = 10000 / 200;
+pub(super) const HP_SCALE: i32 = 10000 / 200;
 
 /// Palette entry for paired moves authored on the opponent's rig.
 #[derive(Clone, Copy, Default)]

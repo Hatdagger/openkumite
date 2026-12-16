@@ -1,10 +1,41 @@
 //! Fit the shared Cross-fight camera to the displayed poses, including KO replays.
 use super::{Camera, Vec3};
 
+/// A spinning attacker can circle a stationary root. Fit the entire path
+/// of the hips plus room for the limbs so each turn keeps a steady zoom.
+/// Pull back along the view axis without changing the camera pitch.
+pub(super) fn frame_bodies(cam: &mut Camera, aspect: f32, pair: [Vec3; 2], bodies: [([Vec3; 6], Option<Vec3>); 2]) {
+    let view = cam.view();
+    let tangent = (cam.fov_y * 0.5).tan() * aspect * 0.92;
+    let normal = (1.0 + tangent * tangent).sqrt();
+    let mut back = 0f32;
+    let toward_eye = view.row(2).truncate().with_y(0.).normalize_or_zero();
+    let mut bounds = [None; 2];
+    for ((root, (joints, _)), bound) in pair.into_iter().zip(&bodies).zip(&mut bounds) {
+        let hips = joints[0];
+        let radius = (hips - root).with_y(0.).length();
+        if radius > 0.7 {
+            // Include the near and far extents in the vertical fit too.
+            // Otherwise the camera bobs as the feet approach the lens.
+            let near = toward_eye * (radius + 0.35);
+            let high = joints.iter().map(|p| p.y).fold(root.y, f32::max);
+            let low = joints.iter().map(|p| p.y).fold(root.y, f32::min);
+            *bound = Some([root.with_y(high) + near, root.with_y(low) + near, root.with_y(high) - near, root.with_y(low) - near]);
+            let centre = view.transform_point3(root.with_y(hips.y));
+            back = back.max((centre.x.abs() + (radius + 0.65) * normal) / tangent + centre.z);
+        }
+    }
+    let offset = view.row(2).truncate() * back;
+    cam.eye += offset;
+    cam.target += offset;
+    let points = bodies.into_iter().flat_map(|(joints, top)| joints.into_iter().chain(top));
+    frame_duel(cam, aspect, pair, points.chain(bounds.into_iter().flatten().flatten()));
+}
+
 /// Roots can stay on the deck while a lift carries the victim several metres
 /// overhead. Project both players together so a high throw keeps the thrower
 /// visible, including on narrow screens and at opposite walls.
-pub(super) fn frame_duel(cam: &mut Camera, aspect: f32, pair: [Vec3; 2], points: impl Iterator<Item = Vec3>) {
+fn frame_duel(cam: &mut Camera, aspect: f32, pair: [Vec3; 2], points: impl Iterator<Item = Vec3>) {
     let view = cam.view();
     let mut half = (cam.fov_y * 0.5).tan();
     for p in pair {
@@ -42,6 +73,29 @@ fn fit_vertical(cam: &mut Camera, points: impl Iterator<Item = Vec3>, upper: f32
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fast_orbit_fits_both_edges_without_zooming_on_each_turn() {
+        for aspect in [4. / 3., 16. / 9.] {
+            for seat in 0..2 {
+                let mut distance = None;
+                for step in 0..64 {
+                    let angle = step as f32 * std::f32::consts::TAU / 64.;
+                    let radial = Vec3::new(angle.sin(), 0., angle.cos());
+                    let mut cam = Camera::new(Vec3::new(0., 1.55, 4.2), Vec3::Y * 0.9, 40f32.to_radians());
+                    let mut bodies = [([Vec3::Y; 6], None); 2];
+                    let hips = Vec3::Y + radial * 2.01;
+                    let hand = hips + radial * 0.64;
+                    bodies[seat] = ([hips, hips + Vec3::Y * 0.55, hips - Vec3::Y, hips - Vec3::Y, hand, hand], None);
+                    frame_bodies(&mut cam, aspect, [Vec3::ZERO; 2], bodies);
+                    let vp = cam.projection(aspect) * cam.view();
+                    assert!(vp.project_point3(hand).x.abs() < 0.92);
+                    let z = *distance.get_or_insert(cam.eye.z);
+                    assert!((cam.eye.z - z).abs() < 0.001);
+                }
+            }
+        }
+    }
 
     #[test]
     fn overhead_hold_and_beast_jump_fit_in_both_seat_orders() {

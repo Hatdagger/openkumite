@@ -221,10 +221,16 @@ advances 60 times per second and the European program advances 50 times. On a re
 frame the adapter saves short button presses for the next update. Replay stores the
 displayed pose and hit events so it can play them at half speed without running the CPU again.
 
-The foreign opponent has its own reaction rules and skeleton. A move that needs BR3 to
-control both characters still needs a way to drive the other skeleton. BR3-initiated throws,
-paired Beast Drive sequences and full in-fight voice scripting remain outside crossover.
-Use the main Bloody Roar 3 game for those sequences.
+When a strike starts a linked Beast Drive, BR3 directs both roles until the opponent
+lands. Cross-fight maps the second motion onto the opponent’s skeleton and counts the
+scripted hits at the disc’s own rate. Bakuryu can circle Yoshimitsu while Yoshimitsu
+reacts in place. For Tekken Tag opponents the hold follows the hip sockets, and the
+costume’s extra joints follow the arms and legs through the spin, landing and replay.
+If a hit ends the round, the replay waits for the landing. The first
+confirmed strike still uses the normal contact rules, so a miss cannot start the pair.
+
+Cross-fight keeps its own camera and effects. For BR3-initiated throws, the original
+cinematic effects and full voice scripting, use the main Bloody Roar 3 game.
 
 ### Checking the disc timing
 

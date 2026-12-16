@@ -2686,11 +2686,18 @@ pub fn shown_pose(body: &Body, other: &Body, shown: &Snapshot) -> (Vec<Mat4>, Ma
             *m = Mat4::from_translation(Vec3::Y * lift / UNITS) * *m;
         }
     }
+    finish_skin(body, &mut pose);
+    (pose, place)
+}
+
+/// Finish the skin after the major joints have been animated, including
+/// foreign paired poses. Twist copies have their own weighted descendants.
+pub(crate) fn finish_skin(body: &Body, pose: &mut [Mat4]) {
     // (Tekken Tag: a slot's twist copies turn with it, eased or not)
     for &(c, n) in &body.twins {
         let parent = body.character.nodes.get(n).and_then(|x| x.parent).and_then(|p| pose.get(p).copied()).unwrap_or(Mat4::IDENTITY);
         if let Some(&m) = pose.get(n) {
-            head::set_local(&body.character.nodes, &mut pose, c, Mat3::from_mat4(parent.inverse() * m));
+            head::set_local(&body.character.nodes, pose, c, Mat3::from_mat4(parent.inverse() * m));
         }
     }
     // (a hidden node's mesh shrinks into its joint)
@@ -2699,7 +2706,6 @@ pub fn shown_pose(body: &Body, other: &Body, shown: &Snapshot) -> (Vec<Mat4>, Ma
             *m *= Mat4::from_scale(Vec3::ZERO);
         }
     }
-    (pose, place)
 }
 
 /// Tekken 3: a clip's channels at `frame` (clamped to its end), None without them.

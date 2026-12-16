@@ -312,6 +312,24 @@ impl Rig {
         let forward = right.cross(up).normalize_or(Vec3::Z);
         Quat::from_mat3(&Mat3::from_cols(up.cross(forward), up, forward)).normalize()
     }
+    fn thigh_center(&self, pose: &[Mat4]) -> Option<Vec3> {
+        let point = |j| Some(pose.get(self.slot(j)?)?.w_axis.truncate());
+        Some(point(Joint::ThighL)?.midpoint(point(Joint::ThighR)?))
+    }
+
+    /// BR3 pivots between the legs, while Tag's pelvis is at the waist.
+    /// Keep the grip at the authored hip sockets as the partner turns over.
+    pub(super) fn map_drive(&self, source: &Self, pose: &[Mat4]) -> Vec<Mat4> {
+        let mut world = self.map(source, pose);
+        if let (Some(from), Some(to)) = (source.thigh_center(pose), self.thigh_center(&world)) {
+            let shift = (from - to).extend(0.);
+            for joint in &mut world {
+                joint.w_axis += shift;
+            }
+        }
+        world
+    }
+
     pub fn map(&self, source: &Self, pose: &[Mat4]) -> Vec<Mat4> {
         let Some(hip) = source.slot(Joint::Hips).filter(|i| *i < pose.len()) else { return Vec::new() };
         let Some(target_hip) = self.slot(Joint::Hips) else { return Vec::new() };
@@ -362,5 +380,30 @@ fn paired_ps1_rigs_keep_their_native_scale_about_the_hips() {
         let leg = mapped[5].w_axis.distance(mapped[6].w_axis);
         assert!((leg - 0.5 * scale).abs() < 0.00001);
         assert!((mapped[6].x_axis.length() - scale).abs() < 0.00001);
+    }
+}
+
+#[test]
+fn a_drive_keeps_the_hip_sockets_together_through_a_flip() {
+    use Joint::*;
+    let rig = |drop: f32| Rig {
+        slots: Default::default(),
+        bind: [Vec3::ZERO, Vec3::Y, Vec3::new(-0.1, -drop, 0.), Vec3::new(0.1, -drop, 0.)].map(Mat4::from_translation).to_vec(),
+        parent: vec![None, Some(0), Some(0), Some(0)],
+        kind: vec![Some(Hips), Some(Head), Some(ThighL), Some(ThighR)],
+        order: vec![0, 1, 2, 3],
+        units: 1.,
+        torso_driver: None,
+    };
+    let source = rig(0.014);
+    let tag = rig(0.156);
+    for angle in [0., 1.3, std::f32::consts::PI] {
+        let turn = Mat4::from_rotation_translation(Quat::from_rotation_x(angle), Vec3::new(2., 1., -3.));
+        let pose = source.bind.iter().map(|&joint| turn * joint).collect::<Vec<_>>();
+        let mapped = tag.map_drive(&source, &pose);
+        for leg in [2, 3] {
+            assert!(mapped[leg].abs_diff_eq(pose[leg], 1e-5));
+        }
+        assert!((mapped[0].w_axis.distance(mapped[1].w_axis) - 1.).abs() < 1e-5);
     }
 }

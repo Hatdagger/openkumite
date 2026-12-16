@@ -50,6 +50,19 @@ impl Machine {
         self.f_1376f8(f);
     }
 
+    /// The two flags tested together by BR3's hold and escape logic (0x139438).
+    pub(crate) fn guest_holds(&self, [attacker, partner]: [u32; 2]) -> bool {
+        self.ram.r32(attacker + 0x128) & 0x4000_0000 != 0 && self.ram.r32(partner + 0x128) & 0x0010_0000 != 0
+    }
+
+    /// TTM bone table and count for the current role, as in the pose stage.
+    pub(crate) fn guest_skeleton(&self, fighter: u32) -> (u32, u32) {
+        let model = self.ram.r32(fighter + 0x110);
+        let set = self.ram.r32(model + 0x10);
+        let table = self.ram.r32(set + super::texsets::R_MODEL);
+        (self.ram.r32(table + 0x18), self.ram.r32(table + 0x1c))
+    }
+
     pub(crate) fn guest_position(&mut self, f: u32, x: f32, z: f32) {
         let model = self.ram.r32(f + 0x110);
         let p = f + 0x180;

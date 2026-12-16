@@ -14,7 +14,9 @@ impl Match {
         if let (Some((source, target)), Fighter::Tekken4(t)) = (&self.state.result_pair, &self.fighters[w]) {
             let (pose, place) = t.crossover_pose(1);
             let world: Vec<_> = pose.into_iter().map(|m| place * m).collect();
-            self.state.pose_override[1 - w] = Some(target.map(source, &world));
+            let mut partner = target.map(source, &world);
+            self.fighters[1 - w].finish_paired_skin(&mut partner);
+            self.state.pose_override[1 - w] = Some(partner);
             if let (Some(contact), Some(loser)) = (&mut self.state.result_contact, &self.state.pose_override[1 - w]) {
                 let (pose, place) = t.crossover_pose(0);
                 let world: Vec<_> = pose.into_iter().map(|m| place * m).collect();

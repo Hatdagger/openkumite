@@ -640,8 +640,9 @@ follow-ups, throws and punishes.
 Choose any of the 14 BR3 fighters and three costumes. For example,
 `--opponent br3:BAK:2` selects Bakuryu's second costume. A crossover runs at 60 Hz
 and keeps the disc's BR3 timing, including 50 Hz on the European version.
-Tekken and DOA2 can throw BR3 opponents. For BR3-initiated throws and the full
-Beast Drive sequences, launch **Bloody Roar 3** from **Main game**.
+Bakuryu’s Beast Drive carries a hit through the spin, the finishing blow and the
+opponent’s landing. Tekken and DOA2 can throw BR3 opponents. For throws initiated
+by BR3 fighters and the original cinematic effects, launch **Bloody Roar 3** from **Main game**.
 
 See the [crossover guide](docs/crossover.md) for pack paths, other matchups and mode limitations.
 
