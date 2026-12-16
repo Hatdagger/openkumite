@@ -457,7 +457,7 @@ impl Data {
                     let state = &self.jobs.state;
                     let fallback = match state.game.part() {
                         Part::Br1 if state.get(Part::Br1).is_some() && state.get(Part::Br2).is_none() => Part::Br2,
-                        p @ (Part::Br1 | Part::Br2 | Part::Br3 | Part::Doa2 | Part::Ttt | Part::T4 | Part::Vf4) => p,
+                        p @ (Part::Br1 | Part::Br2 | Part::Br3 | Part::Tobal2 | Part::Doa2 | Part::Ttt | Part::T4 | Part::Vf4) => p,
                         _ => [Part::T3, Part::T2, Part::Cs].into_iter().find(|p| state.get(*p).is_none()).unwrap_or(Part::T3),
                     };
                     self.picking = Some((fallback, PICK_ZIP));

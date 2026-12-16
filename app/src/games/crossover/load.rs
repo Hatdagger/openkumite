@@ -28,6 +28,7 @@ impl Loader<'_> {
         let dir = assets(root, title);
         let name = &choice.name;
         match title {
+            Title::Tobal2 => bail!("Tobal 2 is available in standalone play only"),
             Title::T3 | Title::Ttt => {
                 let roster = Roster::load(&dir.join("gamedata"));
                 let (i, c) = launch::fighter(&roster, name)?;

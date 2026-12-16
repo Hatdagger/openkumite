@@ -34,7 +34,7 @@ impl Playback<'_> {
 }
 
 impl Links {
-    fn read(mut script: &[u8], frames: u8) -> Result<Self> {
+    pub(super) fn read(mut script: &[u8], frames: u8) -> Result<Self> {
         let mut slots = [Link::default(); SLOTS];
         while let Some(&op) = script.first() {
             // Initializers end at a terminator or the first timed event.

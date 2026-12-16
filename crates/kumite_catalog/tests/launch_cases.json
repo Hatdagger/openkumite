@@ -80,5 +80,23 @@
     "name": "Virtua Fighter 4 needs its own assets",
     "game": "vf4", "repair": "vf4",
     "packs": {"vf4": {"manifest.json": {"pack": "vf4", "format": 6}}}
+  },
+  {
+    "name": "Tobal 2 can launch from a standalone match pack",
+    "game": "tobal2", "play": true,
+    "packs": {"tobal2": {
+      "manifest.json": {"format": 1, "pack": "tobal2", "disc": "SLPM-86033"},
+      "raw/0632.bin": {}, "parts/actions.bin": {},
+      "parts/0004_000.bin": {}, "parts/0004_001.bin": {}, "parts/0004_002.bin": {},
+      "parts/0616_000.bin": {}, "parts/0616_001.bin": {}, "parts/0616_002.bin": {},
+      "parts/0618_000.bin": {}, "parts/0618_001.bin": {}, "parts/0618_002.bin": {},
+      "parts/0014_000.bin": {}, "parts/0014_002.bin": {},
+      "parts/0020_000.bin": {}, "parts/0020_002.bin": {}
+    }}
+  },
+  {
+    "name": "Tobal 2 with a missing arena needs repair",
+    "game": "tobal2", "repair": "tobal2",
+    "packs": {"tobal2": {"manifest.json": {"format": 1, "pack": "tobal2", "disc": "SLPM-86033"}}}
   }
 ]

@@ -16,6 +16,7 @@ use ok_converter_common::io::{Ctx, Layered, Sub, Vfs};
 use serde_json::{json, Value};
 
 pub use kumite_catalog::{Game, Part};
+pub mod tobal2;
 
 /// Converter-specific operations on a catalog part.
 pub trait Pack: Sized + Copy {
@@ -33,8 +34,9 @@ impl Pack for Part {
     /// format never hides a game or its modes.
     fn manifest(self, pack: &dyn Vfs) -> Option<Value> {
         let m: Value = serde_json::from_slice(&pack.read("manifest.json").ok()?).ok()?;
-        // Beast manifests identify the disc by title and serial instead of a pack key.
+        // Full gallery and Beast exports identify their discs by serial.
         let correct_disc = match self {
+            Part::Tobal2 => m["disc"] == "SLPM-86033",
             Part::Br1 => m["game"] == "Bloody Roar (USA) SCUS-94199",
             Part::Br2 => m["game"] == "Bloody Roar II (USA) SCUS-94424",
             Part::Br3 => matches!(m["game"].as_str(), Some("Bloody Roar 3 (USA) SLUS-20212" | "Bloody Roar 3 (Europe) SLES-50203")),
@@ -54,6 +56,7 @@ impl Pack for Part {
             Part::T4 => ok_tekken4_converter::pack::FORMAT,
             Part::Vf4 => ok_vf4_converter::pack::FORMAT,
             Part::Doa2 => kumite_catalog::DOA2_FORMAT,
+            Part::Tobal2 => 1,
             Part::Br1 => 4,
             Part::Br2 => 3,
             Part::Br3 => 2,
@@ -86,7 +89,7 @@ impl Pack for Part {
             Part::T2 => &ok_tekken2_converter::pack::OPTIONAL,
             Part::Ttt => &ok_tekken_tag_converter::pack::OPTIONAL,
             Part::T4 => &ok_tekken4_converter::pack::OPTIONAL,
-            Part::Cs | Part::Arcade | Part::Vf4 | Part::Doa2 | Part::Br1 | Part::Br2 | Part::Br3 => &[],
+            Part::Cs | Part::Arcade | Part::Vf4 | Part::Tobal2 | Part::Doa2 | Part::Br1 | Part::Br2 | Part::Br3 => &[],
         }
     }
 
@@ -120,7 +123,7 @@ fn optional_of(part: Part, path: &str) -> Option<&'static str> {
         Part::T2 => ok_tekken2_converter::pack::optional(path),
         Part::Ttt => path.strip_prefix("assets/").and_then(ok_tekken_tag_converter::pack::optional),
         Part::T4 => path.strip_prefix("assets/").and_then(ok_tekken4_converter::pack::optional),
-        Part::Cs | Part::Arcade | Part::Vf4 | Part::Doa2 | Part::Br1 | Part::Br2 | Part::Br3 => None,
+        Part::Cs | Part::Arcade | Part::Vf4 | Part::Tobal2 | Part::Doa2 | Part::Br1 | Part::Br2 | Part::Br3 => None,
     }
 }
 
@@ -133,6 +136,14 @@ pub fn pack_state(part: Part, pack: &dyn Vfs, manifest: Option<&Value>) -> PackS
     let readable = |manifest: &Value| manifest["format"].as_u64().is_some_and(|format| format >= kumite_catalog::MIN_TEKKEN_ASSET_FORMAT);
     let complete = match part {
         Part::T3 => readable(m),
+        Part::Tobal2 => {
+            m["disc"] == "SLPM-86033"
+                && m["format"] == 1
+                && pack.exists("raw/0632.bin")
+                && pack.exists("parts/actions.bin")
+                && [4, 616, 618].iter().all(|id| (0..3).all(|i| pack.exists(&format!("parts/{id:04}_{i:03}.bin"))))
+                && [14, 20].iter().all(|id| [0, 2].iter().all(|i| pack.exists(&format!("parts/{id:04}_{i:03}.bin"))))
+        }
         Part::Ttt => pack.read("assets/manifest.json").ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).as_ref().is_some_and(readable),
         // VF4 reads its outer pack manifest when a legacy install has no inner copy.
         Part::Vf4 => pack.exists("assets/gameplay/reactions.json"),
@@ -170,6 +181,7 @@ pub struct Manifests {
     pub t4: Option<Value>,
     pub vf4: Option<Value>,
     pub doa2: Option<Value>,
+    pub tobal2: Option<Value>,
     pub br1: Option<Value>,
     pub br2: Option<Value>,
     pub br3: Option<Value>,
@@ -186,6 +198,7 @@ impl Manifests {
             Part::T4 => self.t4.as_ref(),
             Part::Vf4 => self.vf4.as_ref(),
             Part::Doa2 => self.doa2.as_ref(),
+            Part::Tobal2 => self.tobal2.as_ref(),
             Part::Br1 => self.br1.as_ref(),
             Part::Br2 => self.br2.as_ref(),
             Part::Br3 => self.br3.as_ref(),
@@ -229,7 +242,7 @@ pub fn install(base: &dyn Vfs, packs: &[(Part, &dyn Vfs)], extras: &dyn Vfs, log
         match part {
             Part::T2 => m.t2 = man,
             Part::Cs => m.cs = man,
-            Part::T3 | Part::Arcade | Part::Ttt | Part::T4 | Part::Vf4 | Part::Doa2 | Part::Br1 | Part::Br2 | Part::Br3 => {}
+            Part::T3 | Part::Arcade | Part::Ttt | Part::T4 | Part::Vf4 | Part::Tobal2 | Part::Doa2 | Part::Br1 | Part::Br2 | Part::Br3 => {}
         }
     }
     let Some(t3) = m.t3.clone() else { return Ok(()) };
@@ -261,7 +274,7 @@ pub fn install(base: &dyn Vfs, packs: &[(Part, &dyn Vfs)], extras: &dyn Vfs, log
                 ok_tekken2_converter::pack::install(&ctx, p).context("Tekken 2")?;
                 installed.insert("t2".into(), man["source"].clone());
             }
-            Part::T3 | Part::Arcade | Part::Ttt | Part::T4 | Part::Vf4 | Part::Doa2 | Part::Br1 | Part::Br2 | Part::Br3 => {}
+            Part::T3 | Part::Arcade | Part::Ttt | Part::T4 | Part::Vf4 | Part::Tobal2 | Part::Doa2 | Part::Br1 | Part::Br2 | Part::Br3 => {}
         }
     }
     // the base manifest with installed extras and their sources;
@@ -326,6 +339,7 @@ mod tests {
             (Part::T4, ok_tekken4_converter::pack::KIND),
             (Part::Vf4, ok_vf4_converter::pack::KIND),
             (Part::Doa2, "doa2"),
+            (Part::Tobal2, "tobal2"),
         ] {
             assert_eq!(part.kind(), kind);
         }

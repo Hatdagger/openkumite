@@ -11850,6 +11850,13 @@ pub fn main() -> Result<()> {
         return run(kumite_catalog::Game::T3, Default::default(), Default::default(), args);
     }
     let env = |k: &str| std::env::var_os(k);
+    if let Some(dir) = args.windows(2).find(|pair| pair[0] == "--tobal2").map(|pair| std::path::PathBuf::from(&pair[1])) {
+        if args.iter().any(|s| matches!(s.as_str(), "--frames" | "--shot")) {
+            return games::tobal2::headless(&dir, &args);
+        }
+        let data = env("OPENKUMITE_ASSETS").map(std::path::PathBuf::from).or_else(|| assetdir::user_place(&env, std::env::consts::OS)).unwrap_or_else(|| dir.clone());
+        return run(kumite_catalog::Game::Tobal2, data, dir, args);
+    }
     let found = assetdir::find(&args, &env, std::env::current_exe().ok().as_deref(), std::env::consts::OS);
     // a command line that does its work and ends (a screenshot, a video, a scripted run) takes the game data as it is;
     // otherwise the Game data screen converts it when there is none (in the per-user place, unless a folder was given),
@@ -11874,6 +11881,9 @@ pub fn main() -> Result<()> {
         return datascreen::Root::data(root, args).run();
     }
     let game_root = packs::game_root(&root, state.game);
+    if state.game == packs::Game::Tobal2 && args.iter().any(|s| matches!(s.as_str(), "--frames" | "--shot")) {
+        return games::tobal2::headless(&game_root, &args);
+    }
     anyhow::ensure!(game_root.is_dir(), "{} data is incomplete. Missing directory {}", state.game.part().name(), game_root.display());
     if state.game.family() == kumite_catalog::Family::BloodyRoar {
         anyhow::ensure!(state.ready(), "Please convert the required Bloody Roar discs in Game data");
@@ -12027,6 +12037,8 @@ Debug and testing:
   --ko-boss                    the boss falls at once (testing)
 
 Headless (no window; the save is not written):
+  --tobal2 DIR                 play Chuji vs Epon from a Tobal 2 match pack or full export
+  --vs                         start Tobal 2 with two local players
   --shot FILE.png              render to a PNG and quit
   --shots K                    with --shot: K more frames, each to FILE.k.png
   --frames N                   ... after N frames

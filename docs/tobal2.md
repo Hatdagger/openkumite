@@ -1,8 +1,53 @@
 # Tobal 2 native port
 
-The first playable target is Chuji and Epon in one arena on desktop, browser
-and Android. The engine currently evaluates motion channels and action phases from a
-converted disc. There is no playable launcher entry yet.
+## Play the first match
+
+Select **Game data → Main game → Tobal 2**. Convert your SLPM-86033
+disc locally, then choose Play. Keep the CUE and BIN together. The build
+was tested with the English v1.01b patch. It reads the original models,
+motion banks, palettes and arena from the converted files. The desktop,
+browser and Android hosts share the Rust simulation and renderer.
+
+Chuji starts on the left and Epon on the right in arena 632. Move or attack
+to start. Epon is CPU controlled until the second player presses Start.
+Tab toggles local versus on the keyboard. Enter or Start pauses, resumes or
+starts a rematch after the result. Escape or Back returns to Game data.
+
+| Action | Player 1 | Player 2 |
+| --- | --- | --- |
+| Approach, retreat and sidestep | W A S D | Arrow keys |
+| Mid, high and low attack | F, G, V | Numpad 4, 5, 1 |
+| Guard | B | Numpad 2 |
+| Start | Enter or Space | Right Shift or Numpad Enter |
+
+The game uses OpenKumite's controller assignments. The four attack buttons
+map to mid, high, low and guard in that order. Hold down while guarding to
+block low. Press toward the opponent with high or low for a different
+opening attack. Some attacks accept a follow-up during the move.
+
+On desktop you can also open a current full gallery export or a match pack
+directly. Add `--vs` for two players. The second command simulates both
+players for a repeatable screenshot.
+
+```sh
+openkumite --tobal2 /path/to/export
+openkumite --tobal2 /path/to/export --frames 23 --shot contact.png
+```
+
+## Scope
+
+This is a local versus prototype. The [fight](../crates/kumite_game/src/tobal2/fight.rs)
+samples the clips at 60 ticks per second. It uses the opening attack tables,
+phase markers, script damage fields and a subset of the timed links. Contact
+tests use the animated hand and foot targets against body and leg capsules.
+A knockout, ring out or 60-second timeout ends the round.
+
+The [rig](../crates/kumite_game/src/tobal2/rig.rs) estimates bend planes and
+secondary joints. Camera tracking, collision volumes, hit reactions, guard,
+CPU decisions, effects, synthesized impact sounds and the HUD are provisional.
+The original sound events, throws, complete move scripts, Quest mode, other
+fighters and arenas, netplay and Cross-fight are outside this milestone.
+The reference comparisons below only cover the specified routines.
 
 ## Motion playback
 
@@ -76,6 +121,7 @@ cargo run --locked --release -- /path/to/disc.cue /path/to/export --archive-only
 Run the local reference checks and the synthetic unit tests from OpenKumite.
 
 ```sh
+OK_TOBAL2_CUE=/path/to/disc.cue cargo test --locked --release -p openkumite --lib tobal2_disc -- --ignored
 OK_TOBAL2_EXPORT=/path/to/export cargo test --locked --release -p kumite_game --lib tobal2 -- --include-ignored
 ```
 

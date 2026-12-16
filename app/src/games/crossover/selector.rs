@@ -10,7 +10,7 @@ fn read(path: &Path) -> Value {
 pub(crate) fn menu(root: &Path) -> Menu {
     let mut games = Vec::new();
     let mut stages = Vec::new();
-    for title in Title::ALL {
+    for title in kumite_game::crossover::registry::titles() {
         let dir = assets(root, title);
         if !load::installed(root, title) {
             continue;
@@ -24,6 +24,7 @@ pub(crate) fn menu(root: &Path) -> Menu {
             }
         };
         match title {
+            Title::Tobal2 => continue,
             Title::T3 | Title::Ttt => {
                 if !kumite_fs::exists(&dir.join("gamedata/roster.json")) {
                     continue;
@@ -130,7 +131,7 @@ fn crossover_picker_installed_packs() {
         }
     }
     println!("{} arenas", menu.stages.len());
-    assert_eq!(menu.games.len(), Title::ALL.len());
+    assert_eq!(menu.games.len(), kumite_game::crossover::registry::titles().count());
     for game in [Title::T4, Title::Ttt, Title::Vf4, Title::Doa2] {
         assert!(menu.stages.iter().any(|s| Choice::parse(&s.1).unwrap().title == game), "{game:?}");
     }

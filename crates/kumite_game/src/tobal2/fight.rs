@@ -1,0 +1,536 @@
+//! Local two-player battle. Positions are in the original motion units.
+//! Animation clocks, strikes and movement come from the disc. Guard,
+//! collision radii, CPU decisions and round rules are provisional.
+use super::{
+    action::{Moves, Phase},
+    links::{FollowUp, Links},
+    motion::MAX_CHANNELS,
+};
+use anyhow::{ensure, Context, Result};
+use glam::{Vec2, Vec3};
+use kumite_sim::input::Pad;
+use ok_tobal2_converter::attacks::Attacks;
+use std::{collections::BTreeMap, path::Path};
+
+pub const HEALTH: i32 = 100;
+pub const EDGE: f32 = 6144.;
+pub const NAMES: [&str; 2] = ["CHUJI", "EPON"];
+const START: [Vec2; 2] = [Vec2::new(-940., 0.), Vec2::new(940., 0.)];
+const WALK: [u16; 4] = [8, 9, 11, 12];
+
+#[derive(Clone, Copy, Debug)]
+pub struct Pose {
+    pub points: [Vec3; 6],
+    pub angles: [Vec3; 14],
+    phase: Phase,
+}
+impl Pose {
+    fn mix(mut self, to: &Self, weight: f32) -> Self {
+        for (v, t) in self.points.iter_mut().zip(to.points) {
+            *v = v.lerp(t, weight)
+        }
+        for (v, t) in self.angles.iter_mut().zip(to.angles) {
+            let tau = std::f32::consts::TAU;
+            let d = t - *v;
+            *v += (d - (d / tau).round() * tau) * weight;
+        }
+        self.phase = to.phase;
+        self
+    }
+}
+struct Motion {
+    frames: Vec<Pose>,
+    links: Links,
+    damage: i32,
+    height: u8,
+}
+impl Motion {
+    fn read(bank: &Moves<'_>, id: u16) -> Result<Self> {
+        let play = bank.select(id)?;
+        ensure!(play.frames() > 0, "Empty Tobal 2 motion");
+        let mut frames = Vec::with_capacity(play.frames() as usize);
+        let mut buf = [0; MAX_CHANNELS];
+        for n in 1..=play.frames() {
+            let frame = play.frame(n, &mut buf)?;
+            ensure!(frame.pose.positions.len() == 6 && frame.pose.angles.len() >= 14, "Unsupported pose {id:#x}");
+            let v = |p: [i16; 3]| Vec3::from_array(p.map(f32::from));
+            frames.push(Pose {
+                points: std::array::from_fn(|i| v(frame.pose.positions[i])),
+                angles: std::array::from_fn(|i| v(frame.pose.angles[i]) * (std::f32::consts::TAU / 4096.)),
+                phase: frame.phase,
+            });
+        }
+        let (height, damage) = match play.action().script {
+            [4, h, d, ..] => (*h, i32::from(*d)),
+            _ => (1, 0),
+        };
+        Ok(Self { frames, links: play.links()?, height, damage })
+    }
+}
+
+struct Library {
+    clips: BTreeMap<u16, Motion>,
+    attacks: [[u16; 5]; 2],
+    idle: u16,
+}
+impl Library {
+    fn load(root: &Path, id: u16, tables: &[u8]) -> Result<Self> {
+        let part = |i, j| kumite_fs::read(&root.join(format!("parts/{i:04}_{j:03}.bin")));
+        let (commands, dir, tracks) = (part(id, 0)?, part(id, 1)?, part(id, 2)?);
+        let attacks = Attacks::read(&commands)?;
+        let bank = Moves::read(&dir, &tracks, tables)?;
+        ensure!(commands.len() >= 2, "Missing Tobal 2 stance");
+        let idle = u16::from_le_bytes([commands[0], commands[1]]);
+        let mut rows = [[0; 5]; 2];
+        let mut pending = vec![idle];
+        for (set, row) in rows.iter_mut().enumerate() {
+            for (n, item) in row.iter_mut().enumerate() {
+                *item = attacks.action(set, n, 0).context("Missing opening attack")?;
+                pending.push(*item);
+            }
+        }
+        let mut clips = BTreeMap::new();
+        while let Some(key) = pending.pop() {
+            if clips.contains_key(&key) {
+                continue;
+            }
+            let clip = Motion::read(&bank, key)?;
+            for slot in 0..3 {
+                if let Some(next) = clip.links.target(slot).filter(|k| bank.ids().contains(k)) {
+                    let p = bank.select(next)?;
+                    if matches!(p.action().script, [4, ..]) {
+                        pending.push(next)
+                    }
+                }
+            }
+            clips.insert(key, clip);
+        }
+        let (dir, tracks) = (part(4, 1)?, part(4, 2)?);
+        let shared = Moves::read(&dir, &tracks, tables)?;
+        for key in [4, 6, 7, 8, 9, 11, 12, 58, 61] {
+            clips.insert(key, Motion::read(&shared, key)?);
+        }
+        Ok(Self { idle, attacks: rows, clips })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    Idle,
+    Walk,
+    Guard,
+    Strike,
+    Hit,
+    Down,
+}
+pub struct Fighter {
+    pub pos: Vec2,
+    pub face: Vec2,
+    pub pose: Pose,
+    pub hp: i32,
+    pub state: State,
+    pub id: u16,
+    pub frame: usize,
+    pub stun: u8,
+    pub low: bool,
+    side: f32,
+    prev: u8,
+    connected: bool,
+    blend: u8,
+    source: Pose,
+    queued: Option<(u16, usize)>,
+    library: Library,
+}
+impl Fighter {
+    fn new(lib: Library, i: usize) -> Self {
+        let pose = lib.clips[&lib.idle].frames[0];
+        Self {
+            pos: START[i],
+            face: -START[i].normalize(),
+            pose,
+            hp: HEALTH,
+            state: State::Idle,
+            id: lib.idle,
+            frame: 0,
+            side: if i == 0 { 1. } else { -1. },
+            prev: 0,
+            connected: false,
+            low: false,
+            stun: 0,
+            blend: 0,
+            source: pose,
+            queued: None,
+            library: lib,
+        }
+    }
+    fn begin(&mut self, id: u16, state: State) {
+        self.source = self.pose;
+        self.blend = if state == State::Hit { 2 } else { 4 };
+        self.state = state;
+        self.id = id;
+        self.frame = 0;
+        self.connected = false;
+        self.queued = None;
+    }
+    pub fn target(&self, n: usize) -> Vec3 {
+        let p = self.pose.points[n];
+        let v = self.pos + self.face.perp() * p.x - self.face * p.z;
+        Vec3::new(v.x, p.y, v.y)
+    }
+    fn advance(&mut self, p: Pad, other: Vec2) {
+        let press = p.buttons & !self.prev;
+        self.prev = p.buttons;
+        let dir = (other - self.pos).normalize_or_zero();
+        let attack = if press & 2 != 0 {
+            Some((0, 0))
+        } else if press & 1 != 0 {
+            Some((1, 2))
+        } else if press & 4 != 0 {
+            Some((2, 3))
+        } else {
+            None
+        };
+        let motion = &self.library.clips[&self.id];
+        let last = self.frame >= motion.frames.len();
+        if self.state == State::Strike {
+            if let Some((slot, _)) = attack {
+                self.queued = match motion.links.follow_up(slot, self.frame as u8) {
+                    Some(FollowUp::Start(id)) => Some((id, self.frame)),
+                    Some(FollowUp::Buffer { action, delay }) => Some((action, self.frame + delay.max(0) as usize)),
+                    None => self.queued,
+                }
+                .filter(|(id, _)| self.library.clips.contains_key(id));
+            }
+            if let Some((id, _)) = self.queued.filter(|(_, n)| *n <= self.frame) {
+                self.begin(id, State::Strike);
+            } else if last || self.pose.phase == Phase::Complete {
+                self.state = State::Idle
+            }
+        }
+        if self.stun > 0 {
+            self.stun -= 1;
+        }
+        if self.state == State::Hit && self.stun == 0 {
+            self.state = State::Idle;
+        }
+        if matches!(self.state, State::Idle | State::Walk | State::Guard) {
+            if dir.length_squared() > 0.5 {
+                self.face = dir;
+            }
+            // The camera follows the line between the players. P1 stays
+            // on the left even after walking around the back of the ring.
+            let side = self.side;
+            let forward = (i32::from(p.right) - i32::from(p.left)) as f32 * side;
+            let lateral = (i32::from(p.down) - i32::from(p.up)) as f32 * side;
+            self.low = p.down && p.buttons & 8 != 0;
+            let (id, state) = if let Some((_, row)) = attack {
+                let heavy = forward > 0. && row != 2;
+                let set = usize::from(self.low);
+                (self.library.attacks[set][row + usize::from(heavy)], State::Strike)
+            } else if p.buttons & 8 != 0 {
+                (if self.low { 61 } else { 58 }, State::Guard)
+            } else if forward != 0. || lateral != 0. {
+                let index = if forward > 0. {
+                    0
+                } else if forward < 0. {
+                    1
+                } else if lateral > 0. {
+                    2
+                } else {
+                    3
+                };
+                (WALK[index], State::Walk)
+            } else {
+                (self.library.idle, State::Idle)
+            };
+            if id != self.id || state != self.state || last {
+                self.begin(id, state)
+            }
+        }
+        let motion = &self.library.clips[&self.id];
+        let now = self.frame.min(motion.frames.len() - 1);
+        let mut pose = motion.frames[now];
+        let root = pose.points[0];
+        if matches!(self.state, State::Walk | State::Strike) {
+            let previous = motion.frames[now.saturating_sub(1)].points[0];
+            let delta = root - previous;
+            self.pos += self.face.perp() * delta.x - self.face * delta.z;
+        }
+        for v in &mut pose.points {
+            *v -= Vec3::new(root.x, 0., root.z)
+        }
+        self.pose = if self.blend > 0 {
+            self.blend -= 1;
+            self.source.mix(&pose, 1. - f32::from(self.blend) * 0.25)
+        } else {
+            pose
+        };
+        self.frame = now + 1;
+    }
+    fn hit(&self, enemy: &Self) -> Option<(i32, Vec3, bool)> {
+        if self.state != State::Strike || self.connected || self.pose.phase != Phase::Active || enemy.state == State::Down {
+            return None;
+        }
+        let move_data = &self.library.clips[&self.id];
+        if move_data.damage == 0 {
+            return None;
+        }
+        let root = enemy.target(0);
+        let neck = enemy.target(3);
+        let capsules = [(root, neck + Vec3::Y * 260., 345.), (enemy.target(1), root, 270.), (enemy.target(2), root, 270.)];
+        for index in [4, 5, 1, 2] {
+            let tip = self.target(index);
+            let horizontal = Vec2::new(tip.x, tip.z) - self.pos;
+            if horizontal.dot(self.face) < 290. {
+                continue;
+            }
+            for (a, b, r) in capsules {
+                let ab = b - a;
+                let t = ((tip - a).dot(ab) / ab.length_squared().max(1.)).clamp(0., 1.);
+                if (a + ab * t).distance(tip) < r {
+                    let blocked = enemy.state == State::Guard && (enemy.low == (move_data.height == 2));
+                    return Some((move_data.damage, tip, blocked));
+                }
+            }
+        }
+        None
+    }
+}
+
+pub struct Fight {
+    pub players: [Fighter; 2],
+    pub ticks: u32,
+    pub ended: u16,
+    pub winner: Option<usize>,
+    pub flash: Option<(Vec3, bool, u8)>,
+    pub ring_out: bool,
+    freeze: u8,
+    pub hits: [u16; 2],
+}
+impl Fight {
+    pub fn load(root: &Path) -> Result<Self> {
+        let tables = kumite_fs::read(&root.join("parts/actions.bin"))?;
+        let fighter = |id, i| -> Result<_> { Ok(Fighter::new(Library::load(root, id, &tables)?, i)) };
+        Ok(Self::new([fighter(616, 0)?, fighter(618, 1)?]))
+    }
+    fn new(players: [Fighter; 2]) -> Self {
+        Self { players, ticks: 0, ended: 0, winner: None, flash: None, ring_out: false, freeze: 0, hits: [0, 0] }
+    }
+    pub fn cpu(&self, i: usize) -> Pad {
+        let a = &self.players[i];
+        let b = &self.players[1 - i];
+        let gap = (a.pos - b.pos).length();
+        let mut pad = Pad::default();
+        let beat = self.ticks.wrapping_add(i as u32 * 19);
+        if b.state == State::Strike && b.frame < 14 && beat / 30 % 4 == 1 {
+            pad.buttons = 8;
+            pad.down = b.library.clips[&b.id].height == 2;
+        } else if gap > 1190. {
+            pad.right = i == 0;
+            pad.left = !pad.right;
+        } else if beat.is_multiple_of(7) {
+            pad.buttons = [2, 1, 4, 2, 2, 1, 4][((beat / 7 + i as u32 * 3) % 7) as usize];
+            if (beat / 7).is_multiple_of(3) {
+                pad.right = i == 0;
+                pad.left = !pad.right;
+            }
+        }
+        pad
+    }
+    pub fn step(&mut self, pads: [Pad; 2]) {
+        if let Some((p, b, life)) = self.flash {
+            self.flash = (life > 1).then(|| (p, b, life - 1));
+        }
+        if self.freeze != 0 {
+            self.freeze -= 1;
+            return;
+        }
+        if self.ended > 0 {
+            self.ended = self.ended.saturating_add(1);
+            let pos = self.players.each_ref().map(|p| p.pos);
+            for (i, p) in self.players.iter_mut().enumerate() {
+                p.advance(Pad::default(), pos[1 - i]);
+            }
+            return;
+        }
+        self.ticks += 1;
+        let pos = self.players.each_ref().map(|p| p.pos);
+        for i in 0..2 {
+            self.players[i].advance(pads[i], pos[1 - i]);
+        }
+        let d = self.players[1].pos - self.players[0].pos;
+        let normal = d.try_normalize().unwrap_or(Vec2::X);
+        let push = (790. - d.length()).max(0.) * 0.5;
+        self.players[0].pos -= normal * push;
+        self.players[1].pos += normal * push;
+        let contacts = [self.players[0].hit(&self.players[1]), self.players[1].hit(&self.players[0])];
+        for (i, hit) in contacts.into_iter().enumerate() {
+            if let Some((damage, point, guard)) = hit {
+                self.players[i].connected = true;
+                let forward = self.players[i].face;
+                let p = &mut self.players[1 - i];
+                self.flash = Some((point, guard, 10));
+                self.freeze = if guard { 2 } else { 5 };
+                p.pos += forward * if guard { 110. } else { 270. };
+                if !guard {
+                    p.hp = (p.hp - damage).max(0);
+                    p.begin(58, State::Hit);
+                    p.stun = 14;
+                    self.hits[i] += 1;
+                }
+            }
+        }
+        for p in &mut self.players {
+            if p.pos.abs().max_element() > EDGE {
+                p.hp = 0;
+                self.ring_out = true
+            }
+        }
+        if self.players.iter().any(|p| p.hp == 0) || self.ticks >= 60 * 60 {
+            let hp = self.players.each_ref().map(|p| p.hp);
+            self.ended = 1;
+            self.winner = (hp[0] != hp[1]).then_some(usize::from(hp[1] > hp[0]));
+            for p in &mut self.players {
+                if p.hp == 0 {
+                    p.begin(4, State::Down)
+                } else {
+                    p.begin(p.library.idle, State::Idle)
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // No disc files are needed to exercise the round state machine in CI.
+    fn battle() -> Result<Fight> {
+        let fighter = |side| -> Result<Fighter> {
+            let mut clips = BTreeMap::new();
+            let mut points = [Vec3::Y * 1100.; 6];
+            points[3] = Vec3::Y * 1500.;
+            points[4].z = -770.;
+            for id in [1, 4, 8, 9, 11, 12, 58, 61, 100] {
+                let phase = if id == 100 { Phase::Active } else { Phase::Unphased };
+                let pose = Pose { points, angles: [Vec3::ZERO; 14], phase };
+                clips.insert(id, Motion { frames: vec![pose; 4], links: Links::read(&[], 4)?, damage: 12, height: 0 });
+            }
+            let mut f = Fighter::new(Library { clips, idle: 1, attacks: [[100; 5]; 2] }, side);
+            f.pos *= 0.45;
+            Ok(f)
+        };
+        Ok(Fight::new([fighter(0)?, fighter(1)?]))
+    }
+
+    #[test]
+    fn a_single_press_hits_once_and_guard_stops_damage() -> Result<()> {
+        let punch = Pad { buttons: 2, ..Default::default() };
+        for blocked in [true, false] {
+            let mut f = battle()?;
+            let guard = Pad { buttons: if blocked { 8 } else { 0 }, ..Default::default() };
+            for _ in 0..24 {
+                f.step([punch, guard]);
+            }
+            assert_eq!(f.hits, [u16::from(!blocked), 0]);
+            assert_eq!(f.players[1].hp, if blocked { HEALTH } else { HEALTH - 12 });
+        }
+        Ok(())
+    }
+    #[test]
+    fn trades_timeout_and_ring_out_end_once() -> Result<()> {
+        let mut f = battle()?;
+        for p in &mut f.players {
+            p.hp = 10;
+        }
+        f.step([Pad { buttons: 2, ..Default::default() }; 2]);
+        assert_eq!(f.hits, [1, 1]);
+        assert_eq!(f.winner, None);
+        assert!(f.ended > 0);
+        let mut f = battle()?;
+        f.ticks = 3599;
+        f.players[0].hp = 70;
+        for _ in 0..3 {
+            f.step([Pad::default(); 2]);
+        }
+        assert_eq!((f.winner, f.ticks, f.ended), (Some(1), 3600, 3));
+        let mut f = battle()?;
+        f.players[1].pos.y = EDGE + 1.;
+        f.step([Pad::default(); 2]);
+        assert!(f.ring_out);
+        assert_eq!(f.winner, Some(0));
+        Ok(())
+    }
+    #[test]
+    fn controls_follow_a_rotated_camera() -> Result<()> {
+        let mut f = battle()?;
+        f.players[0].pos = Vec2::X * 1000.;
+        f.players[1].pos = Vec2::NEG_X * 1000.;
+        f.step([f.cpu(0), f.cpu(1)]);
+        assert_eq!(f.players.each_ref().map(|p| p.id), [8, 8]);
+        Ok(())
+    }
+
+    fn exported() -> Result<Fight> {
+        Fight::load(Path::new(&std::env::var_os("OK_TOBAL2_EXPORT").context("set OK_TOBAL2_EXPORT")?))
+    }
+
+    #[test]
+    #[ignore = "needs OK_TOBAL2_EXPORT"]
+    fn local_controls_against_export() -> Result<()> {
+        let mut fight = exported()?;
+        let neutral = Pad::default();
+        let close = [Pad { right: true, ..neutral }, Pad { left: true, ..neutral }];
+        for _ in 0..24 {
+            fight.step(close);
+        }
+        let [a, b] = fight.players.each_ref().map(|p| p.pos);
+        assert!(a.x > START[0].x && b.x < START[1].x && a.distance(b) >= 789.);
+        for side in 0..2 {
+            for guard in [false, true] {
+                let mut fight = exported()?;
+                for _ in 0..22 {
+                    fight.step(close);
+                }
+                let mut input = [neutral; 2];
+                input[side].buttons = 2;
+                if guard {
+                    input[1 - side].buttons = 8;
+                }
+                fight.step(input);
+                input[side] = neutral;
+                assert_eq!(fight.players[side].id, [0x403, 0x812][side]);
+                let active = [11, 10][side];
+                for _ in 1..active - 1 {
+                    fight.step(input);
+                }
+                assert_eq!(fight.hits, [0, 0]);
+                fight.step(input);
+                assert_eq!(fight.players[side].pose.phase, Phase::Active);
+                for _ in 0..20 {
+                    fight.step(input);
+                }
+                assert_eq!(fight.hits[side], u16::from(!guard), "side {side}, guard {guard}");
+                assert_eq!(fight.players[1 - side].hp == HEALTH, guard);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "needs OK_TOBAL2_EXPORT"]
+    fn cpu_can_end_round() -> Result<()> {
+        let mut fight = exported()?;
+        for _ in 0..3600 {
+            fight.step([Pad::default(), fight.cpu(1)]);
+            if fight.ended > 0 {
+                break;
+            }
+        }
+        assert!(fight.hits[1] > 0);
+        assert_eq!(fight.players[0].hp, 0);
+        assert_eq!(fight.winner, Some(1));
+        Ok(())
+    }
+}

@@ -17,7 +17,7 @@ fn read_profiles() -> Result<BTreeMap<(&'static str, &'static str), Profile>> {
         let cells: Vec<_> = line.trim_matches('|').split('|').map(str::trim).collect();
         let [game, name, title, other, pose, source] = cells[..] else { bail!("invalid height row: {line}") };
         let key = (game.trim_matches('`'), name);
-        assert!(Title::ALL.iter().any(|g| g.part().kind() == key.0) && !name.is_empty(), "{line}");
+        assert!(kumite_game::crossover::registry::titles().any(|g| g.part().kind() == key.0) && !name.is_empty(), "{line}");
         let cm = |s: &str| s.parse::<f32>().ok().filter(|x| x.is_finite() && *x > 0.).with_context(|| format!("invalid cm in {line}"));
         for value in [title, other] {
             if value != "—" {
@@ -40,7 +40,7 @@ fn read_profiles() -> Result<BTreeMap<(&'static str, &'static str), Profile>> {
 #[test]
 fn height_sources_cover_every_title() -> Result<()> {
     let rows = read_profiles()?;
-    for game in Title::ALL {
+    for game in kumite_game::crossover::registry::titles() {
         assert!(rows.keys().any(|(id, _)| *id == game.part().kind()), "missing height checks for {game:?}");
     }
     Ok(())
@@ -53,7 +53,7 @@ fn crossover_roster_stature() -> Result<()> {
     let renderer = Renderer::headless(320, 180)?;
     let loader = Loader { root: &root, renderer: &renderer, vf_stage: None, floor: None, floor_y: 0., br3: false, cage: false, audio: false };
     let menu = super::super::menu(&root);
-    assert_eq!(menu.games.len(), Title::ALL.len());
+    assert_eq!(menu.games.len(), kumite_game::crossover::registry::titles().count());
     let mut profiles = read_profiles()?;
     for game in &menu.games {
         let dummy = if game.game == Title::Ttt { "vf4:AKI" } else { "ttt:paul" };

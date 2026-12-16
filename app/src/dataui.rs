@@ -66,6 +66,7 @@ pub fn needed(part: Part, input: &Path) -> u64 {
         Part::Vf4 => 2_700_000_000,
         // (0.7 GB: the fighters, stages, sounds and music; and while it converts, the disc's files it reads, ~0.8 GB)
         Part::Doa2 => 1_500_000_000,
+        Part::Tobal2 => 4_000_000,
         Part::Br1 | Part::Br2 => 1_500_000_000,
         Part::Br3 => 3_000_000_000,
     };
@@ -210,6 +211,7 @@ impl Jobs {
                         ),
                         Part::Vf4 => &format!("Virtua Fighter 4 Evolution{} is converted: MAIN GAME plays it.", crate::gamedata::stage_note(*p)),
                         Part::Br1 | Part::Br2 | Part::Br3 => &format!("{} is converted.", p.name()),
+                        Part::Tobal2 => "Tobal 2 is ready to play.",
                         Part::Doa2 => &format!("Dead or Alive 2 Hardcore{} is converted.", crate::gamedata::stage_note(*p)),
                     };
                     (true, false, note(*p).map_or(done.to_string(), |n| format!("{done} {n}")))

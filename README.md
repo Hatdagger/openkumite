@@ -1,6 +1,6 @@
 # OpenKumite
 
-A 3D fighting game engine in Rust that plays converted game data 1:1, as the original does. It runs natively
+A 3D fighting game engine in Rust that plays data converted from your own discs. It runs natively
 (wgpu + winit) and in the browser (WebAssembly), with local two-player and online rollback netplay.
 
 **Start with Game data → Main game.** Choose a game and select your own disc image. OpenKumite
@@ -9,7 +9,7 @@ Conversion is built in. The repository contains no game data.
 
 ## Games
 
-All eight games and **Cross-fight** are available on Windows, macOS, Linux, Android and the web.
+The launcher lists nine games and **Cross-fight** on Windows, macOS, Linux, Android and the web.
 On Android, choose your disc image in **Game data**. The browser build needs WebGPU or WebGL 2, local
 storage and enough space for the converted files. Each device keeps its own copy.
 
@@ -23,6 +23,7 @@ storage and enough space for the converted files. Each device keeps its own copy
 | Bloody Roar | **alpha**, dedicated versus mode | PlayStation, USA (SCUS-94199) and Bloody Roar 2 |
 | Bloody Roar 2 | **alpha** | PlayStation, USA (SCUS-94424) |
 | Bloody Roar 3 | **alpha** | PlayStation 2, USA (SLUS-20212) or Europe (SLES-50203) |
+| [Tobal 2](docs/tobal2.md) | **playable prototype**, Chuji vs Epon in one arena, CPU or local versus | PlayStation, Japan (SLPM-86033, tested with English v1.01b) |
 
 You can also [play Kasumi vs. Jenny or Bakuryu vs. Yoshimitsu](#experimental-crossover). [Two-player netplay](docs/crossover.md#two-player-netplay) is experimental.
 
@@ -45,6 +46,7 @@ The [launcher guide](#changing-launch-requirements) describes what is implemente
 | [`crates/kumite_game/`](crates/kumite_game/src/lib.rs) | Game families and [crossover matches](crates/kumite_game/src/crossover.rs) |
 | [`kumite_game::tekken`](crates/kumite_game/src/tekken) | Tekken 3, Tag Tournament and Tekken 4, including shared bouts, actors, Force and effects |
 | [`kumite_game::virtua_fighter::vf4`](crates/kumite_game/src/virtua_fighter/vf4) | Virtua Fighter 4 Evolution fight rules, rig evaluation and training |
+| [`kumite_game::tobal2`](crates/kumite_game/src/tobal2) | Tobal 2 action playback, pose targets and local battle |
 | [`kumite_game::dead_or_alive::doa2`](crates/kumite_game/src/dead_or_alive/doa2) | Dead or Alive 2 Hardcore fight rules, stage transitions and camera |
 | [`kumite_game::bloody_roar`](crates/kumite_game/src/bloody_roar) | Bloody Roar 1–3 fight logic, menus, deterministic sessions, replays and PS2 machine |
 | `crates/kumite_br_packs/` | Disc readers and pack writers shared by the native and browser conversion jobs |
@@ -90,6 +92,7 @@ the conversion log or drop a disc image onto the corresponding game.
 | Tekken Tag Tournament (PlayStation 2, USA v2.00, SLUS-20001) | its disc image | Tekken Tag Tournament with its own menus, modes, HUD and OpenKumite's Tag Brawl. |
 | Tekken 4 (PlayStation 2, Europe, SCES-50878) | its disc image and the Tekken Tag Tournament pack | Tekken 4 and 12 optional arenas for Tag Tournament. Enable them in **Options → Game options → Tekken 4 arenas**. |
 | Virtua Fighter 4 Evolution (PlayStation 2, USA, SLUS-20616) | its disc image | a game of its own, in **alpha**. |
+| Tobal 2 (PlayStation, Japan) | its disc image | [Chuji vs Epon](docs/tobal2.md) in arena 632. Standalone local play only. |
 | Dead or Alive 2 Hardcore (PlayStation 2, USA or Japan) | its disc image | a game of its own, in **alpha**. Adds DOA2 fighters and stages to crossover matches. |
 | Bloody Roar (PlayStation, USA, SCUS-94199) | its disc image and the Bloody Roar 2 pack | Four fighters and eleven stages in a dedicated versus mode. Also adds them to Bloody Roar 2. |
 | Bloody Roar 2 (PlayStation, USA, SCUS-94424) | its disc image | Bloody Roar 2 and the base pack for Bloody Roar. |
@@ -249,6 +252,7 @@ packs/ttt/                                 Tekken Tag Tournament (a game of its 
 packs/t4/                                  Tekken 4 (a game of its own over Tekken Tag's data; its arenas for Tekken Tag)
 packs/vf4/                                 Virtua Fighter 4 Evolution (a game of its own: its `assets/` its game data)
 packs/doa2/                                Dead or Alive 2 Hardcore
+packs/tobal2/                              Tobal 2 match pack
 packs/br1/                                 Bloody Roar fighters and stages
 packs/br2/                                 Bloody Roar 2, also required for the Bloody Roar entry
 packs/br3/                                 Bloody Roar 3 (US or European edition)
@@ -553,7 +557,7 @@ Bloody Roar, Bloody Roar 2 and Bloody Roar 3. The four imported Bloody Roar figh
 Cross-fight converts both PS1 games at 256 native units per metre for models,
 movement and hit detection. Existing conversions work without reimporting.
 The [fighter height reference](docs/fighter-heights.md) compares published
-profiles with measured poses across all eight games and marks gaps in the sources.
+profiles with measured poses across all eight Cross-fight games and marks gaps in the sources.
 
 Use [Game data](#assets) to convert the fighters’ games and the arena pack into one asset folder.
 Choose **Cross-fight** on the Game data screen. Two to four local players can browse fighters
@@ -571,7 +575,7 @@ See [controls and local match rules](docs/crossover.md#local-play).
 For [two-player rollback](docs/crossover.md#two-player-netplay), select **Online** on the arena
 screen on both devices. Enter the same Matchbox server and room code, then host as P1 or join as P2.
 
-All eight games can initiate and receive standing throws. During a throw or hold,
+All eight Cross-fight games can initiate and receive standing throws. During a throw or hold,
 the attacker's game directs the action and camera. Between throws, VF4 Evolution's
 camera follows both fighters. On uneven ground, foot IK bends each supporting
 leg and tilts the foot to match the surface. [See how it works](docs/crossover.md#throws-cameras-and-foot-placement).
@@ -715,9 +719,10 @@ anything that comes from outside: the game must never crash on bad files or netw
 
 ### Working on a game family
 
-[Tobal 2](docs/tobal2.md) is in development. We have checked motion playback,
-stage positioning and follow-up timing in Rust against the PS1 disc. The first
-playable target is Chuji and Epon in one arena. There is no launcher entry yet.
+[Tobal 2](docs/tobal2.md) starts a native Rust match between Chuji and Epon.
+Use **Game data → Main game → Tobal 2**. The first build supports a CPU opponent
+or a second local player. It uses the disc's motions, action windows, models and
+arena. Joint placement, collision and round rules are provisional.
 
 Start with [`Game::family`](crates/kumite_catalog/src/lib.rs) to see which titles share a front end.
 [Session::start](app/src/games/mod.rs) handles both startup and Play from Game data on desktop,
@@ -788,7 +793,7 @@ OpenKumite links these libraries at build time.
 - [ok_vf4_converter](https://github.com/openkumite/ok_vf4_converter): Virtua Fighter 4 Evolution
 - [ok_doa2_converter](https://github.com/openkumite/ok_doa2_converter): Dead or Alive 2 Hardcore
 - [ok_br1_converter](https://github.com/openkumite/ok_br1_converter), [ok_br2_converter](https://github.com/openkumite/ok_br2_converter) and [ok_br3_converter](https://github.com/openkumite/ok_br3_converter) convert the three Bloody Roar discs
-- [ok_tobal2_converter](https://github.com/openkumite/ok_tobal2_converter) provides the Tobal 2 motion reader and offline resource gallery.
+- [ok_tobal2_converter](https://github.com/openkumite/ok_tobal2_converter) provides the Tobal 2 match pack, model and motion readers and offline gallery.
 - [ok_converter_common](https://github.com/openkumite/ok_converter_common): what they share (disc images, archives)
 
 For the simulation rules and camera behavior, see the

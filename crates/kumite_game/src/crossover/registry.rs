@@ -4,6 +4,12 @@ use super::Title;
 use anyhow::{ensure, Context, Result};
 use kumite_catalog::Part;
 
+/// Only games with a Cross-fight controller are valid in the picker,
+/// in command-line lineups or in peer selections.
+pub fn titles() -> impl Iterator<Item = Title> {
+    Title::ALL.into_iter().filter(|&game| game != Title::Tobal2)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Choice {
     pub title: Title,
@@ -13,6 +19,7 @@ impl Choice {
     pub fn parse(value: &str) -> Result<Self> {
         let (kind, name) = value.split_once(':').context("expected game:fighter[:costume]")?;
         let title = Part::from_kind(kind).and_then(Title::from_part).with_context(|| format!("unknown game {kind}"))?;
+        ensure!(titles().any(|game| game == title), "{kind} is available in standalone play only");
         ensure!(!name.trim().is_empty() && !name.contains(['/', '\\']) && name.split(':').all(|s| !s.is_empty() && s != "." && s != ".."), "invalid selection {value:?}");
         Ok(Self { title, name: name.into() })
     }
@@ -73,8 +80,9 @@ mod tests {
     }
     #[test]
     fn every_mixed_pair_resolves_both_ways() -> Result<()> {
-        for a in Title::ALL {
-            for b in Title::ALL {
+        assert!(Choice::parse("tobal2:Chuji").is_err());
+        for a in titles() {
+            for b in titles() {
                 let first = format!("{}:one", a.part().kind());
                 let second = format!("{}:two:1", b.part().kind());
                 let result = Lineup::new(&first, &second, "doa2:stage36");

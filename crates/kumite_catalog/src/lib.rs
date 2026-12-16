@@ -36,11 +36,12 @@ pub enum Part {
     Br1,
     Br2,
     Br3,
+    Tobal2,
 }
 
 impl Part {
     /// Stable order of the Game data rows.
-    pub const ALL: [Part; 11] = [Part::T3, Part::T2, Part::Cs, Part::Arcade, Part::Ttt, Part::T4, Part::Vf4, Part::Doa2, Part::Br1, Part::Br2, Part::Br3];
+    pub const ALL: [Part; 12] = [Part::T3, Part::T2, Part::Cs, Part::Arcade, Part::Ttt, Part::T4, Part::Vf4, Part::Doa2, Part::Br1, Part::Br2, Part::Br3, Part::Tobal2];
     /// The packs with an `assets/` folder the game reads as it is, the first first.
     pub const LAYERED: [Part; 3] = [Part::T2, Part::Cs, Part::Arcade];
     /// The packs in installation order, Counter-Strike first and then Tekken 2.
@@ -58,6 +59,7 @@ impl Part {
             Part::Br1 => "Bloody Roar",
             Part::Br2 => "Bloody Roar 2",
             Part::Br3 => "Bloody Roar 3",
+            Part::Tobal2 => "Tobal 2",
             Part::Doa2 => "Dead or Alive 2 Hardcore",
         }
     }
@@ -80,6 +82,7 @@ impl Part {
             Part::Br2 => "br2",
             Part::Br3 => "br3",
             Part::Doa2 => "doa2",
+            Part::Tobal2 => "tobal2",
         }
     }
 }
@@ -91,6 +94,7 @@ pub enum Family {
     BloodyRoar,
     VirtuaFighter,
     DeadOrAlive,
+    Tobal,
 }
 
 /// The main game: the one the game plays (the Game data screen's MAIN GAME).
@@ -107,11 +111,12 @@ pub enum Game {
     Br1,
     Br2,
     Br3,
+    Tobal2,
 }
 
 impl Game {
     /// Launcher order. Optional add-ons have no standalone entry.
-    pub const ALL: [Self; 8] = [Self::T3, Self::Ttt, Self::T4, Self::Vf4, Self::Doa2, Self::Br1, Self::Br2, Self::Br3];
+    pub const ALL: [Self; 9] = [Self::T3, Self::Ttt, Self::T4, Self::Vf4, Self::Doa2, Self::Br1, Self::Br2, Self::Br3, Self::Tobal2];
 
     pub const fn family(self) -> Family {
         match self {
@@ -119,6 +124,7 @@ impl Game {
             Self::Br1 | Self::Br2 | Self::Br3 => Family::BloodyRoar,
             Self::Vf4 => Family::VirtuaFighter,
             Self::Doa2 => Family::DeadOrAlive,
+            Self::Tobal2 => Family::Tobal,
         }
     }
 
@@ -139,6 +145,7 @@ impl Game {
             Game::T4 => Part::T4,
             Game::Vf4 => Part::Vf4,
             Game::Doa2 => Part::Doa2,
+            Game::Tobal2 => Part::Tobal2,
             Game::Br1 => Part::Br1,
             Game::Br2 => Part::Br2,
             Game::Br3 => Part::Br3,
@@ -163,6 +170,7 @@ mod family_tests {
             ("br2", Family::BloodyRoar),
             ("br3", Family::BloodyRoar),
             ("doa2", Family::DeadOrAlive),
+            ("tobal2", Family::Tobal),
             ("vf4", Family::VirtuaFighter),
         ];
         assert_eq!(cases.len(), Game::ALL.len());
