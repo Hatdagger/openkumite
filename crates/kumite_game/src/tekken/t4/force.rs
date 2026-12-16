@@ -735,10 +735,11 @@ impl T4Fight {
         self.force = Some(f);
     }
 
-    /// A player joins (OpenKumite's own co-op, as Tekken 3's Force: 2P..4P's START), `c` with list `l`, beside the
-    /// lead at full health; `cpu` an AI seat. Its body is the next pair's after the records'.
-    pub fn force_join(&mut self, c: Arc<Character>, mut l: Arc<MoveList>, cpu: bool) {
-        let Some(mut f) = self.force.take() else { return };
+    /// A co-op player joins beside the lead at full health. Load the selected costume before changing the seats.
+    pub fn force_join(&mut self, id: usize, button: u8, cpu: bool) -> Result<()> {
+        let (c, mut l, costume) = Self::load_fighter(&self.root, id, button, None)?;
+        let (swing, cloth) = RoundData::load(&self.root, id).attachments(id, costume);
+        let mut f = self.force.take().context("no active Tekken Force stage")?;
         Arc::make_mut(&mut l).force_bodies();
         let a = f.melee.actors.len();
         let (pair, side) = ((a - 2) / 2, (a - 2) % 2);
@@ -746,12 +747,19 @@ impl T4Fight {
             let mut p = self.force_pair([c.clone(), c.clone()], [l.clone(), l.clone()]);
             p.hidden = [false, true];
             f.pairs.push(p);
-        } else if let Some(pf) = f.pairs.get(pair) {
-            let (mut cs, mut ls) = (pf.characters.clone(), pf.lists.clone());
-            (cs[1], ls[1]) = (c, l.clone());
-            f.pairs[pair] = self.force_pair(cs, ls);
-            f.pairs[pair].hidden = [false; 2];
+        } else {
+            // Rebuilding the pair for 3P must not restart 2P's moving attachments.
+            let pf = &mut f.pairs[pair];
+            let mut both = self.force_pair([pf.characters[0].clone(), c], [pf.lists[0].clone(), l.clone()]);
+            both.fight.p[0] = std::mem::take(&mut pf.fight.p[0]);
+            both.swing[0] = std::mem::take(&mut pf.swing[0]);
+            both.cloth[0] = pf.cloth[0].take();
+            both.costume[0] = pf.costume[0];
+            both.hidden = [false; 2];
+            *pf = both;
         }
+        let p = &mut f.pairs[pair];
+        (p.swing[side], p.cloth[side], p.costume[side]) = (swing, cloth, costume as u8);
         // (1 m to the lead's side a player already in: 1P's right, then left, then behind)
         let lead = &f.melee.actors[f.lead()];
         let (s, c) = (f32::from(lead.facing) * std::f32::consts::TAU / 65536.0).dsin_cos();
@@ -760,6 +768,7 @@ impl T4Fight {
         let mut p = Fighter::new(&l, at, lead.facing, false);
         p.walls_of(lead);
         (p.health, p.max_health) = (self.max_health, self.max_health);
+        f.pairs[pair].fight.p[side] = p.clone();
         let m = &mut f.melee;
         m.actors.push(p);
         // (its first foe the boss's record: none facing itself, or the melee stands still; the nearest from the next step)
@@ -772,6 +781,7 @@ impl T4Fight {
         if cpu {
             self.force_seat(self.force.as_ref().map_or(0, |f| f.players.len() - 1));
         }
+        Ok(())
     }
 
     /// The stage's boss placed at once (`--boss`, a test's: its script's event 3, the players 2.5 m before it with the
@@ -1201,7 +1211,8 @@ impl T4Fight {
         let Some(mut f) = self.force.take() else { return };
         self.sounds.clear();
         let n = f.melee.actors.len();
-        if f.over.is_none() {
+        let playing = f.over.is_none();
+        if playing {
             // (the records and the script before the CPU and the fight: a soldier placed this frame thinks and steps in it
             // [V PCSX2 r3_idle: the placing's rand draws (0x1B1118, 0x19A060) come before the CPUs' in a frame])
             self.force_records(&mut f);
@@ -1331,6 +1342,19 @@ impl T4Fight {
         }
         self.force_camera(&mut f);
         self.show_force(&mut f);
+        if playing {
+            // The stage clock and wind belong to the main pair. Soldiers have no costume physics.
+            // Keep the final pose frozen while the results are displayed.
+            self.step_chains();
+            for &a in f.players.iter().skip(1) {
+                let (pair, side) = ((a - 2) / 2, (a - 2) % 2);
+                let p = &mut f.pairs[pair];
+                if !p.hidden[side] {
+                    let [x, z] = f.melee.actors[a].anchor;
+                    p.step_attachments(side, self.wind.at(x, z, 1.0), false);
+                }
+            }
+        }
         // (each shown body's shadow, a flat blob 100 mm over the floor under its hips living a frame (effect 0x38):
         // 1P's and record 1's (0x261A14 / 0x261A28 -> 0x261F50), each soldier's in its draw (0x25C93C, its floor at
         // least 0); no model shadows in TEKKEN FORCE [V PCSX2 stills s10: none under any body])
@@ -1816,6 +1840,58 @@ mod tests {
         assert!(holds(3, 5, 5) && !holds(4, 5, 5) && holds(5, 4, 5) && holds(0, 5, 5));
     }
 
+    /// Kazuya's two belt tails are file bones 110..112 and 113..115, both rooted on bone 12.
+    /// Measure in waist space so body movement alone cannot pass the test.
+    #[test]
+    fn belt_moves_in_force_and_keeps_its_pose_across_joins() {
+        let Some(pack) = std::env::var_os("OK_T4_PACK") else { return };
+        let root = Path::new(&pack).join("assets");
+        let tips = |f: &T4Fight, actor| {
+            let (pair, side) = f.body(actor).unwrap();
+            let bones = &pair.bones[side];
+            let (pose, _) = pair.pose(side);
+            let waist = pose[bones[12]].inverse();
+            [112, 115].map(|i| waist.transform_point3(pose[bones[i]].w_axis.truncate()))
+        };
+        for partner in [false, true] {
+            let lead = if partner { 0 } else { 14 };
+            let mut f = T4Fight::load(&root, [lead, 4], [1, 1], None, Arc::default()).unwrap();
+            let (stage, kinds) = Force::load(&root, 12).unwrap();
+            f.force(stage, kinds);
+            if partner {
+                f.force_join(14, 1, false).unwrap();
+            }
+            let actor = *f.force.as_ref().unwrap().players.last().unwrap();
+            let pads = [Pad { right: true, ..Pad::default() }; 4];
+            f.step_force(&pads);
+            let first = tips(&f, actor);
+            let mut travel = [0.0_f32; 2];
+            for _ in 0..90 {
+                f.step_force(&pads);
+                let now = tips(&f, actor);
+                for i in 0..2 {
+                    assert!(now[i].is_finite());
+                    travel[i] = travel[i].max(now[i].distance(first[i]));
+                }
+            }
+            assert!(travel.iter().all(|&d| d > 5.0), "belt travel in mm: {travel:?}");
+            if partner {
+                let before = tips(&f, actor);
+                f.force_join(1, 3, false).unwrap();
+                assert_eq!(tips(&f, actor), before);
+                let third = f.force.as_ref().unwrap().players[2];
+                let (pair, side) = f.body(third).unwrap();
+                assert_eq!(pair.costume[side], 1);
+                assert!(pair.cloth[side].is_some());
+            }
+            f.step_force(&pads);
+            f.force.as_mut().unwrap().over = Some(true);
+            let frozen = tips(&f, actor);
+            f.step_force(&pads);
+            assert_eq!(tips(&f, actor), frozen);
+        }
+    }
+
     /// `OK_T4_PACK=<a Tekken 4 pack>`: stage 1 with nobody at the pad plays the same twice over; its start list places
     /// the player at point 0, sets the timer and its first soldiers come, and the player falls (or time runs out).
     #[test]
@@ -1882,8 +1958,7 @@ mod tests {
         for k in 0..frames {
             for (j, at) in [300, 420, 540].into_iter().enumerate().take(players - 1) {
                 if k == at {
-                    let (c, l, _) = T4Fight::load_fighter(root, [3, 6, 9][j], 1, None).unwrap();
-                    f.force_join(c, l, false);
+                    f.force_join([3, 6, 9][j], 1, false).unwrap();
                 }
             }
             let start = [0, 320, 440, 560];
@@ -2185,8 +2260,7 @@ mod tests {
         f.force(stage, kinds);
         f.force_seat(0);
         for id in partners {
-            let (c, l, _) = T4Fight::load_fighter(root, id, 1, None).unwrap();
-            f.force_join(c, l, true);
+            f.force_join(id, 1, true).unwrap();
         }
         f
     }
@@ -2395,8 +2469,7 @@ mod tests {
             let (stage, kinds) = Force::load(&root, 12).unwrap();
             f.force(stage, kinds);
             for id in [3, 6, 9] {
-                let (c, l, _) = T4Fight::load_fighter(&root, id, 1, None).unwrap();
-                f.force_join(c, l, true);
+                f.force_join(id, 1, true).unwrap();
             }
             let (mut trace, mut close, mut struck) = (Vec::new(), 0, 0);
             for _ in 0..60 * 90 {

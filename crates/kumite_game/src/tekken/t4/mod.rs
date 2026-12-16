@@ -150,6 +150,21 @@ struct RoundData {
     costumes: Vec<CostumePhysics>,
 }
 
+impl RoundData {
+    fn load(root: &Path, id: usize) -> Self {
+        kumite_sim::data::load(&root.join(format!("t4/fighters/{id:02}.json"))).map_err(|e| log::warn!("Tekken 4 fighter {id}'s rounds: {e:#}")).unwrap_or_default()
+    }
+
+    fn attachments(&self, id: usize, costume: usize) -> (Swing, Option<Cloth>) {
+        let p = self.costumes.get(costume).and_then(|c| c.physics.as_ref()).unwrap_or(&self.physics);
+        let cloth = p.cloth.as_ref().and_then(|c| {
+            let shapes: Vec<_> = p.shapes.iter().map(|s| (s.kind, s.id)).collect();
+            Cloth::new(c, &shapes).or_else(|| (log::warn!("Tekken 4 fighter {id}'s cloth names particles it lacks"), None).1)
+        });
+        (Swing::new(p), cloth)
+    }
+}
+
 #[derive(Default, Deserialize)]
 struct VoiceChoices {
     cooldown: u32,
@@ -533,20 +548,11 @@ impl T4Fight {
         };
         let mut f = Self::new([a.0, b.0], [a.1, b.1], floor, ground);
         // (without them the fight plays silent, bannerless)
-        let data =
-            |id: usize| kumite_sim::data::load::<RoundData>(&root.join(format!("t4/fighters/{id:02}.json"))).map_err(|e| log::warn!("Tekken 4 fighter {id}'s rounds: {e:#}")).unwrap_or_default();
-        f.data = ids.map(|id| Arc::new(data(id)));
+        f.data = ids.map(|id| Arc::new(RoundData::load(root, id)));
         f.costume = [a.2 as u8, b.2 as u8];
-        let physics = [(0, a.2), (1, b.2)].map(|(k, c)| {
-            let d = &f.data[k];
-            d.costumes.get(c).and_then(|o| o.physics.clone()).unwrap_or_else(|| d.physics.clone())
-        });
-        f.swing = [0, 1].map(|k| Swing::new(&physics[k]));
-        f.cloth = [0, 1].map(|k| {
-            let p = &physics[k];
-            let shapes: Vec<(u32, u32)> = p.shapes.iter().map(|s| (s.kind, s.id)).collect();
-            p.cloth.as_ref().and_then(|c| Cloth::new(c, &shapes).or_else(|| (log::warn!("Tekken 4 fighter {}'s cloth names particles it lacks", ids[k]), None).1))
-        });
+        for (k, id) in ids.into_iter().enumerate() {
+            (f.swing[k], f.cloth[k]) = f.data[k].attachments(id, f.costume[k] as usize);
+        }
         f.ui = Arc::new(kumite_sim::data::load::<Value>(&root.join("t4/ui/hud.json")).map(|h| h["banners"].clone()).map_err(|e| log::warn!("Tekken 4's fight UI: {e:#}")).unwrap_or_default());
         f.se = Arc::new(kumite_sim::data::load(&root.join("t4/sound/se.json")).map_err(|e| log::warn!("Tekken 4's SE: {e:#}")).unwrap_or_default());
         // (without it the CPU plays with no parameters: never by chance)
@@ -1455,31 +1461,36 @@ impl T4Fight {
             self.wind.step();
         }
         for k in 0..2 {
-            let (pose, place) = self.rigid_pose(k);
-            let [x, z] = self.shown().p[k].anchor;
-            // shortcut: the share +0x670 is 1 (0x1B2480 zeroes it for five characters' costumes in some modes, a move's
-            // effect at 0x1C285C sets it to p / 4096), and the wind is taken while +0x4C is not 0 too
-            let wind = self.wind.at(x, z, 1.0);
-            // shortcut: the floor under the hips stands in for the PS2's under the fighter (0x186C68 +0x4C)
-            let floor = self.floor_y(k);
-            let mut s = std::mem::take(&mut self.swing[k]);
-            if count < self.swung {
-                s.reset();
+            if !self.hidden[k] {
+                let [x, z] = self.shown().p[k].anchor;
+                // shortcut: the share +0x670 is 1 (0x1B2480 zeroes it for five characters' costumes in some modes, a move's
+                // effect at 0x1C285C sets it to p / 4096), and the wind is taken while +0x4C is not 0 too
+                self.step_attachments(k, self.wind.at(x, z, 1.0), count < self.swung);
             }
-            s.wind = wind;
-            let world = Mat4::from_scale(Vec3::splat(tekken::UNITS)) * place;
-            s.step(&self.characters[k], &self.bones[k], &pose, world, floor);
-            // the cloth after it (0x193800), on the bone carrying it
-            if let Some(c) = self.cloth[k].as_mut() {
-                if count < self.swung {
-                    c.reset();
-                }
-                let m = self.bones[k].get(c.bone()).and_then(|&n| pose.get(n)).map_or(world, |m| world * *m);
-                c.step(m, &s.bodies(), floor, wind);
-            }
-            self.swing[k] = s;
         }
         self.swung = count;
+    }
+
+    /// Advance one costume on the final body pose. Force partners sample the lead fight's arena wind.
+    fn step_attachments(&mut self, k: usize, wind: Vec3, reset: bool) {
+        let (pose, place) = self.rigid_pose(k);
+        // shortcut: the floor under the hips stands in for the PS2's under the fighter (0x186C68 +0x4C)
+        let floor = self.floor_y(k);
+        let s = &mut self.swing[k];
+        if reset {
+            s.reset();
+        }
+        s.wind = wind;
+        let world = Mat4::from_scale(Vec3::splat(tekken::UNITS)) * place;
+        s.step(&self.characters[k], &self.bones[k], &pose, world, floor);
+        // the cloth after it (0x193800), on the bone carrying it
+        if let Some(c) = self.cloth[k].as_mut() {
+            if reset {
+                c.reset();
+            }
+            let m = self.bones[k].get(c.bone()).and_then(|&n| pose.get(n)).map_or(world, |m| world * *m);
+            c.step(m, &s.bodies(), floor, wind);
+        }
     }
 
     /// Side `k`'s cloth vertices as its last step left them, for its skinning matrices `skin` this frame: the first

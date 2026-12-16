@@ -5298,9 +5298,10 @@ impl Front {
         sprite(painter, v, art, &self.a.root, &self.a.frame, 6, Look::default());
         let all = std::array::from_fn(|k| left[k] + got[k]);
         let total = got.iter().zip(FORCE_POINTS).map(|(n, p)| n * p).sum::<u32>();
-        // (each line from its state on, 0x2649E8: the counts as counted so far)
+        // In co-op keep the advance prompt beside the title, clear of the extra players' gauges.
+        let coop = self.force.as_ref().is_some_and(|r| r.players > 1);
         let mut lines = vec![
-            (3, format!("STAGE {} CLEAR", stage + 1), 112.0, 104.6, FORCE_BLUE),
+            (3, format!("STAGE {} CLEAR", stage + 1), if coop { 36.0 } else { 112.0 }, 104.6, FORCE_BLUE),
             (4, format!("TIME BONUS: {}", got[0] * FORCE_POINTS[0]), 169.0, 136.0, Color32::WHITE),
             (5, format!("LIFE BONUS: {}", got[1] * FORCE_POINTS[1]), 169.0, 159.0, Color32::WHITE),
         ];
@@ -5314,7 +5315,8 @@ impl Front {
         }
         // (ADVANCE in text colour (frame / 2) % 8, 0x2649E8)
         if state > 11 && stage + 1 < FORCE_STAGES.len() {
-            self.force_line(painter, v, art, "ADVANCE TO THE NEXT STAGE", (146.0, 354.0), text_colour((frame / 2 % 8) as u8));
+            let at = if coop { (254.0, 104.6) } else { (146.0, 354.0) };
+            self.force_line(painter, v, art, "ADVANCE TO THE NEXT STAGE", at, text_colour((frame / 2 % 8) as u8));
         }
     }
 

@@ -1108,12 +1108,12 @@ pub struct T4Hud {
     pub names: [Option<String>; 2],
 }
 
-/// TEKKEN FORCE's HUD this frame: the score, 2P..4P's health, the soldiers felled (FM+0x79C), the CHAIN line while
+/// TEKKEN FORCE's HUD this frame: the score, players' health and roster slots, the soldiers felled (FM+0x79C), the CHAIN line while
 /// shown (links, slide, flash: [`kumite_game::tekken::t4::force::Force::chain`]), the TIME BONUS popups (seconds, frames left,
 /// line) and the texts over the scene (text, colour id, its pen's top left on 640 x 448).
 pub struct T4Force {
     pub score: u32,
-    pub more: Vec<i32>,
+    pub players: Vec<(i32, Option<usize>)>,
     pub kills: u32,
     pub chain: Option<(u32, i16, i16)>,
     pub bonuses: Vec<(u16, u16, u16)>,
@@ -1301,6 +1301,29 @@ pub fn t4(painter: &egui::Painter, v: &View, art: &Art, root: &std::path::Path, 
     }
 }
 
+/// Force keeps 1P and 2P beside the timer. Additional seats get a second row.
+fn force_bar(seat: usize) -> (bool, f32) {
+    (seat % 2 == 1, 405.0 - 42.0 * (seat / 2) as f32)
+}
+
+/// Lift the counters by one name plate and, for 3P/4P, one additional row.
+fn force_counter_lift(players: usize) -> f32 {
+    if players > 1 {
+        22.0 + force_bar(0).1 - force_bar(players - 1).1
+    } else {
+        0.0
+    }
+}
+
+/// Bottom of the play area in the 640 x 448 view. Floating labels and points stay clear of the team HUD.
+pub fn force_popup_limit(players: usize) -> f32 {
+    if players > 1 {
+        354.0 - force_counter_lift(players)
+    } else {
+        448.0
+    }
+}
+
 /// TEKKEN FORCE's HUD (the pack's `force` pictures, entry 1101; 0x263130): SCORE and six digits, each side's frame and
 /// health bar (P2's the boss's, mirrored), the clock's digits in the fight HUD's font between them, the gold figures
 /// (a big one each ten felled, a small one each one more), the CHAIN line over SCORE, the popups (0x25D300: TIME
@@ -1335,42 +1358,47 @@ pub fn t4_force(painter: &egui::Painter, v: &View, art: &Art, root: &std::path::
         let [w, ht] = p.as_ref().map_or([0.0; 2], |p| p.1);
         put(p, [x, y, w * sx, ht * sy], [0.0, 0.0, 1.0, 1.0], flip, tint);
     };
-    // SCORE (picture 15) and its digits (5..14: 0..9), 15.6 px apart, their white tinted blue (PCSX2: 127, 143, 255)
+    // Leave the original single-player layout intact. In co-op keep SCORE, CHAIN and the
+    // kill counter just above the highest row of player labels.
+    let coop = f.players.len() > 1;
+    let lift = force_counter_lift(f.players.len());
     let (sx, sy, blue) = (0.917, 0.8, Color32::from_rgb(128, 144, 255));
-    whole("force", 15, 34.0, 381.8, sx, sy, false, blue);
+    whole("force", 15, 34.0, 381.8 - lift, sx, sy, false, blue);
     for (i, c) in format!("{:06}", f.score.min(999_999)).bytes().enumerate() {
-        whole("force", 5 + usize::from(c - b'0'), 113.3 + 15.6 * i as f32, 385.2, sx, sy, false, blue);
+        whole("force", 5 + usize::from(c - b'0'), 113.3 + 15.6 * i as f32, 385.2 - lift, sx, sy, false, blue);
     }
-    // the frames (picture 4) and the bars (1: yellow to red, cut from the outer end), P1's ending 10 px inside its
-    // frame's right, P2's mirrored
-    for (side, (frame_x, bar_x)) in [(24.0, 29.0), (352.0, 363.0)].into_iter().enumerate() {
-        whole("force", 4, frame_x, 405.0, 1.0, 1.0, side == 1, Color32::WHITE);
-        let f = (h.health[side] as f32 / h.max.max(1) as f32).clamp(0.0, 1.0);
-        if f > 0.0 {
-            let rect = if side == 0 { [bar_x + 248.0 * (1.0 - f), 411.0, 248.0 * f, 8.0] } else { [bar_x, 411.0, 248.0 * f, 8.0] };
-            put(pic("force", 1), rect, [1.0 - f, 0.0, 1.0, 1.0], side == 1, Color32::WHITE);
+    let bar = |seat: usize, hp: i32| {
+        let (right, y) = force_bar(seat);
+        whole("force", 4, if right { 352.0 } else { 24.0 }, y, 1.0, 1.0, right, Color32::WHITE);
+        let fill = (hp as f32 / h.max.max(1) as f32).clamp(0.0, 1.0);
+        if fill > 0.0 {
+            let x = if right { 363.0 } else { 29.0 + 248.0 * (1.0 - fill) };
+            put(pic("force", 1), [x, y + 6.0, 248.0 * fill, 8.0], [1.0 - fill, 0.0, 1.0, 1.0], right, Color32::WHITE);
         }
+    };
+    if coop {
+        for (seat, &(hp, roster)) in f.players.iter().enumerate() {
+            bar(seat, hp);
+            let (right, y) = force_bar(seat);
+            let x = if right { 596.0 } else { 44.0 };
+            let label = format!("{}P", seat + 1);
+            let colour = crate::tagrun::PLAYER_COLOURS[seat];
+            for (d, tint) in [(1.5, Color32::BLACK), (0.0, colour)] {
+                crate::t4front::glyphs(painter, v, art, root, doc, &label, 23, (Some(x + d), y - 11.0 + d), 0.54, tint);
+            }
+            if let Some(k) = roster.and_then(|r| doc.get("plate_of_roster")?.get(r)?.as_u64()) {
+                whole("plates", k as usize, if right { 447.0 } else { 65.0 }, y - 20.0, 1.0, 1.0, false, Color32::WHITE);
+            }
+            if hp == 0 {
+                crate::t4front::glyphs(painter, v, art, root, doc, "KO", 23, (Some(if right { 484.0 } else { 156.0 }), y + 10.0), 0.46, Color32::WHITE);
+            }
+        }
+    } else {
+        bar(0, h.health[0]);
+        bar(1, h.health[1]);
     }
     if let Some((rect, cut, right)) = f.tick {
         put_on(&scene, pic("force", 1), rect, [1.0 - cut, 0.0, 1.0, 1.0], right, Color32::WHITE);
-    }
-    // (co-op, OpenKumite's own: 2P..4P's frames and bars at half size up the left over SCORE, each named in its
-    // colour)
-    for (j, &hp) in f.more.iter().enumerate() {
-        let y = 368.0 - 14.0 * j as f32;
-        whole("force", 4, 24.0, y, 0.5, 0.5, false, Color32::WHITE);
-        let f = (hp as f32 / h.max.max(1) as f32).clamp(0.0, 1.0);
-        if f > 0.0 {
-            put(pic("force", 1), [26.5 + 124.0 * (1.0 - f), y + 3.0, 124.0 * f, 4.0], [1.0 - f, 0.0, 1.0, 1.0], false, Color32::WHITE);
-        }
-        let c = crate::tagrun::PLAYER_COLOURS[(j + 1).min(3)];
-        painter.text(
-            v.pos(20.0 * crate::art::SCREEN_W / 640.0, (y + 5.0) * crate::art::SCREEN_H / 448.0),
-            egui::Align2::RIGHT_CENTER,
-            format!("{}P", j + 2),
-            egui::FontId::proportional(v.rect.height() / 448.0 * 9.0),
-            c,
-        );
     }
     // the clock: the fight HUD's digits (30 x 32 cells), 27 px apart about x 317, middle y 409
     let secs = (h.clock / 60).min(99);
@@ -1391,7 +1419,7 @@ pub fn t4_force(painter: &egui::Painter, v: &View, art: &Art, root: &std::path::
     let mut x = 598.3;
     for (k, n, (w, ht), step) in [(2, f.kills / 10, (24.0, 48.0), 16.0), (3, f.kills % 10, (16.0, 32.0), 12.0)] {
         for _ in 0..n {
-            whole("force", k, x - w / 2.0, 401.5 - ht * 0.933, 1.0, 0.933, false, Color32::WHITE);
+            whole("force", k, x - w / 2.0, 401.5 - lift - ht * 0.933, 1.0, 0.933, false, Color32::WHITE);
             x -= step;
         }
         x += 4.0;
@@ -1402,10 +1430,10 @@ pub fn t4_force(painter: &egui::Painter, v: &View, art: &Art, root: &std::path::
         let t = f32::from(flash.clamp(0, 128)) / 128.0;
         let tint = Color32::from_rgb(255, (128.0 + 127.0 * t) as u8, (255.0 * t) as u8);
         let dx = f32::from(dx);
-        whole("force", 17, 34.0 + dx, 362.3, sx, sy, false, tint);
+        whole("force", 17, 34.0 + dx, 362.3 - lift, sx, sy, false, tint);
         let links = links.min(99) as usize;
         for (d, x) in [(links / 10, 124.3), (links % 10, 140.9)] {
-            put(pic("force", 16), [x + dx, 365.0, 16.5, 16.0], [d as f32 * 30.0 / 360.0, 0.0, (d as f32 + 1.0) * 30.0 / 360.0, 1.0], false, tint);
+            put(pic("force", 16), [x + dx, 365.0 - lift, 16.5, 16.0], [d as f32 * 30.0 / 360.0, 0.0, (d as f32 + 1.0) * 30.0 / 360.0, 1.0], false, tint);
         }
     }
     // TIME BONUS at (468, 80) over each +n SEC. on its line, ending at x 608, sliding in and out 20 px a frame its first
@@ -1470,6 +1498,22 @@ pub fn t4_banners(painter: &egui::Painter, v: &View, art: &Art, root: &std::path
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn force_rows_leave_space_for_names_and_popups() {
+        assert_eq!(force_counter_lift(1), 0.0);
+        for players in 2..=4 {
+            let mut slots = vec![];
+            for seat in 0..players {
+                let (right, y) = force_bar(seat);
+                assert_eq!(right, seat % 2 == 1);
+                assert!(y + 20.0 <= 448.0 && y - 20.0 >= 401.5 - force_counter_lift(players));
+                assert!(slots.iter().all(|&(r, row): &(bool, f32)| r != right || (row - y).abs() >= 40.0));
+                slots.push((right, y));
+            }
+            assert!(force_popup_limit(players) < 401.5 - force_counter_lift(players) - 48.0 * 0.933);
+        }
+    }
 
     #[test]
     fn bars_refill_then_drain_with_a_trail() {

@@ -5830,14 +5830,15 @@ impl App {
         if let Some(f) = run.fight.force.as_mut() {
             f.hold_timer = std::env::args().skip_while(|a| a != "--force-time").nth(1).and_then(|v| v.parse().ok());
         }
-        if let Some(f) = run.fight.force.as_mut().filter(|_| std::env::args().any(|a| a == "--tally")) {
-            f.over = Some(true);
-        }
         // (and the run's players from its earlier stages)
         let more = std::env::args().skip_while(|a| a != "--force-players").nth(1).and_then(|v| v.parse::<usize>().ok()).unwrap_or(1).max(players);
         let seats = run.force_seats;
         for pad in seats.into_iter().take(more.min(4)).skip(1) {
             self.join_t4_force(pad);
+        }
+        // The results shortcut needs the same seats and HUD as the completed stage.
+        if let Some(f) = self.t4.as_mut().and_then(|run| run.fight.force.as_mut()).filter(|_| std::env::args().any(|a| a == "--tally")) {
+            f.over = Some(true);
         }
         // The direct boss shortcut skips the stage script that would already
         // have stepped the entrance. Start its first move before the first draw.
@@ -5855,9 +5856,8 @@ impl App {
         let Some(seats) = t4_force_join_order(run.force_seats, p, pad) else { return };
         let cpu = t4_force_ai(p);
         let id = (run.choice.as_ref().map_or(0, |c| c.fighters[0]) + 3 * p + 1) % 18;
-        match tekken::t4::T4Fight::load_fighter(&self.assets.root, id, 1, None) {
-            Ok((c, l, _)) => {
-                run.fight.force_join(c, l, cpu);
+        match run.fight.force_join(id, 1, cpu) {
+            Ok(()) => {
                 run.force_seats = seats;
                 if let Some(r) = self.t4front.as_mut().and_then(|f| f.force.as_mut()) {
                     r.players = r.players.max(p + 1);
@@ -8252,9 +8252,10 @@ impl App {
                     // shortcut: unfaded by its distance (0x261458)
                     s.force_name = run.fight.force.as_deref().filter(|f| f.hold == 0).and_then(|f| {
                         let t = f.hud_target()?;
+                        let front = self.t4front.as_ref().or_else(|| self.t4_online.as_ref().map(|o| &o.front))?;
                         let foe = f.melee.actors.get(t).filter(|a| a.health > 0)?;
                         let (name, full) = match t {
-                            1 => (self.t4front.as_ref().or_else(|| self.t4_online.as_ref().map(|o| &o.front))?.fighter_name(run.choice.as_ref()?.fighters[1])?.to_string(), run.fight.max_health),
+                            1 => (front.fighter_name(run.choice.as_ref()?.fighters[1])?.to_string(), run.fight.max_health),
                             t => f.enemies.get(t.checked_sub(2)?)?.as_ref().map(|e| (e.event.name.clone(), i32::from(e.event.at(0x10))))?,
                         };
                         let side = if run.fight.on_left(0) { 1.0 } else { -1.0 };
@@ -8269,7 +8270,7 @@ impl App {
                         // Keep the tick and text together if the preferred side is clipped.
                         let label = |side| at(glam::Vec3::new(0.2 * side, 0.1, 0.3));
                         let [x, _] = label(side)?;
-                        let width = self.t4front.as_ref()?.text_width(&name);
+                        let width = front.text_width(&name);
                         let side = t4front::force_label_side(side, x, width, r.aspect());
                         let [x, y] = label(side)?;
                         // (its health tick, 0x262978: the bars' quad (248 x 8, 0x2DDB40 + 0x4F0) cut to the health of 200 or
@@ -8279,12 +8280,20 @@ impl App {
                         let cut = foe.health.min(full) as f32 / full.max(200) as f32;
                         let tick = at(glam::Vec3::new(0.22 * side, 0.0, 0.3)).zip(at(glam::Vec3::new((0.22 + 0.992 * cut) * side, 0.064, 0.3)));
                         let tick = tick.map(|([x0, y0], [x1, y1])| ([x0.min(x1), y1, (x1 - x0).abs(), y0 - y1], cut, side > 0.0));
-                        Some((name, [x, y - 16.0], tick, side < 0.0))
+                        // Translate the name and its health strip together if the target is close to the camera.
+                        let dy = if f.players.len() > 1 {
+                            let bottom = tick.map_or(y, |([_, top, _, height], _, _)| top + height);
+                            (bottom - hud::force_popup_limit(f.players.len())).max(0.0)
+                        } else {
+                            0.0
+                        };
+                        let tick = tick.map(|([x, y, w, h], cut, right)| ([x, y - dy, w, h], cut, right));
+                        Some((name, [x, y - 16.0 - dy], tick, side < 0.0))
                     });
                     // (Force's popups over the scene, 0x25D300 / 0x25DEC8 / 0x2616A0: a struck one's 10 at its hips and a
                     // fallen one's points 16 px over its hips, yellow; an item taken's LIFE UP (white, grey each other 4
                     // frames) over its +n in green, CHARGE and BONUS in colour (frames left / 2) % 8, at its height)
-                    s.force_texts = run.fight.force.as_deref().filter(|f| !f.ending).map_or_else(Vec::new, |f| {
+                    s.force_texts = run.fight.force.as_deref().filter(|f| !f.ending && f.over.is_none()).map_or_else(Vec::new, |f| {
                         let at = |p: glam::Vec3| {
                             let q = cam.projection(r.aspect()).project_point3(cam.view().transform_point3(p / 1000.0 + s.arena));
                             let [x, y] = [(q.x * r.aspect() * 0.75 + 1.0) * 320.0, (1.0 - q.y) * 224.0];
@@ -8295,6 +8304,8 @@ impl App {
                         for p in &f.popups {
                             let up = [150.0, 200.0, 300.0, 250.0, 150.0].get(usize::from(p.kind.saturating_sub(2))).copied().unwrap_or(0.0);
                             let Some([x, y]) = at(glam::Vec3::from(p.at) + glam::Vec3::Y * if p.kind >= 2 { up } else { 0.0 }) else { continue };
+                            let lines = if (2..=4).contains(&p.kind) { 2.0 } else { 1.0 };
+                            let y = if f.players.len() > 1 { y.min(hud::force_popup_limit(f.players.len()) - 16.0 * lines) } else { y };
                             let cycle = (p.left >> 1 & 7) as u8;
                             match p.kind {
                                 0 => out.push((p.value.to_string(), 6, [x, y])),
@@ -8310,7 +8321,7 @@ impl App {
                         for (k, e) in f.enemies.iter().enumerate() {
                             let (Some(e), Some(a)) = (e.as_ref().filter(|e| e.dead), f.melee.actors.get(2 + k)) else { continue };
                             if let Some([x, y]) = at(glam::Vec3::from(a.hips)) {
-                                out.push((e.score.to_string(), 6, [x, y - 16.0]));
+                                out.push((e.score.to_string(), 6, [x, y.min(hud::force_popup_limit(f.players.len())) - 16.0]));
                             }
                         }
                         out
@@ -8665,15 +8676,25 @@ impl App {
                         names: r.names.clone(),
                     };
                     if let Some(fo) = &f.force {
-                        let more = fo.players.iter().skip(1).map(|&a| fo.melee.actors.get(a).map_or(0, |x| x.health.max(0))).collect();
+                        let players = fo
+                            .players
+                            .iter()
+                            .map(|&a| {
+                                let hp = fo.melee.actors.get(a).map_or(0, |x| x.health.max(0));
+                                let roster = f.body(a).and_then(|(pair, side)| pair.lists[side].roster);
+                                (hp, roster)
+                            })
+                            .collect();
                         // (under STAGE n CLEAR the score and the clock as its bonuses count)
-                        let (score, clock) = self.t4front.as_ref().and_then(|f| f.force_clear_hud()).unwrap_or((fo.score, fo.timer));
+                        let tally = self.t4front.as_ref().and_then(|f| f.force_clear_hud());
+                        let (score, clock) = tally.unwrap_or((fo.score, fo.timer));
+                        let kills = if tally.is_some() && fo.players.len() > 1 { 0 } else { fo.kills };
                         let bonuses = fo.popups.iter().filter(|p| p.kind == 1).map(|p| (p.value, p.left, p.row)).collect();
-                        let chain = (fo.chain_left > 0).then_some((fo.chain, fo.chain_x, fo.chain_flash));
+                        let chain = (fo.chain_left > 0 && tally.is_none()).then_some((fo.chain, fo.chain_x, fo.chain_flash));
                         let texts = self.scene.as_ref().map(|s| s.force_texts.clone()).unwrap_or_default();
                         let tick = self.scene.as_ref().and_then(|s| s.force_name.as_ref()?.2);
-                        (h.clock, h.force) = (clock, Some(hud::T4Force { score, more, kills: fo.kills, chain, bonuses, texts, tick }));
-                        // (P2's bar: 1P's target's health, a soldier's of its full (0x2626E0 on FM+0x1DD0))
+                        (h.clock, h.force) = (clock, Some(hud::T4Force { score, players, kills, chain, bonuses, texts, tick }));
+                        // In solo Force the right bar belongs to the target. In co-op the target keeps its overhead gauge.
                         h.health[1] = fo
                             .hud_target()
                             .and_then(|t| {

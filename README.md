@@ -158,6 +158,8 @@ Fights and camera cuts can still differ from the PS2 game. See [Tekken 4 regress
 
 **Tekken Force** has four stages, boss entrances, breakable scenery and a results table. Press Start on
 another controller to join during play. OpenKumite supports up to four players in local co-op.
+In local and online co-op, each player has a full-size life bar with their number and fighter name.
+The current target’s health appears above the enemy.
 If you installed Tekken 4 with an older converter, open **Game data** and reconvert your Tekken 4 disc
 to get the stage effects, music and ending in pack format 40. See [Tekken Force setup and camera checks](docs/t4-force.md).
 

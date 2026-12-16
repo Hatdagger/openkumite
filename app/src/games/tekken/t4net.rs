@@ -715,8 +715,7 @@ impl App {
             force.score = series.score;
             for slot in &series.setup.picks[1..] {
                 let (id, b) = slot[0];
-                let (c, l, _) = T4Fight::load_fighter(&self.assets.root, id, b, None)?;
-                run.fight.force_join(c, l, false);
+                run.fight.force_join(id, b, false)?;
             }
         } else {
             self.start_t4_with(Some(choice))?;
@@ -1100,8 +1099,7 @@ mod tests {
         let (stage, kinds) = tekken::t4::force::Force::load(&root, 12).unwrap();
         f.force(stage, kinds);
         for id in [2, 3, 4] {
-            let (c, l, _) = T4Fight::load_fighter(&root, id, 1, None).unwrap();
-            f.force_join(c, l, false);
+            f.force_join(id, 1, false).unwrap();
         }
         let mut s = State::from(f);
         let (sums, rollbacks) = play(s.clone(), 4, 480, &State::inputs);

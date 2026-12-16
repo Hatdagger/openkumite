@@ -13,9 +13,24 @@ with the packs installed.
 
 ```sh
 openkumite --screen t4 --force --force-stage 1
+openkumite --screen t4 --force --fighters 14 --force-players 2 --ai 1,2
 openkumite --screen t4 --force --force-stage 4 --boss --buttons 3
 openkumite --screen t4 --force --force-players 4 --ai 2,3,4
 ```
+
+## Life bars and costumes
+
+In solo play the lower left bar is yours and the lower right tracks your target.
+In co-op, 1P and 2P flank the timer. The second row shows 3P and 4P as they join.
+Each player keeps their own bar after a knockout. The enemy’s health appears
+under its name in the arena. Local and online co-op use the same layout.
+
+The two-player command above starts Kazuya and Paul. Watch the two ends of
+Kazuya’s belt as he turns and kicks. They should swing independently and
+settle against his legs. Joining mid-stage should preserve the other players’
+costume motion. The stage-clear screen holds the final pose.
+
+## Arena checks
 
 In the dojo, check that the floor lights stay flat as the camera turns and
 the paper doors are intact before an impact. During the boss entrance the
