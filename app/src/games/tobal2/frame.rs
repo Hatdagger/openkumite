@@ -12,6 +12,8 @@ use ok_tobal2_converter::{
 };
 use std::path::Path;
 
+#[path = "gpu.rs"]
+pub(crate) mod gpu;
 #[path = "rooms.rs"]
 mod rooms;
 fn vector(p: [i32; 3]) -> Vec3 {
@@ -279,11 +281,38 @@ pub(super) fn menu_background(root: &Path, id: usize) -> Result<Vec<Pixel>> {
     Ok(out.pixels)
 }
 
+/// Static arena card. The highlighted stage has an independent live camera.
+pub(crate) fn arena_card(root: &Path, id: usize) -> Result<image::RgbaImage> {
+    let mut stage = Stage::load(root, id)?;
+    let mut out = Frame::new();
+    stage.draw(&mut out, &Camera { center: Vec2::ZERO, right: Vec2::X, distance: 1072. });
+    let pic = image::RgbaImage::from_raw(W as u32, H as u32, out.pixels.into_flattened()).context("stage card dimensions")?;
+    Ok(image::imageops::resize(&pic, 256, 192, image::imageops::FilterType::Triangle))
+}
+
+/// Cacheable picker portrait from the selected model. Bosses and Quest
+/// creatures have no starter portrait on the disc.
+pub(crate) fn portrait(root: &Path, slot: usize, alternate: bool) -> Result<image::RgbaImage> {
+    let [mut actor, _] = Fight::matchup(root, [Pick { slot, alternate }, Pick::first(0)])?.players;
+    let mut body = Body::load(root, actor.model)?;
+    actor.pos = Vec2::ZERO;
+    actor.face = Vec2::new(0.56, 0.83).normalize();
+    let mut out = Frame::new();
+    out.pixels.fill([0; 4]);
+    let lights = Lights { directions: Mat3::from_cols(Vec3::X, Vec3::Y, Vec3::Z), colors: Mat3::from_cols(Vec3::splat(0.11), Vec3::splat(0.55), Vec3::splat(0.44)), ambient: Vec3::splat(0.63) };
+    let head = actor.target(3);
+    let scale = if slot < 10 { 780. } else { 330. } / head.y.max(700.);
+    body.draw_pose(&mut out, &actor, &lights, |p| Vec3::new(256. + (p.x - head.x) * scale, 148. - (p.y - head.y) * scale, 8000. - p.z));
+    let pic = image::RgbaImage::from_raw(W as u32, H as u32, out.pixels.into_flattened()).context("portrait dimensions")?;
+    Ok(image::imageops::resize(&pic, 256, 240, image::imageops::FilterType::Triangle))
+}
+
 pub(super) struct MatchScene {
     room: Option<rooms::Room>,
     frame: Frame,
     stage: Stage,
     hud: Vram,
+    party: Vec<(usize, Body)>,
     bodies: [Body; 2],
     picks: [Pick; 2],
 }
@@ -300,6 +329,7 @@ impl MatchScene {
             stage: Stage::load(root, 632)?,
             hud,
             picks: DEFAULT_MATCH,
+            party: Vec::new(),
             bodies: [Body::load(root, kumite_game::tobal2::fight::STARTERS[0].models[0])?, Body::load(root, kumite_game::tobal2::fight::STARTERS[1].models[0])?],
         })
     }

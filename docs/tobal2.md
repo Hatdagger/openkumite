@@ -9,9 +9,60 @@ motion banks, palettes and scenery from the converted files. The desktop,
 browser and Android hosts share the Rust simulation and renderer.
 
 Convert older packs again for the roster catalog, battle models, move
-banks, arenas and title demos. The current pack has 200 battle entries. The ten starters appear
-immediately. Bosses and monsters require progress in OpenKumite. Installing
-data or facing a monster does not unlock it.
+banks, arenas and title demos. The current pack has 200 battle entries.
+**Game data → Unlock All Characters** starts on. Switch it off to play with
+the ten starters and your earned roster. The switch changes availability,
+leaving earned unlocks intact. Quest heroes are the ten starters in either
+case. [Cross-fight](crossover.md#tobal-2) also reads this pack.
+
+## Multiplayer
+
+These are OpenKumite extensions to the PS1 modes. Use **Multiplayer** on the title
+screen. Up and Down select a row, Left and Right change its value. Select **Play**
+and press Start. Use the usual local assignments for P1 and P2. Assign extra
+controllers to P3 and P4. Each online device controls one seat using its first pad.
+
+| Mode | Players | Rules |
+| --- | --- | --- |
+| Free for all | 2–4 | Target the nearest survivor. Last fighter standing wins. |
+| 2 vs 2 | 4 | P1 and P3 face P2 and P4. Teammates cannot hit each other. |
+| Quest | 2–4 | Explore together. All heroes enter each encounter against one CPU opponent. |
+
+Free-for-all and team battles run for one round. At 90 seconds, remaining
+team HP decides the result. Equal top scores draw. In fighter select, Left
+and Right move by one, Up and Down jump ten. High switches outfits when
+available. Middle or Start confirms, Guard cancels. P1 advances the result.
+
+### Online rooms
+
+1. Use the same build, game pack, mode, player count, five digits and Matchbox
+   server on every device. Run `matchbox_server 127.0.0.1:3536` for testing
+   on one computer. Other devices need a reachable server. An HTTPS browser
+   needs a secure WebSocket endpoint.
+2. Choose **Host** on one device and **Join** on the others. In the room row,
+   Left and Right select a digit. Middle increments it and High decrements it.
+   Select **Signal** to edit the server with a keyboard, or pass `--signal URL`
+   on desktop. Enter finishes editing.
+3. Choose **Play**. Host is P1, guests take seats in connection order. Wait for
+   all seats. The host supplies the arena, roster and any Quest checkpoint.
+   Each step waits for confirmed pads with a five-frame input lead. A disconnect
+   ends the session. Rejoin in the same order when loading the same heroes.
+
+### Co-op saves
+
+Choose **Continue or Start** to resume a party of that size, or **New Game**
+to replace that party's campaign after confirming heroes. One player can
+trigger travel, stairs or combat for the group. Pickups go to the player who
+collects them. Open individual inventories with Low. Each hero has their
+own HP, items, gold, equipment, learned skills and capture record. Only the
+hero who lands a successful capture earns that creature. P1's hero determines
+the Mine 1 mirror opponent. The party shares cleared rooms and dungeon keys.
+
+Local saves use `openkumite_tobal2_local_N.json`, online campaigns use
+`openkumite_tobal2_host_N.json` on the host, with N equal to the party size.
+They are separate from solo Quest. Online guests do not import the host's
+progress. The game checkpoints before an encounter and after its result.
+Restarting a session resumes exploration or retries a pending encounter.
 
 ## Play modes
 
@@ -38,6 +89,8 @@ Use Up or Down on the title screen, then press Start or an attack button.
   The timer choices are 15, 30, 40, 60, 99 seconds and unlimited.
   Recovery carries the winner's remaining health plus 10–50 percent into
   the next round. With recovery off both sides start each round at full health.
+
+- **Multiplayer** opens local and online party setup. See [Multiplayer](#multiplayer).
 
 The starting roster in selection order is **Chuji, Epon, Oliems, Hom, Fei,
 Mary, Ill, Gren, Doctor V and Chaco**. Left and Right scroll the portraits.
@@ -170,8 +223,7 @@ both players' inputs from your disc. Across the full rotation the decoder
 reproduced all 156,656 input pairs. The native simulation still produces
 different contacts, movement and winners. Completed demonstrations count
 toward Black Chocobo. Interrupting one returns to the title. The Green and Gray monster
-features and their special rewards are still missing. No PS1 save imports
-or unlock-all shortcuts are used.
+features and their special rewards are still missing. The earned roster uses native play. The global switch does not import a PS1 save or award completion credit.
 
 The save is `openkumite_save_tobal2.json` in the normal save directory
 or browser storage. The [progress rules](../crates/kumite_game/src/tobal2/quest.rs)
@@ -235,8 +287,7 @@ secondary joints. The render path uses a depth buffer. Polygon ordering,
 lighting, shadows, camera tracking and effect timing can still differ from
 the PS1 game. Collision volumes, hit reactions, guard, CPU decisions,
 damage trails, ring-out timing and synthesized impact sounds are provisional.
-Original sound events, throws, complete move scripts, netplay and
-Cross-fight are missing. Quest encounters use the room meshes with provisional camera and collision bounds.
+Original sound events, authored throws and complete move scripts are still missing. Quest encounters use the room meshes with provisional camera and collision bounds.
 Options still lacks the original memory card, movie, screen and control menus.
 The reference comparisons below only cover the specified routines.
 

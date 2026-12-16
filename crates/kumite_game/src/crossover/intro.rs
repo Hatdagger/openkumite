@@ -29,6 +29,10 @@ impl Match {
         let position = self.solo_origin();
         let forward = if seat == 0 { self.state.screen_right } else { -self.state.screen_right };
         self.state.intro_frames = match &mut self.fighters[seat] {
+            Fighter::Tobal(b) => {
+                b.pose(position, forward, false);
+                60
+            }
             Fighter::Psx(b) => b.pose(position, forward, false),
             Fighter::BloodyRoar(b) => b.entrance(position, self.state.screen_right.cross(Vec3::Y)),
             Fighter::Doa(d, _) => d.intro(position, -self.state.screen_right.cross(Vec3::Y)).clamp(1, 900),
@@ -72,6 +76,7 @@ impl Match {
         for (i, f) in self.fighters.iter_mut().enumerate() {
             let other = &self.state.views[1 - i];
             match f {
+                Fighter::Tobal(b) => b.step(Pad::default(), other, self.state.screen_right, Phase::Ready),
                 Fighter::Psx(b) => b.step(Pad::default(), other, self.state.screen_right, Phase::Ready),
                 Fighter::BloodyRoar(b) => b.pose_step(),
                 Fighter::Doa(d, _) => d.pose_step(other),
@@ -103,6 +108,7 @@ impl Match {
         let mut target = self.state.views[1 - seat].clone();
         target.position = self.state.views[seat].position + Vec3::Z * 2.;
         match &mut self.fighters[seat] {
+            Fighter::Tobal(b) => b.step(Pad::default(), &target, self.state.screen_right, Phase::Intro),
             Fighter::Psx(b) => b.step(Pad::default(), &target, self.state.screen_right, Phase::Intro),
             Fighter::BloodyRoar(b) => b.pose_step(),
             Fighter::Doa(d, _) => d.pose_step(&target),

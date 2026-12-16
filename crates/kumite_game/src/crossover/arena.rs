@@ -79,11 +79,21 @@ impl Match {
             self.fighters[k].floor(floor, self.state.doa2_ground.is_some());
         }
     }
+    pub(super) fn outside_square(&self, at: Vec3) -> bool {
+        self.state.ring_half_width.is_some_and(|r| at.x.abs().max(at.z.abs()) > r)
+    }
     pub(super) fn stage_boundaries(&mut self, before: [Vec3; 2]) {
         if self.state.pair.is_some() && self.state.ring_out.is_none() {
             if let Some(loser) = self.grapple_boundaries(before) {
                 self.award_ringout(loser);
             }
+            return;
+        }
+        if self.state.phase == Phase::Fight
+            && self.state.ring_out.is_none()
+            && let Some(i) = self.fighters.iter().position(|p| self.outside_square(p.position()))
+        {
+            self.award_ringout(i);
             return;
         }
         if !self.state.vf4_walls || self.state.enclosed || self.state.ring_out.is_some() {

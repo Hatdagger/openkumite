@@ -16,7 +16,7 @@ use std::path::Path;
 pub struct Art {
     logo: Vram,
     pub(super) title: Vec<Pixel>,
-    select: Vec<Pixel>,
+    pub(super) select: Vec<Pixel>,
 }
 const WHITE: [u8; 3] = [128; 3];
 const SILVER: [u8; 3] = [217, 216, 224];
@@ -71,13 +71,13 @@ fn title(out: &mut Frame, mem: &Vram, m: &Menu, tick: u32) {
         text(out, 210, 382, "START", SILVER);
     } else {
         let active = m.title;
-        dark(out, 146, 302 + 20 * active, 220, 20);
+        dark(out, 146, 297 + 18 * active, 220, 18);
         for (i, label) in TITLES.iter().enumerate() {
-            let y = 305 + 20 * i;
+            let y = 299 + 18 * i;
             let color = if active == i { [175, 255, 132] } else { SILVER };
             text(out, 182, y, label, color);
         }
-        let y = 305 + 20 * active;
+        let y = 299 + 18 * active;
         for h in 0..7 {
             out.rect([150, y + h, 2 + h * 2, 1], [245; 3]);
             out.rect([150, y + 13 - h, 2 + h * 2, 1], [245; 3]);

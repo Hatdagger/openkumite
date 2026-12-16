@@ -319,6 +319,7 @@ mod match_tests {
         assert_eq!(m.progress.quest.as_ref().context("Quest")?.stones(), stones - 1);
         m.result(f.winner, [100, 0]);
         assert_eq!(m.screen, Screen::Explore);
+        m.unlock_all = false;
         assert_eq!(m.choices().len(), 10);
         m.input(0, Key::Back);
         m.input(0, Key::Back);

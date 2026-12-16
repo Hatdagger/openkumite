@@ -98,6 +98,7 @@ impl Art {
         let base = root.join("packs").join(id);
         let dir = base.join("assets");
         match id {
+            "tobal2" => crate::games::tobal2::frame::portrait(&base, code.parse().ok()?, fields.next() == Some("2")).ok(),
             "t3" => {
                 let f = format!("pictures/portraits/{index:02}.png");
                 png(&dir, &f).or_else(|| png(root, &f))
@@ -107,7 +108,15 @@ impl Art {
                     .get(code.parse::<usize>().ok()?)?;
                 png(&dir, &format!("pictures/{n}_000.png"))
             }
-            "t4" => png(&dir, &format!("t4/front/portraits_{index:02}.png")),
+            "t4" => {
+                let index = if crate::save::unlock_all_characters() {
+                    index
+                } else {
+                    let manifest: serde_json::Value = serde_json::from_slice(&kumite_fs::read(&base.join("manifest.json")).ok()?).ok()?;
+                    manifest["fighters"].as_array()?.iter().position(|f| f["name"] == code)?
+                };
+                png(&dir, &format!("t4/front/portraits_{index:02}.png"))
+            }
             "vf4" => virtua(&dir, code, alt).or_else(|| virtua(&dir, code, false)),
             "doa2" => {
                 let n = [5, 13, 0, 1, 2, 3, 4, 6, 7, 8, 9, 12, 17, 24].get(index)?;
@@ -143,6 +152,8 @@ impl Art {
         }
         let image = if let Some((i, _)) = slot {
             self.fighter(root, key, i, alt)
+        } else if let Some(id) = key.strip_prefix("tobal2:") {
+            crate::games::tobal2::frame::arena_card(&root.join("packs/tobal2"), id.parse().ok()?).ok()
         } else if let Some(code) = key.strip_prefix("vf4:") {
             let file = if let Some(old) = code.strip_suffix("_OLD") {
                 format!("old_{}", if old == "GDN" { "han".into() } else { old.to_lowercase() })

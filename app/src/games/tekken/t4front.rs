@@ -958,12 +958,12 @@ const CELL_ROSTER: [Option<usize>; 20] =
 /// The roster open on a fresh save (PCSX2, a new memory card: Steve, Marduk, Christie, Hwoarang, Kazuya, King, Law, Paul,
 /// Xiaoyu, Yoshimitsu; the other nine cells show the grey "?", picture 23).
 const START: u32 = 1 | 1 << 1 | 1 << 3 | 1 << 4 | 1 << 8 | 1 << 9 | 1 << 12 | 1 << 18 | 1 << 19 | 1 << 20;
-/// Every fighter open from the start, whatever the save earned (the user's decision 2026-12-10: no unlocking to play a
-/// character); false: [`START`] and the save's rewards, as on the PS2. The rewards still go to the save either way.
-const ALL_OPEN: bool = true;
 /// The roster open with the save's earned fighters `earned` (all: every one the pack has, `fighters`).
+pub(crate) fn cross_selectable(name: &str, earned: u32) -> bool {
+    ROSTER.iter().position(|&n| n == name).is_some_and(|i| (START | earned) & (1 << i) != 0)
+}
 fn opened(fighters: &[Option<usize>], earned: u32) -> u32 {
-    if ALL_OPEN {
+    if crate::save::unlock_all_characters() {
         fighters.iter().enumerate().filter(|f| f.1.is_some()).fold(0, |a, (r, _)| a | 1 << r)
     } else {
         START | earned

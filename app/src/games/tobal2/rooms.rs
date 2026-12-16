@@ -396,3 +396,98 @@ fn list_with_width(out: &mut Frame, items: &[&str], active: usize, y: usize, wid
         row(out, 36, y + 13 + i * 27, label, i == active);
     }
 }
+
+impl MatchScene {
+    pub(crate) fn party_frame(&mut self, root: &Path, party: &crate::games::tobal2::party::Party, art: &crate::games::tobal2::art::Art) -> Result<&[Pixel]> {
+        use kumite_game::tobal2::fight::STARTERS;
+        let (battle, heroes, stage, walking, tick) = party.drawing();
+        let Some(g) = battle else {
+            self.frame.pixels.copy_from_slice(&art.select);
+            for (i, p) in party.selection().iter().enumerate() {
+                if let Some(f) = STARTERS.get(p.slot) {
+                    let x = 55 + (i % 2) * 242;
+                    let y = 120 + (i / 2) * 139;
+                    self.frame.sprite(&self.hud, Page { page: 141, clut: f.palette_row * 64 }, [x as i32, y as i32], f.portrait, [56, 70], [128; 3]);
+                }
+            }
+            return Ok(&self.frame.pixels);
+        };
+        if let Some(m) = heroes.first() {
+            self.field(root, m)?;
+        } else {
+            self.environment(root, stage)?;
+        }
+        self.party.truncate(g.players.len());
+        let mut places = Vec::new();
+        for (i, a) in g.players.iter().enumerate() {
+            if self.party.len() <= i {
+                self.party.push((a.model, Body::load(root, a.model)?));
+            } else if self.party[i].0 != a.model {
+                self.party[i] = (a.model, Body::load(root, a.model)?);
+            }
+            let pos = if walking { coords(heroes[i].progress.quest.as_ref().context("Missing hero")?.pos) } else { a.pos };
+            places.push(pos);
+        }
+        let out = &mut self.frame;
+        let mut lo = Vec2::splat(f32::INFINITY);
+        let mut hi = -lo;
+        for (pos, a) in places.iter().zip(&g.players) {
+            if a.hp > 0 || walking || g.ended > 0 {
+                lo = lo.min(*pos);
+                hi = hi.max(*pos);
+            }
+        }
+        let center = lo.midpoint(hi);
+        let half = (hi - lo) * 0.5;
+        let height = g.players.iter().map(|p| p.target(3).y.max(p.target(0).y)).fold(1750., f32::max);
+        let span = ((half.x + 620.) * 2.35 + half.y).max(4100. + half.y).max(height * 2.85);
+        let cam = Camera { center, right: Vec2::X, distance: span * (768. / 4112.) };
+        let offset = heroes.first().filter(|_| !walking).map_or(Vec2::ZERO, |m| coords(m.adventure.anchor));
+        let view = View {
+            center: center + offset,
+            right: Vec2::X,
+            distance: if walking { span.max(7600.).max(half.y * 4.55 + 4700.) } else { span * 1.18 },
+            pitch: if walking { 0.87 } else { 0.51 },
+            lift: 800.,
+        };
+        let project = |p| if heroes.is_empty() { cam.actor(p) } else { view.project(p + world(offset)) };
+        if heroes.is_empty() {
+            self.stage.draw(out, &cam);
+        } else if let Some(room) = &mut self.room {
+            room.draw(out, &view);
+        } else {
+            out.rect([0, 0, W, H], [0; 3]);
+        }
+        out.clear_depth();
+        if walking && let Some(field) = &heroes[0].adventure.field {
+            let taken = heroes[0].progress.quest.as_ref().context("Missing hero")?.defeated;
+            for (i, s) in field.sites.iter().enumerate() {
+                let p = project(world(coords(s.at)));
+                if taken & (1u64.checked_shl(i as u32).unwrap_or(0)) == 0 && p.z > 1. && (15.0..495.).contains(&p.x) && (32.0..446.).contains(&p.y) {
+                    marker(out, p, s.event, tick);
+                }
+            }
+        }
+        for (i, ((_, body), a)) in self.party.iter_mut().zip(&g.players).enumerate() {
+            if a.hp == 0 && g.ended == 0 {
+                continue;
+            }
+            let shift = world(places[i] - a.pos);
+            body.draw_pose(out, a, &self.stage.lights, |v| project(v + shift));
+            let tag = project(a.target(3) + shift + Vec3::Y * if walking { 870. } else { 480. });
+            if tag.z > 1. && (14.0..490.).contains(&tag.x) && (52.0..450.).contains(&tag.y) {
+                let name = if !heroes.is_empty() && i == heroes.len() { "CPU".into() } else { format!("P{}", i + 1) };
+                small(out, tag.x as usize - 8, tag.y as usize, &name, [GOLD, BLUE, [210, 250, 100], [255, 130, 200], WHITE][i]);
+            }
+        }
+        for p in g.missiles.iter().flatten() {
+            let pt = project(p.pos);
+            out.spark(&self.hud, [pt.x as i32 - 20, pt.y as i32 - 20], 40, if p.stone { [210, 80, 255] } else { [95, 160, 255] });
+        }
+        if let Some((pt, block, life)) = g.flash {
+            let v = project(pt);
+            hud::impact(out, &self.hud, v.x as i32, v.y as i32, block, life);
+        }
+        Ok(&out.pixels)
+    }
+}

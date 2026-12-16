@@ -80,10 +80,22 @@ fn crossover_roster_stature() -> Result<()> {
                 let [hip, head, right, left, ..] = m.presentation_joints(0);
                 // A head/ankle span in a live stance can be short (Gon, deep
                 // crouches). Check the scale and skeleton, not a profile height.
-                let span = head.y - (right.y + left.y) * 0.5;
+                let span = if let Fighter::Tobal(guest) = &m.fighters[0]
+                    && guest.actor.pick.slot >= kumite_game::tobal2::fight::QUEST_START
+                {
+                    // Winged and limbless creatures have no homologous ankle/head span.
+                    let (a, b) = guest.creature_extent().context("missing creature mesh")?;
+                    assert!(a.is_finite() && b.is_finite() && a.cmplt(b).all(), "{id}: {a:?}..{b:?}");
+                    let extent = b.y - a.y;
+                    assert!((0.1..5.0).contains(&extent), "{id}: {extent} m");
+                    extent
+                } else {
+                    let span = head.y - (right.y + left.y) * 0.5;
+                    assert!((0.4..2.5).contains(&span) && hip.y > left.y.min(right.y) && head.y > hip.y, "{id}: {span} m");
+                    span
+                };
                 low = low.min(span * 100.);
                 high = high.max(span * 100.);
-                assert!((0.4..2.5).contains(&span) && hip.y > left.y.min(right.y) && head.y > hip.y, "{id}: {span} m");
             }
             println!("{} {} | title {} cm | other {} cm | pose {low:.1}–{high:.1} cm | {}", key.0, key.1, profile.title, profile.other, profile.source);
             // The table records both endpoints to 1 mm. Compare like measurements only.

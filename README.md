@@ -23,7 +23,7 @@ storage and enough space for the converted files. Each device keeps its own copy
 | Bloody Roar | **alpha**, dedicated versus mode | PlayStation, USA (SCUS-94199) and Bloody Roar 2 |
 | Bloody Roar 2 | **alpha** | PlayStation, USA (SCUS-94424) |
 | Bloody Roar 3 | **alpha** | PlayStation 2, USA (SLUS-20212) or Europe (SLES-50203) |
-| [Tobal 2](docs/tobal2.md) | **playable prototype**, ten starters, Tournament, local VS, Training and 3D Quest in progress | PlayStation, Japan (SLPM-86033, tested with English v1.01b) |
+| [Tobal 2](docs/tobal2.md) | **playable prototype**, Tournament, VS, Training, local and online 2v2, free-for-all and co-op Quest | PlayStation, Japan (SLPM-86033, tested with English v1.01b) |
 
 You can also [play Kasumi vs. Jenny or Bakuryu vs. Yoshimitsu](#experimental-crossover). [Two-player netplay](docs/crossover.md#two-player-netplay) is experimental.
 
@@ -46,7 +46,7 @@ The [launcher guide](#changing-launch-requirements) describes what is implemente
 | [`crates/kumite_game/`](crates/kumite_game/src/lib.rs) | Game families and [crossover matches](crates/kumite_game/src/crossover.rs) |
 | [`kumite_game::tekken`](crates/kumite_game/src/tekken) | Tekken 3, Tag Tournament and Tekken 4, including shared bouts, actors, Force and effects |
 | [`kumite_game::virtua_fighter::vf4`](crates/kumite_game/src/virtua_fighter/vf4) | Virtua Fighter 4 Evolution fight rules, rig evaluation and training |
-| [`kumite_game::tobal2`](crates/kumite_game/src/tobal2) | Tobal 2 action playback, pose targets and local battle |
+| [`kumite_game::tobal2`](crates/kumite_game/src/tobal2) | Tobal 2 action playback, pose targets, group fights, Quest and Cross-fight |
 | [`kumite_game::dead_or_alive::doa2`](crates/kumite_game/src/dead_or_alive/doa2) | Dead or Alive 2 Hardcore fight rules, stage transitions and camera |
 | [`kumite_game::bloody_roar`](crates/kumite_game/src/bloody_roar) | Bloody Roar 1–3 fight logic, menus, deterministic sessions, replays and PS2 machine |
 | `crates/kumite_br_packs/` | Disc readers and pack writers shared by the native and browser conversion jobs |
@@ -557,9 +557,12 @@ Bloody Roar, Bloody Roar 2 and Bloody Roar 3. The four imported Bloody Roar figh
 Cross-fight converts both PS1 games at 256 native units per metre for models,
 movement and hit detection. Existing conversions work without reimporting.
 The [fighter height reference](docs/fighter-heights.md) compares published
-profiles with measured poses across all eight Cross-fight games and marks gaps in the sources.
+profiles with measured poses across all nine Cross-fight games and marks gaps in the sources.
 
 Use [Game data](#assets) to convert the fighters’ games and the arena pack into one asset folder.
+**Game data → Unlock All Characters** defaults to **On** for every game.
+Turn it off to use each game's existing progression rules where available.
+Tobal 2 adds up to 200 fighters and 15 battle arenas to [Cross-fight](docs/crossover.md#tobal-2).
 Choose **Cross-fight** on the Game data screen. Two to four local players can browse fighters
 and outfits at the same time. Press **Start** on an extra controller during fighter select to join.
 Choose fighters from at least two games, with a different outfit for each copy of the same fighter.
@@ -575,7 +578,7 @@ See [controls and local match rules](docs/crossover.md#local-play).
 For [two-player rollback](docs/crossover.md#two-player-netplay), select **Online** on the arena
 screen on both devices. Enter the same Matchbox server and room code, then host as P1 or join as P2.
 
-All eight Cross-fight games can initiate and receive standing throws. During a throw or hold,
+The original eight Cross-fight adapters can initiate and receive standing throws. Tobal 2 fighters can receive them. During a throw or hold,
 the attacker's game directs the action and camera. Between throws, VF4 Evolution's
 camera follows both fighters. On uneven ground, foot IK bends each supporting
 leg and tilts the foot to match the surface. [See how it works](docs/crossover.md#throws-cameras-and-foot-placement).
@@ -720,7 +723,10 @@ anything that comes from outside: the game must never crash on bad files or netw
 ### Working on a game family
 
 In **Game data → Main game → Tobal 2**, convert your disc and choose Play.
-Choose **Tournament**, **VS**, **Quest**, **Training** or **Options**.
+Choose **Tournament**, **VS**, **Quest**, **Training**, **Options** or **Multiplayer**.
+[Multiplayer](docs/tobal2.md#multiplayer) supports two to four players locally or through a
+Matchbox room. Choose free-for-all, 2v2 or a co-op Quest with a separate hero,
+inventory and progress record for each player. Each room host keeps its own campaign.
 The ten starting fighters have two costumes each. Left and Right select
 a fighter. Up or Down changes the costume. Start confirms.
 [The Tobal 2 guide](docs/tobal2.md) explains how to earn hidden fighters,

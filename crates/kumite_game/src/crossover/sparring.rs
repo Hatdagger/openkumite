@@ -616,7 +616,7 @@ impl Sparring {
                 _ => VF_BASIC,
             },
             Fighter::Doa(..) => KASUMI,
-            Fighter::Psx(_) | Fighter::BloodyRoar(_) => BR3,
+            Fighter::Tobal(_) | Fighter::Psx(_) | Fighter::BloodyRoar(_) => BR3,
         });
         let styles = game.fighters.each_ref().map(|f| match f {
             Fighter::Tekken4(t) if t.lists[0].character == 6 => Style::Kicker,
@@ -666,6 +666,7 @@ impl Sparring {
             let stunned = match controller {
                 Fighter::Tekken(_, t) => t.fight.fighters[0].stun_timer > 0,
                 Fighter::Tekken4(t) => t.fight.p[0].struck_now(),
+                Fighter::Tobal(b) => !b.free(),
                 Fighter::Psx(b) => b.sim.fighters[0].o_c2 > 0,
                 Fighter::BloodyRoar(b) => b.stunned(),
                 Fighter::Doa(x, _) => (8..=0xD).contains(&x.f.sides[0].state),
@@ -716,6 +717,7 @@ impl Sparring {
             let ready = match controller {
                 Fighter::Tekken(_, t) => t.fight.fighters[0].current_move(&t.fight.data).damage == 0,
                 Fighter::Tekken4(t) => t.fight.p[0].crossover_ready(&t.lists[0]),
+                Fighter::Tobal(b) => b.free(),
                 Fighter::Psx(b) => b.sim.fighters[0].o_c2 <= 0,
                 Fighter::BloodyRoar(b) => b.free(),
                 Fighter::Doa(x, _) => x.f.sides[0].state <= 1,

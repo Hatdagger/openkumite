@@ -28,7 +28,17 @@ impl Loader<'_> {
         let dir = assets(root, title);
         let name = &choice.name;
         match title {
-            Title::Tobal2 => bail!("Tobal 2 is available in standalone play only"),
+            Title::Tobal2 => {
+                use kumite_game::tobal2::fight::{catalog, guest::Guest, Pick};
+                let (who, outfit) = name.split_once(':').unwrap_or((name, "1"));
+                let roster = catalog(&dir)?;
+                let slot = who.parse::<usize>().ok().or_else(|| roster.iter().position(|c| norm(&c.name) == norm(who))).context("unknown Tobal 2 fighter")?;
+                let entry = roster.get(slot).context("Tobal 2 fighter outside roster")?;
+                ensure!(matches!(outfit, "1" | "2") && (outfit == "1" || entry.models[0] != entry.models[1]), "missing Tobal 2 outfit");
+                let guest = Guest::load(&dir, Pick { slot, alternate: outfit == "2" })?;
+                let model = super::super::tobal2::frame::gpu::skin(renderer, &dir, guest.actor.model)?;
+                Ok((Fighter::Tobal(Box::new(guest)), Body::Tobal(Box::new(model)), entry.name.clone()))
+            }
             Title::T3 | Title::Ttt => {
                 let roster = Roster::load(&dir.join("gamedata"));
                 let (i, c) = launch::fighter(&roster, name)?;
@@ -131,7 +141,7 @@ pub(super) fn assets(root: &Path, title: Title) -> PathBuf {
     if !cfg!(target_arch = "wasm32") && title == Title::T3 && !kumite_fs::exists(&p.join("assets/gamedata/roster.json")) && kumite_fs::exists(&root.join("gamedata/roster.json")) {
         return root.to_owned();
     }
-    if matches!(title, Title::Br1 | Title::Br2 | Title::Br3) {
+    if matches!(title, Title::Br1 | Title::Br2 | Title::Br3 | Title::Tobal2) {
         p
     } else {
         p.join("assets")
@@ -173,6 +183,8 @@ impl Runtime {
                 "doa2:stage44".into()
             } else if kumite_fs::exists(&doa_root.join("models/stage/stage36.glb")) {
                 "doa2:stage36".into()
+            } else if picks.iter().any(|p| p.title == Title::Tobal2) {
+                "tobal2:632".into()
             } else if installed(root, Title::Ttt) {
                 "ttt:yoshimitsu-a".into()
             } else {
@@ -215,6 +227,10 @@ impl Runtime {
         let mut spawn = None;
         let mut cage_number = None;
         let (scene, mut track, title) = match title_id {
+            Title::Tobal2 => {
+                let scene = super::super::tobal2::frame::gpu::arena(&renderer, &assets(root, title_id), stage_name.parse()?)?;
+                (Some(scene), None, format!("Tobal 2 · {stage_name}"))
+            }
             Title::Doa2 => {
                 let number = match stage_name {
                     "36" | "stage36" => 36,
@@ -297,6 +313,9 @@ impl Runtime {
         let bodies = [b0, b1];
         let mut game = Match::new([f0, f1], vf_arena, vf_code.is_some());
         game.floor = loader.floor;
+        if title_id == Title::Tobal2 {
+            game.ring_half_width = Some(kumite_game::tobal2::fight::EDGE * kumite_game::tobal2::fight::guest::UNIT);
+        }
         game.walls = scene.as_ref().and_then(|s| s.walls.clone());
         if let Some(p) = spawn {
             game.spawn = p;

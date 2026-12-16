@@ -101,6 +101,7 @@ pub struct RoundState {
     pub walls: Option<Arc<Walls>>,
     pub doa2_cage: Option<doa2::ground::Cage>,
     pub doa2_ground: Option<Arc<doa2::ground::Ground>>,
+    pub ring_half_width: Option<f32>,
     pub vf4_walls: bool,
     enclosed: bool,
     /// Loser of a ring-out, independent of remaining health.
@@ -182,6 +183,7 @@ impl Match {
                 walls: None,
                 doa2_cage: None,
                 doa2_ground: None,
+                ring_half_width: None,
                 vf4_walls,
                 enclosed,
                 ring_out: None,

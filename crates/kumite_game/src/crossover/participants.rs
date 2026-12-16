@@ -36,6 +36,7 @@ pub enum Fighter {
     Virtua(Box<Virtua>),
     Doa(Box<doa2::action::crossover::Cross>, Arc<kumite_assets::Character>),
     BloodyRoar(Box<br3::Fighter>),
+    Tobal(Box<crate::tobal2::fight::guest::Guest>),
     Psx(Box<psx::Guest>),
 }
 
@@ -78,6 +79,7 @@ impl Fighter {
             Self::Tekken4(_) => Title::T4,
             Self::Virtua(_) => Title::Vf4,
             Self::Doa(..) => Title::Doa2,
+            Self::Tobal(_) => Title::Tobal2,
             Self::Psx(b) => b.title,
             Self::BloodyRoar(_) => Title::Br3,
         }
@@ -111,6 +113,7 @@ impl Fighter {
             }
             Self::Doa(d, _) if first => d.reset(spawn, other),
             Self::Doa(d, _) => d.next_round(spawn, other),
+            Self::Tobal(b) => b.reset(spawn, other),
             Self::Psx(b) => b.reset(spawn, other),
             Self::BloodyRoar(b) => {
                 if first {
@@ -131,6 +134,7 @@ impl Fighter {
             Self::Tekken4(g) => g.crossover_step(pad, other, axis),
             Self::Virtua(v) => v.fight.crossover_step(&v.setup, b, other, axis),
             Self::Doa(g, _) => g.step([b.g, b.p, b.k], [b.left, b.right, b.up, b.down], other, axis),
+            Self::Tobal(g) => g.step(pad, other, axis, phase),
             Self::Psx(g) => g.step(pad, other, axis, phase),
             Self::BloodyRoar(g) => g.step(b, other, axis, phase),
         }
@@ -141,6 +145,7 @@ impl Fighter {
             Self::Tekken4(g) => g.crossover_view(0),
             Self::Virtua(v) => v.fight.crossover_view(&v.setup),
             Self::Doa(g, _) => g.view(),
+            Self::Tobal(g) => g.view(),
             Self::Psx(g) => g.view(),
             Self::BloodyRoar(g) => g.view(),
         }
@@ -151,6 +156,7 @@ impl Fighter {
             Self::Tekken4(g) => g.crossover_body(),
             Self::Virtua(v) => v.fight.crossover_body(),
             Self::Doa(g, _) => g.body(),
+            Self::Tobal(g) => g.body(),
             Self::Psx(g) => g.body(),
             Self::BloodyRoar(g) => g.body(),
         }
@@ -161,6 +167,7 @@ impl Fighter {
             Self::Tekken4(g) => g.crossover_position(),
             Self::Virtua(v) => v.fight.f[0].pos,
             Self::Doa(g, _) => g.position(),
+            Self::Tobal(g) => g.position(),
             Self::Psx(g) => g.place.position,
             Self::BloodyRoar(g) => g.state.position,
         }
@@ -171,6 +178,7 @@ impl Fighter {
             Self::Tekken4(g) => g.crossover_shift(0, delta),
             Self::Virtua(v) => v.fight.crossover_shift(delta),
             Self::Doa(g, _) => g.shift(delta),
+            Self::Tobal(g) => g.shift(delta),
             Self::Psx(g) => g.place.position += delta,
             Self::BloodyRoar(g) => g.state.position += delta,
         }
@@ -190,6 +198,7 @@ impl Fighter {
                 }
             }
             Self::Doa(g, _) => g.set_floor(height),
+            Self::Tobal(g) => g.y = height,
             Self::Psx(g) => g.place.position.y = height,
             Self::BloodyRoar(g) => g.state.position.y = height,
         }
@@ -200,6 +209,7 @@ impl Fighter {
             Self::Tekken4(g) => g.fight.p[0].crossover_connected(h.blocked, h.counter),
             Self::Virtua(v) => v.fight.crossover_connected(&v.setup, h.blocked, h.counter),
             Self::Doa(g, _) => g.connected(),
+            Self::Tobal(g) => g.connected(h),
             Self::Psx(g) => g.connected(h),
             Self::BloodyRoar(g) => g.connected(h),
         }
@@ -210,6 +220,7 @@ impl Fighter {
             Self::Tekken4(g) => g.crossover_hit(0, h),
             Self::Virtua(v) => v.fight.crossover_hit(&v.setup, h, source.position),
             Self::Doa(g, _) => g.hit(h, source),
+            Self::Tobal(g) => g.hit(h, source),
             Self::Psx(g) => g.hit(h),
             Self::BloodyRoar(g) => g.hit(h, source),
         }
@@ -220,6 +231,7 @@ impl Fighter {
             Self::Tekken4(t) => format!("t4_{:04x}", t.lists[0].motion_of(t.fight.p[0].mv)),
             Self::Virtua(v) => v.fight.f[0].mot.name.clone(),
             Self::Doa(d, _) => format!("doa2_{:03x}", d.f.sides[0].action),
+            Self::Tobal(b) => b.motion(),
             Self::Psx(b) => b.motion(),
             Self::BloodyRoar(b) => format!("br3_{}{:03}", if b.beast() { "beast_" } else { "" }, b.motion()),
         }

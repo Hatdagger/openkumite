@@ -2,9 +2,10 @@
 mod art;
 mod backdrop;
 mod menu;
+mod party;
 mod session;
 use menu::{Action, Menu, Mode, Screen};
-mod frame;
+pub(crate) mod frame;
 mod hud;
 mod raster;
 mod view;
@@ -50,6 +51,8 @@ pub struct Play {
     tapped: HashSet<KeyCode>,
     clock: web_time::Instant,
     elapsed: Duration,
+    party: Option<Box<party::Party>>,
+    signal: String,
     menu: Menu,
     round: session::Round,
     records: crate::save::Records,
@@ -83,6 +86,7 @@ impl Play {
         let mut menu = Menu::new(args.iter().any(|s| s == "--vs"));
         menu.roster = kumite_game::tobal2::fight::catalog(root)?;
         menu.adventure = menu::adventure::Adventure::open(root);
+        menu.unlock_all = crate::save::unlock_all_characters();
         menu.progress = records.tobal2.take().unwrap_or_default();
         let impacts = [impact(false), impact(true)];
         let stereo = std::array::from_fn(|side| {
@@ -111,6 +115,8 @@ impl Play {
             error: None,
             layer: None,
             scene: None,
+            party: None,
+            signal: args.windows(2).find(|p| p[0] == "--signal").map_or_else(|| kumite_net::online::DEFAULT_SIGNAL.to_owned(), |p| p[1].clone()),
             controls: records.controls.clone(),
             records,
             round: session::Round::default(),
@@ -150,6 +156,20 @@ impl Play {
         self.error.take().map_or(Ok(()), Err)
     }
     fn command(&mut self, side: usize, key: Key) {
+        if let Some(party) = &mut self.party {
+            if key == Key::Back {
+                party.back();
+            }
+            return;
+        }
+        if side == 0 && self.menu.screen == Screen::Title && self.menu.title == 5 && matches!(key, Key::Start | Key::Button(0..=2)) {
+            self.party = Some(Box::new(party::Party::new(&self.signal)));
+            self.held.clear();
+            self.tapped.clear();
+            self.menu.idle = 0;
+            return;
+        }
+
         if side >= 2 {
             return;
         }
@@ -227,6 +247,23 @@ impl Play {
         while self.elapsed >= dt {
             self.elapsed -= dt;
             self.tick = self.tick.wrapping_add(1);
+            if let Some(party) = &mut self.party {
+                let keys = self.controls.t4_keyboard_pads(true, |c| self.held.contains(&c) || self.tapped.contains(&c));
+                self.tapped.clear();
+                let pads = self.pads.frame_pads(&self.controls);
+                let input = std::array::from_fn(|i| crate::controls::merge(pads[i].unwrap_or_default(), keys.get(i).copied().unwrap_or_default()));
+                party.update(&self.root, &self.menu, input, self.tick);
+                if let (Some(audio), Some(guard)) = (&mut self.audio, party.sound()) {
+                    audio.pcm(&self.impacts[usize::from(guard)]);
+                }
+                if party.exit {
+                    self.party = None;
+                    self.held.clear();
+                    self.tapped.clear();
+                }
+                continue;
+            }
+
             if self.menu.screen != Screen::Battle {
                 if self.menu.screen == Screen::Explore {
                     let mut keys = self.controls.keyboard_pads(false, |c| self.held.contains(&c) || self.tapped.contains(&c))[0];
@@ -283,14 +320,20 @@ impl Play {
         }
         if let (Some(r), Some(scene), Some(layer)) = (&mut self.renderer, &mut self.scene, &mut self.layer) {
             let size = r.size();
+            let mut painted = Ok(());
             let mut overlay = layer.run(self.window.as_deref(), size, |ctx| {
-                scene.paint(ctx, &self.fight, &self.menu, self.paused, self.countdown == 0, self.tick);
-                if self.menu.screen == Screen::Battle {
-                    hud::status(ctx, &self.menu, &self.round, &self.fight, self.paused);
+                if let Some(party) = &self.party {
+                    painted = scene.party(ctx, &self.root, party, &self.menu);
+                } else {
+                    scene.paint(ctx, &self.fight, &self.menu, self.paused, self.countdown == 0, self.tick);
+                    if self.menu.screen == Screen::Battle {
+                        hud::status(ctx, &self.menu, &self.round, &self.fight, self.paused);
+                    }
                 }
                 #[cfg(target_os = "android")]
                 crate::games::mobile::draw(&self.pads, ctx, size);
             });
+            painted?;
             Scene::draw(r, &mut overlay)?;
         }
         Ok(())
@@ -388,6 +431,25 @@ impl ApplicationHandler for Play {
                     return;
                 }
                 if event.repeat {
+                    return;
+                }
+                if let Some(party) = &mut self.party {
+                    if c == KeyCode::Escape {
+                        party.back();
+                    } else if party.editing {
+                        if c == KeyCode::Enter {
+                            party.editing = false;
+                        } else if c == KeyCode::Backspace {
+                            party.text('\u{8}');
+                        } else if let Some(s) = event.text {
+                            for ch in s.chars() {
+                                party.text(ch);
+                            }
+                        }
+                    } else {
+                        self.held.insert(c);
+                        self.tapped.insert(c);
+                    }
                     return;
                 }
                 if c == KeyCode::KeyM {

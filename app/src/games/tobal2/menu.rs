@@ -35,7 +35,7 @@ pub enum Mode {
     Replay,
     Demo,
 }
-pub const TITLES: [&str; 5] = ["TOURNAMENT", "VS", "QUEST", "TRAINING", "OPTIONS"];
+pub const TITLES: [&str; 6] = ["TOURNAMENT", "VS", "QUEST", "TRAINING", "OPTIONS", "MULTIPLAYER"];
 pub const DUMMIES: [&str; 4] = ["STAND", "GUARD", "CPU", "PLAYER 2"];
 // The SLPM-86033 tournament table uses disc IDs. HOM and OLIEMS
 // trade places in selection order, and NORK precedes UDAN.
@@ -43,6 +43,7 @@ const LADDER: [usize; 13] = [1, 0, 2, 3, 4, 5, 6, 8, 9, 7, 10, 12, 11];
 #[path = "adventure.rs"]
 pub mod adventure;
 pub struct Menu {
+    pub unlock_all: bool,
     pub adventure: adventure::Adventure,
     pub arena: usize,
     pub demo: Vec<[u16; 2]>,
@@ -72,6 +73,7 @@ impl Menu {
     pub fn new(versus: bool) -> Self {
         Self {
             adventure: Default::default(),
+            unlock_all: true,
             arena: 632,
             demo: Vec::new(),
             recent: Default::default(),
@@ -107,7 +109,7 @@ impl Menu {
         self.roster.len() == PLAYABLE
     }
     pub fn choices(&self) -> Vec<usize> {
-        (0..if self.mode == Mode::Quest { STARTERS.len() } else { self.roster.len().max(STARTERS.len()) }).filter(|&i| self.progress.available(i)).collect()
+        (0..if self.mode == Mode::Quest { STARTERS.len() } else { self.roster.len().max(STARTERS.len()) }).filter(|&i| self.unlock_all || self.progress.available(i)).collect()
     }
     fn home(&mut self) {
         self.screen = Screen::Title;
@@ -335,6 +337,7 @@ impl Menu {
                             self.mode = Mode::Quest;
                             self.page(Screen::Quest, usize::from(self.progress.quest.is_some()));
                         }
+                        5 => return Action::None,
                         4 => self.page(Screen::Options, 0),
                         _ => {
                             self.mode = [Mode::Tournament, Mode::Vs, Mode::Quest, Mode::Training][self.title];
@@ -481,6 +484,9 @@ mod tests {
     fn tournament_retries_then_faces_the_bosses() {
         let mut m = Menu::new(false);
         m.roster = (0..PLAYABLE).map(|_| Character { name: String::new(), models: [0, 1], bank: 0 }).collect();
+        assert_eq!(m.choices().len(), PLAYABLE);
+        m.unlock_all = false;
+        assert_eq!(m.choices().len(), 10);
         m.input(0, Key::Start);
         assert_eq!(m.input(0, Key::Button(0)), Action::Load);
         for _ in 0..2 {
@@ -504,7 +510,7 @@ mod tests {
     #[test]
     fn training_uses_one_pad_for_both_picks() {
         let mut m = Menu::new(false);
-        for k in [Key::Up, Key::Up, Key::Start, Key::Right, Key::Start, Key::Right, Key::Right] {
+        for k in [Key::Down, Key::Down, Key::Down, Key::Start, Key::Right, Key::Start, Key::Right, Key::Right] {
             m.input(0, k);
         }
         assert!(m.training());

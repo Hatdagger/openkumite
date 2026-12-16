@@ -53,7 +53,7 @@ pub struct Player {
 
 impl Player {
     pub fn new(window: Arc<Window>, root: &Path, game: &str, args: &[String], renderer: &mut Option<kumite_render::Renderer>) -> Result<Self, String> {
-        let locked = args.iter().any(|a| a == "--locked" || a == "locked=1");
+        let locked = !crate::save::unlock_all_characters() || args.iter().any(|a| a == "--locked" || a == "locked=1");
         let runtime = if game == "br3" {
             let manifest = kumite_fs::read(&root.join("manifest.json")).map_err(|e| e.to_string())?;
             let (verdict, data) = quick_check(Some(&manifest), &|rel| {

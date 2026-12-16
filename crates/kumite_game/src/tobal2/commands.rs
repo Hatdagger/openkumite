@@ -11,7 +11,7 @@ enum Direction {
     Down,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct History {
     // The paired scan allows seventeen additional ticks after its two
     // matching samples. The single scan needs one earlier neutral tick.

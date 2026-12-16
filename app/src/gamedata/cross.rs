@@ -7,6 +7,8 @@ mod paint;
 mod picks;
 use picks::{Op, Phase, Picker, MAX};
 
+// Controller cycling, pointer hit targets and stage matching share the same order.
+const ARENA_TABS: &[(&str, &str)] = &[("ALL", ""), ("T4", "t4:"), ("TAG", "ttt:"), ("VF4", "vf4:"), ("DOA2", "doa2:"), ("TOBAL 2", "tobal2:")];
 const PER_PAGE: usize = 10;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Field {

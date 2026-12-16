@@ -39,7 +39,7 @@ impl Fighter {
             Self::Tekken4(t) => t.crossover_grab(),
             Self::Virtua(v) => v.fight.crossover_grab(&v.setup),
             Self::Doa(d, _) => d.grab(other),
-            Self::Psx(_) | Self::BloodyRoar(_) => None,
+            Self::Tobal(_) | Self::Psx(_) | Self::BloodyRoar(_) => None,
         }
     }
     pub(super) fn release(&mut self, v: &View) {
@@ -48,6 +48,7 @@ impl Fighter {
             Self::Tekken4(t) => t.crossover_release(v.position, v.forward, v.health, v.down),
             Self::Virtua(g) => g.fight.crossover_release(&g.setup, v.position, v.forward, v.health, v.down),
             Self::Doa(d, _) => d.release(v.position, v.forward, v.health, v.down),
+            Self::Tobal(b) => b.release(v),
             Self::Psx(b) => b.release(v),
             Self::BloodyRoar(b) => b.release(v),
         }
@@ -73,6 +74,7 @@ impl Fighter {
                 d.health = v.health;
                 d.shift(v.position - d.position());
             }
+            Self::Tobal(b) => b.pose(v.position, v.forward, false),
             Self::Psx(b) => b.partner(v),
             Self::BloodyRoar(b) => b.partner(v),
         }
@@ -85,6 +87,7 @@ impl Fighter {
             Self::Virtua(v) => Rig::vf4(&v.setup.fighters[role].joints),
             Self::Doa(_, ch) => Rig::doa2(ch),
             Self::Psx(b) if role == 1 => Rig::psx(&b.data.fighters[1].models[0], Title::Br2),
+            Self::Tobal(b) => Rig::tobal(b),
             Self::Psx(b) => Rig::psx(b.model(), b.title),
             Self::BloodyRoar(b) if role == 1 => return b.drive_rig(),
             Self::BloodyRoar(b) => b.rig(),
@@ -96,6 +99,7 @@ impl Fighter {
             Self::Tekken4(t) => t.crossover_pose(role),
             Self::Virtua(v) => return v.setup.pose(role, &v.fight.f[role]),
             Self::Doa(d, ch) => return doa2_pose(d, role, Some(ch)),
+            Self::Tobal(b) => return b.matrices(),
             Self::Psx(b) => return b.role_pose(role),
             Self::BloodyRoar(b) if role == 1 => return b.drive_pose(),
             Self::BloodyRoar(b) => return b.world_pose(),
@@ -191,6 +195,7 @@ impl Match {
                         }
                     }
                     Fighter::BloodyRoar(b) => b.state.position += push,
+                    Fighter::Tobal(b) => b.shift(push),
                     Fighter::Psx(b) => b.place.position += push,
                 }
                 self.shift(1 - attacker, push);
@@ -218,6 +223,7 @@ impl Match {
                     }
                 }
                 Fighter::BloodyRoar(b) => b.state.position.y = height,
+                Fighter::Tobal(b) => b.y = height,
                 Fighter::Psx(b) => b.place.position.y = height,
             }
             self.refresh();
@@ -290,7 +296,7 @@ impl Match {
                     }
                     true
                 }
-                Fighter::Psx(_) | Fighter::BloodyRoar(_) => continue,
+                Fighter::Tobal(_) | Fighter::Psx(_) | Fighter::BloodyRoar(_) => continue,
             };
             self.begin_pair(i, g.name, connected);
             break;
@@ -329,6 +335,7 @@ impl Match {
                 Some(v) => v,
                 None => return,
             },
+            Fighter::Tobal(b) => b.view(),
             Fighter::Psx(b) => b.partner_view(),
         };
         // The paired controller is the only hit pass while these roles are bound.
@@ -378,6 +385,7 @@ impl Match {
                 b.step(actions(pads[i]), &self.state.views[1 - i], self.state.screen_right, self.state.phase);
                 (true, !b.driving())
             }
+            Fighter::Tobal(_) => (false, true),
             Fighter::Psx(b) => {
                 b.escape(if native { guest.buttons & 3 != 0 } else { guest.buttons & 6 == 6 });
                 b.step(pads[i], &self.state.views[1 - i], self.state.screen_right, self.state.phase);
@@ -402,6 +410,7 @@ impl Match {
                 Fighter::Tekken4(_) => amount * kumite_sim::t4::HEALTH / 10000,
                 Fighter::Tekken(_, g) => (i64::from(amount) * i64::from(g.fight.fighters[0].max_health) / 10000 / i64::from(kumite_sim::ONE)) as i32,
                 Fighter::BloodyRoar(_) => amount / br3::HP_SCALE,
+                Fighter::Tobal(_) => amount,
                 Fighter::Psx(b) => amount * i32::from(b.sim.fighters[1].o_b0) / 10000,
             };
             self.state.hit_count[attacker] += 1;

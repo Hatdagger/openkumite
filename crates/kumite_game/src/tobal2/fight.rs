@@ -24,6 +24,9 @@ pub const HEALTH: i32 = 256;
 pub const EDGE: f32 = 8192.;
 use ok_tobal2_converter::geometry::{Dimensions, Geometry};
 pub use ok_tobal2_converter::roster::{Character, CATALOG_FILE, PLAYABLE, QUEST_START, STARTERS};
+pub mod group;
+pub mod guest;
+
 pub fn catalog(root: &Path) -> Result<Vec<Character>> {
     let path = root.join(CATALOG_FILE);
     if !kumite_fs::exists(&path) {
@@ -214,12 +217,13 @@ pub enum State {
     Down,
     Falling,
 }
+#[derive(Clone)]
 pub struct Fighter {
     pub pos: Vec2,
     pub pick: Pick,
     pub model: usize,
     pub name: String,
-    contacts: Option<Contacts>,
+    contacts: Option<std::sync::Arc<Contacts>>,
     pub face: Vec2,
     pub pose: Pose,
     pub hp: i32,
@@ -236,7 +240,7 @@ pub struct Fighter {
     blend: u8,
     source: Pose,
     queued: Option<(u16, usize)>,
-    library: Library,
+    library: std::sync::Arc<Library>,
 }
 impl Fighter {
     fn new(lib: Library, i: usize, pick: Pick) -> Self {
@@ -264,7 +268,7 @@ impl Fighter {
             blend: 0,
             source: pose,
             queued: None,
-            library: lib,
+            library: lib.into(),
         }
     }
     /// Loop the selected fighter's stance without running a round clock.
@@ -431,6 +435,22 @@ impl Fighter {
         };
         self.frame = now + 1;
     }
+    fn connect(&mut self, guarded: bool) {
+        let motion = &self.library.clips[&self.id];
+        self.connected = true;
+        if let Some(id) = motion.links.target(if guarded { 3 } else { 4 }).filter(|k| self.library.clips.contains_key(k)) {
+            self.queued = Some((id, self.frame));
+        }
+    }
+    fn tips(&self) -> Vec<Vec3> {
+        let mut tips = [4, 5, 1, 2].map(|i| self.target(i)).to_vec();
+        if let Some(h) = &self.contacts {
+            let joints = super::rig::solve(self, &h.dimensions);
+            tips.extend(h.points.iter().map(|&(i, v)| joints[i].transform_point3(v)));
+        }
+        tips.retain(|p| (Vec2::new(p.x, p.z) - self.pos).dot(self.face) >= 290.);
+        tips
+    }
     fn hit(&self, enemy: &Self) -> Option<(i32, Vec3, bool)> {
         if self.state != State::Strike || self.connected || self.pose.phase != Phase::Active || enemy.state == State::Down {
             return None;
@@ -445,13 +465,7 @@ impl Fighter {
         // Some Quest attacks use a snout, wing or mechanical implement.
         // Query the posed surface only on active frames. Use the same
         // transforms as the renderer, including the current orientation.
-        let joints = self.contacts.as_ref().map(|h| super::rig::solve(self, &h.dimensions));
-        let surface = self.contacts.iter().zip(joints.iter()).flat_map(|(h, j)| h.points.iter().map(move |&(bone, local)| j[bone].transform_point3(local)));
-        for tip in [4, 5, 1, 2].map(|index| self.target(index)).into_iter().chain(surface) {
-            let horizontal = Vec2::new(tip.x, tip.z) - self.pos;
-            if horizontal.dot(self.face) < 290. {
-                continue;
-            }
+        for tip in self.tips() {
             for (a, b, r) in capsules {
                 let ab = b - a;
                 let t = ((tip - a).dot(ab) / ab.length_squared().max(1.)).clamp(0., 1.);
@@ -531,7 +545,7 @@ impl Fight {
             let mut f = Fighter::new(library, i, pick);
             f.name = entry.name.clone();
             f.model = model;
-            f.contacts = contacts;
+            f.contacts = contacts.map(Into::into);
             Ok(f)
         };
         let mut f = Self::new([fighter(0)?, fighter(1)?]);
@@ -547,7 +561,7 @@ impl Fight {
                     for low in [false, true] {
                         for quadrant in 0..4 {
                             if let Some(id) = table.action(row, low, quadrant)
-                                && let std::collections::btree_map::Entry::Vacant(entry) = defender.library.clips.entry(id)
+                                && let std::collections::btree_map::Entry::Vacant(entry) = std::sync::Arc::get_mut(&mut defender.library).context("reaction table already shared")?.clips.entry(id)
                             {
                                 entry.insert(Motion::read(&shared, id, skeleton)?);
                             }
@@ -586,23 +600,24 @@ impl Fight {
         self.cpu_level(i, 1)
     }
     pub fn cpu_level(&self, i: usize, level: usize) -> Pad {
+        Self::think(&self.players[i], &self.players[1 - i], i, self.ticks, self.hits[i], level)
+    }
+    fn think(a: &Fighter, b: &Fighter, i: usize, ticks: u32, hits: u16, level: usize) -> Pad {
         let rank = level.min(2);
-        let a = &self.players[i];
-        let b = &self.players[1 - i];
         let gap = (a.pos - b.pos).length();
         let mut pad = Pad::default();
         // Different fighters have different recoveries. A fixed repeating
         // sequence can line up with recovery and request the same opener
         // indefinitely. Vary decisions with the fighter and match state.
-        let seed = self.ticks / 6 + i as u32 * 19 + a.pick.slot as u32 * 11 + u32::from(self.hits[i]) * 23;
+        let seed = ticks / 6 + i as u32 * 19 + a.pick.slot as u32 * 11 + u32::from(hits) * 23;
         let roll = (seed.wrapping_mul(0x9e37_79b9) ^ seed.wrapping_mul(0x85eb_ca6b).rotate_left(13)) % 100;
         let toward = |p: &mut Pad| {
-            p.right = i == 0;
-            p.left = i != 0;
+            p.right = a.side > 0.;
+            p.left = a.side < 0.;
         };
         if a.state == State::Strike {
             // Queue only a real follow-up inside this move's command window.
-            if a.queued.is_none() && a.frame > 3 && self.ticks.is_multiple_of(5) && roll < [25, 68, 94][rank] {
+            if a.queued.is_none() && a.frame > 3 && ticks.is_multiple_of(5) && roll < [25, 68, 94][rank] {
                 let links = &a.library.clips[&a.id].links;
                 for j in 0..3 {
                     let slot = (roll as usize + j) % 3;
@@ -617,7 +632,7 @@ impl Fight {
             pad.down = b.library.clips[&b.id].height == 2;
         } else if gap > if a.contacts.is_some() { a.radius() + b.radius() + 64. } else { 1120. * a.scale().min(1.) } {
             toward(&mut pad);
-        } else if self.ticks.is_multiple_of([13, 6, 4][rank]) {
+        } else if ticks.is_multiple_of([13, 6, 4][rank]) {
             pad.buttons = match roll {
                 0..=34 => 2,
                 35..=72 => 1,
@@ -628,6 +643,29 @@ impl Fight {
             }
         }
         pad
+    }
+    fn quest_damage(stats: &mut super::quest::items::Pack, actor: &Fighter, offensive: bool, guard: bool, capture: bool, point: Vec3, mut damage: i32) -> i32 {
+        if guard && !offensive {
+            stats.gain(7, 5);
+        }
+        if !guard && !capture {
+            if offensive {
+                let part = [4, 5, 1, 2].into_iter().min_by(|&a, &b| actor.target(a).distance_squared(point).total_cmp(&actor.target(b).distance_squared(point))).unwrap_or(4);
+                let limb = match part {
+                    4 => 2,
+                    5 => 3,
+                    1 => 4,
+                    _ => 5,
+                };
+                damage = (damage * stats.power(limb) / 100).max(1);
+                stats.gain(limb, 8);
+            } else {
+                let limb = usize::from(point.y < actor.target(3).y * 0.8);
+                damage = (damage * 100 / stats.defence(limb)).max(1);
+                stats.gain(limb, 3);
+            }
+        }
+        damage
     }
     pub fn throw_stone(&mut self) -> bool {
         if self.ended > 0 || self.players[0].state != State::Idle || self.projectiles[0].is_some() {
@@ -705,12 +743,7 @@ impl Fight {
                 let row = impact.rows[usize::from(startup[1 - i])];
                 let quadrant = impact.quadrant(a.face, defender.face);
                 reactions[i] = self.reactions.as_ref().and_then(|t| t.action(row, defender.low, quadrant));
-                let next = motion.links.target(if guard { 3 } else { 4 }).filter(|k| a.library.clips.contains_key(k));
-                let a = &mut self.players[i];
-                a.connected = true;
-                if let Some(next) = next {
-                    a.queued = Some((next, a.frame));
-                }
+                self.players[i].connect(guard);
             }
         }
         for (i, hit) in contacts.into_iter().enumerate() {
@@ -718,27 +751,7 @@ impl Fight {
                 let forward = self.players[i].face;
                 let mut damage = damage;
                 if let Some(stats) = self.quest.as_mut() {
-                    if guard && i == 1 {
-                        stats.gain(7, 5);
-                    }
-                    if !guard && self.capture_hp.is_none() {
-                        if i == 0 {
-                            let actor = &self.players[0];
-                            let part = [4, 5, 1, 2].into_iter().min_by(|&a, &b| actor.target(a).distance_squared(point).total_cmp(&actor.target(b).distance_squared(point))).unwrap_or(4);
-                            let limb = match part {
-                                4 => 2,
-                                5 => 3,
-                                1 => 4,
-                                _ => 5,
-                            };
-                            damage = (damage * stats.power(limb) / 100).max(1);
-                            stats.gain(limb, 8);
-                        } else {
-                            let limb = usize::from(point.y < self.players[0].target(3).y * 0.8);
-                            damage = (damage * 100 / stats.defence(limb)).max(1);
-                            stats.gain(limb, 3);
-                        }
-                    }
+                    damage = Self::quest_damage(stats, &self.players[0], i == 0, guard, self.capture_hp.is_some(), point, damage);
                 }
                 let p = &mut self.players[1 - i];
                 self.flash = Some((point, guard, 10));
@@ -785,7 +798,7 @@ mod tests {
     use super::*;
 
     // No disc files are needed to exercise the round state machine in CI.
-    fn battle() -> Result<Fight> {
+    pub(super) fn battle() -> Result<Fight> {
         let fighter = |side| -> Result<Fighter> {
             let mut clips = BTreeMap::new();
             let mut points = [Vec3::Y * 1100.; 6];
@@ -820,10 +833,10 @@ mod tests {
     #[test]
     fn counter_damage_is_rounded_down_and_a_landed_hit_advances() -> Result<()> {
         let mut f = battle()?;
-        f.players[0].library.clips.get_mut(&100).unwrap().damage = 15;
+        std::sync::Arc::get_mut(&mut f.players[0].library).unwrap().clips.get_mut(&100).unwrap().damage = 15;
         f.players[1].begin(100, State::Strike);
         f.players[1].pose.phase = Phase::Startup;
-        f.players[1].library.clips.get_mut(&100).unwrap().frames[0].phase = Phase::Startup;
+        std::sync::Arc::get_mut(&mut f.players[1].library).unwrap().clips.get_mut(&100).unwrap().frames[0].phase = Phase::Startup;
         f.step([Pad { buttons: 2, ..Default::default() }, Pad::default()]);
         assert_eq!(f.players[1].hp, HEALTH - 22);
         f.step([Pad::default(); 2]);

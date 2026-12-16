@@ -249,6 +249,45 @@ impl Rig {
     pub fn doa2(c: &Character) -> Self {
         Self { kind: c.nodes.iter().map(|n| doa2(&n.name)).collect(), ..Self::character(c, None) }
     }
+    pub fn tobal(b: &crate::tobal2::fight::guest::Guest) -> Self {
+        use Joint::*;
+        let units = crate::tobal2::fight::guest::UNIT;
+        let bind = b.matrices().into_iter().map(|m| m * Mat4::from_scale(Vec3::splat(1. / units))).collect::<Vec<_>>();
+        let mut parent = vec![Some(1); bind.len()];
+        parent[1] = None;
+        let mut kind = vec![None; bind.len()];
+        for (i, j) in [
+            (1, Hips),
+            (4, Chest),
+            (46, Head),
+            (6, ThighL),
+            (8, KneeL),
+            (10, FootL),
+            (12, ToeL),
+            (14, ThighR),
+            (16, KneeR),
+            (18, FootR),
+            (20, ToeR),
+            (33, CollarL),
+            (34, ArmL),
+            (36, ElbowL),
+            (38, HandL),
+            (39, CollarR),
+            (40, ArmR),
+            (42, ElbowR),
+            (44, HandR),
+        ] {
+            kind[i] = Some(j);
+        }
+        for chain in
+            [&[1, 4, 45, 46][..], &[1, 5, 6, 7, 8, 9, 10, 11, 12], &[1, 13, 14, 15, 16, 17, 18, 19, 20], &[4, 33, 34, 35, 36, 37, 38], &[4, 39, 40, 41, 42, 43, 44], &[4, 58], &[10, 63], &[18, 64]]
+        {
+            for pair in chain.windows(2) {
+                parent[pair[1]] = Some(pair[0]);
+            }
+        }
+        Self { slots: Default::default(), order: order(&parent), parent, units, bind, kind, torso_driver: None }
+    }
     pub fn psx(m: &crate::bloody_roar::formats::gltf_model::ModelData, title: super::Title) -> Self {
         use Joint::*;
         let parent: Vec<_> = m.joints.iter().map(|&i| m.nodes[i].parent.and_then(|p| m.joints.iter().position(|&n| n == p))).collect();

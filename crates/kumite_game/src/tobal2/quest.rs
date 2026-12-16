@@ -113,9 +113,11 @@ impl Progress {
         if self.quest.as_ref().is_some_and(|q| !q.valid()) {
             self.quest = None;
         }
-        if self.replay.as_ref().is_some_and(|r| {
-            r.health.iter().any(|hp| !(1..=HEALTH).contains(hp)) || r.limit > 99 * 60 || r.frames.is_empty() || r.frames.len() > 36000 || r.slots.iter().any(|&id| !self.available(id))
-        }) {
+        if self
+            .replay
+            .as_ref()
+            .is_some_and(|r| r.health.iter().any(|hp| !(1..=HEALTH).contains(hp)) || r.limit > 99 * 60 || r.frames.is_empty() || r.frames.len() > 36000 || r.slots.iter().any(|&id| id >= PLAYABLE))
+        {
             self.replay = None;
         }
     }

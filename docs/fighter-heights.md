@@ -23,10 +23,243 @@ actual stature, inspect the standing body, footwear, hair, scale and bone
 offsets together. Preserve the original proportions and check combat reach
 before changing units. See [Fighter size](crossover.md#fighter-size).
 
-The local pack check covered 133 entries and 439 costume choices across
-eight games. Of these entries, 79 have a height from the same game, 36 have
-a reference from another game only and 18 have no verified number. A
+The local pack check covered 333 entries and 654 costume choices across
+nine games. Of these entries, 89 have a height from the same game, 36 have
+a reference from another game only and 208 have no verified number. A
 combined slot counts once even if only one character has a published figure.
+
+## Tobal 2
+
+The Japanese PlayStation manual lists heights for the ten starting fighters
+in the 身長 field. The game spells their names differently in some releases.
+The table uses the English v1.01b picker labels. The [boss spread][tb21]
+and [secret fighter page][tb22] give no verified height for the extra
+slots. The [manual][tbmanual] has no individual measurements for the
+185 Quest entries. The pack keeps its own proportions at 1,000 motion
+units per metre.
+
+The first 15 entries use the same ankle-to-head test as the other games.
+For **DOG** through **BERSERKER**, **Pose** is the vertical extent of the
+entire posed mesh, including wings and equipment. Drones, worms and
+other nonhuman rigs lack comparable anatomical landmarks. These
+measurements check for changes to the converted model and its pose.
+
+| Pack | Picker | This game | Other game | Pose | Source checked |
+| --- | --- | ---: | ---: | ---: | --- |
+| `tobal2` | CHUJI | 175 | — | 118.1 | [PS1 pp. 20–21][tb11] |
+| `tobal2` | EPON | 165 | — | 119.5 | [PS1 pp. 22–23][tb12] |
+| `tobal2` | OLIEMS | 198 | — | 140.7 | [PS1 pp. 24–25][tb13] |
+| `tobal2` | HOM | 180 | — | 117.5 | [PS1 pp. 26–27][tb14] |
+| `tobal2` | FEI | 161 | — | 111.2 | [PS1 pp. 28–29][tb15] |
+| `tobal2` | MARY | 189 | — | 133.3 | [PS1 pp. 32–33][tb17] |
+| `tobal2` | ILL | 201 | — | 142.8 | [PS1 pp. 30–31][tb16] |
+| `tobal2` | GREN | 175 | — | 122.5 | [PS1 pp. 34–35][tb18] |
+| `tobal2` | DOCTOR V | 202 | — | 134.6 | [PS1 pp. 38–39][tb20] |
+| `tobal2` | CHACO | 174 | — | 130.1 | [PS1 pp. 36–37][tb19] |
+| `tobal2` | MUFU | — | — | 117.4 | [PS1 pp. 40–41][tb21] |
+| `tobal2` | UDAN | — | — | 112.7 | [PS1 pp. 40–41][tb21] |
+| `tobal2` | NORK | — | — | 177.8 | [PS1 pp. 40–41][tb21] |
+| `tobal2` | MARK | — | — | 127.0 | [PS1 pp. 42–43][tb22] |
+| `tobal2` | MARK2 | — | — | 140.9 | [PS1 pp. 42–43][tb22] |
+| `tobal2` | DOG | — | — | 106.5 | [PS1 manual][tbmanual] |
+| `tobal2` | BROWN LIZARD | — | — | 76.3 | [PS1 manual][tbmanual] |
+| `tobal2` | WYVERN | — | — | 477.2 | [PS1 manual][tbmanual] |
+| `tobal2` | DEINO | — | — | 121.7 | [PS1 manual][tbmanual] |
+| `tobal2` | COUGAR | — | — | 113.6 | [PS1 manual][tbmanual] |
+| `tobal2` | SHOPKEEPER | — | — | 184.3 | [PS1 manual][tbmanual] |
+| `tobal2` | BROWN APE | — | — | 160.3 | [PS1 manual][tbmanual] |
+| `tobal2` | SKELETON | — | — | 175.5 | [PS1 manual][tbmanual] |
+| `tobal2` | SILVER WIZARD | — | — | 235.9 | [PS1 manual][tbmanual] |
+| `tobal2` | CHOCOBO | — | — | 132.2 | [PS1 manual][tbmanual] |
+| `tobal2` | SILVER GOREM | — | — | 176.4 | [PS1 manual][tbmanual] |
+| `tobal2` | AZURITE GOREM | — | — | 175.7 | [PS1 manual][tbmanual] |
+| `tobal2` | BRONZE GOREM | — | — | 176.8 | [PS1 manual][tbmanual] |
+| `tobal2` | MONO EYE | — | — | 175.0 | [PS1 manual][tbmanual] |
+| `tobal2` | WRAITH | — | — | 171.6 | [PS1 manual][tbmanual] |
+| `tobal2` | WHITE FERRET | — | — | 165.5 | [PS1 manual][tbmanual] |
+| `tobal2` | THIN MAN | — | — | 168.7 | [PS1 manual][tbmanual] |
+| `tobal2` | ZIRCON GOREM | — | — | 176.4 | [PS1 manual][tbmanual] |
+| `tobal2` | HOUND | — | — | 122.5 | [PS1 manual][tbmanual] |
+| `tobal2` | NEBAK | — | — | 140.0 | [PS1 manual][tbmanual] |
+| `tobal2` | RED ZEPPEL | — | — | 223.5 | [PS1 manual][tbmanual] |
+| `tobal2` | ZOMBIE | — | — | 126.2 | [PS1 manual][tbmanual] |
+| `tobal2` | DRAGON PUPPY | — | — | 92.7 | [PS1 manual][tbmanual] |
+| `tobal2` | TATEGAMI | — | — | 111.3 | [PS1 manual][tbmanual] |
+| `tobal2` | MAD PLANT | — | — | 206.5 | [PS1 manual][tbmanual] |
+| `tobal2` | LICH | — | — | 183.1 | [PS1 manual][tbmanual] |
+| `tobal2` | RIPPER | — | — | 169.5 | [PS1 manual][tbmanual] |
+| `tobal2` | TOTEM 1ST | — | — | 99.4 | [PS1 manual][tbmanual] |
+| `tobal2` | TOTEM 2ND | — | — | 68.6 | [PS1 manual][tbmanual] |
+| `tobal2` | TOTEM 3RD | — | — | 103.8 | [PS1 manual][tbmanual] |
+| `tobal2` | MUJAKI | — | — | 183.8 | [PS1 manual][tbmanual] |
+| `tobal2` | PHANTOM | — | — | 159.7 | [PS1 manual][tbmanual] |
+| `tobal2` | AXE BEAK | — | — | 133.5 | [PS1 manual][tbmanual] |
+| `tobal2` | BLUE EMU | — | — | 133.5 | [PS1 manual][tbmanual] |
+| `tobal2` | COCKATRICE | — | — | 285.0 | [PS1 manual][tbmanual] |
+| `tobal2` | BLUE JELLY | — | — | 174.3 | [PS1 manual][tbmanual] |
+| `tobal2` | TIE TAMPER LD | — | — | 167.5 | [PS1 manual][tbmanual] |
+| `tobal2` | BEAR | — | — | 161.5 | [PS1 manual][tbmanual] |
+| `tobal2` | OWL BEAR | — | — | 173.6 | [PS1 manual][tbmanual] |
+| `tobal2` | RED JELLY | — | — | 144.8 | [PS1 manual][tbmanual] |
+| `tobal2` | GREEN JELLY | — | — | 153.6 | [PS1 manual][tbmanual] |
+| `tobal2` | YELLOW JELLY | — | — | 155.9 | [PS1 manual][tbmanual] |
+| `tobal2` | EXECUTER | — | — | 169.2 | [PS1 manual][tbmanual] |
+| `tobal2` | PUNK HEAD | — | — | 139.5 | [PS1 manual][tbmanual] |
+| `tobal2` | BLIND BEAST | — | — | 163.5 | [PS1 manual][tbmanual] |
+| `tobal2` | DEEP BLUE | — | — | 148.7 | [PS1 manual][tbmanual] |
+| `tobal2` | STAR | — | — | 179.1 | [PS1 manual][tbmanual] |
+| `tobal2` | BLUE STAR | — | — | 179.1 | [PS1 manual][tbmanual] |
+| `tobal2` | RED STAR | — | — | 179.1 | [PS1 manual][tbmanual] |
+| `tobal2` | GREEN STAR | — | — | 179.1 | [PS1 manual][tbmanual] |
+| `tobal2` | BLACK STAR | — | — | 179.1 | [PS1 manual][tbmanual] |
+| `tobal2` | GRAY GHOUL | — | — | 135.6 | [PS1 manual][tbmanual] |
+| `tobal2` | GREEN GHOUL | — | — | 135.6 | [PS1 manual][tbmanual] |
+| `tobal2` | BLUE SKELETON | — | — | 175.5 | [PS1 manual][tbmanual] |
+| `tobal2` | WIGHT | — | — | 123.5 | [PS1 manual][tbmanual] |
+| `tobal2` | IKKAKU | — | — | 106.9 | [PS1 manual][tbmanual] |
+| `tobal2` | BLACK DOG | — | — | 107.8 | [PS1 manual][tbmanual] |
+| `tobal2` | GRELL | — | — | 165.1 | [PS1 manual][tbmanual] |
+| `tobal2` | PENGUIN | — | — | 173.4 | [PS1 manual][tbmanual] |
+| `tobal2` | GRIMLOCK | — | — | 131.7 | [PS1 manual][tbmanual] |
+| `tobal2` | KNOCKER | — | — | 144.9 | [PS1 manual][tbmanual] |
+| `tobal2` | RED CAP | — | — | 156.6 | [PS1 manual][tbmanual] |
+| `tobal2` | JAKI | — | — | 183.9 | [PS1 manual][tbmanual] |
+| `tobal2` | DARK ELF | — | — | 168.8 | [PS1 manual][tbmanual] |
+| `tobal2` | RED CREST | — | — | 134.5 | [PS1 manual][tbmanual] |
+| `tobal2` | GRAY MOUSE | — | — | 172.0 | [PS1 manual][tbmanual] |
+| `tobal2` | WHITE MOUSE | — | — | 172.0 | [PS1 manual][tbmanual] |
+| `tobal2` | BROWN MOUSE | — | — | 172.0 | [PS1 manual][tbmanual] |
+| `tobal2` | BLACK MOUSE | — | — | 172.0 | [PS1 manual][tbmanual] |
+| `tobal2` | FATHER | — | — | 198.8 | [PS1 manual][tbmanual] |
+| `tobal2` | GREEN LIZARD | — | — | 67.7 | [PS1 manual][tbmanual] |
+| `tobal2` | GRAY LIZARD | — | — | 79.8 | [PS1 manual][tbmanual] |
+| `tobal2` | BATTLE EMU | — | — | 140.2 | [PS1 manual][tbmanual] |
+| `tobal2` | GAZE EYE | — | — | 170.5 | [PS1 manual][tbmanual] |
+| `tobal2` | SMALL HELM | — | — | 175.1 | [PS1 manual][tbmanual] |
+| `tobal2` | VIOLET WORM | — | — | 99.9 | [PS1 manual][tbmanual] |
+| `tobal2` | REPAIR DROID | — | — | 171.9 | [PS1 manual][tbmanual] |
+| `tobal2` | PATROL DRONE | — | — | 67.4 | [PS1 manual][tbmanual] |
+| `tobal2` | ALIEN'S COCOON | — | — | 50.2 | [PS1 manual][tbmanual] |
+| `tobal2` | ATTACKER | — | — | 152.9 | [PS1 manual][tbmanual] |
+| `tobal2` | HAMMER HEAD | — | — | 111.9 | [PS1 manual][tbmanual] |
+| `tobal2` | DUAL HAMMER | — | — | 118.3 | [PS1 manual][tbmanual] |
+| `tobal2` | GREAT HAMMER | — | — | 118.8 | [PS1 manual][tbmanual] |
+| `tobal2` | CARRIER | — | — | 134.5 | [PS1 manual][tbmanual] |
+| `tobal2` | EMPTY CARRIER | — | — | 132.7 | [PS1 manual][tbmanual] |
+| `tobal2` | HEAVY ATTACKER | — | — | 267.4 | [PS1 manual][tbmanual] |
+| `tobal2` | M1 DROID | — | — | 179.3 | [PS1 manual][tbmanual] |
+| `tobal2` | POWER CARRIER | — | — | 161.0 | [PS1 manual][tbmanual] |
+| `tobal2` | RED ATTACKER | — | — | 152.9 | [PS1 manual][tbmanual] |
+| `tobal2` | THOR'S HAMMER | — | — | 146.3 | [PS1 manual][tbmanual] |
+| `tobal2` | GAE BOLG | — | — | 146.3 | [PS1 manual][tbmanual] |
+| `tobal2` | GIGA PILE | — | — | 146.3 | [PS1 manual][tbmanual] |
+| `tobal2` | PILE DRIVER | — | — | 112.0 | [PS1 manual][tbmanual] |
+| `tobal2` | BROWN MOLE | — | — | 182.9 | [PS1 manual][tbmanual] |
+| `tobal2` | GRAY MOLE | — | — | 182.9 | [PS1 manual][tbmanual] |
+| `tobal2` | RED FROG | — | — | 207.0 | [PS1 manual][tbmanual] |
+| `tobal2` | GREEN FROG | — | — | 207.0 | [PS1 manual][tbmanual] |
+| `tobal2` | YELLOW FROG | — | — | 207.0 | [PS1 manual][tbmanual] |
+| `tobal2` | GRAY FROG | — | — | 207.0 | [PS1 manual][tbmanual] |
+| `tobal2` | GREEN MAN | — | — | 127.7 | [PS1 manual][tbmanual] |
+| `tobal2` | LASER DRONE | — | — | 83.5 | [PS1 manual][tbmanual] |
+| `tobal2` | VORTEX SHELL | — | — | 118.0 | [PS1 manual][tbmanual] |
+| `tobal2` | GHARBI | — | — | 94.2 | [PS1 manual][tbmanual] |
+| `tobal2` | FROST BEAR | — | — | 161.5 | [PS1 manual][tbmanual] |
+| `tobal2` | PURPLE BEAR | — | — | 161.5 | [PS1 manual][tbmanual] |
+| `tobal2` | DARK THING | — | — | 174.3 | [PS1 manual][tbmanual] |
+| `tobal2` | SILVER APE | — | — | 137.7 | [PS1 manual][tbmanual] |
+| `tobal2` | GOLD APE | — | — | 165.6 | [PS1 manual][tbmanual] |
+| `tobal2` | COELOPHYSIS | — | — | 110.5 | [PS1 manual][tbmanual] |
+| `tobal2` | STRUTHIOMIMUS | — | — | 113.7 | [PS1 manual][tbmanual] |
+| `tobal2` | DAGGER TAIL | — | — | 149.4 | [PS1 manual][tbmanual] |
+| `tobal2` | SHILPHID | — | — | 158.2 | [PS1 manual][tbmanual] |
+| `tobal2` | DRYAD | — | — | 157.5 | [PS1 manual][tbmanual] |
+| `tobal2` | BIG HAND | — | — | 136.5 | [PS1 manual][tbmanual] |
+| `tobal2` | SNAKY HEAD | — | — | 142.5 | [PS1 manual][tbmanual] |
+| `tobal2` | BISHOP | — | — | 131.9 | [PS1 manual][tbmanual] |
+| `tobal2` | UNDINE | — | — | 158.1 | [PS1 manual][tbmanual] |
+| `tobal2` | WATER DEVIL | — | — | 146.5 | [PS1 manual][tbmanual] |
+| `tobal2` | TIE TAMPER | — | — | 167.5 | [PS1 manual][tbmanual] |
+| `tobal2` | GIGA HAMMER | — | — | 146.3 | [PS1 manual][tbmanual] |
+| `tobal2` | GRAVEL CARRIER | — | — | 134.5 | [PS1 manual][tbmanual] |
+| `tobal2` | POWER CARRIER2 | — | — | 161.0 | [PS1 manual][tbmanual] |
+| `tobal2` | BLACK FERRET | — | — | 165.5 | [PS1 manual][tbmanual] |
+| `tobal2` | DUAL PILE | — | — | 118.2 | [PS1 manual][tbmanual] |
+| `tobal2` | SEEKER | — | — | 175.5 | [PS1 manual][tbmanual] |
+| `tobal2` | ANALYZER | — | — | 187.6 | [PS1 manual][tbmanual] |
+| `tobal2` | D PURPLE | — | — | 223.5 | [PS1 manual][tbmanual] |
+| `tobal2` | FEELER | — | — | 167.9 | [PS1 manual][tbmanual] |
+| `tobal2` | DARK FEELER | — | — | 144.3 | [PS1 manual][tbmanual] |
+| `tobal2` | RED SPIKE | — | — | 158.7 | [PS1 manual][tbmanual] |
+| `tobal2` | ROCK BREAKER | — | — | 152.9 | [PS1 manual][tbmanual] |
+| `tobal2` | LODE HAMMER | — | — | 111.9 | [PS1 manual][tbmanual] |
+| `tobal2` | CARRIER LDE | — | — | 132.7 | [PS1 manual][tbmanual] |
+| `tobal2` | POWER HAMMER | — | — | 119.0 | [PS1 manual][tbmanual] |
+| `tobal2` | BLACK WORM | — | — | 125.0 | [PS1 manual][tbmanual] |
+| `tobal2` | BLACK CHOCOBO | — | — | 132.2 | [PS1 manual][tbmanual] |
+| `tobal2` | WHITE DOG | — | — | 106.5 | [PS1 manual][tbmanual] |
+| `tobal2` | OHMA | — | — | 201.5 | [PS1 manual][tbmanual] |
+| `tobal2` | OHMA2 | — | — | 190.6 | [PS1 manual][tbmanual] |
+| `tobal2` | TRIX | — | — | 177.5 | [PS1 manual][tbmanual] |
+| `tobal2` | SUPER TRIX | — | — | 190.6 | [PS1 manual][tbmanual] |
+| `tobal2` | WISEMAN | — | — | 200.2 | [PS1 manual][tbmanual] |
+| `tobal2` | PRIEST | — | — | 209.6 | [PS1 manual][tbmanual] |
+| `tobal2` | MINER BOSS | — | — | 192.4 | [PS1 manual][tbmanual] |
+| `tobal2` | WORKER | — | — | 184.9 | [PS1 manual][tbmanual] |
+| `tobal2` | INN MASTER | — | — | 189.8 | [PS1 manual][tbmanual] |
+| `tobal2` | GATE KEEPER | — | — | 189.1 | [PS1 manual][tbmanual] |
+| `tobal2` | ELDER | — | — | 185.1 | [PS1 manual][tbmanual] |
+| `tobal2` | ARCHAEOLOGIST | — | — | 186.9 | [PS1 manual][tbmanual] |
+| `tobal2` | WIZARD PHANTOM | — | — | 170.4 | [PS1 manual][tbmanual] |
+| `tobal2` | TAXIM | — | — | 123.5 | [PS1 manual][tbmanual] |
+| `tobal2` | GHOST | — | — | 159.7 | [PS1 manual][tbmanual] |
+| `tobal2` | BLIND MASTER | — | — | 187.3 | [PS1 manual][tbmanual] |
+| `tobal2` | VIOLET PENGUIN | — | — | 204.1 | [PS1 manual][tbmanual] |
+| `tobal2` | ANCIANT HORN | — | — | 188.6 | [PS1 manual][tbmanual] |
+| `tobal2` | DUAL HORN | — | — | 188.6 | [PS1 manual][tbmanual] |
+| `tobal2` | TRI HORN | — | — | 188.6 | [PS1 manual][tbmanual] |
+| `tobal2` | SPIKE SHIELD | — | — | 239.8 | [PS1 manual][tbmanual] |
+| `tobal2` | BROWN FERRET | — | — | 165.5 | [PS1 manual][tbmanual] |
+| `tobal2` | MOHICAN PENGUIN | — | — | 199.6 | [PS1 manual][tbmanual] |
+| `tobal2` | ORC | — | — | 135.3 | [PS1 manual][tbmanual] |
+| `tobal2` | DARK ORC | — | — | 135.3 | [PS1 manual][tbmanual] |
+| `tobal2` | ORC GUARD | — | — | 138.0 | [PS1 manual][tbmanual] |
+| `tobal2` | SILVER EMU | — | — | 140.2 | [PS1 manual][tbmanual] |
+| `tobal2` | BLUE LIZARD | — | — | 76.1 | [PS1 manual][tbmanual] |
+| `tobal2` | KILLER APE | — | — | 157.2 | [PS1 manual][tbmanual] |
+| `tobal2` | VIOLET DEVIL | — | — | 160.5 | [PS1 manual][tbmanual] |
+| `tobal2` | KASYABO | — | — | 183.8 | [PS1 manual][tbmanual] |
+| `tobal2` | JOKER | — | — | 178.8 | [PS1 manual][tbmanual] |
+| `tobal2` | PSYCHO CHUJI | — | — | 172.6 | [PS1 manual][tbmanual] |
+| `tobal2` | PSYCHO EPON | — | — | 177.5 | [PS1 manual][tbmanual] |
+| `tobal2` | PSYCHO OLIEMS | — | — | 193.1 | [PS1 manual][tbmanual] |
+| `tobal2` | PSYCHO ILL | — | — | 181.5 | [PS1 manual][tbmanual] |
+| `tobal2` | PSYCHO MARY | — | — | 181.9 | [PS1 manual][tbmanual] |
+| `tobal2` | PSYCHO FEI | — | — | 169.5 | [PS1 manual][tbmanual] |
+| `tobal2` | PSYCHO HOM | — | — | 164.1 | [PS1 manual][tbmanual] |
+| `tobal2` | PSYCHO GREN | — | — | 174.1 | [PS1 manual][tbmanual] |
+| `tobal2` | PSYCHO DOCTOR V | — | — | 185.8 | [PS1 manual][tbmanual] |
+| `tobal2` | PSYCHO CHACO | — | — | 170.6 | [PS1 manual][tbmanual] |
+| `tobal2` | BLACK ATTACKER | — | — | 152.9 | [PS1 manual][tbmanual] |
+| `tobal2` | BOX MAN | — | — | 152.6 | [PS1 manual][tbmanual] |
+| `tobal2` | PUPPET | — | — | 173.2 | [PS1 manual][tbmanual] |
+| `tobal2` | SPECTER | — | — | 208.4 | [PS1 manual][tbmanual] |
+| `tobal2` | LOADER | — | — | 173.1 | [PS1 manual][tbmanual] |
+| `tobal2` | BERSERKER | — | — | 169.5 | [PS1 manual][tbmanual] |
+
+[tbmanual]: https://psinstructionmanual.com/tobal2/
+[tb11]: https://psinstructionmanual.com/wp-content/uploads/2025/02/tobal2_011.jpg
+[tb12]: https://psinstructionmanual.com/wp-content/uploads/2025/02/tobal2_012.jpg
+[tb13]: https://psinstructionmanual.com/wp-content/uploads/2025/02/tobal2_013.jpg
+[tb14]: https://psinstructionmanual.com/wp-content/uploads/2025/02/tobal2_014.jpg
+[tb15]: https://psinstructionmanual.com/wp-content/uploads/2025/02/tobal2_015.jpg
+[tb16]: https://psinstructionmanual.com/wp-content/uploads/2025/02/tobal2_016.jpg
+[tb17]: https://psinstructionmanual.com/wp-content/uploads/2025/02/tobal2_017.jpg
+[tb18]: https://psinstructionmanual.com/wp-content/uploads/2025/02/tobal2_018.jpg
+[tb19]: https://psinstructionmanual.com/wp-content/uploads/2025/02/tobal2_019.jpg
+[tb20]: https://psinstructionmanual.com/wp-content/uploads/2025/02/tobal2_020.jpg
+[tb21]: https://psinstructionmanual.com/wp-content/uploads/2025/02/tobal2_021.jpg
+[tb22]: https://psinstructionmanual.com/wp-content/uploads/2025/02/tobal2_022.jpg
 
 ## Bloody Roar
 
@@ -281,7 +514,7 @@ supply a height for Christie. Kuma’s figure does not apply to Panda.
 
 1. Verify the profile and form. Add the relevant source even when it omits
    height. Record conflicting editions separately and retain the original units.
-2. Run the full picker check with all eight converted packs and a GPU.
+2. Run the full picker check with all nine converted packs and a GPU.
    It prints both profile columns next to each measured range and reports a
    missing row or a change over 1 mm at either endpoint. An asset-free test
    checks the table structure, source references and coverage of all games.

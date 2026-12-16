@@ -17,11 +17,32 @@
 use kumite_game::virtua_fighter::vf4;
 use serde::{Deserialize, Serialize};
 
+pub(crate) fn party_progress(players: usize, online: bool) -> Option<String> {
+    read(&format!("openkumite_tobal2_{}_{players}.json", if online { "host" } else { "local" }))
+}
+pub(crate) fn save_party(players: usize, online: bool, data: &str) {
+    write(&format!("openkumite_tobal2_{}_{players}.json", if online { "host" } else { "local" }), data);
+}
 const TOBAL2: &str = "openkumite_save_tobal2.json";
 pub const FILE: &str = "openkumite_save.json";
 /// The main game (the Game data screen's MAIN GAME), an item beside the save: its pack's kind, "ttt" for Tekken Tag
 /// Tournament, "t4" for Tekken 4, "vf4" for Virtua Fighter 4; absent, Tekken 3.
 const GAME: &str = "openkumite_game";
+
+/// A roster preference, separate from every game's earned progress.
+const UNLOCK: &str = "openkumite_unlock_all_characters";
+fn roster_switch() -> &'static std::sync::atomic::AtomicBool {
+    use std::sync::{atomic::AtomicBool, OnceLock};
+    static SWITCH: OnceLock<AtomicBool> = OnceLock::new();
+    SWITCH.get_or_init(|| AtomicBool::new(read(UNLOCK).as_deref().map(str::trim) != Some("off")))
+}
+pub fn unlock_all_characters() -> bool {
+    roster_switch().load(std::sync::atomic::Ordering::Relaxed)
+}
+pub fn toggle_characters() {
+    let was_open = roster_switch().fetch_xor(true, std::sync::atomic::Ordering::Relaxed);
+    write(UNLOCK, if was_open { "off" } else { "on" });
+}
 
 /// The main game's kind, as kept (None: Tekken 3).
 pub fn main_game() -> Option<String> {
@@ -41,6 +62,11 @@ pub fn file() -> &'static str {
 }
 
 impl Records {
+    pub(crate) fn cross_tekken_unlocks() -> (u32, u32) {
+        let stage = load_named("openkumite_save_ttt.json").map_or(0, |s| s.ttt.stage);
+        let earned = load_named("openkumite_save_t4.json").and_then(|s| s.t4).map_or(0, |p| p.earned);
+        (stage, earned)
+    }
     // A direct --tobal2 launch can have a different default game.
     pub fn load_tobal2() -> Self {
         load_named(TOBAL2).unwrap_or_default().completed(&[], &[])

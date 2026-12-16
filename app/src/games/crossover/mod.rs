@@ -128,6 +128,7 @@ impl Doa2Body {
 }
 
 enum Body {
+    Tobal(Box<SkinnedModel>),
     Tekken(Box<SkinnedModel>),
     Virtua(Box<vf4front::SoloBody>),
     Doa(Box<Doa2Body>),
@@ -721,6 +722,10 @@ impl Runtime {
                 // Allow for hair, horns and ears above the head joint.
                 joints[1].y += 0.12;
                 let top = match &self.bodies[i] {
+                    Body::Tobal(_) if game.pose_override[i].is_none() => match &game.fighters[i] {
+                        Fighter::Tobal(g) => g.creature_extent().map(|(_, high)| pair[i].with_y(high.y)),
+                        _ => None,
+                    },
                     Body::Beast(b) if b.height > 0. && game.pose_override[i].is_none() => Some(pair[i] + Vec3::Y * b.height),
                     _ => None,
                 };
@@ -745,6 +750,14 @@ impl Runtime {
             let paired = self.party.as_ref().and_then(|p| p.pose(game, i)).or_else(|| self.feet.pose(game, i));
             match (body, f) {
                 (Body::Doa(b), Fighter::Doa(d, _)) => models.extend(b.draw(r, d, paired, cam.light.as_ref())),
+                (Body::Tobal(m), Fighter::Tobal(f)) => {
+                    if let Some(matrices) = paired {
+                        r.update_bones(m, matrices);
+                    } else {
+                        r.update_bones(m, &f.matrices());
+                    }
+                    models.push(&**m);
+                }
                 (Body::Psx(b), Fighter::Psx(f)) => models.extend(b.draw(r, f, paired)),
                 (Body::Beast(b), Fighter::BloodyRoar(f)) => models.extend(b.draw(r, f, paired)),
                 (Body::Virtua(b), Fighter::Virtua(v)) => models.extend(b.draw(r, &v.setup, &v.fight, paired)?),

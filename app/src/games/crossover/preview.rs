@@ -18,6 +18,7 @@ impl Backdrop {
         let id = Choice::parse(key)?;
         let dir = load::assets(root, id.title);
         let (stage, center) = match id.title {
+            Title::Tobal2 => (Stage::Tekken(Box::new(super::super::tobal2::frame::gpu::arena(r, &dir, id.name.parse()?)?)), Vec3::ZERO),
             Title::Ttt | Title::T4 => {
                 let n = id.name.parse()?;
                 let scene = load::load_scene(r, &dir, n);

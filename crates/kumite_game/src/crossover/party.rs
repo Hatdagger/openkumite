@@ -258,6 +258,9 @@ impl Party {
                     self.out[i] = true;
                 }
             }
+            if game.phase == Phase::Fight && game.outside_square(v.position) {
+                self.out[i] = true;
+            }
             // Just as in a duel, a moving target can cross an attack between ticks.
             v.sweep_from(&self.view(game, i).hurt);
             self.put(game, i, v);

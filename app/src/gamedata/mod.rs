@@ -179,6 +179,7 @@ enum Page {
 /// A row's action.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Act {
+    UnlockCharacters,
     Cross(cross::Action),
     Part(Part),
     Pick(Part),
@@ -260,7 +261,7 @@ fn part_about(p: Part) -> &'static str {
         Part::Br1 => "PlayStation, USA (SCUS-94199). Four fighters and eleven stages. Also requires Bloody Roar 2.",
         Part::Br2 => "PlayStation, USA (SCUS-94424). Optional fighters and stages from Bloody Roar if installed.",
         Part::Br3 => "PlayStation 2, USA (SLUS-20212) or Europe (SLES-50203). Local multiplayer.",
-        Part::Tobal2 => "PlayStation, Japan (SLPM-86033). Chuji and Epon in arena 632. Choose the disc CUE with its BIN beside it.",
+        Part::Tobal2 => "PlayStation, Japan (SLPM-86033). Tournament, VS, Quest and multiplayer. Choose the disc CUE with its BIN beside it.",
         Part::Doa2 => "PlayStation 2, USA (SLUS-20071) or Japan (SLPS-25026).",
     }
 }
@@ -765,6 +766,7 @@ impl Screen {
                 Page::MainGame => self.go(Page::Home, Some(Act::MainGame), status),
             },
             Act::Cross(action) => self.select_cross(action, status),
+            Act::UnlockCharacters => crate::save::toggle_characters(),
             Act::Play => self.commands.push(Command::Play),
             Act::Quit => self.commands.push(Command::Quit),
             Act::Import => self.commands.push(Command::Import),
@@ -888,6 +890,8 @@ impl Screen {
                 if let Some(label) = status.can.import {
                     v.push(row(label, !busy && !picking && !status.loading, Act::Import));
                 }
+                let unlock = if crate::save::unlock_all_characters() { "ON" } else { "OFF" };
+                v.push(row(&format!("UNLOCK ALL CHARACTERS    {unlock}"), !busy && !picking && !status.loading, Act::UnlockCharacters));
                 v.push(row("CROSS-FIGHT", !busy && !picking && !status.loading, Act::Cross(cross::Action::Open)));
                 v.push(row("PLAY", status.decision(status.main).playable() && !busy && !status.loading, Act::Play));
                 if status.can.quit {

@@ -372,9 +372,9 @@ impl Menu {
         c.fill(r, INK);
         let bar = rect(r, 0.035, 0.042, 0.93, 0.14);
         c.title(rect(bar, 0., 0., 0.205, 1.), &format!("ARENA    {count}"), LIGHT);
-        let keys = ["ALL", "T4", "TAG", "VF4", "DOA2"];
-        for (i, key) in keys.iter().enumerate() {
-            let b = rect(bar, 0.22 + i as f32 * 0.098, 0., 0.091, 1.);
+        let step = 0.5 / ARENA_TABS.len() as f32;
+        for (i, (key, _)) in ARENA_TABS.iter().enumerate() {
+            let b = rect(bar, 0.22 + i as f32 * step, 0., step - 0.006, 1.);
             c.button(b, key, 0, Op::Filter(i), if i == self.picker.filter { GOLD } else { PANEL });
         }
         for (x, d, l) in [(0.735, -1, "<"), (0.94, 1, ">")] {

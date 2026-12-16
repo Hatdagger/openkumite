@@ -7,7 +7,7 @@ use kumite_catalog::Part;
 /// Only games with a Cross-fight controller are valid in the picker,
 /// in command-line lineups or in peer selections.
 pub fn titles() -> impl Iterator<Item = Title> {
-    Title::ALL.into_iter().filter(|&game| game != Title::Tobal2)
+    Title::ALL.into_iter()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,7 +39,7 @@ impl Lineup {
     }
     pub fn arena(stage: &str) -> Result<Choice> {
         let stage = Choice::parse(stage)?;
-        ensure!(matches!(stage.title, Title::Ttt | Title::T4 | Title::Vf4 | Title::Doa2), "unsupported crossover arena {stage:?}");
+        ensure!(matches!(stage.title, Title::Ttt | Title::T4 | Title::Vf4 | Title::Doa2 | Title::Tobal2), "unsupported crossover arena {stage:?}");
         Ok(stage)
     }
     pub fn party(players: &[Choice], stage: &str) -> Result<Self> {
@@ -80,7 +80,7 @@ mod tests {
     }
     #[test]
     fn every_mixed_pair_resolves_both_ways() -> Result<()> {
-        assert!(Choice::parse("tobal2:Chuji").is_err());
+        assert!(Lineup::new("tobal2:Chuji", "t4:Jin", "tobal2:632").is_ok());
         for a in titles() {
             for b in titles() {
                 let first = format!("{}:one", a.part().kind());

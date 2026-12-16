@@ -8,6 +8,7 @@ enum Controller {
     Virtua(Box<Fight>, f32),
     Doa(Box<doa2::action::crossover::Cross>),
     Beast(Box<br3::Checkpoint>),
+    Tobal(Box<crate::tobal2::fight::guest::Guest>),
     Psx(Box<sim::Match>, psx::Place),
 }
 pub struct Checkpoint {
@@ -23,6 +24,7 @@ impl Fighter {
             Self::Virtua(v) => Controller::Virtua(Box::new(v.fight.clone()), v.setup.stage.floor_y),
             Self::Doa(d, _) => Controller::Doa(d.clone()),
             Self::BloodyRoar(b) => Controller::Beast(Box::new(b.checkpoint())),
+            Self::Tobal(p) => Controller::Tobal(p.clone()),
             Self::Psx(p) => Controller::Psx(p.sim.clone(), p.place),
         }
     }
@@ -36,6 +38,7 @@ impl Fighter {
             }
             (Self::Doa(g, _), Controller::Doa(t)) => g.clone_from(t),
             (Self::BloodyRoar(g), Controller::Beast(t)) => g.rewind(t),
+            (Self::Tobal(g), Controller::Tobal(t)) => g.clone_from(t),
             (Self::Psx(g), Controller::Psx(t, p)) => {
                 g.sim.clone_from(t);
                 g.place = *p;
@@ -86,6 +89,7 @@ impl Match {
             }
             match &self.fighters[i] {
                 Fighter::BloodyRoar(b) => add(b.energy() as u64),
+                Fighter::Tobal(b) => add(b.tick as u64),
                 Fighter::Psx(b) => add(b.gauge() as u64),
                 _ => {}
             }

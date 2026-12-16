@@ -192,7 +192,7 @@ impl Data {
             force,
             survival: ai["survival"]["rows"].as_array().into_iter().flatten().map(|r| [int(&r["max_wins"]), int(&r["difficulty"]), int(&r["levels"][0]), int(&r["levels"][1])]).collect(),
             raw,
-            original_unlocks: false,
+            original_unlocks: !crate::save::unlock_all_characters(),
             selections,
         }))
     }
