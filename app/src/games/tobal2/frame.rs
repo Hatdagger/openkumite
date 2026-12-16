@@ -338,24 +338,39 @@ impl MatchScene {
         }
         Ok(())
     }
+    pub fn battle(&mut self, f: &Fight, ready: bool, art: &super::art::Art) -> &[Pixel] {
+        if f.training {
+            let cam = Camera::new(f);
+            let out = &mut self.frame;
+            out.pixels.copy_from_slice(&art.title);
+            return self.actors(f, ready, cam);
+        }
+        self.render(f, ready)
+    }
     pub fn render(&mut self, f: &Fight, ready: bool) -> &[Pixel] {
         let out = &mut self.frame;
         let cam = Camera::new(f);
         out.clear_depth();
         self.stage.draw(out, &cam);
+        self.actors(f, ready, cam)
+    }
+    fn actors(&mut self, f: &Fight, ready: bool, cam: Camera) -> &[Pixel] {
+        let out = &mut self.frame;
         out.clear_depth();
         for (body, p) in self.bodies.iter_mut().zip(&f.players) {
             body.draw(out, &cam, p, &self.stage.lights);
         }
         for spell in f.projectiles.iter().flatten() {
             let pos = cam.actor(spell.pos);
-            out.spark(&self.hud, [pos.x as i32 - 22, pos.y as i32 - 22], 44, [95, 160, 255]);
+            out.spark(&self.hud, [pos.x as i32 - 22, pos.y as i32 - 22], 44, if spell.stone { [210, 80, 255] } else { [95, 160, 255] });
         }
         if let Some((point, blocked, life)) = f.flash {
             let pos = cam.actor(point);
             super::hud::impact(out, &self.hud, pos.x as i32, pos.y as i32, blocked, life);
         }
-        super::hud::draw(out, &self.hud, f, ready);
+        if !f.training {
+            super::hud::draw(out, &self.hud, f, ready);
+        }
         for y in [0, 470] {
             out.rect([0, y, W, if y == 0 { 12 } else { 10 }], [0; 3])
         }

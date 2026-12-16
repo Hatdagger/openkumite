@@ -2,17 +2,20 @@
 use super::{
     frame::menu_background,
     hud,
-    menu::{Menu, Screen},
+    menu::{Menu, Screen, DUMMIES, TITLES},
     raster::{Frame, Page, Pixel, W},
 };
 use anyhow::Result;
-use kumite_game::tobal2::fight::STARTERS;
+use kumite_game::tobal2::{
+    fight::{QUEST_START, STARTERS},
+    quest::{Tile, CLOCK, DUNGEONS, HEIGHT, LEVELS, WIDTH},
+};
 use ok_tobal2_converter::vram::Vram;
 use std::path::Path;
 
 pub struct Art {
     logo: Vram,
-    title: Vec<Pixel>,
+    pub(super) title: Vec<Pixel>,
     select: Vec<Pixel>,
 }
 const WHITE: [u8; 3] = [128; 3];
@@ -27,11 +30,15 @@ impl Art {
     }
     pub fn draw(&self, out: &mut Frame, mem: &Vram, m: &Menu, tick: u32) {
         if m.screen == Screen::Select {
-            out.pixels.copy_from_slice(&self.select);
+            out.pixels.copy_from_slice(if m.training() { &self.title } else { &self.select });
             selection(out, mem, m, tick);
         } else {
             out.pixels.copy_from_slice(&self.title);
-            title(out, &self.logo, m, tick);
+            if matches!(m.screen, Screen::Title | Screen::Champion) {
+                title(out, &self.logo, m, tick);
+            } else {
+                panel(out, mem, m, tick);
+            }
         }
     }
 }
@@ -60,20 +67,14 @@ fn title(out: &mut Frame, mem: &Vram, m: &Menu, tick: u32) {
     dark(out, 132, 296, 248, 114);
     if m.screen == Screen::Champion {
         text(out, 181, 313, "CHAMPION", [181, 255, 126]);
-        hud::name(out, mem, STARTERS[m.picks[0].slot].name, 219, 348, false, [255, 179, 60]);
+        hud::name(out, mem, m.name(m.picks[0].slot), 185, 348, false, [255, 179, 60]);
         text(out, 210, 382, "START", SILVER);
     } else {
-        let active = usize::from(m.versus);
+        let active = m.title;
         dark(out, 146, 302 + 20 * active, 220, 20);
-        for (i, label) in ["TOURNAMENT", "VS", "QUEST", "TRAINING", "OPTIONS"].iter().enumerate() {
+        for (i, label) in TITLES.iter().enumerate() {
             let y = 305 + 20 * i;
-            let color = if active == i {
-                [175, 255, 132]
-            } else if i > 1 {
-                [118, 115, 121]
-            } else {
-                SILVER
-            };
+            let color = if active == i { [175, 255, 132] } else { SILVER };
             text(out, 182, y, label, color);
         }
         let y = 305 + 20 * active;
@@ -109,7 +110,8 @@ fn selection(out: &mut Frame, mem: &Vram, m: &Menu, tick: u32) {
     ] {
         out.sprite(mem, Page { page: 29, clut: 22385 }, [x, 44], [u, v], [28, 40], [55, 137, 255]);
     }
-    for i in 0..if m.versus { 2 } else { 1 } {
+    let choices = m.choices();
+    for i in 0..if m.versus() || (m.training() && m.locked[0]) { 2 } else { 1 } {
         if m.locked[i] {
             continue;
         }
@@ -117,10 +119,16 @@ fn selection(out: &mut Frame, mem: &Vram, m: &Menu, tick: u32) {
         let start = m.first[i];
         let left = i * 256;
         for j in 0..4 {
-            let slot = (start + j) % STARTERS.len();
-            let fighter = STARTERS[slot];
+            let slot = choices[(start + j) % choices.len()];
             let x = left + 8 + 60 * j;
-            out.sprite(mem, Page { page: 141, clut: fighter.palette_row * 64 }, [x as i32, 100], fighter.portrait, [56, 70], WHITE);
+            if let Some(fighter) = STARTERS.get(slot) {
+                out.sprite(mem, Page { page: 141, clut: fighter.palette_row * 64 }, [x as i32, 100], fighter.portrait, [56, 70], WHITE);
+            } else {
+                out.rect([x, 100, 56, 70], [9, 10, 89]);
+                let id = if slot >= QUEST_START { slot - QUEST_START + 1 } else { slot };
+                text(out, x + 3, 126, &format!("{id:03}"), [255, 213, 55]);
+                hud::name(out, mem, &m.name(slot).chars().take(4).collect::<String>(), x as i32 + 4, 148, false, SILVER);
+            }
             if pick.slot == slot {
                 let color = if tick % 30 < 8 { [255, 213, 20] } else { [255, 30, 12] };
                 for rect in [[x, 100, 56, 2], [x, 168, 56, 2], [x, 100, 2, 70], [x + 54, 100, 2, 70]] {
@@ -137,10 +145,22 @@ fn selection(out: &mut Frame, mem: &Vram, m: &Menu, tick: u32) {
         for line in 0..66 {
             out.rect([x + 2, 186 + line, 238, 1], [0, 0, 187 - line as u8 * 2]);
         }
-        text(out, x + 8, 191, "Pick Fighter", SILVER);
-        text(out, x + 8, 211, if pick.alternate { "COSTUME 2" } else { "Up-Costume 2" }, SILVER);
-        hud::name(out, mem, STARTERS[pick.slot].name, left as i32 + 10, 232, false, [182, 240, 28]);
-        if !m.versus {
+        text(out, x + 8, 191, if m.training() && i == 1 { "OPPONENT" } else { "Pick Fighter" }, SILVER);
+        text(
+            out,
+            x + 8,
+            211,
+            if m.roster.get(pick.slot).is_some_and(|c| c.models[0] == c.models[1]) {
+                "QUEST"
+            } else if pick.alternate {
+                "COSTUME 2"
+            } else {
+                "Up-Costume 2"
+            },
+            SILVER,
+        );
+        hud::name(out, mem, m.name(pick.slot), left as i32 + 10, 232, false, [182, 240, 28]);
+        if !m.versus() {
             continue;
         }
         let x = if i == 0 { 48 } else { 334 };
@@ -157,6 +177,9 @@ fn selection(out: &mut Frame, mem: &Vram, m: &Menu, tick: u32) {
 // English patch uses a different alphabet from the fighter-name atlas.
 fn text(out: &mut Frame, x: usize, y: usize, s: &str, color: [u8; 3]) {
     for (i, c) in s.chars().enumerate() {
+        if x + 17 * i + 14 > W {
+            break;
+        }
         let rows = match c {
             'A' => [28, 34, 65, 65, 127, 65, 65],
             'B' => [126, 65, 65, 126, 65, 65, 126],
@@ -167,6 +190,22 @@ fn text(out: &mut Frame, x: usize, y: usize, s: &str, color: [u8; 3]) {
             'G' => [62, 65, 64, 71, 65, 65, 62],
             'H' => [65, 65, 65, 127, 65, 65, 65],
             'I' => [8; 7],
+            'J' => [31, 4, 4, 4, 4, 68, 56],
+            'L' => [64, 64, 64, 64, 64, 64, 127],
+            'W' => [65, 65, 65, 73, 73, 85, 34],
+            'X' => [65, 34, 20, 8, 20, 34, 65],
+            'Z' => [127, 2, 4, 8, 16, 32, 127],
+            '%' => [99, 100, 8, 16, 38, 70, 0],
+            '/' => [1, 2, 4, 8, 16, 32, 64],
+            '0' => [62, 65, 67, 73, 97, 65, 62],
+            '1' => [8, 24, 8, 8, 8, 8, 28],
+            '3' => [126, 1, 1, 62, 1, 1, 126],
+            '4' => [6, 10, 18, 34, 127, 2, 2],
+            '5' => [127, 64, 64, 126, 1, 1, 126],
+            '6' => [62, 64, 64, 126, 65, 65, 62],
+            '7' => [127, 1, 2, 4, 8, 16, 32],
+            '8' => [62, 65, 65, 62, 65, 65, 62],
+            '9' => [62, 65, 65, 63, 1, 1, 62],
             'K' => [65, 66, 76, 112, 76, 66, 65],
             'M' => [65, 99, 85, 73, 65, 65, 65],
             'N' => [65, 97, 81, 73, 69, 67, 65],
@@ -207,4 +246,135 @@ fn text(out: &mut Frame, x: usize, y: usize, s: &str, color: [u8; 3]) {
             }
         }
     }
+}
+
+const ACTIVE: [u8; 3] = [181, 255, 126];
+const GOLD: [u8; 3] = [255, 199, 64];
+fn panel(out: &mut Frame, mem: &Vram, m: &Menu, tick: u32) {
+    let p = &m.progress;
+    let heading = match m.screen {
+        Screen::Quest | Screen::Replace => "QUEST",
+        Screen::Explore => return map(out, m, tick),
+        Screen::Setup => "SETTING",
+        Screen::Collection => "MONSTER LIST",
+        _ => "OPTION MODE",
+    };
+    let x = (W - heading.len() * 17) / 2;
+    text(out, x + 2, 71, heading, [8, 26, 69]);
+    text(out, x, 69, heading, [167, 235, 255]);
+    dark(out, 54, 111, 404, 310);
+    if m.screen == Screen::Collection {
+        for j in 0..10 {
+            let k = (m.cursor / 10) * 10 + j;
+            let slot = QUEST_START + k;
+            if slot >= m.roster.len() {
+                break;
+            }
+            let y = 130 + 26 * j;
+            let color = if k == m.cursor {
+                dark(out, 65, y - 4, 382, 23);
+                ACTIVE
+            } else {
+                SILVER
+            };
+            let seen = p.seen.contains(&slot);
+            let got = p.available(slot);
+            text(out, 84, y, &format!("{:03}", k + 1), color);
+            if got || seen {
+                hud::name(out, mem, m.name(slot), 155, y as i32, false, color);
+            } else {
+                text(out, 156, y, "---", color);
+            }
+            if got || seen {
+                text(out, 408, y, if got { "C" } else { "F" }, GOLD);
+            }
+        }
+        text(out, 75, 392, "F FOUGHT   C CAPTURED", SILVER);
+        return;
+    }
+    let none = "NONE".to_owned();
+    let items = match m.screen {
+        Screen::Setup => vec![
+            ("DIFFICULTY", LEVELS[p.difficulty].to_owned()),
+            ("ROUND", format!("{} SET", p.rounds)),
+            ("TIME", if CLOCK[p.clock] == 0 { none.clone() } else { CLOCK[p.clock].to_string() }),
+            ("RECOVERY", if p.recovery == 0 { none } else { format!("{}%", p.recovery * 10) }),
+            ("SOUND", if p.mono { "MONO" } else { "STEREO" }.into()),
+            ("EXIT", String::new()),
+        ],
+        Screen::Quest => vec![("NEW GAME", String::new()), ("CONTINUE", String::new()), ("EXIT", String::new())],
+        Screen::Replace => vec![("REPLACE QUEST", String::new()), ("CANCEL", String::new())],
+        _ => vec![
+            ("GAME SETUP", String::new()),
+            ("REPLAY", if p.replay.is_none() { none } else { "VS".into() }),
+            ("MONSTER LIST", String::new()),
+            ("TRAINING", DUMMIES[m.dummy].to_owned()),
+            ("TITLE SCREEN", String::new()),
+        ],
+    };
+    for (i, (label, value)) in items.into_iter().enumerate() {
+        let y = 134 + i * 34;
+        let disabled = match m.screen {
+            Screen::Quest => i < 2 && (!m.full() || (i == 1 && p.quest.is_none())),
+            Screen::Options => i == 1 && p.replay.is_none(),
+            _ => false,
+        };
+        if m.cursor == i {
+            dark(out, 62, y - 5, 386, 25);
+            for j in 0..7 {
+                out.rect([72, y + j, 2 + 2 * j, 1], GOLD);
+                out.rect([72, y + 13 - j, 2 + 2 * j, 1], GOLD);
+            }
+        }
+        let color = if disabled {
+            [142; 3]
+        } else if i == m.cursor {
+            ACTIVE
+        } else {
+            SILVER
+        };
+        text(out, 98, y, label, color);
+        text(out, 435 - value.len() * 17, y, &value, color);
+    }
+    if m.screen == Screen::Quest {
+        if !m.full() {
+            text(out, 83, 346, "CONVERT DISC AGAIN", GOLD);
+            text(out, 83, 374, "FOR QUEST DATA", SILVER);
+        } else if let Some(q) = &p.quest {
+            hud::name(out, mem, m.name(q.hero), 96, 338, false, GOLD);
+            text(out, 97, 367, DUNGEONS.get(q.dungeon).copied().unwrap_or("CLEARED"), ACTIVE);
+        }
+    }
+}
+fn map(out: &mut Frame, m: &Menu, tick: u32) {
+    let Some(q) = &m.progress.quest else { return };
+    dark(out, 0, 0, 512, 480);
+    dark(out, 0, 0, 512, 480);
+    if q.finished() {
+        text(out, 130, 212, "QUEST CLEARED", ACTIVE);
+        text(out, 208, 265, "START", SILVER);
+        return;
+    }
+    text(out, 46, 35, DUNGEONS[q.dungeon], GOLD);
+    text(out, 315, 35, &format!("FLOOR {}", q.floor), SILVER);
+    text(out, 46, 65, &format!("HP {}  STONES {}", q.hp, q.stones), ACTIVE);
+    for cell in 0..WIDTH * HEIGHT {
+        let (x, y) = (60 + 44 * usize::from(cell % WIDTH), 100 + 40 * usize::from(cell / WIDTH));
+        let (c, label) = match q.tile(cell) {
+            Tile::Wall => ([28, 24, 30], ""),
+            Tile::Open => ([107, 87, 70], ""),
+            Tile::Stone => ([85, 41, 141], "S"),
+            Tile::Food => ([13, 97, 55], "H"),
+            Tile::Enemy(_) => ([131, 35, 26], "E"),
+            Tile::Exit => (if q.key { [40, 128, 88] } else { [56, 51, 45] }, "X"),
+        };
+        out.rect([x, y, 42, 38], c);
+        text(out, x + 14, y + 12, label, SILVER);
+        if cell == q.cell {
+            out.rect([x + 5, y + 4, 32, 30], if tick % 40 < 24 { [0, 95, 221] } else { [38, 117, 247] });
+            text(out, x + 14, y + 12, "P", [255; 3]);
+        }
+    }
+    text(out, 60, 398, if q.key { "X EXIT OPEN" } else { "BEAT ENEMY FOR KEY" }, GOLD);
+    text(out, 60, 428, "E ENEMY S STONE H HEAL", SILVER);
 }

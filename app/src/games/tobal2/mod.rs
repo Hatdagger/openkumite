@@ -1,7 +1,8 @@
 //! Tobal 2 standalone match, sharing the launcher, renderer and pad layouts.
 mod art;
 mod menu;
-use menu::{Action, Menu, Screen};
+mod session;
+use menu::{Action, Menu, Mode, Screen};
 mod frame;
 mod hud;
 mod raster;
@@ -49,11 +50,14 @@ pub struct Play {
     clock: web_time::Instant,
     elapsed: Duration,
     menu: Menu,
+    round: session::Round,
+    records: crate::save::Records,
     tick: u32,
     paused: bool,
     countdown: u8,
     audio: Option<kumite_audio::Audio>,
     impacts: [Arc<[f32]>; 2],
+    stereo: [[Arc<[f32]>; 2]; 2],
 }
 // Temporary impact cues until the original sound bank events are mapped.
 // The mixer accepts interleaved stereo at 48 kHz on all hosts.
@@ -74,6 +78,20 @@ fn impact(block: bool) -> Arc<[f32]> {
 }
 impl Play {
     pub fn new(root: &Path, args: &[String]) -> Result<Self> {
+        let mut records = crate::save::Records::load_tobal2();
+        let mut menu = Menu::new(args.iter().any(|s| s == "--vs"));
+        menu.roster = kumite_game::tobal2::fight::catalog(root)?;
+        menu.progress = records.tobal2.take().unwrap_or_default();
+        let impacts = [impact(false), impact(true)];
+        let stereo = std::array::from_fn(|side| {
+            std::array::from_fn(|i| {
+                let mut samples = impacts[i].to_vec();
+                for pair in samples.as_chunks_mut::<2>().0 {
+                    pair[1 - side] *= 0.58;
+                }
+                Arc::from(samples)
+            })
+        });
         Ok(Self {
             fight: Fight::load(root)?,
             root: root.to_owned(),
@@ -91,18 +109,21 @@ impl Play {
             error: None,
             layer: None,
             scene: None,
-            controls: crate::save::Records::load(&[], &[]).controls,
+            controls: records.controls.clone(),
+            records,
+            round: session::Round::default(),
             pads: Gamepads::new(),
             held: HashSet::new(),
             tapped: HashSet::new(),
             clock: web_time::Instant::now(),
             elapsed: Duration::ZERO,
-            menu: Menu::new(args.iter().any(|s| s == "--vs")),
+            menu,
             tick: 0,
             paused: false,
             countdown: 0,
             audio: kumite_audio::Audio::new(),
-            impacts: [impact(false), impact(true)],
+            impacts,
+            stereo,
         })
     }
     pub fn attach(&mut self, w: Arc<Window>, mut r: Renderer) {
@@ -131,14 +152,24 @@ impl Play {
             return;
         }
         let action = if self.menu.screen != Screen::Battle {
+            self.menu.seed = self.tick;
             self.menu.input(side, key)
         } else {
             match key {
                 Key::Back => {
-                    self.menu.select();
+                    self.menu.leave();
                     Action::None
                 }
-                Key::Start if self.fight.ended > 0 => self.menu.result(self.fight.winner),
+                _ if self.menu.mode == Mode::Demo => {
+                    self.menu.leave();
+                    Action::None
+                }
+                Key::Start if self.fight.ended > 0 => self.menu.result(self.fight.winner, self.fight.players.each_ref().map(|p| p.hp)),
+                Key::Left | Key::Right if self.paused && self.menu.training() => {
+                    self.menu.dummy = (self.menu.dummy + if key == Key::Left { 3 } else { 1 }) % 4;
+                    return;
+                }
+                Key::Button(0) if self.paused && self.menu.training() => Action::Load,
                 Key::Start => {
                     if self.countdown > 0 {
                         self.countdown = 0;
@@ -151,6 +182,7 @@ impl Play {
                 _ => return,
             }
         };
+        self.persist();
         self.paused = false;
         self.held.clear();
         self.tapped.clear();
@@ -165,13 +197,21 @@ impl Play {
             Action::None => {}
         }
     }
+    fn persist(&mut self) {
+        if std::mem::take(&mut self.menu.dirty) {
+            self.records.tobal2 = Some(std::mem::take(&mut self.menu.progress));
+            self.records.save_tobal2();
+            self.menu.progress = self.records.tobal2.take().unwrap_or_default();
+        }
+    }
     fn load_match(&mut self) -> Result<()> {
-        let fight = Fight::matchup(&self.root, self.menu.picks)?;
+        let mut fight = Fight::matchup(&self.root, self.menu.picks)?;
+        self.round.start(&mut fight, &self.menu);
         if let Some(scene) = &mut self.scene {
             scene.select(&self.root, &fight)?;
         }
         self.fight = fight;
-        self.countdown = 45;
+        self.countdown = if self.menu.training() { 0 } else { 45 };
         self.elapsed = Duration::ZERO;
         self.clock = web_time::Instant::now();
         Ok(())
@@ -185,6 +225,9 @@ impl Play {
             self.elapsed -= dt;
             self.tick = self.tick.wrapping_add(1);
             if self.menu.screen != Screen::Battle {
+                if self.menu.attract() == Action::Load {
+                    self.load_match()?;
+                }
                 if self.menu.screen == Screen::Select {
                     for (player, locked) in self.fight.players.iter_mut().zip(self.menu.locked) {
                         if locked {
@@ -199,17 +242,19 @@ impl Play {
                 self.tapped.clear();
                 continue;
             }
-            let keys = self.controls.keyboard_pads(self.menu.versus, |c| self.held.contains(&c) || self.tapped.contains(&c));
+            let keys = self.controls.keyboard_pads(self.menu.versus() || (self.menu.training() && self.menu.dummy == 3), |c| self.held.contains(&c) || self.tapped.contains(&c));
             self.tapped.clear();
             let pads = self.pads.frame_pads(&self.controls);
             if !self.paused {
-                let mut input = std::array::from_fn(|i| pads[i].map_or(keys[i], |g| crate::controls::merge(g, keys[i])));
-                if !self.menu.versus {
-                    input[1] = self.fight.cpu(1);
+                let input = std::array::from_fn(|i| pads[i].map_or(keys[i], |g| crate::controls::merge(g, keys[i])));
+                self.round.step(&mut self.fight, &mut self.menu, input);
+                self.persist();
+                if self.fight.ended > 120 && matches!(self.menu.mode, Mode::Demo | Mode::Replay) {
+                    self.menu.leave();
                 }
-                self.fight.step(input);
-                if let (Some(audio), Some((_, blocked, 10))) = (&mut self.audio, self.fight.flash) {
-                    audio.pcm(&self.impacts[usize::from(blocked)]);
+                if let (Some(audio), Some((point, blocked, 10))) = (&mut self.audio, self.fight.flash) {
+                    let cues = if self.menu.progress.mono { &self.impacts } else { &self.stereo[usize::from(point.x > 0.)] };
+                    audio.pcm(&cues[usize::from(blocked)]);
                 }
             }
         }
@@ -217,6 +262,9 @@ impl Play {
             let size = r.size();
             let mut overlay = layer.run(self.window.as_deref(), size, |ctx| {
                 scene.paint(ctx, &self.fight, &self.menu, self.paused, self.countdown == 0, self.tick);
+                if self.menu.screen == Screen::Battle {
+                    hud::status(ctx, &self.menu, &self.round, &self.fight, self.paused);
+                }
                 #[cfg(target_os = "android")]
                 crate::games::mobile::draw(&self.pads, ctx, size);
             });
@@ -326,10 +374,10 @@ impl ApplicationHandler for Play {
                     return;
                 }
                 if let Some((side, key)) = self.controls.menu_key(c)
-                    && (self.menu.screen != Screen::Battle || matches!(key, Key::Start | Key::Back))
+                    && (self.menu.screen != Screen::Battle || self.menu.mode == Mode::Demo || (self.menu.training() && self.paused) || matches!(key, Key::Start | Key::Back))
                 {
                     // Both keyboard layouts steer 1P outside versus.
-                    let player = if !self.menu.versus && matches!(key, Key::Up | Key::Down | Key::Left | Key::Right) { 0 } else { side };
+                    let player = if !self.menu.versus() && matches!(key, Key::Up | Key::Down | Key::Left | Key::Right) { 0 } else { side };
                     self.command(player, key);
                     return;
                 }
@@ -391,6 +439,7 @@ pub fn headless(root: &Path, args: &[String]) -> Result<()> {
     use kumite_game::tobal2::fight::{DEFAULT_MATCH, STARTERS};
     let flag = |key: &str| args.iter().any(|s| s == key);
     let mut menu = Menu::new(flag("--vs"));
+    menu.roster = kumite_game::tobal2::fight::catalog(root)?;
     if !flag("--title") && !flag("--select") {
         menu.screen = Screen::Battle;
         menu.picks = DEFAULT_MATCH;

@@ -1,8 +1,12 @@
-use super::raster::{Frame, Page};
+use super::{
+    menu::{Menu, Mode, DUMMIES},
+    raster::{Frame, Page},
+    session::Round,
+};
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect};
 use kumite_game::tobal2::fight::{Fight, HEALTH};
 use ok_tobal2_converter::vram::Vram;
-pub fn controls(ctx: &egui::Context, f: &Fight, vs: bool, paused: bool, r: Rect) {
+pub fn controls(ctx: &egui::Context, f: &Fight, menu: &Menu, paused: bool, r: Rect) {
     let s = (r.width() / 1280.).min(r.height() / 720.);
     let p = ctx.layer_painter(egui::LayerId::background());
     let c = r.center();
@@ -12,10 +16,10 @@ pub fn controls(ctx: &egui::Context, f: &Fight, vs: bool, paused: bool, r: Rect)
     let white = Color32::WHITE;
     let label = if paused {
         "PAUSED".to_string()
-    } else if f.ended > 75 || f.ring_out || f.ticks >= 3600 {
+    } else if f.ended > 75 || f.ring_out || f.timed_out() {
         let reason = if f.ring_out {
             "RING OUT"
-        } else if f.ticks >= 3600 {
+        } else if f.timed_out() {
             "TIME"
         } else {
             "K.O."
@@ -30,9 +34,17 @@ pub fn controls(ctx: &egui::Context, f: &Fight, vs: bool, paused: bool, r: Rect)
         c.x,
         c.y + 30. * s,
         Align2::CENTER_CENTER,
-        if paused {
+        if paused && menu.training() {
+            "Left / Right   Opponent     Attack 1   Reset     START   Resume"
+        } else if menu.mode == Mode::Quest {
+            "START   Continue     BACK   Quest menu"
+        } else if matches!(menu.mode, Mode::Replay | Mode::Demo) {
+            "START   Continue     BACK   Exit"
+        } else if paused {
             "START   Resume      BACK   Character select"
-        } else if vs {
+        } else if f.winner.is_none_or(|i| f.wins[i] + 1 < f.sets) {
+            "START   Next round     BACK   Character select"
+        } else if menu.versus() {
             "START   Character select"
         } else if f.winner == Some(0) {
             "START   Continue      BACK   Character select"
@@ -67,9 +79,7 @@ pub fn draw(out: &mut Frame, mem: &Vram, f: &Fight, ready: bool) {
                 out.sprite(mem, atlas(880, clut), [x + gap + dx, 54], [u, 32], [16.min(width - dx), 12], white);
             }
         }
-        for x in [[182, 200], [296, 314]][i] {
-            out.sprite(mem, atlas(880, 288), [x, 72], [176, 0], [16, 16], white)
-        }
+
         for (x, u, v, w) in [(0, 44, 40, 16), (17, 144, 75, 20), (32, 132, 56, 8), (38, 232, 56, 16)] {
             out.sprite(mem, letters, [160 + i as i32 * 140 + x, 34], [u, v], [w, 16], white)
         }
@@ -77,20 +87,28 @@ pub fn draw(out: &mut Frame, mem: &Vram, f: &Fight, ready: bool) {
     for (i, p) in f.players.iter().enumerate() {
         name(out, mem, &p.name, if i == 0 { 26 } else { 486 }, 72, i == 1, [255, 93, 13]);
     }
-    let time = 60_usize.saturating_sub(f.ticks as usize / 60);
-    for (x, n) in [(226, time / 10), (258, time % 10)] {
-        let uv = [[16, 48], [44, 48], [64, 48], [92, 48], [120, 48], [148, 48], [176, 48], [204, 48], [0, 88], [28, 88]][n];
-        let w = if n == 1 { 20 } else { 28 };
-        let x = x + (28 - w) / 2;
-        for (dx, dy, tint) in [(1, 2, [157, 45, 49]), (0, 0, [255, 167, 0])] {
-            out.sprite(mem, atlas(784, 349), [x + dx, 38 + dy], uv, [w, 40], tint);
+    for i in 0..2 {
+        for j in 0..i32::from(f.sets) {
+            let x = if i == 0 { 200 - 18 * j } else { 296 + 18 * j };
+            let won = j < i32::from(f.wins[i]) || (j == i32::from(f.wins[i]) && f.winner == Some(i));
+            out.sprite(mem, atlas(880, 288), [x, if f.sets > 2 { 91 } else { 72 }], [176, 0], [16, 16], if won { [255, 201, 18] } else { white });
         }
     }
-
+    let time = (f.limit.saturating_sub(f.ticks).div_ceil(60) as usize).min(99);
+    if f.limit != 0 {
+        for (x, n) in [(226, time / 10), (258, time % 10)] {
+            let uv = [[16, 48], [44, 48], [64, 48], [92, 48], [120, 48], [148, 48], [176, 48], [204, 48], [0, 88], [28, 88]][n];
+            let w = if n == 1 { 20 } else { 28 };
+            let x = x + (28 - w) / 2;
+            for (dx, dy, tint) in [(1, 2, [157, 45, 49]), (0, 0, [255, 167, 0])] {
+                out.sprite(mem, atlas(784, 349), [x + dx, 38 + dy], uv, [w, 40], tint);
+            }
+        }
+    }
     let caption: &[[i32; 5]] = if !ready {
         // READY
         &[[187, 29, 56, 212, 28], [215, 29, 0, 128, 28], [241, 29, 56, 88, 28], [269, 29, 212, 88, 28], [297, 28, 28, 0, 28]]
-    } else if f.ended != 0 && f.ended <= 75 && !f.ring_out && f.ticks < 3600 {
+    } else if f.ended != 0 && f.ended <= 75 && !f.ring_out && !f.timed_out() {
         if f.players.iter().any(|p| p.hp == HEALTH) {
             // PERFECT
             &[[162, 29, 228, 168, 28], [190, 29, 0, 128, 28], [216, 29, 56, 212, 28], [244, 29, 40, 128, 28], [270, 29, 0, 128, 28], [296, 29, 184, 88, 28], [322, 29, 136, 212, 28]]
@@ -160,5 +178,44 @@ pub fn name(out: &mut Frame, mem: &Vram, name: &str, x: i32, y: i32, right: bool
         let (u, v, w, step) = glyph(c);
         out.sprite(mem, Page { page: 28, clut: 349 * 64 + 51 }, [x, y], [u, v], [w, 16], tint);
         x += step;
+    }
+}
+
+pub fn status(ctx: &egui::Context, m: &Menu, round: &Round, f: &Fight, paused: bool) {
+    let view = ctx.content_rect();
+    let scale = (view.height() / 480.).min(view.width() / 640.);
+    let r = Rect::from_center_size(view.center(), vec2(scale * 640., scale * 480.));
+    let p = ctx.layer_painter(egui::LayerId::background());
+    let label = |x: f32, y: f32, t: &str| {
+        let pos = r.min + vec2(x, y) * scale;
+        for (d, c) in [(1.3, Color32::BLACK), (0., Color32::WHITE)] {
+            p.text(pos + vec2(d, d) * scale, Align2::LEFT_TOP, t, FontId::monospace(15. * scale), c);
+        }
+    };
+    match m.mode {
+        Mode::Training => {
+            label(33., 30., &format!("Motion  {:03}   Frame {:02}", f.players[0].id, f.players[0].frame));
+            label(33., 53., &format!("Damage  {}   Total {}", round.damage, round.total));
+            label(33., 76., &format!("Combo   {}   Buttons {:04b}", round.combo, round.input.buttons & 15));
+            label(446., 32., DUMMIES[m.dummy]);
+            if !paused {
+                label(33., 432., "START   Training controls");
+            }
+        }
+        Mode::Quest => {
+            if let Some(q) = &m.progress.quest {
+                if round.captured {
+                    label(250., 393., "CAPTURED");
+                }
+                if f.ended == 0 {
+                    label(43., 412., &format!("Guard + Low   Purple stone   x{}", q.stones));
+                    label(467., 412., &format!("HP  {}", f.players[1].hp));
+                }
+            }
+        }
+        Mode::Tournament => label(267., 430., &format!("STAGE  {}", m.round + 1)),
+        Mode::Replay => label(275., 432., "REPLAY"),
+        Mode::Demo => label(256., 432., "PRESS START"),
+        Mode::Vs => {}
     }
 }

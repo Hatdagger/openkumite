@@ -28,7 +28,7 @@ impl Scene {
         self.game.select(root, f)
     }
     pub fn paint(&mut self, ctx: &egui::Context, f: &Fight, menu: &Menu, paused: bool, ready: bool, tick: u32) {
-        let pixels = if menu.screen == Screen::Battle { self.game.render(f, ready) } else { self.game.menu(&self.art, menu, f, tick) };
+        let pixels = if menu.screen == Screen::Battle { self.game.battle(f, ready, &self.art) } else { self.game.menu(&self.art, menu, f, tick) };
         let image = ColorImage::from_rgba_unmultiplied([W, H], pixels.as_flattened());
         let opts = TextureOptions::NEAREST;
         let texture = match &mut self.texture {
@@ -46,7 +46,7 @@ impl Scene {
         painter.rect_filled(view, 0., Color32::BLACK);
         painter.image(texture.id(), screen, Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)), Color32::WHITE);
         if menu.screen == Screen::Battle {
-            hud::controls(ctx, f, menu.versus, paused, screen);
+            hud::controls(ctx, f, menu, paused, screen);
         }
     }
     pub fn draw(r: &mut Renderer, hud: &mut dyn Overlay) -> Result<()> {

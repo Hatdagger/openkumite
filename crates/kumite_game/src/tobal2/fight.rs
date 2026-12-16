@@ -384,12 +384,13 @@ pub struct Projectile {
     velocity: Vec3,
     damage: i32,
     life: u8,
+    pub stone: bool,
 }
 impl Projectile {
     fn cast(caster: &Fighter, damage: i32) -> Self {
         let dir = Vec3::new(caster.face.x, 0., caster.face.y);
         let pos = caster.target(0) + dir * 300.;
-        Self { pos, velocity: dir * 128., damage, life: 92 }
+        Self { pos, velocity: dir * 128., damage, life: 92, stone: false }
     }
     fn step(&mut self, opponent: &Fighter) -> Option<(i32, Vec3, bool)> {
         self.pos += self.velocity;
@@ -408,12 +409,20 @@ pub struct Fight {
     pub projectiles: [Option<Projectile>; 2],
     pub players: [Fighter; 2],
     pub ticks: u32,
+    /// Zero disables timeout.
+    pub limit: u32,
+    pub training: bool,
+    pub wins: [u8; 2],
+    pub sets: u8,
+    pub capture_hp: Option<i32>,
+
     pub ended: u16,
     pub winner: Option<usize>,
     pub flash: Option<(Vec3, bool, u8)>,
     pub ring_out: bool,
     freeze: u8,
     pub hits: [u16; 2],
+    pub damage: [i32; 2],
 }
 impl Fight {
     pub fn load(root: &Path) -> Result<Self> {
@@ -437,9 +446,32 @@ impl Fight {
         Ok(Self::new([fighter(0)?, fighter(1)?]))
     }
     fn new(players: [Fighter; 2]) -> Self {
-        Self { players, projectiles: [None; 2], ticks: 0, ended: 0, winner: None, flash: None, ring_out: false, freeze: 0, hits: [0, 0] }
+        Self {
+            players,
+            projectiles: [None; 2],
+            ticks: 0,
+            limit: 3600,
+            training: false,
+            wins: [0; 2],
+            sets: 2,
+            capture_hp: None,
+            ended: 0,
+            winner: None,
+            flash: None,
+            ring_out: false,
+            freeze: 0,
+            hits: [0, 0],
+            damage: [0, 0],
+        }
+    }
+    pub fn timed_out(&self) -> bool {
+        self.limit != 0 && self.ticks >= self.limit
     }
     pub fn cpu(&self, i: usize) -> Pad {
+        self.cpu_level(i, 1)
+    }
+    pub fn cpu_level(&self, i: usize, level: usize) -> Pad {
+        let rank = level.min(2);
         let a = &self.players[i];
         let b = &self.players[1 - i];
         let gap = (a.pos - b.pos).length();
@@ -455,7 +487,7 @@ impl Fight {
         };
         if a.state == State::Strike {
             // Queue only a real follow-up inside this move's command window.
-            if a.queued.is_none() && a.frame > 3 && self.ticks.is_multiple_of(5) && roll < 68 {
+            if a.queued.is_none() && a.frame > 3 && self.ticks.is_multiple_of(5) && roll < [25, 68, 94][rank] {
                 let links = &a.library.clips[&a.id].links;
                 for j in 0..3 {
                     let slot = (roll as usize + j) % 3;
@@ -465,12 +497,12 @@ impl Fight {
                     }
                 }
             }
-        } else if b.state == State::Strike && b.frame < 16 && roll < 39 {
+        } else if b.state == State::Strike && b.frame < 16 && roll < [14, 39, 64][rank] {
             pad.buttons = 8;
             pad.down = b.library.clips[&b.id].height == 2;
         } else if gap > if a.contacts.is_some() { a.radius() + b.radius() + 64. } else { 1120. * a.scale().min(1.) } {
             toward(&mut pad);
-        } else if self.ticks.is_multiple_of(6) {
+        } else if self.ticks.is_multiple_of([13, 6, 4][rank]) {
             pad.buttons = match roll {
                 0..=34 => 2,
                 35..=72 => 1,
@@ -481,6 +513,17 @@ impl Fight {
             }
         }
         pad
+    }
+    pub fn throw_stone(&mut self) -> bool {
+        if self.ended > 0 || self.freeze > 0 || self.players[0].state != State::Idle || self.projectiles[0].is_some() {
+            return false;
+        }
+        let mut stone = Projectile::cast(&self.players[0], 9);
+        stone.stone = true;
+        let offset = self.players[1].target(0) - stone.pos;
+        stone.velocity = offset.normalize_or_zero() * 128.;
+        self.projectiles[0] = Some(stone);
+        true
     }
     pub fn step(&mut self, pads: [Pad; 2]) {
         if let Some((p, b, life)) = self.flash {
@@ -513,13 +556,18 @@ impl Fight {
             let actor = &self.players[i];
             if actor.state == State::Strike
                 && !actor.connected
+                && missile.is_none()
                 && let Some((at, damage)) = actor.library.clips[&actor.id].cast
                 && actor.frame == at
             {
                 *missile = Some(Projectile::cast(actor, damage));
             }
             if let Some(p) = missile {
-                contacts[i] = p.step(&self.players[1 - i]).or(contacts[i]);
+                let hit = p.step(&self.players[1 - i]);
+                if p.stone && matches!(hit, Some((_, _, false))) && self.players[1 - i].hp <= p.damage {
+                    self.capture_hp = Some(self.players[1 - i].hp);
+                }
+                contacts[i] = hit.or(contacts[i]);
                 if p.life == 0 {
                     *missile = None;
                 }
@@ -534,20 +582,26 @@ impl Fight {
                 self.freeze = if guard { 2 } else { 5 };
                 p.pos += forward * if guard { 110. } else { 270. };
                 if !guard {
+                    self.damage[i] = damage;
                     p.hp = (p.hp - damage).max(0);
                     p.begin(58, State::Hit);
                     p.stun = 14;
-                    self.hits[i] += 1;
+                    self.hits[i] = self.hits[i].saturating_add(1);
                 }
             }
         }
         for p in &mut self.players {
+            if self.training {
+                p.hp = HEALTH;
+                p.pos = p.pos.clamp(Vec2::splat(-EDGE), Vec2::splat(EDGE));
+                continue;
+            }
             if p.pos.abs().max_element() > EDGE {
                 p.hp = 0;
                 self.ring_out = true
             }
         }
-        if self.players.iter().any(|p| p.hp == 0) || self.ticks >= 60 * 60 {
+        if self.players.iter().any(|p| p.hp == 0) || self.timed_out() {
             let hp = self.players.each_ref().map(|p| p.hp);
             self.ended = 1;
             self.winner = (hp[0] != hp[1]).then_some(usize::from(hp[1] > hp[0]));

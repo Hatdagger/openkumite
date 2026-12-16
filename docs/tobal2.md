@@ -8,23 +8,36 @@ was tested with the English v1.01b patch. It reads the original models,
 motion banks, palettes and arena from the converted files. The desktop,
 browser and Android hosts share the Rust simulation and renderer.
 
-Convert an older two-fighter pack again. The compact pack now includes
-the ten fighters, both outfits, portraits, title and selection scenery.
-A current full gallery export also works.
+Convert older packs again for the roster catalog, battle models and move
+banks. The current pack has 200 battle entries. The ten starters appear
+immediately. Bosses and monsters require progress in OpenKumite. Installing
+data or facing a monster does not unlock it.
 
-The title screen starts on **Tournament**. Use Up or Down to select **VS**
-and press Start or an attack button. Quest, Training and Options are dimmed
-because those modes are unavailable.
+## Play modes
 
-- **Tournament** lets one player fight the other nine starters. The CPU
-  approaches, guards, chooses different attacks and attempts timed follow-ups.
-  Start after a win advances to the next opponent. A loss or draw lets you
-  retry the same opponent. The final win leads to a champion screen. This
-  ladder follows roster order and uses arena 632 throughout.
-- **VS** lets two local players choose simultaneously. Each player can
-  confirm independently. The first confirmed fighter appears in the arena
-  preview while the other player chooses. Back cancels a locked choice.
-  After a match, press Start to return to character select.
+Use Up or Down on the title screen, then press Start or an attack button.
+
+- **Tournament** has 13 fights, including the player's character in a
+  different costume. The last three opponents are Mufu, Nork and Udan.
+  Win the required number of rounds and press Start to advance. A draw
+  repeats the round. Losing a match and choosing to retry counts as a
+  continue. An older ten-fighter pack lacks the bosses and cannot earn
+  Tournament rewards.
+- **VS** lets two players choose simultaneously. Each player confirms
+  independently. Back cancels a locked choice. Play through the set and
+  press Start to return to character select.
+- **Quest** saves a single expedition. Pick New Game and choose a starter
+  or select Continue to resume. Back from the map returns to the Quest menu.
+- **Training** lets player one choose both fighters. Health refills and
+  the clock stays off. Watch the motion number, frame, damage and combo
+  count. Pause with Start. Use Left or Right to choose Stand, Guard, CPU
+  or Player 2. Press the first attack button while paused to reset.
+- **Options** includes game setup, the last saved VS round, the monster
+  list and Training opponent. Left or Right changes a setting. Defaults
+  are Normal, two winning rounds, 60 seconds, recovery off and stereo.
+  The timer choices are 15, 30, 40, 60, 99 seconds and unlimited.
+  Recovery carries the winner's remaining health plus 10–50 percent into
+  the next round. With recovery off both sides start each round at full health.
 
 The starting roster in selection order is **Chuji, Epon, Oliems, Hom, Fei,
 Mary, Ill, Gren, Doctor V and Chaco**. Left and Right scroll the portraits.
@@ -32,8 +45,7 @@ Up or Down switches between the two costumes. Confirm with Start or any
 attack. On the title and select screens, Back or the guard button goes back
 one step. Back on the title returns to Game data.
 
-During a fight, Start skips READY, pauses or resumes. Escape or Back returns
-to character select. M toggles sound on a keyboard.
+During a fight, Start skips READY, pauses or resumes. Escape or Back leaves the match. M toggles sound on a keyboard.
 
 | Action | Player 1 | Player 2 |
 | --- | --- | --- |
@@ -66,7 +78,47 @@ and portraits with geometry and textures from backdrops 635 and 636.
 Separate texture memory keeps the portraits from overwriting the logo.
 The native renderer draws the small English labels and the selection
 cursor. Their typography, transitions, lighting and animation timing can
-differ from the PS1 game. The Quest save slot and unlockables are absent.
+differ from the PS1 game. Hidden fighter cards currently show numbers and names.
+
+## Quest and hidden characters
+
+Use the directional pad on the temporary map. P marks your position.
+Collect purple stones at S and health at H. Step onto E to fight. Defeat
+an enemy for the key and use X to descend. In battle, press Guard and Low
+together (B and V by default) while standing still to throw a stone.
+The stone must land the final hit on a living monster with 1–9 HP.
+A miss or a block costs a stone. Defeat sends you back to the beginning
+of the current dungeon. The list in Options marks fought monsters with F
+and controllable ones with C.
+
+The route covers Practice, Pyramid, Desert Ship, Mine 1, Mini Mine,
+Mine 2, Castle and Final Cave. Clearing Practice, Pyramid, Desert Ship
+and Castle awards Chocobo, Mark, Dog and Mark 2 respectively. The mine
+mirror depends on the hero. The temporary map, enemy pools, key placement,
+items and character growth still need PS1 comparisons. The original
+village, dialogue, equipment, shops and continuous 3D exploration are missing.
+
+Easy, Normal and Hard Tournament clears award Mufu, Nork and Udan
+respectively. Separate rewards track no-continue clears, monster clears
+and all ten starter endings at each difficulty. The native build records
+clears and has no ending movies yet.
+
+VS automatically keeps the last completed round of up to 36,000 input
+frames. Playback uses both players' recorded directions and buttons.
+SLPM-86033 checks the incremented counters at 0x8006f134 and 0x80070aa8
+against 101 for Tri Horn and Spike Shield. The 14 demo groups in ALLBIN
+1108 contain 106 matches. The native demo uses CPU fights and counts
+completed matches toward Black Chocobo. The Green and Gray monster
+features and their special rewards are still missing. No PS1 save imports
+or unlock-all shortcuts are used.
+
+The save is `openkumite_save_tobal2.json` in the normal save directory
+or browser storage. The [progress rules](../crates/kumite_game/src/tobal2/quest.rs)
+use the disc tables, the [Quest guide](https://gamefaqs.gamespot.com/ps/199026-tobal-2/faqs/4654),
+the [monster list](https://gamefaqs.gamespot.com/ps/199026-tobal-2/faqs/4651)
+and the [move guide](https://gamefaqs.gamespot.com/ps/199026-tobal-2/faqs/4650).
+Where published replay counts disagree, the checks in this disc revision
+take precedence.
 
 ## Match graphics
 
@@ -101,15 +153,16 @@ This is a local play prototype. The [fight](../crates/kumite_game/src/tobal2/fig
 samples the clips at 60 ticks per second. It uses the opening attack tables,
 phase markers, script damage fields and a subset of the timed links. Contact
 tests use the animated hand and foot targets against body and leg capsules.
-A knockout, ring out or 60-second timeout ends the round.
+A knockout, ring out or timeout ends a competitive round. Monster attacks also use the animated mesh and travelling spells.
 
 The [rig](../crates/kumite_game/src/tobal2/rig.rs) estimates bend planes and
 secondary joints. The render path uses a depth buffer. Polygon ordering,
 lighting, shadows, camera tracking and effect timing can still differ from
 the PS1 game. Collision volumes, hit reactions, guard, CPU decisions,
 damage trails and synthesized impact sounds are provisional.
-The original sound events, throws, complete move scripts, unlockable
-fighters, additional arenas, netplay and Cross-fight are outside this milestone.
+Original sound events, throws, complete move scripts, additional battle
+arenas, netplay and Cross-fight are missing. Training uses the title scenery.
+Options still lacks the original memory card, movie, screen and control menus.
 The reference comparisons below only cover the specified routines.
 
 ## Motion playback
