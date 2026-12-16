@@ -560,6 +560,12 @@ demo is not a test of complete move-list accuracy.
 
 ## Fighter size
 
+For every new fighter, costume or scale change, check the original public
+profile and the converted standing skeleton. Update the [height table and
+source links](fighter-heights.md) and run the full picker check below. Keep
+other editions and missing figures explicit. The profile helps spot unit
+and identity errors. Gameplay keeps the original rig.
+
 The adapters share metres. TTT simulation positions are divided by 1000;
 VF4 converted models, rig and motion channels already use metres. T4 needs
 an additional standing-skeleton calibration when crossing into this space.
@@ -603,9 +609,8 @@ volumes, native command timing and paired throws. The capture report records
 Tekken 4's EXTRA FIGHTERS (TTT fighters in T4's own fights) go the other way:
 the TTT fighter is drawn and hit at `kumite_game::tekken::t4::TTT_SCALE`, 1.0293, about
 its feet. That is the median, over the 14 fighters both packs have, of T4's
-head-to-ankle span over TTT's (0.984 .. 1.073 by fighter); TTT's
-models stand at their profile heights, so every TTT fighter keeps its own size
-relative to the others. The owned-pack test `ttt_scale_is_the_packs_median`
+head-to-ankle span over TTT's (0.984 .. 1.073 by fighter). The common multiplier
+preserves the relative sizes of the TTT fighters. The owned-pack test `ttt_scale_is_the_packs_median`
 checks the constant.
 
 The standalone PS1 Bloody Roar renderer uses 300 native units per scene unit.
@@ -631,7 +636,8 @@ Tag poses identify knees and elbows by the joints carrying the feet and hands
 when a costume reverses the usual twist nodes, as on Jin's model 702.
 
 The [DOA2 manual](https://db.hfsplay.fr/files/2020/01/09/Dead_or_Alive_2_Limited_Edition_Jap_jKaVij0.pdf#page=29)
-lists Ayane at 157 cm. On the US Hardcore disc all eight costumes have a
+lists Ayane at 157 cm and [Kasumi at 158 cm](https://db.hfsplay.fr/files/2020/01/09/Dead_or_Alive_2_Limited_Edition_Jap_jKaVij0.pdf#page=19).
+On the US Hardcore disc all eight Ayane costumes have a
 1.2768 m head-joint to ankle span, shared with Kasumi. The converter copies
 the coordinates of all 23 bone offsets per skeleton from the executable
 (table at 0x52ED40). Costumes, footwear and posture change the silhouette.
@@ -641,7 +647,7 @@ Run the full picker through the live loader with all eight converted packs
 and a graphics device using the following command.
 
 ```
-OPENKUMITE_ASSETS=ROOT cargo test --release -p openkumite --lib crossover_roster_stature -- --ignored
+OPENKUMITE_ASSETS=ROOT cargo test --release -p openkumite --lib crossover_roster_stature -- --ignored --nocapture
 ```
 
 DOA2 needs no calibration. Its unit is the metre. Against the profile heights of the
@@ -651,7 +657,8 @@ DOA2 needs no calibration. Its unit is the metre. Against the profile heights of
 painted on the head) measure 0.940 to 1.065 of them, 1.007 on average: DOA2 draws its cast
 closer in height than the profiles (Bass 1.838, Kasumi 1.651), not in another unit. Kasumi's
 head joint stands 1.387 m over her soles, the crossover's T4 Jin's (TTT-calibrated, above)
-1.553 m: 1.120 against the profiles' 180 / 157.5 = 1.143. Their full meshes, Jin's hair
+1.553 m. Their ratio is 1.120. The Tag and Japanese DOA2 profiles give
+180 / 158 = 1.139. The US manual rounds Kasumi to 5′2″ (157.48 cm). Their full meshes, Jin's hair
 spikes included, are 1.816 m and 1.651 m. In the fight Jin looks taller still because
 Kasumi's DOA2 stance is deep (bent knees) and his T4 stance is upright; both are their
 games' own motions. `t4_jin_and_doa2_kasumi_stand_at_their_profile_ratio` checks these

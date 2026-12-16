@@ -406,43 +406,7 @@ impl Runtime {
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
-#[test]
-#[ignore = "needs all converted packs in OPENKUMITE_ASSETS and a GPU"]
-fn crossover_roster_stature() -> Result<()> {
-    let root = PathBuf::from(std::env::var_os("OPENKUMITE_ASSETS").context("OPENKUMITE_ASSETS")?);
-    let renderer = Renderer::headless(320, 180)?;
-    let loader = Loader { root: &root, renderer: &renderer, vf_stage: None, floor: None, floor_y: 0., br3: false, cage: false, audio: false };
-    let menu = super::menu(&root);
-    assert_eq!(menu.games.len(), Title::ALL.len());
-    for game in &menu.games {
-        let dummy = if game.game == Title::Ttt { "vf4:AKI" } else { "ttt:paul" };
-        let mut partner = Some(loader.player(&Choice::parse(dummy)?, false)?.0);
-        let mut bout: Option<Match> = None;
-        for entry in &game.fighters {
-            for id in &entry.choices {
-                let (fighter, _body, _) = loader.player(&Choice::parse(id)?, false).with_context(|| id.clone())?;
-                if let Fighter::Tekken4(t) = &fighter
-                    && t.lists[0].character == 6
-                {
-                    assert!((t.crossover_scale() - 0.946059).abs() < 0.0001, "{id}");
-                }
-                let m = match &mut bout {
-                    Some(m) => {
-                        m.replace(0, fighter);
-                        m
-                    }
-                    None => bout.insert(Match::new([fighter, partner.take().context("missing opponent")?], None, false)),
-                };
-                let [hip, head, right, left, ..] = m.presentation_joints(0);
-                // A head/ankle span in a live stance can be short (Gon, deep
-                // crouches). Check the scale and skeleton, not a profile height.
-                let span = head.y - (right.y + left.y) * 0.5;
-                assert!((0.4..2.5).contains(&span) && hip.y > left.y.min(right.y) && head.y > hip.y, "{id}: {span} m");
-            }
-        }
-    }
-    Ok(())
-}
+mod stature;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[test]
