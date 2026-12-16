@@ -10,12 +10,17 @@ impl Overlay {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn name(&self) -> &'static str {
         match self {
+            Self::Classic(c) if c.0.beast.is_some() => "br3",
+            Self::Standard(Some(_)) => "br3",
             Self::Classic(_) => "tekken3",
             Self::Standard(_) => "openkumite",
         }
     }
     pub fn load(ctx: &egui::Context, root: &Path, args: &[String], names: &[String; 2], beast: bool) -> Result<(Self, Option<tekken::sound::SoundData>)> {
-        let gauge = if beast { Some(hud::beast::Gauge::load(ctx, &root.join("packs/br3"))?) } else { None };
+        // A missing or incomplete optional presentation pack must not prevent
+        // a match between fighters from other games.
+        let bars = hud::beast::Gauge::load(ctx, &root.join("packs/br3"));
+        let gauge = if beast { Some(bars?) } else { bars.ok() };
         let media = if let Some(p) = arg(args, "--hud-assets") {
             Some(PathBuf::from(p))
         } else {
@@ -36,8 +41,10 @@ impl Overlay {
         Ok((Self::Classic(Box::new((hud, art, info))), Some(announcer)))
     }
     pub fn step(&mut self, g: &Match) {
-        if let Self::Classic(c) = self {
-            c.0.crossover_step(g);
+        match self {
+            Self::Classic(c) => c.0.crossover_step(g),
+            Self::Standard(Some(gauge)) => gauge.step(g),
+            Self::Standard(None) => {}
         }
     }
     pub fn draw(&self, ctx: &egui::Context, g: &Match, names: &[String; 2], paused: bool) {
@@ -82,23 +89,24 @@ impl Overlay {
             p.text(at, align, text, font, white);
         };
         if !matches!(g.phase, CrossPhase::Intro | CrossPhase::Result | CrossPhase::Over | CrossPhase::Replay) {
-            for (i, name) in names.iter().enumerate() {
-                let sign = if i == 0 { -1. } else { 1. };
-                let edge = pos2(mid + sign * 30. * scale, y);
-                let width = (area.width() * 0.5 - 56. * scale).max(0.);
-                let rect = |t: f32| Rect::from_two_pos(edge, edge + vec2(width * t * sign, 13. * scale));
-                p.rect_filled(rect(1.), 2., Color32::from_black_alpha(210));
-                let hp = g.views[i].health.clamp(0, 10000) as f32 / 10000.;
-                p.rect_filled(rect(hp).shrink(scale), 1., if hp < 0.25 { Color32::from_rgb(255, 80, 62) } else { Color32::from_rgb(39, 215, 173) });
-                label(edge + vec2(sign * width, 16. * scale), if i == 0 { Align2::LEFT_TOP } else { Align2::RIGHT_TOP }, name, 13.);
-                for w in 0..g.rounds {
-                    let pos = edge + vec2(sign * (5. + 11. * w as f32), 22.) * scale;
-                    p.circle_filled(pos, 3.8 * scale, if w < g.wins[i] { Color32::GOLD } else { Color32::from_black_alpha(170) });
+            if let Some(gauge) = gauge {
+                gauge.draw(&p, g, names);
+            } else {
+                for (i, name) in names.iter().enumerate() {
+                    let sign = if i == 0 { -1. } else { 1. };
+                    let edge = pos2(mid + sign * 30. * scale, y);
+                    let width = (area.width() * 0.5 - 56. * scale).max(0.);
+                    let rect = |t: f32| Rect::from_two_pos(edge, edge + vec2(width * t * sign, 13. * scale));
+                    p.rect_filled(rect(1.), 2., Color32::from_black_alpha(210));
+                    let hp = g.views[i].health.clamp(0, 10000) as f32 / 10000.;
+                    p.rect_filled(rect(hp).shrink(scale), 1., if hp < 0.25 { Color32::from_rgb(255, 80, 62) } else { Color32::from_rgb(39, 215, 173) });
+                    label(edge + vec2(sign * width, 16. * scale), if i == 0 { Align2::LEFT_TOP } else { Align2::RIGHT_TOP }, name, 13.);
+                    for w in 0..g.rounds {
+                        let pos = edge + vec2(sign * (5. + 11. * w as f32), 22.) * scale;
+                        p.circle_filled(pos, 3.8 * scale, if w < g.wins[i] { Color32::GOLD } else { Color32::from_black_alpha(170) });
+                    }
                 }
-            }
-            label(pos2(mid, y + 6. * scale), Align2::CENTER_CENTER, &g.clock.div_ceil(60).to_string(), 24.);
-            if let (Some(gauge), Some((i, b))) = (gauge, g.beast()) {
-                gauge.draw(&p, b, i);
+                label(pos2(mid, y + 6. * scale), Align2::CENTER_CENTER, &g.clock.div_ceil(60).to_string(), 24.);
             }
         }
         let call = if paused {

@@ -295,3 +295,34 @@ fn her_voices_move_her_mouth() {
     }
     assert!(line > 0.3, "the win line moves her mouth: {line}");
 }
+
+#[test]
+fn ayane_skirt_hangs_and_moves_on_foreign_floors() {
+    use kumite_game::dead_or_alive::doa2::cloth::{Body, Cloths};
+    let Some(root) = std::env::var_os("OK_DOA2_ASSETS") else { return };
+    let root = std::path::PathBuf::from(root);
+    let json = std::fs::read(root.join("models/char/aya00.cloth.json")).unwrap();
+    let mut cloths = Cloths::from_json(&serde_json::from_slice(&json).unwrap());
+    let mut x = Cross::load_for_br3(&root, "ayane", 13, 0, 0., false).unwrap();
+    for floor in [-0.0028247, 4.] {
+        let at = Vec3::new(1.2, floor, 0.);
+        let other = View { position: at - Vec3::X * 2.4, forward: Vec3::X, health: 10000, ..Default::default() };
+        x.reset(at, other.position);
+        let mut offsets = Vec::new();
+        for tick in 0..60 {
+            x.pose_step(&other);
+            let side = &x.f.sides[0];
+            let bones = &side.sk.bones;
+            let inv = std::array::from_fn::<_, 15, _>(|i| bones[i].rigid_inverse());
+            let body = Body { bones, inv: &inv, held: cloths.held(bones) };
+            cloths.frame(tick == 0, &body, x.ground(), side);
+            if tick >= 30 {
+                let row = &cloths.cloths[0].rows[0];
+                let drop = row.pts[0].pos[1] - row.pts.last().unwrap().pos[1];
+                assert!(drop > 0.1, "floor {floor} tick {tick}: hem only {drop} m below waist");
+                offsets.push(drop);
+            }
+        }
+        assert!(offsets.iter().any(|offset| (offset - offsets[0]).abs() > 0.0001));
+    }
+}

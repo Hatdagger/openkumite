@@ -448,7 +448,7 @@ impl Hud {
         Self { data, beast: None, t3: None, state: HudState::default(), view_proj: None }
     }
 
-    /// Original Tekken 3 artwork and bar animation driven by a mixed match.
+    /// Step the active health bars once per match tick.
     pub fn crossover_step(&mut self, game: &kumite_game::crossover::Match) {
         use kumite_game::crossover::Phase;
         self.state.frame += 1;
@@ -456,6 +456,10 @@ impl Hud {
             self.state.shown = [0; 4];
             self.state.trail = [0; 4];
             self.state.wins_at_start = game.wins;
+        }
+        if let Some(gauge) = &mut self.beast {
+            gauge.step(game);
+            return;
         }
         for i in 0..2 {
             let target = (game.views[i].health * self.data.bar_w + 9999) / 10000;
@@ -502,20 +506,21 @@ impl Hud {
             return;
         }
         let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::unique("crossover_hud"))).with_clip_rect(v.clip());
-        for i in 0..2 {
-            draw_bar(d, &painter, &v, art, d.bar_xy[i], i, self.state.shown[i], self.state.trail[i]);
-            name_plate(d, &painter, &v, art, info.models[i], info.costumes[i], d.name_x[i], d.name_y, i == 1);
-            for k in 0..game.rounds {
-                let newest = k + 1 == game.wins[i] && self.state.wins_at_start[i] != game.wins[i];
-                let won = k < game.wins[i] && (!newest || self.state.frame & 0x10 != 0);
-                let t = Tex { page: d.bar_page, bpp: 4, u: d.gem_uv[0], v: d.gem_uv[1], clut: Some(d.gem_cluts[usize::from(!won)]) };
-                art.sprite(&painter, &v, &["exe"], &t, d.gem_size[0], d.gem_size[1], d.gem_x[i] + d.gem_step[i] * k as f32, d.gem_y, Color32::WHITE);
+        if let Some(gauge) = &self.beast {
+            gauge.draw(&painter, game, &info.names);
+        } else {
+            for i in 0..2 {
+                draw_bar(d, &painter, &v, art, d.bar_xy[i], i, self.state.shown[i], self.state.trail[i]);
+                name_plate(d, &painter, &v, art, info.models[i], info.costumes[i], d.name_x[i], d.name_y, i == 1);
+                for k in 0..game.rounds {
+                    let newest = k + 1 == game.wins[i] && self.state.wins_at_start[i] != game.wins[i];
+                    let won = k < game.wins[i] && (!newest || self.state.frame & 0x10 != 0);
+                    let t = Tex { page: d.bar_page, bpp: 4, u: d.gem_uv[0], v: d.gem_uv[1], clut: Some(d.gem_cluts[usize::from(!won)]) };
+                    art.sprite(&painter, &v, &["exe"], &t, d.gem_size[0], d.gem_size[1], d.gem_x[i] + d.gem_step[i] * k as f32, d.gem_y, Color32::WHITE);
+                }
             }
+            timer(d, &painter, &v, art, game.clock);
         }
-        if let (Some(gauge), Some((seat, fighter))) = (&self.beast, game.beast()) {
-            gauge.draw(&painter, fighter, seat);
-        }
-        timer(d, &painter, &v, art, game.clock);
         // VF4 stages can place foreground geometry in front of the camera.
         if !game.vf4_walls && game.doa2_cage.is_none() {
             crate::debug::mark_under(&painter);

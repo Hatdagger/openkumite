@@ -56,7 +56,10 @@ impl Loader<'_> {
                 Ok((Fighter::Virtua(Box::new(v)), Body::Virtua(Box::new(body)), record["name"].as_str().unwrap_or(code).to_uppercase()))
             }
             Title::Br3 => {
-                let (body, f) = br3::Body::load(renderer, &dir, name, self.cage, self.audio)?;
+                // VF4's arena light expects a material ambient share. Taking the full
+                // ambient as a Tag model clips highlights on both BR3 forms.
+                let look = if self.vf_stage.is_some() { [0., 5., AMBIENT_SHARE, 0.] } else { [0.; 4] };
+                let (body, f) = br3::Body::load(renderer, &dir, name, self.cage, self.audio, look)?;
                 let display = body.name.clone();
                 Ok((Fighter::BloodyRoar(Box::new(f)), Body::Beast(Box::new(body)), display))
             }

@@ -46,7 +46,7 @@ fn t4_named<'a>(fighters: &'a [(usize, String)], name: &str) -> Option<&'a (usiz
     fighters.iter().find(|f| norm(&f.1) == want).or_else(|| fighters.iter().find(end))
 }
 
-/// The share of the arena's ambient a DOA2 part takes (VF4's fighters take a share by material).
+/// Ambient share for guest materials on VF4 stages and DOA2 parts on guest stages.
 const AMBIENT_SHARE: f32 = 0.5;
 
 /// The second seat's Dead or Alive 2 costume as drawn (doa2play's Bout parts): its chains, cloths and face.
@@ -61,16 +61,29 @@ struct Doa2Body {
 }
 
 impl Doa2Body {
-    fn step(&mut self, x: &doa2::action::crossover::Cross) {
-        let s = &x.f.sides[0];
-        let inv: Vec<_> = s.sk.bones.iter().take(15).map(doa2::vmath::Mat::rigid_inverse).collect();
-        if self.chains_on {
-            self.chains.step(&s.sk.bones, &inv, x.ground());
-        } else {
-            self.chains.reset(&s.sk.bones, &inv, x.ground());
+    /// Paired poses replace the fighter's world bones. Hair, ribbons and cloth must
+    /// be attached to those same bones during throws and their replay.
+    fn bones(x: &doa2::action::crossover::Cross, pose: Option<&[glam::Mat4]>) -> [doa2::vmath::Mat; 23] {
+        let mut bones = x.f.sides[0].sk.bones;
+        if let Some(pose) = pose {
+            for (bone, node) in bones.iter_mut().zip(pose) {
+                *bone = doa2::vmath::Mat(node.to_cols_array_2d());
+            }
         }
-        let body = doa2::cloth::Body { bones: &s.sk.bones, inv: &inv, held: self.cloths.0.held(&s.sk.bones) };
-        self.cloths.0.frame(!self.chains_on, &body, x.ground(), s);
+        bones
+    }
+
+    fn step(&mut self, x: &doa2::action::crossover::Cross, pose: Option<&[glam::Mat4]>, cut: bool) {
+        let bones = Self::bones(x, pose);
+        let inv = std::array::from_fn::<_, 15, _>(|i| bones[i].rigid_inverse());
+        let reset = cut || !self.chains_on;
+        if reset {
+            self.chains.reset(&bones, &inv, x.ground());
+        } else {
+            self.chains.step(&bones, &inv, x.ground());
+        }
+        let body = doa2::cloth::Body { bones: &bones, inv: &inv, held: self.cloths.0.held(&bones) };
+        self.cloths.0.frame(reset, &body, x.ground(), &x.f.sides[0]);
         self.chains_on = true;
     }
 
@@ -83,18 +96,13 @@ impl Doa2Body {
 
     /// Its parts posed by side 0's bones (or the match's world pose for a paired action), face and cloths placed.
     fn draw(&self, r: &Renderer, x: &doa2::action::crossover::Cross, pose: Option<&[glam::Mat4]>, light: Option<&kumite_render::StageLight>) -> Vec<&SkinnedModel> {
-        let s = &x.f.sides[0];
-        let mut nodes: Vec<glam::Mat4> = (0..self.ch.nodes.len()).map(|b| s.sk.bones.get(b).map_or(glam::Mat4::IDENTITY, |m| glam::Mat4::from_cols_slice(&m.0.concat()))).collect();
-        if let Some(pose) = pose {
-            for (n, p) in nodes.iter_mut().zip(pose) {
-                *n = *p;
-            }
-        } else {
-            let inv: Vec<_> = s.sk.bones.iter().take(15).map(doa2::vmath::Mat::rigid_inverse).collect();
-            for (j, m) in self.chains.joints(&s.sk.bones, &inv) {
-                if let Some(n) = nodes.get_mut(j) {
-                    *n = glam::Mat4::from_cols_slice(&m.0.concat());
-                }
+        let bones = Self::bones(x, pose);
+        let inv = std::array::from_fn::<_, 15, _>(|i| bones[i].rigid_inverse());
+        let mut nodes: Vec<_> =
+            (0..self.ch.nodes.len()).map(|i| bones.get(i).map(|m| glam::Mat4::from_cols_array_2d(&m.0)).or_else(|| pose?.get(i).copied()).unwrap_or(glam::Mat4::IDENTITY)).collect();
+        for (j, m) in self.chains.joints(&bones, &inv) {
+            if let Some(n) = nodes.get_mut(j) {
+                *n = glam::Mat4::from_cols_array_2d(&m.0);
             }
         }
         let skin = self.ch.skin_matrices(&nodes, glam::Mat4::IDENTITY);
@@ -105,7 +113,7 @@ impl Doa2Body {
             r.set_model_doa2_lights(m, own);
         }
         let hands = x.f.hands[0].map(|h| h.shown());
-        let placed = if pose.is_none() { doa2front::cloth_places(&self.cloths.0, &self.ch, &skin) } else { Vec::new() };
+        let placed = doa2front::cloth_places(&self.cloths.0, &self.ch, &skin);
         doa2front::face(r, &self.ch, &self.bodies, &self.faces, &x.f.faces[0], &hands, x.f.chests[0].out, (&placed, &self.cloths.1));
         // opaque parts first
         let mut parts: Vec<&(bool, SkinnedModel, Vec<u32>)> = self.bodies.iter().collect();
@@ -228,7 +236,10 @@ impl Runtime {
         }
         for (i, (body, f)) in self.bodies.iter_mut().zip(&self.game.fighters).enumerate() {
             match (body, f) {
-                (Body::Doa(b), Fighter::Doa(d, _)) => b.step(d),
+                (Body::Doa(b), Fighter::Doa(d, _)) => {
+                    let cut = phase != self.game.phase && matches!(self.game.phase, CrossPhase::Ready | CrossPhase::Replay | CrossPhase::Result);
+                    b.step(d, self.game.pose_override[i].as_deref(), cut);
+                }
                 (Body::Virtua(b), Fighter::Virtua(v)) => b.step(&v.setup, &v.fight, self.game.pose_override[i].as_deref()),
                 _ => {}
             }

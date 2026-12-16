@@ -553,8 +553,10 @@ control and an arena, then choose **Fight**. Escape or Android Back returns to t
 For [two-player rollback](docs/crossover.md#two-player-netplay), choose **Online** on both
 devices. Enter the same Matchbox server and room code, then host as P1 or join as P2.
 
-Kasumi versus Jenny on a DOA2 arena needs only DOA2 and BR3. The standard HUD works without Tekken 3.
-If available, the Tekken 3 pack supplies the classic HUD and announcer.
+Kasumi versus Jenny on a DOA2 arena needs only DOA2 and BR3. With BR3 installed,
+Cross-fight uses its life bars, timer and round markers for every matchup. The optional
+Tekken 3 pack supplies the announcer and round calls. Without BR3, Cross-fight uses
+the Tekken 3 bars when available or the built-in HUD.
 Replace `/path/to/assets` with the folder that contains `packs/` and run the following from the repository root.
 
 **Play as Kasumi against CPU Jenny on the DOA2 sunset rig**

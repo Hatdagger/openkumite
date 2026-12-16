@@ -674,13 +674,23 @@ fn way(d: Vec3) -> u16 {
 }
 
 fn flat(floor: f32) -> Result<Ground> {
-    Ground::new(&serde_json::json!({ "flat": floor }), &[]).context("flat ground")
+    Ground::plane(floor).context("flat ground")
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn costume_and_fighter_follow_the_same_arena_plane() {
+        for floor in [-0.0028, 0.0, 1.0, 4.0] {
+            let g = flat(floor).unwrap();
+            assert_eq!(g.height(-1.2, 1.5), floor);
+            assert_eq!(g.cell_height(-1.2, 1.5), floor);
+        }
+        assert!(flat(f32::NAN).is_err());
+    }
 
     #[test]
     fn ways_turn_as_the_game_places_its_sides() {

@@ -11,6 +11,7 @@ use serde_json::Value;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Ground {
     flat: f32,
+    shared_plane: bool,
     cell: f32,
     base: f32,
     min: [f32; 2],
@@ -80,6 +81,11 @@ impl Cage {
 }
 
 impl Ground {
+    /// A host arena supplies one plane in world space for both feet and costume physics.
+    pub(crate) fn plane(height: f32) -> Option<Self> {
+        height.is_finite().then(|| Self { flat: height, shared_plane: true, ..Self::default() })
+    }
+
     /// Stage 36 has eight solid edges and eight longer 0xfe guides.
     pub fn cage(&self, margin: f32) -> Option<Cage> {
         self.boundary(12, 8, margin)
@@ -153,6 +159,7 @@ impl Ground {
             points,
             edges,
             flat: 0.0,
+            shared_plane: false,
             cell: f(&g["cell"])?,
             base: f(&g["base"])?,
             min: [f(&g["min"][0])?, f(&g["min"][1])?],
@@ -188,10 +195,10 @@ impl Ground {
     }
 
     /// 0x305848: the height of the cell nearest (`x`, `z`) (no corners weighted), + base + 1; off the grid base + 1,
-    /// without a grid 1.
+    /// native stages without a grid use 1 even when the walking surface differs.
     pub fn cell_height(&self, x: f32, z: f32) -> f32 {
         if self.grid.is_empty() {
-            return 1.0;
+            return if self.shared_plane { self.flat } else { 1.0 };
         }
         let ([x0, z0], [x1, z1], cell) = (self.min, self.max, self.cell);
         if x < x0 || x1 < x || z < z0 || z1 < z {
@@ -727,6 +734,7 @@ mod tests {
         assert_eq!(g.height(1.0, 1.0), 1.5);
         let flat = Ground::new(&serde_json::json!({"flat": 1.95}), &[]).unwrap();
         assert_eq!(flat.height(3.0, 4.0), 1.95_f32);
+        assert_eq!(flat.cell_height(3.0, 4.0), 1.0);
         assert!(Ground::new(&serde_json::json!({"cell": 1.0}), &data).is_none());
         // at the grid's edge the cell's own slopes (the corners 1.5, 2.5, 3.5, 1.5); flat and off the grid straight up
         assert_eq!(g.normal(0.0, 0.0), [-2.0, 1.0, -1.0]);

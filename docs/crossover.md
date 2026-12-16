@@ -27,9 +27,15 @@ ROOT/packs/br2/             (with engine/tables.okt)
 ROOT/packs/br3/             (with manifest.json, models/, game/ and audio/)
 ```
 
-The built-in HUD works without a presentation pack. If Tekken 3 artwork is available,
-the game uses its HUD and announcer. The automatic search checks `ROOT/packs/ttt/assets/t3/`,
-`ROOT/packs/t3/assets/`, `ROOT/t3/` and `ROOT/` in that order. Use `--hud-assets PATH` to override.
+With the BR3 pack installed, every Cross-fight uses BR3’s mirrored life bars, timer,
+name plates and round markers. A red strip holds the damage from a combo for 60 ticks
+after the last hit, then drains. Only BR3 fighters get the BR3 Beast gauge.
+These graphics come from your converted disc. Both players can use different HUD packs online.
+
+Tekken 3 supplies the announcer and round calls when installed. It also supplies
+the bars if BR3 is absent. The game looks for Tekken 3 media in `ROOT/packs/ttt/assets/t3/`,
+`ROOT/packs/t3/assets/`, `ROOT/t3/` and `ROOT/` in that order. Use `--hud-assets PATH`
+to override the Tekken 3 search path. The built-in HUD works without either presentation pack.
 
 If voices or camera data are missing, use **Convert again** to refresh the relevant pack.
 T4 voice fixes require converter pack format 13 (or the
@@ -149,7 +155,7 @@ Beast models alternate. The ring contracts, the burst spreads over the floor and
 follows the joints. Replay uses the recorded poses and effects without repeating the sound.
 The opening, KO replay and next round fade in over 30, 10 and 15 frames.
 
-The lower-right Beast gauge uses the BR3 pack’s `game/image00/ISSHIKI/GAGE.TI` artwork.
+The Beast gauge on the BR3 fighter’s side uses the BR3 pack’s `game/image00/ISSHIKI/GAGE.TI` artwork.
 The match starts at 7,680 energy, enough to transform. **BEAST CHANGE!!** and then
 the animated button show that you are ready. The yellow strip starts empty at that
 threshold and flashes at 15,359. In normal Beast form the strip shows both charges

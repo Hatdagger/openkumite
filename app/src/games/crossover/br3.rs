@@ -129,8 +129,8 @@ fn height(model: &Br3Model, poses: &[Pose]) -> f32 {
     top
 }
 
-fn upload(r: &Renderer, model: &Br3Model) -> Result<Vec<SkinnedModel>> {
-    let vertices: Vec<_> = model.vertices.iter().map(|v| SkinVertex { pos: v.pos, normal: v.normal, uv: v.uv, joints: v.joints.map(|j| j as u16), weights: v.weights, look: [0.; 4] }).collect();
+fn upload(r: &Renderer, model: &Br3Model, look: [f32; 4]) -> Result<Vec<SkinnedModel>> {
+    let vertices: Vec<_> = model.vertices.iter().map(|v| SkinVertex { pos: v.pos, normal: v.normal, uv: v.uv, joints: v.joints.map(|j| j as u16), weights: v.weights, look }).collect();
     let textures: Vec<_> = model.images.iter().map(|i| r.texture_smooth_clamped(i.width, i.height, &i.rgba)).collect();
     let white = r.texture(1, 1, &[255; 4]);
     let mut parts = vec![];
@@ -203,10 +203,10 @@ fn load_audio(root: &Path, code: &str, fighter: &Fighter) -> Option<Sounds> {
 }
 
 impl Body {
-    pub fn load(r: &Renderer, root: &Path, choice: &str, cage: bool, sound: bool) -> Result<(Self, Fighter)> {
+    pub fn load(r: &Renderer, root: &Path, choice: &str, cage: bool, sound: bool, look: [f32; 4]) -> Result<(Self, Fighter)> {
         let Pack { name, code, models, fighter, height: top } = load_pack(root, choice, cage)?;
         let shots = director::Shots::new(&fighter, &models);
-        let forms = [upload(r, &models[0])?, upload(r, &models[1])?];
+        let forms = [upload(r, &models[0], look)?, upload(r, &models[1], look)?];
         let sounds = if sound { load_audio(root, &code, &fighter) } else { None };
         Ok((Self { name, forms, shots, height: top, change: change::Change::load(r, root).context("load BR3 transformation effects")?, sounds }, fighter))
     }
