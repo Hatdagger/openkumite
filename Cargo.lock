@@ -4166,7 +4166,7 @@ dependencies = [
 [[package]]
 name = "ok_tobal2_converter"
 version = "0.1.0"
-source = "git+https://github.com/openkumite/ok_tobal2_converter?rev=5fdc8175e424750166d7ac6a69f38300e227238b#5fdc8175e424750166d7ac6a69f38300e227238b"
+source = "git+https://github.com/openkumite/ok_tobal2_converter?rev=8c0b50876b73edbb8f757b597d252c91058ce119#8c0b50876b73edbb8f757b597d252c91058ce119"
 dependencies = [
  "anyhow",
 ]

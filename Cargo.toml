@@ -39,7 +39,7 @@ kumite_fs = { path = "crates/kumite_fs" }
 kumite_net = { path = "crates/kumite_net" }
 kumite_packs = { path = "crates/kumite_packs" }
 ok_vf4_converter = { git = "https://github.com/openkumite/ok_vf4_converter", rev = "8ef28f7830bd010a96452c1d5f06fc62dabc32ff" }
-ok_tobal2_converter = { git = "https://github.com/openkumite/ok_tobal2_converter", rev = "5fdc8175e424750166d7ac6a69f38300e227238b", default-features = false }
+ok_tobal2_converter = { git = "https://github.com/openkumite/ok_tobal2_converter", rev = "8c0b50876b73edbb8f757b597d252c91058ce119", default-features = false }
 anyhow = "1"
 log = "0.4"
 env_logger = "0.11"

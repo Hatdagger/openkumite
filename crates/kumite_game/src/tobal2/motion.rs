@@ -1,5 +1,5 @@
-//! SLPM-86033 animation channels. The root translation comes first, then
-//! rotation triplets in 4096 units per turn. Keep unwrapped values until
+//! SLPM-86033 animation channels. The header selects the count of
+//! position and rotation triplets. Keep unwrapped values until
 //! skeleton evaluation. Interpolate the stored angles, not the shortest arc.
 use anyhow::{ensure, Context, Result};
 pub use ok_tobal2_converter::motion::{Bank, Clip};
@@ -140,15 +140,7 @@ mod tests {
     fn match_every_disc_motion() -> Result<()> {
         use sha2::{Digest, Sha256};
         let root = std::path::PathBuf::from(std::env::var_os("OK_TOBAL2_EXPORT").context("OK_TOBAL2_EXPORT")?);
-        let manifest: serde_json::Value = serde_json::from_slice(&std::fs::read(root.join("manifest.json"))?)?;
-        let mut ids = manifest["items"]
-            .as_array()
-            .context("missing archive items")?
-            .iter()
-            .filter(|item| matches!(item["group"].as_u64(), Some(2 | 6 | 7)))
-            .filter_map(|item| item["id"].as_u64())
-            .collect::<Vec<_>>();
-        ids.sort_unstable();
+        let ids = super::super::exported_banks(&root)?;
         assert_eq!(ids.len(), 262);
         let mut dst = [0; MAX_CHANNELS];
         let mut hash = Sha256::new();
