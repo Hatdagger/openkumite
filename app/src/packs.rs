@@ -16,7 +16,7 @@
 //!                      `assets/` the game root when it is the main game, with no layers
 //! ROOT/packs/br1/      Bloody Roar fighters and stages, shared by both PS1 entries
 //! ROOT/packs/br2/      Bloody Roar 2, the required base for either PS1 entry
-//! ROOT/packs/tobal2/   Tobal 2 two-fighter match pack
+//! ROOT/packs/tobal2/   Tobal 2 starter roster and menu pack
 //! ROOT/packs/br3/      Bloody Roar 3, independent of the PS1 entries
 //! ```
 //!

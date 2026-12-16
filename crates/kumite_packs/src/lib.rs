@@ -139,12 +139,10 @@ pub fn pack_state(part: Part, pack: &dyn Vfs, manifest: Option<&Value>) -> PackS
         Part::Tobal2 => {
             m["disc"] == "SLPM-86033"
                 && m["format"] == 1
-                && pack.exists("raw/0632.bin")
-                && pack.exists("raw/1089.bin")
-                && pack.exists("raw/1093.bin")
+                && [632, 635, 636, 1089, 1093, 1097, 1100].iter().all(|id| pack.exists(&format!("raw/{id:04}.bin")))
                 && pack.exists("parts/actions.bin")
-                && [4, 616, 618].iter().all(|id| (0..3).all(|i| pack.exists(&format!("parts/{id:04}_{i:03}.bin"))))
-                && [13, 19].iter().all(|id| [0, 2].iter().all(|i| pack.exists(&format!("parts/{id:04}_{i:03}.bin"))))
+                && std::iter::once(4).chain(ok_tobal2_converter::roster::STARTERS.map(|s| s.bank)).all(|id| (0..3).all(|i| pack.exists(&format!("parts/{id:04}_{i:03}.bin"))))
+                && ok_tobal2_converter::roster::STARTERS.iter().flat_map(|s| s.models).all(|id| [0, 2].iter().all(|i| pack.exists(&format!("parts/{id:04}_{i:03}.bin"))))
         }
         Part::Ttt => pack.read("assets/manifest.json").ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).as_ref().is_some_and(readable),
         // VF4 reads its outer pack manifest when a legacy install has no inner copy.

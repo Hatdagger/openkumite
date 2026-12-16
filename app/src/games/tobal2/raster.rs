@@ -32,7 +32,7 @@ const DITHER: [[i32; 4]; 4] = [[-4, 0, -3, 1], [2, -2, 3, -1], [-3, 1, -4, 0], [
 fn quantize(channel: i32, offset: i32) -> u8 {
     expand((channel + offset).clamp(0, 255) as u32 >> 3)
 }
-fn shade(word: u16, tint: [u8; 3], offset: i32) -> Pixel {
+pub(super) fn shade(word: u16, tint: [u8; 3], offset: i32) -> Pixel {
     let channel = |shift: u32, light: u8| quantize((((i32::from(word) >> shift) & 31) * i32::from(light)) >> 4, offset);
     [channel(0, tint[0]), channel(5, tint[1]), channel(10, tint[2]), 255]
 }

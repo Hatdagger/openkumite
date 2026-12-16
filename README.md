@@ -23,7 +23,7 @@ storage and enough space for the converted files. Each device keeps its own copy
 | Bloody Roar | **alpha**, dedicated versus mode | PlayStation, USA (SCUS-94199) and Bloody Roar 2 |
 | Bloody Roar 2 | **alpha** | PlayStation, USA (SCUS-94424) |
 | Bloody Roar 3 | **alpha** | PlayStation 2, USA (SLUS-20212) or Europe (SLES-50203) |
-| [Tobal 2](docs/tobal2.md) | **playable prototype**, Chuji vs Epon in one arena, CPU or local versus | PlayStation, Japan (SLPM-86033, tested with English v1.01b) |
+| [Tobal 2](docs/tobal2.md) | **playable prototype**, ten starting fighters, Tournament against the CPU and local VS | PlayStation, Japan (SLPM-86033, tested with English v1.01b) |
 
 You can also [play Kasumi vs. Jenny or Bakuryu vs. Yoshimitsu](#experimental-crossover). [Two-player netplay](docs/crossover.md#two-player-netplay) is experimental.
 
@@ -92,7 +92,7 @@ the conversion log or drop a disc image onto the corresponding game.
 | Tekken Tag Tournament (PlayStation 2, USA v2.00, SLUS-20001) | its disc image | Tekken Tag Tournament with its own menus, modes, HUD and OpenKumite's Tag Brawl. |
 | Tekken 4 (PlayStation 2, Europe, SCES-50878) | its disc image and the Tekken Tag Tournament pack | Tekken 4 and 12 optional arenas for Tag Tournament. Enable them in **Options → Game options → Tekken 4 arenas**. |
 | Virtua Fighter 4 Evolution (PlayStation 2, USA, SLUS-20616) | its disc image | a game of its own, in **alpha**. |
-| Tobal 2 (PlayStation, Japan) | its disc image | [Chuji vs Epon](docs/tobal2.md) in arena 632. Standalone local play only. |
+| Tobal 2 (PlayStation, Japan) | its disc image | [Tournament and local VS](docs/tobal2.md) in arena 632. Two costumes per fighter. |
 | Dead or Alive 2 Hardcore (PlayStation 2, USA or Japan) | its disc image | a game of its own, in **alpha**. Adds DOA2 fighters and stages to crossover matches. |
 | Bloody Roar (PlayStation, USA, SCUS-94199) | its disc image and the Bloody Roar 2 pack | Four fighters and eleven stages in a dedicated versus mode. Also adds them to Bloody Roar 2. |
 | Bloody Roar 2 (PlayStation, USA, SCUS-94424) | its disc image | Bloody Roar 2 and the base pack for Bloody Roar. |
@@ -719,13 +719,13 @@ anything that comes from outside: the game must never crash on bad files or netw
 
 ### Working on a game family
 
-[Tobal 2](docs/tobal2.md) starts a native Rust match between Chuji and Epon.
-Use **Game data → Main game → Tobal 2**. The first build supports a CPU opponent
-or a second local player. It uses the disc's motions, action windows, models,
-arena textures and match graphics. The native view uses a 512×480 frame
-displayed at 4:3. If you installed an earlier compact pack, convert the
-disc again for the match graphics. Joint placement, lighting, collision
-and round rules are provisional.
+In **Game data → Main game → Tobal 2**, convert your disc and choose Play.
+[The title screen](docs/tobal2.md) offers **Tournament** for one player and
+**VS** for two local players. Select any of the ten starting fighters with
+Left and Right. Up or Down switches costumes. Press Start to confirm.
+Convert older two-fighter packs again to install the roster and menu graphics.
+This native Rust prototype uses a single arena. The CPU and tournament order
+are provisional. Quest, Training and Options are unavailable.
 
 Start with [`Game::family`](crates/kumite_catalog/src/lib.rs) to see which titles share a front end.
 [Session::start](app/src/games/mod.rs) handles both startup and Play from Game data on desktop,

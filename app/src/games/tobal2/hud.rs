@@ -1,8 +1,8 @@
 use super::raster::{Frame, Page};
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect};
-use kumite_game::tobal2::fight::{Fight, HEALTH, NAMES};
+use kumite_game::tobal2::fight::{Fight, HEALTH};
 use ok_tobal2_converter::vram::Vram;
-pub fn controls(ctx: &egui::Context, f: &Fight, vs: bool, paused: bool, ready: bool, r: Rect) {
+pub fn controls(ctx: &egui::Context, f: &Fight, vs: bool, paused: bool, r: Rect) {
     let s = (r.width() / 1280.).min(r.height() / 720.);
     let p = ctx.layer_painter(egui::LayerId::background());
     let c = r.center();
@@ -10,14 +10,6 @@ pub fn controls(ctx: &egui::Context, f: &Fight, vs: bool, paused: bool, ready: b
         p.text(pos2(x, y), align, label, FontId::proportional(size * s), color);
     };
     let white = Color32::WHITE;
-    if !ready && vs {
-        let y = r.top() + 198. * s;
-        p.rect_filled(Rect::from_center_size(pos2(c.x, y), vec2(810. * s, 80. * s)), 6., Color32::from_black_alpha(190));
-        text(c.x, y - 15. * s, Align2::CENTER_CENTER, "LOCAL VERSUS", 23., white);
-        #[cfg(not(target_os = "android"))]
-        text(c.x, y + 15. * s, Align2::CENTER_CENTER, "WASD   Move      F   Mid      G   High      V   Low      B   Guard      TAB   CPU / 2P", 17., white);
-        return;
-    }
     let label = if paused {
         "PAUSED".to_string()
     } else if f.ended > 75 || f.ring_out || f.ticks >= 3600 {
@@ -28,13 +20,28 @@ pub fn controls(ctx: &egui::Context, f: &Fight, vs: bool, paused: bool, ready: b
         } else {
             "K.O."
         };
-        f.winner.map_or("DRAW".to_string(), |i| format!("{reason}    {} WINS", NAMES[i]))
+        f.winner.map_or("DRAW".to_string(), |i| format!("{reason}    {} WINS", f.players[i].pick.name()))
     } else {
         return;
     };
     p.rect_filled(Rect::from_center_size(c, vec2(r.width(), 126. * s)), 0., Color32::from_black_alpha(196));
     text(c.x, c.y - 17. * s, Align2::CENTER_CENTER, &label, 40., white);
-    text(c.x, c.y + 30. * s, Align2::CENTER_CENTER, if paused { "START   Resume      BACK   Game data" } else { "START   Rematch      BACK   Game data" }, 19., white);
+    text(
+        c.x,
+        c.y + 30. * s,
+        Align2::CENTER_CENTER,
+        if paused {
+            "START   Resume      BACK   Character select"
+        } else if vs {
+            "START   Character select"
+        } else if f.winner == Some(0) {
+            "START   Continue      BACK   Character select"
+        } else {
+            "START   Retry      BACK   Character select"
+        },
+        19.,
+        white,
+    );
 }
 
 // The match atlas uses 4-bit pages at (768,256) and (832,256).
@@ -67,8 +74,8 @@ pub fn draw(out: &mut Frame, mem: &Vram, f: &Fight, ready: bool) {
             out.sprite(mem, letters, [160 + i as i32 * 140 + x, 34], [u, v], [w, 16], white)
         }
     }
-    for (x, u, v) in [(26, 0, 56), (36, 88, 56), (47, 116, 75), (58, 140, 56), (68, 132, 56), (441, 32, 56), (452, 16, 75), (463, 0, 75), (474, 232, 56)] {
-        out.sprite(mem, letters, [x, 72], [u, v], [if u == 132 { 8 } else { 16 }, 16], [255, 93, 13])
+    for (i, p) in f.players.iter().enumerate() {
+        name(out, mem, p.pick.name(), if i == 0 { 26 } else { 486 }, 72, i == 1, [255, 93, 13]);
     }
     let time = 60_usize.saturating_sub(f.ticks as usize / 60);
     for (x, n) in [(226, time / 10), (258, time % 10)] {
@@ -112,5 +119,37 @@ pub fn impact(out: &mut Frame, mem: &Vram, x: i32, y: i32, blocked: bool, life: 
         let intensity = life.saturating_mul(12);
         let color = if blocked { [intensity / 2, intensity, intensity] } else { [intensity; 3] };
         out.spark(mem, [cx, cy], size, color);
+    }
+}
+
+pub fn name(out: &mut Frame, mem: &Vram, name: &str, x: i32, y: i32, right: bool, tint: [u8; 3]) {
+    let glyph = |c| match c {
+        'A' => (204, 40, 12, 12),
+        'C' => (0, 56, 16, 10),
+        'D' => (16, 56, 16, 11),
+        'E' => (32, 56, 16, 11),
+        'F' => (56, 56, 16, 10),
+        'G' => (72, 56, 16, 10),
+        'H' => (88, 56, 16, 11),
+        'I' => (132, 56, 8, 6),
+        'J' => (140, 56, 16, 10),
+        'L' => (172, 56, 16, 10),
+        'M' => (204, 56, 20, 15),
+        'N' => (232, 56, 16, 11),
+        'O' => (0, 75, 16, 11),
+        'P' => (16, 75, 16, 11),
+        'R' => (60, 75, 16, 12),
+        'S' => (76, 75, 16, 11),
+        'T' => (104, 75, 12, 9),
+        'U' => (116, 75, 16, 11),
+        'V' => (132, 75, 12, 10),
+        'Y' => (180, 75, 12, 10),
+        _ => (0, 0, 0, 6),
+    };
+    let mut x = if right { x - name.chars().map(|c| glyph(c).3).sum::<i32>() - 1 } else { x };
+    for c in name.chars() {
+        let (u, v, w, step) = glyph(c);
+        out.sprite(mem, Page { page: 28, clut: 349 * 64 + 51 }, [x, y], [u, v], [w, 16], tint);
+        x += step;
     }
 }

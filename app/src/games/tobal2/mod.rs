@@ -1,4 +1,7 @@
 //! Tobal 2 standalone match, sharing the launcher, renderer and pad layouts.
+mod art;
+mod menu;
+use menu::{Action, Menu, Screen};
 mod frame;
 mod hud;
 mod raster;
@@ -45,9 +48,10 @@ pub struct Play {
     tapped: HashSet<KeyCode>,
     clock: web_time::Instant,
     elapsed: Duration,
-    versus: bool,
+    menu: Menu,
+    tick: u32,
     paused: bool,
-    ready: bool,
+    countdown: u8,
     audio: Option<kumite_audio::Audio>,
     impacts: [Arc<[f32]>; 2],
 }
@@ -93,9 +97,10 @@ impl Play {
             tapped: HashSet::new(),
             clock: web_time::Instant::now(),
             elapsed: Duration::ZERO,
-            versus: args.iter().any(|s| s == "--vs"),
+            menu: Menu::new(args.iter().any(|s| s == "--vs")),
+            tick: 0,
             paused: false,
-            ready: false,
+            countdown: 0,
             audio: kumite_audio::Audio::new(),
             impacts: [impact(false), impact(true)],
         })
@@ -104,7 +109,7 @@ impl Play {
         let size = w.inner_size();
         r.resize(size.width.max(1), size.height.max(1));
         self.layer = Some(EguiLayer::new(r.device(), r.overlay_format(), Some(&w)));
-        self.scene = match Scene::new(&self.root) {
+        self.scene = match Scene::new(&self.root, &self.fight) {
             Ok(scene) => Some(scene),
             Err(e) => {
                 self.message = Some(format!("Tobal 2 could not start. {e:#}"));
@@ -121,27 +126,55 @@ impl Play {
     pub fn result(&mut self) -> Result<()> {
         self.error.take().map_or(Ok(()), Err)
     }
-    fn start(&mut self, side: usize) {
-        if self.fight.ended > 0 || (side == 1 && !self.versus) {
-            if side == 1 {
-                self.versus = true
+    fn command(&mut self, side: usize, key: Key) {
+        if side >= 2 {
+            return;
+        }
+        let action = if self.menu.screen != Screen::Battle {
+            self.menu.input(side, key)
+        } else {
+            match key {
+                Key::Back => {
+                    self.menu.select();
+                    Action::None
+                }
+                Key::Start if self.fight.ended > 0 => self.menu.result(self.fight.winner),
+                Key::Start => {
+                    if self.countdown > 0 {
+                        self.countdown = 0;
+                    } else {
+                        self.paused = !self.paused;
+                    }
+                    self.tapped.clear();
+                    return;
+                }
+                _ => return,
             }
-            match Fight::load(&self.root) {
-                Ok(f) => self.fight = f,
-                Err(e) => {
+        };
+        self.paused = false;
+        self.held.clear();
+        self.tapped.clear();
+        match action {
+            Action::Exit => self.game_data = true,
+            Action::Load | Action::Preview => {
+                if let Err(e) = self.load_match() {
                     self.game_data = true;
-                    self.message = Some(e.to_string());
+                    self.message = Some(format!("Tobal 2 could not load the match. {e:#}"));
                 }
             }
-            self.ready = true;
-            self.paused = false;
-        } else if !self.ready {
-            self.ready = true;
-            self.paused = false;
-        } else {
-            self.paused = !self.paused;
+            Action::None => {}
         }
-        self.tapped.clear();
+    }
+    fn load_match(&mut self) -> Result<()> {
+        let fight = Fight::matchup(&self.root, self.menu.picks)?;
+        if let Some(scene) = &mut self.scene {
+            scene.select(&self.root, &fight)?;
+        }
+        self.fight = fight;
+        self.countdown = 45;
+        self.elapsed = Duration::ZERO;
+        self.clock = web_time::Instant::now();
+        Ok(())
     }
     fn redraw(&mut self) -> Result<()> {
         let now = web_time::Instant::now();
@@ -150,16 +183,28 @@ impl Play {
         self.clock = now;
         while self.elapsed >= dt {
             self.elapsed -= dt;
-            let keys = self.controls.keyboard_pads(self.versus, |c| self.held.contains(&c) || self.tapped.contains(&c));
+            self.tick = self.tick.wrapping_add(1);
+            if self.menu.screen != Screen::Battle {
+                if self.menu.screen == Screen::Select {
+                    for (player, locked) in self.fight.players.iter_mut().zip(self.menu.locked) {
+                        if locked {
+                            player.preview(self.tick);
+                        }
+                    }
+                }
+                continue;
+            }
+            if self.countdown > 0 {
+                self.countdown -= 1;
+                self.tapped.clear();
+                continue;
+            }
+            let keys = self.controls.keyboard_pads(self.menu.versus, |c| self.held.contains(&c) || self.tapped.contains(&c));
             self.tapped.clear();
             let pads = self.pads.frame_pads(&self.controls);
             if !self.paused {
                 let mut input = std::array::from_fn(|i| pads[i].map_or(keys[i], |g| crate::controls::merge(g, keys[i])));
-                self.ready |= input.iter().take(if self.versus { 2 } else { 1 }).any(|p| p.left || p.right || p.up || p.down || p.buttons & 15 != 0);
-                if !self.ready {
-                    continue;
-                }
-                if !self.versus {
+                if !self.menu.versus {
                     input[1] = self.fight.cpu(1);
                 }
                 self.fight.step(input);
@@ -171,7 +216,7 @@ impl Play {
         if let (Some(r), Some(scene), Some(layer)) = (&mut self.renderer, &mut self.scene, &mut self.layer) {
             let size = r.size();
             let mut overlay = layer.run(self.window.as_deref(), size, |ctx| {
-                scene.paint(ctx, &self.fight, self.versus, self.paused, self.ready);
+                scene.paint(ctx, &self.fight, &self.menu, self.paused, self.countdown == 0, self.tick);
                 #[cfg(target_os = "android")]
                 crate::games::mobile::draw(&self.pads, ctx, size);
             });
@@ -254,12 +299,14 @@ impl ApplicationHandler for Play {
             WindowEvent::Focused(false) => {
                 self.held.clear();
                 self.tapped.clear();
-                self.paused = self.ready && self.fight.ended == 0;
+                self.paused = self.menu.screen == Screen::Battle && self.countdown == 0 && self.fight.ended == 0;
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 #[cfg(target_os = "android")]
                 if event.physical_key == crate::android::BACK {
-                    self.game_data = true;
+                    if event.state == ElementState::Pressed && !event.repeat {
+                        self.command(0, Key::Back);
+                    }
                     return;
                 }
                 let PhysicalKey::Code(c) = event.physical_key else {
@@ -276,14 +323,17 @@ impl ApplicationHandler for Play {
                     if let Some(audio) = &mut self.audio {
                         audio.toggle_mute();
                     }
-                } else if c == KeyCode::Escape {
-                    self.game_data = true;
-                } else if c == KeyCode::Tab {
-                    self.versus = !self.versus;
-                    self.tapped.clear();
-                } else if let Some((side, Key::Start)) = self.controls.menu_key(c) {
-                    self.start(side);
-                } else {
+                    return;
+                }
+                if let Some((side, key)) = self.controls.menu_key(c)
+                    && (self.menu.screen != Screen::Battle || matches!(key, Key::Start | Key::Back))
+                {
+                    // Both keyboard layouts steer 1P outside versus.
+                    let player = if !self.menu.versus && matches!(key, Key::Up | Key::Down | Key::Left | Key::Right) { 0 } else { side };
+                    self.command(player, key);
+                    return;
+                }
+                if self.menu.screen == Screen::Battle {
                     self.held.insert(c);
                     self.tapped.insert(c);
                 }
@@ -323,10 +373,8 @@ impl ApplicationHandler for Play {
             }
         }
         for (i, _, key) in self.pads.poll(&self.controls) {
-            match key {
-                Some(Key::Back) => self.game_data = true,
-                Some(Key::Start) if i < 2 => self.start(i),
-                _ => {}
+            if let Some(key) = key {
+                self.command(i, key);
             }
         }
         el.set_control_flow(ControlFlow::Poll);
@@ -340,16 +388,34 @@ impl ApplicationHandler for Play {
 pub fn headless(root: &Path, args: &[String]) -> Result<()> {
     let arg = |key: &str| args.windows(2).find(|a| a[0] == key).map(|a| a[1].as_str());
     let n = arg("--frames").unwrap_or("0").parse::<u32>()?;
-    let mut fight = Fight::load(root)?;
+    use kumite_game::tobal2::fight::{DEFAULT_MATCH, STARTERS};
+    let flag = |key: &str| args.iter().any(|s| s == key);
+    let mut menu = Menu::new(flag("--vs"));
+    if !flag("--title") && !flag("--select") {
+        menu.screen = Screen::Battle;
+        menu.picks = DEFAULT_MATCH;
+    } else if flag("--select") {
+        menu.select()
+    } else {
+        menu.screen = Screen::Title;
+    }
+    for (i, key) in ["--p1", "--p2"].into_iter().enumerate() {
+        if let Some(name) = arg(key) {
+            menu.picks[i].slot = STARTERS.iter().position(|e| e.name.eq_ignore_ascii_case(name)).ok_or_else(|| anyhow::anyhow!("Unknown Tobal 2 fighter {name}"))?;
+        }
+        menu.picks[i].alternate = flag(&format!("{key}-alt"));
+    }
+    menu.first = menu.picks.map(|p| p.slot.saturating_sub(3));
+    let mut fight = Fight::matchup(root, menu.picks)?;
     for _ in 0..n {
         fight.step([fight.cpu(0), fight.cpu(1)]);
     }
     log::info!("Tobal 2 hits {:?} health {:?} result {:?} ended {}", fight.hits, fight.players.each_ref().map(|p| p.hp), fight.winner, fight.ended);
     if let Some(path) = arg("--shot") {
         let mut r = Renderer::headless(640, 480)?;
-        let mut scene = Scene::new(root)?;
+        let mut scene = Scene::new(root, &fight)?;
         let mut layer = EguiLayer::new(r.device(), r.overlay_format(), None);
-        let mut hud = layer.run(None, r.size(), |ctx| scene.paint(ctx, &fight, false, false, true));
+        let mut hud = layer.run(None, r.size(), |ctx| scene.paint(ctx, &fight, &menu, false, true, n));
         Scene::draw(&mut r, &mut hud)?;
         crate::write_png(Path::new(path), &r.capture()?)?;
     }

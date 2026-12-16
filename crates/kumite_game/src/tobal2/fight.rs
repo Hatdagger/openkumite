@@ -14,7 +14,27 @@ use std::{collections::BTreeMap, path::Path};
 
 pub const HEALTH: i32 = 100;
 pub const EDGE: f32 = 6144.;
-pub const NAMES: [&str; 2] = ["CHUJI", "EPON"];
+pub use ok_tobal2_converter::roster::STARTERS;
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Pick {
+    pub slot: usize,
+    pub alternate: bool,
+}
+impl Pick {
+    pub const fn first(slot: usize) -> Self {
+        Self { slot, alternate: false }
+    }
+    pub fn model(self) -> usize {
+        STARTERS[self.slot].models[usize::from(self.alternate)]
+    }
+    pub fn name(self) -> &'static str {
+        STARTERS[self.slot].name
+    }
+}
+pub const DEFAULT_MATCH: [Pick; 2] = [Pick::first(0), Pick::first(1)];
+// Pelvis height divided by the motion's vertical channel, measured at
+// neutral in a fresh versus match for each slot, in selection order.
+const SCALE: [f32; STARTERS.len()] = [0.945, 0.929, 1.101, 1.042, 0.874, 1.05, 1.078, 0.945, 1.093, 1.015];
 const START: [Vec2; 2] = [Vec2::new(-1024., 0.), Vec2::new(1024., 0.)];
 const WALK: [u16; 4] = [8, 9, 11, 12];
 
@@ -96,11 +116,14 @@ impl Library {
             }
         }
         let mut clips = BTreeMap::new();
+        let (shared_dir, shared_tracks) = (part(4, 1)?, part(4, 2)?);
+        let shared = Moves::read(&shared_dir, &shared_tracks, tables)?;
         while let Some(key) = pending.pop() {
             if clips.contains_key(&key) {
                 continue;
             }
-            let clip = Motion::read(&bank, key)?;
+            let source = if bank.ids().contains(&key) { &bank } else { &shared };
+            let clip = Motion::read(source, key).with_context(|| format!("bank {id} action {key:#x}"))?;
             for slot in 0..3 {
                 if let Some(next) = clip.links.target(slot).filter(|k| bank.ids().contains(k)) {
                     let p = bank.select(next)?;
@@ -111,8 +134,6 @@ impl Library {
             }
             clips.insert(key, clip);
         }
-        let (dir, tracks) = (part(4, 1)?, part(4, 2)?);
-        let shared = Moves::read(&dir, &tracks, tables)?;
         for key in [4, 6, 7, 8, 9, 11, 12, 58, 61] {
             clips.insert(key, Motion::read(&shared, key)?);
         }
@@ -131,7 +152,7 @@ pub enum State {
 }
 pub struct Fighter {
     pub pos: Vec2,
-    target_scale: f32,
+    pub pick: Pick,
     pub face: Vec2,
     pub pose: Pose,
     pub hp: i32,
@@ -149,14 +170,12 @@ pub struct Fighter {
     library: Library,
 }
 impl Fighter {
-    fn new(lib: Library, i: usize) -> Self {
+    fn new(lib: Library, i: usize, pick: Pick) -> Self {
         let mut pose = lib.clips[&lib.idle].frames[0];
         pose.center();
         Self {
             pos: START[i],
-            // Ratios between the idle motion channel and world-space pelvis
-            // across a full reference cycle for Chuji and Epon.
-            target_scale: [0.945, 0.929][i],
+            pick,
             face: -START[i].normalize(),
             pose,
             hp: HEALTH,
@@ -174,6 +193,12 @@ impl Fighter {
             library: lib,
         }
     }
+    /// Loop the selected fighter's stance without running a round clock.
+    pub fn preview(&mut self, tick: u32) {
+        let idle = &self.library.clips[&self.library.idle].frames;
+        self.pose = idle[tick as usize % idle.len()];
+        self.pose.center();
+    }
     fn begin(&mut self, id: u16, state: State) {
         self.source = self.pose;
         self.blend = if state == State::Hit { 2 } else { 4 };
@@ -184,7 +209,7 @@ impl Fighter {
         self.queued = None;
     }
     pub fn target(&self, n: usize) -> Vec3 {
-        let p = self.pose.points[n] * self.target_scale;
+        let p = self.pose.points[n] * SCALE[self.pick.slot];
         let v = self.pos + self.face.perp() * p.x - self.face * p.z;
         Vec3::new(v.x, p.y, v.y)
     }
@@ -318,9 +343,17 @@ pub struct Fight {
 }
 impl Fight {
     pub fn load(root: &Path) -> Result<Self> {
+        Self::matchup(root, DEFAULT_MATCH)
+    }
+    pub fn matchup(root: &Path, picks: [Pick; 2]) -> Result<Self> {
         let tables = kumite_fs::read(&root.join("parts/actions.bin"))?;
-        let fighter = |id, i| -> Result<_> { Ok(Fighter::new(Library::load(root, id, &tables)?, i)) };
-        Ok(Self::new([fighter(616, 0)?, fighter(618, 1)?]))
+        let fighter = |i: usize| -> Result<Fighter> {
+            let pick = picks[i];
+            let entry = STARTERS.get(pick.slot).context("Invalid fighter slot")?;
+            let library = Library::load(root, entry.bank, &tables).with_context(|| entry.name)?;
+            Ok(Fighter::new(library, i, pick))
+        };
+        Ok(Self::new([fighter(0)?, fighter(1)?]))
     }
     fn new(players: [Fighter; 2]) -> Self {
         Self { players, ticks: 0, ended: 0, winner: None, flash: None, ring_out: false, freeze: 0, hits: [0, 0] }
@@ -330,18 +363,40 @@ impl Fight {
         let b = &self.players[1 - i];
         let gap = (a.pos - b.pos).length();
         let mut pad = Pad::default();
-        let beat = self.ticks.wrapping_add(i as u32 * 19);
-        if b.state == State::Strike && b.frame < 14 && beat / 30 % 4 == 1 {
+        // Different fighters have different recoveries. A fixed repeating
+        // sequence can line up with recovery and request the same opener
+        // indefinitely. Vary decisions with the fighter and match state.
+        let seed = self.ticks / 6 + i as u32 * 19 + a.pick.slot as u32 * 11 + u32::from(self.hits[i]) * 23;
+        let roll = (seed.wrapping_mul(0x9e37_79b9) ^ seed.wrapping_mul(0x85eb_ca6b).rotate_left(13)) % 100;
+        let toward = |p: &mut Pad| {
+            p.right = i == 0;
+            p.left = i != 0;
+        };
+        if a.state == State::Strike {
+            // Queue only a real follow-up inside this move's command window.
+            if a.queued.is_none() && a.frame > 3 && self.ticks.is_multiple_of(5) && roll < 68 {
+                let links = &a.library.clips[&a.id].links;
+                for j in 0..3 {
+                    let slot = (roll as usize + j) % 3;
+                    if links.follow_up(slot as u8, a.frame as u8).is_some() {
+                        pad.buttons = [2, 1, 4][slot];
+                        break;
+                    }
+                }
+            }
+        } else if b.state == State::Strike && b.frame < 16 && roll < 39 {
             pad.buttons = 8;
             pad.down = b.library.clips[&b.id].height == 2;
-        } else if gap > 1190. {
-            pad.right = i == 0;
-            pad.left = !pad.right;
-        } else if beat.is_multiple_of(7) {
-            pad.buttons = [2, 1, 4, 2, 2, 1, 4][((beat / 7 + i as u32 * 3) % 7) as usize];
-            if (beat / 7).is_multiple_of(3) {
-                pad.right = i == 0;
-                pad.left = !pad.right;
+        } else if gap > 1120. * SCALE[a.pick.slot].min(1.) {
+            toward(&mut pad);
+        } else if self.ticks.is_multiple_of(6) {
+            pad.buttons = match roll {
+                0..=34 => 2,
+                35..=72 => 1,
+                _ => 4,
+            };
+            if (roll / 5) % 2 == 1 {
+                toward(&mut pad);
             }
         }
         pad
@@ -426,7 +481,7 @@ mod tests {
                 let pose = Pose { points, angles: [Vec3::ZERO; 14], phase };
                 clips.insert(id, Motion { frames: vec![pose; 4], links: Links::read(&[], 4)?, damage: 12, height: 0 });
             }
-            let mut f = Fighter::new(Library { clips, idle: 1, attacks: [[100; 5]; 2] }, side);
+            let mut f = Fighter::new(Library { clips, idle: 1, attacks: [[100; 5]; 2] }, side, DEFAULT_MATCH[side]);
             f.pos *= 0.45;
             Ok(f)
         };
@@ -540,6 +595,36 @@ mod tests {
         assert!(fight.hits[1] > 0);
         assert_eq!(fight.players[0].hp, 0);
         assert_eq!(fight.winner, Some(1));
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod roster_tests {
+    use super::*;
+    #[test]
+    #[ignore = "needs OK_TOBAL2_EXPORT"]
+    fn each_starter_can_finish_a_cpu_match_on_either_side() -> Result<()> {
+        let path = std::env::var_os("OK_TOBAL2_EXPORT").context("set OK_TOBAL2_EXPORT")?;
+        let root = Path::new(&path);
+        for (slot, entry) in STARTERS.iter().enumerate() {
+            for side in 0..2 {
+                let mut picks = [Pick::default(); 2];
+                picks[side] = Pick::first(slot);
+                let mut f = Fight::matchup(root, picks)?;
+                assert_eq!(f.players[side].pick.name(), entry.name);
+                for _ in 0..3600 {
+                    let mut input = [Pad::default(); 2];
+                    input[side] = f.cpu(side);
+                    f.step(input);
+                    if f.ended != 0 {
+                        break;
+                    }
+                }
+                assert_eq!(f.winner, Some(side), "{} side {side}", entry.name);
+                assert!(f.hits[side] > 0 && f.ended != 0, "{} side {side}", entry.name);
+            }
+        }
         Ok(())
     }
 }

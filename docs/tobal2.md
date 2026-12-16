@@ -1,6 +1,6 @@
 # Tobal 2 native port
 
-## Play the first match
+## Start a game
 
 Select **Game data → Main game → Tobal 2**. Convert your SLPM-86033
 disc locally, then choose Play. Keep the CUE and BIN together. The build
@@ -8,15 +8,32 @@ was tested with the English v1.01b patch. It reads the original models,
 motion banks, palettes and arena from the converted files. The desktop,
 browser and Android hosts share the Rust simulation and renderer.
 
-If Game data marks a previously working compact pack incomplete, convert
-your disc again. It needs `raw/1089.bin` and `raw/1093.bin` for the match
-graphics. It also uses the first-costume battle meshes in records 13 and 19. Full gallery exports that already contain these records work
-without another conversion.
+Convert an older two-fighter pack again. The compact pack now includes
+the ten fighters, both outfits, portraits, title and selection scenery.
+A current full gallery export also works.
 
-Chuji starts on the left and Epon on the right in arena 632. Move or attack
-to start. Epon is CPU controlled until the second player presses Start.
-Tab toggles local versus on the keyboard. Enter or Start pauses, resumes or
-starts a rematch after the result. Escape or Back returns to Game data.
+The title screen starts on **Tournament**. Use Up or Down to select **VS**
+and press Start or an attack button. Quest, Training and Options are dimmed
+because those modes are unavailable.
+
+- **Tournament** lets one player fight the other nine starters. The CPU
+  approaches, guards, chooses different attacks and attempts timed follow-ups.
+  Start after a win advances to the next opponent. A loss or draw lets you
+  retry the same opponent. The final win leads to a champion screen. This
+  ladder follows roster order and uses arena 632 throughout.
+- **VS** lets two local players choose simultaneously. Each player can
+  confirm independently. The first confirmed fighter appears in the arena
+  preview while the other player chooses. Back cancels a locked choice.
+  After a match, press Start to return to character select.
+
+The starting roster in selection order is **Chuji, Epon, Oliems, Hom, Fei,
+Mary, Ill, Gren, Doctor V and Chaco**. Left and Right scroll the portraits.
+Up or Down switches between the two costumes. Confirm with Start or any
+attack. On the title and select screens, Back or the guard button goes back
+one step. Back on the title returns to Game data.
+
+During a fight, Start skips READY, pauses or resumes. Escape or Back returns
+to character select. M toggles sound on a keyboard.
 
 | Action | Player 1 | Player 2 |
 | --- | --- | --- |
@@ -31,13 +48,25 @@ block low. Press toward the opponent with high or low for a different
 opening attack. Some attacks accept a follow-up during the move.
 
 On desktop you can also open a current full gallery export or a match pack
-directly. Add `--vs` for two players. The second command simulates both
-players for a repeatable screenshot.
+directly. Add `--vs` to open two-player selection. The screenshot commands
+show the title, a VS selection and a CPU match. Match screenshots default
+to Chuji against Epon. Use quotes around `"Doctor V"` on the command line.
 
 ```sh
 openkumite --tobal2 /path/to/export
-openkumite --tobal2 /path/to/export --frames 23 --shot contact.png
+openkumite --tobal2 /path/to/export --title --shot title.png
+openkumite --tobal2 /path/to/export --vs --select --p2 Gren --shot select.png
+openkumite --tobal2 /path/to/export --p1 Mary --p1-alt --p2 Chaco --frames 23 --shot contact.png
 ```
+
+## Title and character select
+
+The [menu renderer](../app/src/games/tobal2/art.rs) combines the logo
+and portraits with geometry and textures from backdrops 635 and 636.
+Separate texture memory keeps the portraits from overwriting the logo.
+The native renderer draws the small English labels and the selection
+cursor. Their typography, transitions, lighting and animation timing can
+differ from the PS1 game. The Quest save slot and unlockables are absent.
 
 ## Match graphics
 
@@ -52,7 +81,7 @@ individual corners. The model lighting reads directions, RGB weights and
 ambient color from the stage. Textured faces address the palette and texture page
 stored in the packet. The health gauges, names, timer, READY, K.O. and
 PERFECT use sprites from the two match records. OpenKumite still supplies
-pause and rematch controls.
+pause and result prompts.
 
 To compare against the PS1 version, select Chuji on the left and Epon on
 the right with their first costumes in this arena. Compare the same point
@@ -68,7 +97,7 @@ OK_TOBAL2_EXPORT=/path/to/export cargo test --release -p openkumite --lib games:
 
 ## Scope
 
-This is a local versus prototype. The [fight](../crates/kumite_game/src/tobal2/fight.rs)
+This is a local play prototype. The [fight](../crates/kumite_game/src/tobal2/fight.rs)
 samples the clips at 60 ticks per second. It uses the opening attack tables,
 phase markers, script damage fields and a subset of the timed links. Contact
 tests use the animated hand and foot targets against body and leg capsules.
@@ -79,8 +108,8 @@ secondary joints. The render path uses a depth buffer. Polygon ordering,
 lighting, shadows, camera tracking and effect timing can still differ from
 the PS1 game. Collision volumes, hit reactions, guard, CPU decisions,
 damage trails and synthesized impact sounds are provisional.
-The original sound events, throws, complete move scripts, Quest mode, other
-fighters and arenas, netplay and Cross-fight are outside this milestone.
+The original sound events, throws, complete move scripts, unlockable
+fighters, additional arenas, netplay and Cross-fight are outside this milestone.
 The reference comparisons below only cover the specified routines.
 
 ## Motion playback
@@ -173,5 +202,5 @@ Only digests and counts are stored in this repository.
 
 These checks end before the skeleton transforms. The next comparisons need
 to cover joint placement, movement from controller inputs, contacts and
-damage. We will check the first two fighters and arena in each host
-before expanding the roster.
+damage. The roster tests separately check that both costumes render and
+each CPU can finish a round against an idle opponent on either side.

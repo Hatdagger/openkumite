@@ -2,7 +2,7 @@
 use super::raster::{Frame, Page, Pixel, Vertex, H, W};
 use anyhow::{ensure, Context, Result};
 use glam::{Mat3, Vec2, Vec3};
-use kumite_game::tobal2::fight::{Fight, Fighter};
+use kumite_game::tobal2::fight::{Fight, Fighter, Pick, DEFAULT_MATCH};
 use kumite_game::tobal2::rig;
 use ok_tobal2_converter::{
     blocks::parts,
@@ -239,20 +239,91 @@ impl Stage {
         self.mesh.draw(out, None, false);
     }
 }
+// Cache only the two static environments. The camera, logos and portraits
+// remain separate from the match render resources.
+pub(super) fn menu_background(root: &Path, id: usize) -> Result<Vec<Pixel>> {
+    let raw = kumite_fs::read(&root.join(format!("raw/{id:04}.bin")))?;
+    let g = Geometry::arena(&parts(&raw)).context("Missing menu scenery")?;
+    let mut mem = Vram::default();
+    for (_, t) in texture::scan(&raw) {
+        mem.tim(&t)?;
+    }
+    let mut out = Frame::new();
+    let title = id == 635;
+    let white = [128; 3];
+    if title {
+        out.rect([0, 0, W, H], [115, 165, 239]);
+        out.rect([0, 296, W, 50], [41, 66, 16]);
+        out.rect([0, 346, W, 134], [20, 20, 10]);
+        for i in 1..6 {
+            out.sprite(&mem, Page { page: if i < 4 { 168 + i } else { 180 + i }, clut: (480 + i) * 64 + 16 }, [i32::from(i) * 128 - 192, 136], [0, 0], [128, 160], white);
+        }
+    } else {
+        out.rect([0, 0, W, H], [140, 140, 183]);
+        out.rect([0, 324, W, 156], [24, 16, 8]);
+        for (x, u, v, row) in [(128, 128, 64, 496), (0, 128, 108, 495), (384, 128, 64, 496), (256, 128, 108, 495)] {
+            out.sprite(&mem, Page { page: 59, clut: row * 64 + 24 }, [x, 280], [u, v], [128, 44], white);
+        }
+        for (i, (page, u, v, row)) in
+            [(169, 64, 0, 492), (169, 0, 0, 493), (168, 64, 0, 494), (168, 0, 0, 495), (170, 64, 120, 480), (170, 0, 120, 481), (169, 64, 120, 482), (169, 0, 120, 483)].into_iter().enumerate()
+        {
+            out.sprite(&mem, Page { page, clut: row * 64 + 16 }, [64 * i as i32, 160], [u, v], [64, 120], white);
+        }
+        for (x, u, pal) in [(256, 0, 31773), (384, 128, 31772)] {
+            out.sprite(&mem, Page { page: 43, clut: pal }, [x, 96], [u, 120], [128, 64], white);
+        }
+    }
+    let mut mesh = Model::new(g, mem);
+    // The central 256-unit floor tile spans 171 pixels on the title
+    // screen and 121 on selection. Each backdrop has its own camera.
+    let (distance, height) = if title { (768., 311.) } else { (1088., 250.) };
+    let camera = Camera { center: Vec2::ZERO, right: Vec2::X, distance };
+    for (dst, &(_, p)) in mesh.projected.iter_mut().zip(&mesh.vertices) {
+        *dst = camera.project(p, 1., 1.25, height);
+    }
+    mesh.draw(&mut out, None, false);
+    out.rect([0, 0, W, 12], [0; 3]);
+    out.rect([0, 470, W, 10], [0; 3]);
+    Ok(out.pixels)
+}
+
 pub(super) struct MatchScene {
     frame: Frame,
     stage: Stage,
     hud: Vram,
     bodies: [Body; 2],
+    picks: [Pick; 2],
 }
 impl MatchScene {
     pub fn load(root: &Path) -> Result<Self> {
         let mut hud = Vram::default();
-        for id in [1089, 1093] {
+        for id in [1089, 1093, 1100] {
             let bytes = kumite_fs::read(&root.join(format!("raw/{id}.bin"))).context("Reconvert Tobal 2 for the match graphics")?;
             hud.hud(id, &bytes)?;
         }
-        Ok(Self { frame: Frame::new(), stage: Stage::load(root)?, hud, bodies: [Body::load(root, 13)?, Body::load(root, 19)?] })
+        Ok(Self { frame: Frame::new(), stage: Stage::load(root)?, hud, picks: DEFAULT_MATCH, bodies: [Body::load(root, DEFAULT_MATCH[0].model())?, Body::load(root, DEFAULT_MATCH[1].model())?] })
+    }
+    pub fn menu(&mut self, art: &super::art::Art, menu: &super::menu::Menu, fight: &Fight, tick: u32) -> &[Pixel] {
+        art.draw(&mut self.frame, &self.hud, menu, tick);
+        if menu.screen == super::menu::Screen::Select {
+            let camera = Camera { center: Vec2::ZERO, right: Vec2::X, distance: 925. };
+            self.frame.clear_depth();
+            for (i, body) in self.bodies.iter_mut().enumerate() {
+                if menu.locked[i] {
+                    body.draw(&mut self.frame, &camera, &fight.players[i], &self.stage.lights);
+                }
+            }
+        }
+        &self.frame.pixels
+    }
+    pub fn select(&mut self, root: &Path, picks: [Pick; 2]) -> Result<()> {
+        for (i, pick) in picks.into_iter().enumerate() {
+            if self.picks[i] != pick {
+                self.bodies[i] = Body::load(root, pick.model())?;
+                self.picks[i] = pick;
+            }
+        }
+        Ok(())
     }
     pub fn render(&mut self, f: &Fight, ready: bool) -> &[Pixel] {
         let out = &mut self.frame;
@@ -278,6 +349,57 @@ impl MatchScene {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "needs OK_TOBAL2_EXPORT"]
+    fn menu_pages_and_all_twenty_battle_models() -> Result<()> {
+        use super::super::{
+            art::Art,
+            menu::{Action, Menu},
+        };
+        use crate::menu::Key;
+        use kumite_game::tobal2::fight::STARTERS;
+        let path = std::env::var_os("OK_TOBAL2_EXPORT").context("set OK_TOBAL2_EXPORT")?;
+        let root = Path::new(&path);
+        let art = Art::load(root)?;
+        let mut scene = MatchScene::load(root)?;
+        let f = Fight::load(root)?;
+        let mut menu = Menu::new(false);
+        let title = scene.menu(&art, &menu, &f, 0).to_vec();
+        // Portraits and the right half of the logo occupy overlapping VRAM.
+        // A return to the title must still show the red edge of the 2.
+        let red = title[50 * W..260 * W].as_chunks::<W>().0.iter().flat_map(|row| &row[280..420]).filter(|p| p[0] > 100 && p[1] < 30 && p[2] < 30).count();
+        assert!(red > 1000);
+        menu.input(0, Key::Down);
+        menu.input(0, Key::Start);
+        let vs = scene.menu(&art, &menu, &f, 0).to_vec();
+        for x in [50, 360] {
+            assert!(vs[395 * W + x][1] > 180);
+        }
+        assert_eq!(menu.input(0, Key::Start), Action::Preview);
+        let preview = scene.menu(&art, &menu, &f, 0);
+        for y in 100..170 {
+            assert_eq!(&vs[y * W + 256..(y + 1) * W], &preview[y * W + 256..(y + 1) * W]);
+        }
+        assert_ne!(vs, preview);
+        menu.input(0, Key::Back);
+        menu.input(0, Key::Back);
+        assert_eq!(menu.screen, super::super::menu::Screen::Title);
+        assert!(title[..296 * W] == scene.menu(&art, &menu, &f, 0)[..296 * W]);
+        for slot in 0..STARTERS.len() {
+            let picks = [Pick::first(slot), Pick { slot, alternate: true }];
+            let fight = Fight::matchup(root, picks)?;
+            scene.select(root, picks)?;
+            let frame = scene.render(&fight, true).to_vec();
+            let reverse = [picks[1], picks[0]];
+            scene.select(root, reverse)?;
+            let other = scene.render(&Fight::matchup(root, reverse)?, true);
+            for x in [32, 288] {
+                assert!((110..440).any(|y| frame[y * W + x..y * W + x + 192] != other[y * W + x..y * W + x + 192]), "slot {slot}");
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn opening_projection_and_tracking_share_a_frame_of_reference() {

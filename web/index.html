@@ -1137,7 +1137,7 @@
   document.body.classList.toggle('beast', beast);
   if (beast) document.getElementById('hint').textContent = 'Click for keyboard and sound · WASD to move · J K L I to fight · Enter to start · F10 for Game data';
   if (mountedGame === 'vf4') document.getElementById('hint').textContent = 'Click the picture for keyboard and sound · arrows = move, J = guard, K = punch, L = kick, Enter = START, Esc = back · gamepads';
-  if (mountedGame === 'tobal2') $('hint').textContent = 'WASD to move · F mid · G high · V low · B guard · Enter pause or rematch';
+  if (mountedGame === 'tobal2') $('hint').textContent = 'WASD move · Enter confirm or pause · F mid · G high · V low · B guard · Esc back';
   if (mountedGame === 'doa2') $('hint').textContent = 'Arrows or pad to select · Enter to fight · Escape to go back';
   const kept = await stored(okData.state);
   if (kept) { local = kept.files; $('data-btn').hidden = false; }

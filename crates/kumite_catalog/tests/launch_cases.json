@@ -86,16 +86,31 @@
     "game": "tobal2", "play": true,
     "packs": {"tobal2": {
       "manifest.json": {"format": 1, "pack": "tobal2", "disc": "SLPM-86033"},
-      "raw/0632.bin": {}, "raw/1089.bin": {}, "raw/1093.bin": {}, "parts/actions.bin": {},
-      "parts/0004_000.bin": {}, "parts/0004_001.bin": {}, "parts/0004_002.bin": {},
-      "parts/0616_000.bin": {}, "parts/0616_001.bin": {}, "parts/0616_002.bin": {},
-      "parts/0618_000.bin": {}, "parts/0618_001.bin": {}, "parts/0618_002.bin": {},
-      "parts/0013_000.bin": {}, "parts/0013_002.bin": {},
-      "parts/0019_000.bin": {}, "parts/0019_002.bin": {}
+      "parts/actions.bin": {}, "raw/0632.bin": {}, "raw/0635.bin": {}, "raw/0636.bin": {},
+      "raw/1089.bin": {}, "raw/1093.bin": {}, "raw/1097.bin": {}, "raw/1100.bin": {},
+      "parts/0004_000.bin": {}, "parts/0004_001.bin": {}, "parts/0004_002.bin": {}, "parts/0616_000.bin": {},
+      "parts/0616_001.bin": {}, "parts/0616_002.bin": {}, "parts/0617_000.bin": {}, "parts/0617_001.bin": {},
+      "parts/0617_002.bin": {}, "parts/0618_000.bin": {}, "parts/0618_001.bin": {}, "parts/0618_002.bin": {},
+      "parts/0619_000.bin": {}, "parts/0619_001.bin": {}, "parts/0619_002.bin": {}, "parts/0620_000.bin": {},
+      "parts/0620_001.bin": {}, "parts/0620_002.bin": {}, "parts/0621_000.bin": {}, "parts/0621_001.bin": {},
+      "parts/0621_002.bin": {}, "parts/0622_000.bin": {}, "parts/0622_001.bin": {}, "parts/0622_002.bin": {},
+      "parts/0623_000.bin": {}, "parts/0623_001.bin": {}, "parts/0623_002.bin": {}, "parts/0624_000.bin": {},
+      "parts/0624_001.bin": {}, "parts/0624_002.bin": {}, "parts/0627_000.bin": {}, "parts/0627_001.bin": {},
+      "parts/0627_002.bin": {}, "parts/0013_000.bin": {}, "parts/0013_002.bin": {}, "parts/0016_000.bin": {},
+      "parts/0016_002.bin": {}, "parts/0019_000.bin": {}, "parts/0019_002.bin": {}, "parts/0022_000.bin": {},
+      "parts/0022_002.bin": {}, "parts/0025_000.bin": {}, "parts/0025_002.bin": {}, "parts/0028_000.bin": {},
+      "parts/0028_002.bin": {}, "parts/0031_000.bin": {}, "parts/0031_002.bin": {}, "parts/0034_000.bin": {},
+      "parts/0034_002.bin": {}, "parts/0037_000.bin": {}, "parts/0037_002.bin": {}, "parts/0040_000.bin": {},
+      "parts/0040_002.bin": {}, "parts/0043_000.bin": {}, "parts/0043_002.bin": {}, "parts/0046_000.bin": {},
+      "parts/0046_002.bin": {}, "parts/0049_000.bin": {}, "parts/0049_002.bin": {}, "parts/0052_000.bin": {},
+      "parts/0052_002.bin": {}, "parts/0073_000.bin": {}, "parts/0073_002.bin": {}, "parts/0076_000.bin": {},
+      "parts/0076_002.bin": {}, "parts/0079_000.bin": {}, "parts/0079_002.bin": {}, "parts/0082_000.bin": {},
+      "parts/0082_002.bin": {}, "parts/0085_000.bin": {}, "parts/0085_002.bin": {}, "parts/0088_000.bin": {},
+      "parts/0088_002.bin": {}
     }}
   },
   {
-    "name": "Tobal 2 needs repair when the match atlas is missing",
+    "name": "Tobal 2 needs repair with an old two-fighter pack",
     "game": "tobal2", "repair": "tobal2",
     "packs": {"tobal2": {
       "manifest.json": {"format": 1, "pack": "tobal2", "disc": "SLPM-86033"},

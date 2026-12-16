@@ -12037,8 +12037,10 @@ Debug and testing:
   --ko-boss                    the boss falls at once (testing)
 
 Headless (no window; the save is not written):
-  --tobal2 DIR                 play Chuji vs Epon from a Tobal 2 match pack or full export
-  --vs                         start Tobal 2 with two local players
+  --tobal2 DIR                 open Tournament and VS from a Tobal 2 match pack or full export
+  --vs                         open Tobal 2 two-player character select
+  --title, --select            render a Tobal 2 menu with --shot
+  --p1 NAME, --p2 NAME         choose Tobal 2 fighters for --shot (use --p1-alt or --p2-alt for costume 2)
   --shot FILE.png              render to a PNG and quit
   --shots K                    with --shot: K more frames, each to FILE.k.png
   --frames N                   ... after N frames

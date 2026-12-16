@@ -1,7 +1,9 @@
 //! Present a single nearest-filtered console frame at 4:3 on all hosts.
 use super::{
+    art::Art,
     frame::MatchScene,
     hud,
+    menu::{Menu, Screen},
     raster::{H, W},
 };
 use anyhow::Result;
@@ -13,14 +15,20 @@ use std::path::Path;
 
 pub struct Scene {
     game: MatchScene,
+    art: Art,
     texture: Option<TextureHandle>,
 }
 impl Scene {
-    pub fn new(root: &Path) -> Result<Self> {
-        Ok(Self { game: MatchScene::load(root)?, texture: None })
+    pub fn new(root: &Path, f: &Fight) -> Result<Self> {
+        let mut scene = Self { game: MatchScene::load(root)?, art: Art::load(root)?, texture: None };
+        scene.select(root, f)?;
+        Ok(scene)
     }
-    pub fn paint(&mut self, ctx: &egui::Context, f: &Fight, vs: bool, paused: bool, ready: bool) {
-        let pixels = self.game.render(f, ready);
+    pub fn select(&mut self, root: &Path, f: &Fight) -> Result<()> {
+        self.game.select(root, f.players.each_ref().map(|p| p.pick))
+    }
+    pub fn paint(&mut self, ctx: &egui::Context, f: &Fight, menu: &Menu, paused: bool, ready: bool, tick: u32) {
+        let pixels = if menu.screen == Screen::Battle { self.game.render(f, ready) } else { self.game.menu(&self.art, menu, f, tick) };
         let image = ColorImage::from_rgba_unmultiplied([W, H], pixels.as_flattened());
         let opts = TextureOptions::NEAREST;
         let texture = match &mut self.texture {
@@ -37,7 +45,9 @@ impl Scene {
         let screen = Rect::from_center_size(view.center(), vec2(h * aspect, h));
         painter.rect_filled(view, 0., Color32::BLACK);
         painter.image(texture.id(), screen, Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)), Color32::WHITE);
-        hud::controls(ctx, f, vs, paused, ready, screen);
+        if menu.screen == Screen::Battle {
+            hud::controls(ctx, f, menu.versus, paused, screen);
+        }
     }
     pub fn draw(r: &mut Renderer, hud: &mut dyn Overlay) -> Result<()> {
         r.render_with(&Camera::new(Vec3::Z, Vec3::ZERO, 0.665), &[], &[], &[], None, &[], Some(hud))?;
