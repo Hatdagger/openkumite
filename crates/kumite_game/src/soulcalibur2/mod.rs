@@ -22,7 +22,8 @@ pub fn stage_position(stage: usize, point: Vec3) -> Vec3 {
     }
 }
 
-fn stage_direction(stage: usize, v: Vec3) -> Vec3 {
+/// Rotate an arena-space vector without applying the floor translation.
+pub fn stage_direction(stage: usize, v: Vec3) -> Vec3 {
     match stage {
         20 => Vec3::new(-v.x, v.y, -v.z),
         370 | 398 => Vec3::new(v.z, v.y, -v.x),

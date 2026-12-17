@@ -1,5 +1,6 @@
 //! Submit the PS2 draw packets to the shared renderer. Skin on the CPU for
 //! now, since the costume rigs exceed the shader's joint palette.
+use super::light::Lighting;
 use super::shadow::Shadow;
 use anyhow::{ensure, Context, Result};
 use glam::{Mat4, Quat, Vec3};
@@ -23,25 +24,10 @@ struct Object {
     parts: Vec<Part>,
 }
 impl Object {
-    fn upload(r: &Renderer, root: &Path, group: usize, slot: usize) -> Result<Self> {
-        let mut obj = Self::read(r, root, group, slot, false)?;
-        // 316 has only a platform. Its three tile meshes match 302.
-        // 398 shares its deck with 370 but lacks the distant corridors.
-        // Keep the variants' floors, rims and props in both cases.
-        let surroundings = match (group, slot) {
-            (3, 316) => Some(302),
-            (3, 398) => Some(370),
-            _ => None,
-        };
-        if let Some(source) = surroundings {
-            let background = Self::read(r, root, group, source, true)?;
-            obj.parts.extend(background.parts);
-        }
-        Ok(obj)
+    fn actor(r: &Renderer, root: &Path, slot: usize) -> Result<Self> {
+        Self::read(r, &sections(&record(root, 4, slot)?), 4, slot, false)
     }
-    fn read(r: &Renderer, root: &Path, group: usize, slot: usize, background: bool) -> Result<Self> {
-        let bytes = record(root, group, slot)?;
-        let sections = sections(&bytes);
+    fn read(r: &Renderer, sections: &[&[u8]], group: usize, slot: usize, background: bool) -> Result<Self> {
         let data = sections.first().context("missing model")?;
         let images = texture::textures(data)?;
         let model = model::read(data, &images)?;
@@ -94,7 +80,7 @@ impl Object {
             }
             let tex = image.and_then(|id| images.iter().find(|t| t.index == id));
             let mut pixels = tex.map(|t| t.decode());
-            match model::diffuse(group == 3, material, pixels.as_deref()) {
+            match model::surface(group, slot, image, material, pixels.as_deref()) {
                 model::Surface::Omit => continue,
                 model::Surface::Opaque => {
                     if let Some(rgba) = &mut pixels {
@@ -105,24 +91,20 @@ impl Object {
                 }
                 model::Surface::Cutout => {}
             }
-            let tex = if let (Some(t), Some(rgba)) = (tex, pixels) { r.texture_smooth_tiled(t.w, t.h, &rgba) } else { r.texture(1, 1, &[255; 4]) };
+            let tex = if let (Some(t), Some(rgba)) = (tex, pixels) { r.texture_filtered(t.w, t.h, &rgba) } else { r.texture(1, 1, &[255; 4]) };
             let mesh = if group == 3 { r.static_mesh(&vertices, &indices, tex) } else { r.dynamic_mesh(&vertices, &indices, tex) };
             parts.push(Part { mesh, vertices, remap });
         }
         ensure!(!parts.is_empty(), "empty model {group}/{slot}");
         Ok(Self { model, parts })
     }
-    fn place(&mut self, r: &Renderer, bones: &[Mat4], shadow: Option<(&mut Shadow, Vec3, &mut Vec<StaticVertex>)>) -> Result<()> {
+    fn place(&mut self, r: &Renderer, bones: &[Mat4], shadow: &mut Shadow, light: &Lighting, eye: Vec3, weapon: bool) -> Result<()> {
         let points = self.model.pose(bones)?;
-        if let Some((shadow, floor, out)) = shadow {
-            shadow.project(&points, &self.model.indices, floor, out);
-        }
+        shadow.cast(&points, &self.model.indices);
         for part in &mut self.parts {
             for (vertex, &id) in part.vertices.iter_mut().zip(&part.remap) {
                 let (point, normal) = points[id];
-                let key = normal.dot(Vec3::new(0.42, 0.78, 0.46));
-                let rim = normal.dot(Vec3::new(-0.61, 0.54, -0.58));
-                let light = 0.93 + 0.58 * key.max(0.) + 0.22 * rim.max(0.);
+                let light = light.shade(normal, (eye - point).normalize_or_zero(), weapon, shadow.occlusion(id));
                 vertex.pos = point.to_array();
                 vertex.color = (self.model.vertices[id].color.truncate() * light).extend(1.).to_array();
             }
@@ -144,40 +126,60 @@ struct Player {
 impl Player {
     fn load(r: &Renderer, root: &Path, actor: &Actor, outfit: usize) -> Result<Self> {
         let slot = fighter_slot(actor.slot) + outfit;
-        let body = Object::upload(r, root, 4, slot)?;
+        let body = Object::actor(r, root, slot)?;
         Ok(Self { body, shadow: Shadow::default(), weapon: None, weapon_style: None, root: root.to_owned() })
     }
-    fn pose(&mut self, r: &Renderer, actor: &Actor, shadow_bias: f32, shadows: &mut Vec<StaticVertex>) -> Result<()> {
+    fn pose(&mut self, r: &Renderer, actor: &Actor, light: &Lighting, eye: Vec3, shadow_bias: f32, shadows: &mut Vec<StaticVertex>) -> Result<()> {
         let style = actor.style.owner;
         if self.weapon_style != Some(style) {
-            self.weapon = if style == 23 { None } else { Some(Object::upload(r, &self.root, 4, fighter_slot(style) + 16)?) };
+            self.weapon = if style == 23 { None } else { Some(Object::actor(r, &self.root, fighter_slot(style) + 16)?) };
             self.weapon_style = Some(style);
         }
         let frame = actor.pose();
         let world = Mat4::from_rotation_translation(Quat::from_rotation_y(actor.yaw), actor.position + Vec3::Y * actor.elevation);
         let matrices = frame.matrices(&self.body.model, world)?;
-        self.body.place(r, &matrices, Some((&mut self.shadow, world.w_axis.truncate() + Vec3::Y * shadow_bias, shadows)))?;
+        self.shadow.begin(world.w_axis.truncate() + Vec3::Y * shadow_bias, light.slope());
+        self.body.place(r, &matrices, &mut self.shadow, light, eye, false)?;
         if let Some(weapon) = &mut self.weapon {
             let mut transforms = frame.weapon_matrices(&actor.style, &weapon.model, world, &matrices)?;
             if transforms.is_empty() {
                 transforms.push(world)
             }
-            weapon.place(r, &transforms, None)?;
+            weapon.place(r, &transforms, &mut self.shadow, light, eye, true)?;
         }
+        self.shadow.emit(shadows);
         Ok(())
     }
 }
 pub struct Preview {
     pub id: usize,
     stage: Object,
+    light: Lighting,
 }
 impl Preview {
     pub fn load(root: &Path, r: &Renderer, id: usize) -> Result<Self> {
-        Ok(Self { id, stage: Object::upload(r, root, 3, id)? })
+        let bytes = record(root, 3, id)?;
+        let parts = sections(&bytes);
+        let light = Lighting::read(id, parts.get(2).copied().unwrap_or_default());
+        let mut stage = Object::read(r, &parts, 3, id, false)?;
+        // 316 shares its surroundings with 302. 398 shares corridors with 370.
+        // Keep the variants' own platforms and lights.
+        let surroundings = match id {
+            316 => Some(302),
+            398 => Some(370),
+            _ => None,
+        };
+        if let Some(source) = surroundings {
+            let bytes = record(root, 3, source)?;
+            let background = Object::read(r, &sections(&bytes), 3, source, true)?;
+            stage.parts.extend(background.parts);
+        }
+        Ok(Self { id, stage, light })
     }
     pub fn draw(&self, r: &mut Renderer, tick: usize, layer: &mut dyn Overlay) -> Result<()> {
         let (sin, cos) = (tick as f32 * 0.003).sin_cos();
         let mut camera = Camera::new(Vec3::new(4.3 * sin, 2.1, 4.3 * cos), Vec3::Y * 0.85, 0.86);
+        camera.gamma = true;
         camera.clip = Some((0.1, 10000.));
         let mut meshes = vec![];
         self.stage.meshes(&mut meshes);
@@ -186,13 +188,12 @@ impl Preview {
     }
 }
 pub struct Scene {
-    stage_id: usize,
-    stage: Object,
+    arena: Preview,
     players: [Player; 2],
 }
 impl Scene {
     pub fn load(root: &Path, r: &Renderer, stage: Preview, fight: &Fight, outfits: [usize; 2]) -> Result<Self> {
-        Ok(Self { stage_id: stage.id, stage: stage.stage, players: [Player::load(r, root, &fight.actors[0], outfits[0])?, Player::load(r, root, &fight.actors[1], outfits[1])?] })
+        Ok(Self { arena: stage, players: [Player::load(r, root, &fight.actors[0], outfits[0])?, Player::load(r, root, &fight.actors[1], outfits[1])?] })
     }
     pub fn draw(&mut self, r: &mut Renderer, fight: &Fight, layer: &mut dyn Overlay) -> Result<()> {
         let [a, b] = fight.actors.each_ref().map(|p| p.position + Vec3::Y * p.elevation);
@@ -202,18 +203,20 @@ impl Scene {
         let side = (b - a).cross(Vec3::Y).try_normalize().unwrap_or(Vec3::Z);
         // Use a longer lens in the shrine. Preserve the vertical extent as
         // the camera backs away, and keep foreground walls out of the shot.
-        let shrine = self.stage_id == 20;
+        let shrine = self.arena.id == 20;
         let (distance, elevation, fov) = if shrine { (distance * 1.52, 0.5, 0.465) } else { (distance, 0.75, 0.66) };
-        let mut cam = Camera::new(target + side * distance + Vec3::Y * elevation, target, fov);
+        let eye = target + side * distance + Vec3::Y * elevation;
+        let mut cam = Camera::new(eye, target, fov);
+        cam.gamma = true;
         cam.clip = Some(((distance - 4.0).max(0.1), 10000.));
         // The shrine's decorative tiles sit above the collision plane.
         let shadow_bias = if shrine { 0.035 } else { 0.006 };
         let mut shadows = Vec::new();
         for (p, actor) in self.players.iter_mut().zip(&fight.actors) {
-            p.pose(r, actor, shadow_bias, &mut shadows)?;
+            p.pose(r, actor, &self.arena.light, eye, shadow_bias, &mut shadows)?;
         }
         let mut meshes = Vec::new();
-        self.stage.meshes(&mut meshes);
+        self.arena.stage.meshes(&mut meshes);
         for p in &self.players {
             p.body.meshes(&mut meshes);
             if let Some(w) = &p.weapon {

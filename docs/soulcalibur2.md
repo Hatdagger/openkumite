@@ -23,6 +23,12 @@ The game reads 24 fighter entries, their costumes, original compressed motion re
 
 This is an early implementation. It has no verified PS2 gameplay parity. The command bindings cover a subset of moves. CPU decisions, attack reach, wall and ring-out behavior, camera, hit effects, music selection and menus are provisional. Some weapon attachments, clothing, transparency, backgrounds and dynamic stage objects render incorrectly. Charade and Inferno rotate through borrowed disciplines with a provisional sequence. Unlock progression, Weapon Master, the complete PS2 mode list, network play and Cross-fight integration remain open.
 
+## Lighting and surfaces
+
+The stage preview and fight use the shared renderer’s PS2 color mode where supported, with filtered mipmaps for tiled surfaces. The decoder now preserves both the upload rectangle and displayed dimensions of rectangular 4-bit textures. Existing packs work without another extraction.
+
+Fighters sample the arena’s ambient and directional light records. A neutral setup covers missing data. The main light drives a shared body and weapon silhouette on the floor, with softer edges and darker contact near the feet. The same projected depths shade occluded vertices. Lamp selection, brightness, highlights and shadows are approximations. The projected shadow uses the height of the floor under the actor, so it can cross ledges or intersect uneven surfaces.
+
 ## Local checks
 
 A desktop build accepts an existing pack directly.
