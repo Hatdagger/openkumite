@@ -1,5 +1,8 @@
-//! Standalone Soulcalibur II prototype. The first three strike bindings per
-//! style are provisional. Timings and model transforms come from the pack.
+//! Local Soulcalibur II simulation driven by PS2 motions and command records.
+mod commands;
+mod grapple;
+use commands::{Commands, Input, GUARD};
+use data::Level;
 mod arena;
 pub mod data;
 pub mod feet;
@@ -40,6 +43,14 @@ pub enum Action {
     Guard,
     Crouch,
     Strike(usize),
+    Reach(usize),
+    Throwing,
+    Recover,
+    Thrown,
+    Repel,
+    Parry,
+    Repelled,
+    Parried,
     Hurt,
 }
 pub struct Actor {
@@ -55,8 +66,10 @@ pub struct Actor {
     /// Recent blade or kicking foot poses, in simulation ticks rather than rendered frames.
     pub swing: std::collections::VecDeque<[Vec3; 2]>,
     prev: Option<Frame>,
+    paired: Option<Frame>,
     landed: bool,
-    buttons: u8,
+    input: Input,
+    follow: Option<(usize, usize)>,
     queue: Option<(usize, usize)>,
 }
 impl Actor {
@@ -88,8 +101,10 @@ impl Actor {
             yaw: 0.,
             swing: Default::default(),
             prev: None,
+            paired: None,
             landed: false,
-            buttons: 0,
+            input: Input::default(),
+            follow: None,
             queue: None,
         })
     }
@@ -107,15 +122,25 @@ impl Actor {
             Action::Crouch => &self.style.crouch,
             Action::Strike(i) => &self.style.strikes[i].clip,
             Action::Hurt => &self.style.impact,
+            Action::Reach(i) => &self.style.throws[i].reach,
+            Action::Throwing | Action::Thrown | Action::Recover => &self.style.idle,
+            Action::Repel => &self.style.defense[0],
+            Action::Parry => &self.style.defense[1],
+            Action::Repelled => &self.style.defense[2],
+            Action::Parried => &self.style.defense[3],
         }
     }
     pub fn pose(&self) -> Frame {
+        if let Some(frame) = &self.paired {
+            return frame.clone();
+        }
         let clip = self.clip();
         let f = clip.sample(self.frame.min(clip.ticks - 1));
+        let blend = if self.action == Action::Recover { 14 } else { 5 };
         if let Some(prev) = &self.prev
-            && self.frame < 5
+            && self.frame < blend
         {
-            prev.blend(&f, (self.frame + 1) as f32 / 5.)
+            prev.blend(&f, (self.frame + 1) as f32 / blend as f32)
         } else {
             f
         }
@@ -127,6 +152,10 @@ impl Actor {
         self.prev = Some(self.pose());
         self.frame = 0;
         self.action = action;
+        self.follow = None;
+        if action == Action::Hurt {
+            self.queue = None;
+        }
         self.swing.clear();
         self.landed = false;
     }
@@ -157,8 +186,7 @@ impl Actor {
         None
     }
     fn step(&mut self, input: Pad, direction: Vec3) {
-        let press = input.buttons & !self.buttons;
-        self.buttons = input.buttons;
+        let key = self.input.read(input, direction.x);
         let walking = (i32::from(input.right) - i32::from(input.left)) as f32 * direction.x.signum();
         let sidestep = (i32::from(input.down) - i32::from(input.up)) as f32;
         let guard = input.buttons & 8 != 0;
@@ -168,21 +196,42 @@ impl Actor {
         if let Some((_, age)) = &mut self.queue {
             *age += 1
         }
-        if press & 7 != 0 && !guard {
-            let button = (press & 7).trailing_zeros() as usize;
-            let offset = if input.down {
-                6
-            } else if walking > 0. {
-                3
-            } else {
-                0
-            };
-            self.queue = Some(((button + offset).min(self.style.strikes.len() - 1), 0));
-        }
         self.frame += 1;
+        if let Some(key) = key {
+            if let Action::Strike(i) = self.action
+                && self.follow.is_none()
+                && let Some(link) = Commands::chain(&self.style.strikes, i, self.frame, key.buttons)
+            {
+                self.follow = Some(link);
+                self.queue = None;
+            } else if matches!(key.buttons, 9 | 10) && matches!(self.action, Action::Idle | Action::Advance | Action::Retreat | Action::Guard | Action::Crouch) {
+                self.set(Action::Reach(usize::from(key.buttons == 10)));
+                self.queue = None;
+            } else if key.buttons == GUARD && matches!(key.direction, 4 | 6) && matches!(self.action, Action::Idle | Action::Advance | Action::Retreat | Action::Guard | Action::Crouch) {
+                self.set(if key.direction == 6 { Action::Repel } else { Action::Parry });
+                self.queue = None;
+            } else if self.follow.is_none()
+                && let Some(i) = self.style.commands.resolve(key)
+            {
+                self.queue = Some((i, 0));
+            }
+        }
+        if let Some((i, at)) = self.follow
+            && self.frame >= at
+        {
+            self.set(Action::Strike(i));
+            self.follow = None;
+            self.frame = 0;
+            self.landed = false;
+            self.swing.clear();
+        }
         let locked = match self.action {
             Action::Strike(i) => self.frame < self.style.strikes[i].duration,
-            Action::Hurt => self.frame < self.style.impact.ticks,
+            Action::Hurt | Action::Reach(_) => self.frame < self.clip().ticks,
+            Action::Repel | Action::Parry => self.frame < self.clip().ticks.clamp(14, 36),
+            Action::Recover => self.frame < 14,
+            Action::Repelled => self.frame < 16,
+            Action::Parried => self.frame < 23,
             _ => false,
         };
         if !locked {
@@ -216,10 +265,27 @@ impl Actor {
         }
         let motion = self.clip().displacement(self.frame);
         let side = Vec3::new(direction.z, 0., -direction.x);
-        if matches!(self.action, Action::Advance | Action::Retreat | Action::Strike(_)) {
+        if matches!(self.action, Action::Advance | Action::Retreat | Action::Strike(_) | Action::Reach(_)) {
             self.position += direction * motion.z.clamp(-0.3, 0.3) + side * motion.x.clamp(-0.3, 0.3);
         }
     }
+}
+
+// None means an attack passes overhead. An unsuccessful Guard Impact has
+// recovery, not the protection of a held guard.
+fn defense(action: Action, frame: usize, level: Level) -> Option<(bool, bool)> {
+    let guard = match action {
+        Action::Guard => level != Level::Low,
+        Action::Crouch => match level {
+            Level::High => return None,
+            Level::Mid => false,
+            _ => true,
+        },
+        Action::Repel if frame <= 8 && matches!(level, Level::High | Level::Mid) => return Some((true, true)),
+        Action::Parry if frame <= 10 && matches!(level, Level::Mid | Level::Low) => return Some((true, true)),
+        _ => false,
+    };
+    Some((guard, false))
 }
 
 // Test the moving segment against a vertical body volume. Sweep through
@@ -270,6 +336,7 @@ pub struct Impact {
     pub level: data::Level,
     pub damage: i32,
     pub guarded: bool,
+    pub deflected: bool,
     pub age: u8,
 }
 impl Impact {
@@ -292,6 +359,7 @@ pub struct Fight {
     pub ring_out: [bool; 2],
     shoe_contact: bool,
     seed: u32,
+    pair: Option<grapple::Pair>,
 }
 impl Fight {
     pub fn load(root: &Path, picks: [usize; 2]) -> Result<Self> {
@@ -314,6 +382,7 @@ impl Fight {
             arena: arena::Arena::load(root, stage)?,
             ring_out: [false; 2],
             shoe_contact: false,
+            pair: None,
             seed: 0x534332,
         };
         this.reset();
@@ -330,6 +399,7 @@ impl Fight {
         self.result = None;
         self.freeze = 0;
         self.finished = 0;
+        self.pair = None;
         self.ring_out = [false; 2];
         self.shoe_contact = false;
         let spacing = self.arena.start_x();
@@ -340,9 +410,11 @@ impl Fight {
             p.life = LIFE;
             p.action = Action::Idle;
             p.frame = 0;
+            p.paired = None;
             p.prev = None;
             p.swing.clear();
-            p.buttons = 0;
+            p.input = Input::default();
+            p.follow = None;
             p.queue = None;
             p.landed = false;
         }
@@ -361,31 +433,88 @@ impl Fight {
         Ok(())
     }
     pub fn cpu(&mut self, i: usize) -> Pad {
+        if self.freeze > 0 || self.result.is_some() || self.pair.is_some() {
+            return Pad::default();
+        }
         let p = &self.actors[i];
         let other = &self.actors[1 - i];
         let v = other.position - p.position;
-        let mut pad = Pad::default();
+        let forward = v.x >= 0.;
         let distance = v.length();
         self.seed = self.seed.wrapping_mul(1664525).wrapping_add(1013904223);
         let coin = self.seed >> 16;
-        if matches!(other.action, Action::Strike(_)) && distance < 2.3 && (self.time / 26 + i).is_multiple_of(4) {
-            pad.buttons = 8
-        // A long stance can stop an approach before the usual attack
-        // distance. Let the CPU strike instead of walking into the block.
+        let mut pad = Pad::default();
+        // Use the same input windows as a player. Release between taps
+        // and never issue an action by editing the opponent's state.
+        if let Action::Strike(id) = p.action {
+            let hit = &p.style.strikes[id];
+            if p.follow.is_none() && distance < 2.4 && coin.is_multiple_of(3) {
+                let mut options = hit.links.iter().filter(|l| l.from > 0 && (l.from..=l.until).contains(&(p.frame + 1)));
+                let count = options.clone().count();
+                if count > 0
+                    && let Some(link) = options.nth((coin as usize / 3) % count)
+                {
+                    pad.buttons = link.button;
+                }
+            }
+            return pad;
+        }
+        if matches!(p.action, Action::Reach(_) | Action::Hurt | Action::Repel | Action::Parry | Action::Repelled | Action::Parried) {
+            return pad;
+        }
+        if let Action::Strike(id) = other.action {
+            let incoming = &other.style.strikes[id];
+            let response = (self.time.saturating_sub(other.frame) + i * 3) % 7;
+            if distance < 2.3 && response < 4 && other.frame >= 4 && other.frame <= incoming.end {
+                if response == 0 && other.frame + 5 >= incoming.start && other.frame + 2 <= incoming.start {
+                    pad.right = if incoming.level == Level::Low { !forward } else { forward };
+                    pad.left = !pad.right;
+                } else if response == 0 && other.frame + 5 < incoming.start {
+                    return pad;
+                } else {
+                    pad.down = incoming.level == Level::Low;
+                }
+                pad.buttons = GUARD;
+                return pad;
+            }
+        }
+        if matches!(other.action, Action::Reach(_)) && other.frame > 7 && (self.time.saturating_sub(other.frame) + i).is_multiple_of(3) {
+            pad.down = true;
+            pad.buttons = GUARD;
         } else if distance > 1.35 && !self.shoe_contact {
-            pad.right = v.x >= 0.;
-            pad.left = !pad.right;
+            pad.right = forward;
+            pad.left = !forward;
             pad.up = v.x.abs() < 0.4;
-        } else if coin.is_multiple_of(11) {
-            pad.buttons = 1 << (coin / 11 % 3);
-            pad.down = coin.is_multiple_of(5);
-            if coin.is_multiple_of(3) {
-                pad.right = v.x >= 0.;
-                pad.left = !pad.right
+        } else if coin.is_multiple_of(5) {
+            let choice = coin / 5;
+            if distance <= 1.55 && (choice.is_multiple_of(10) || (other.action == Action::Guard && choice.is_multiple_of(3))) {
+                pad.buttons = if choice.is_multiple_of(2) { 9 } else { 10 };
+            } else {
+                pad.buttons = 1 << (choice % 3);
+                match (choice / 3) % 13 {
+                    0 | 1 => pad.down = true,
+                    2 | 3 => {
+                        pad.right = forward;
+                        pad.left = !forward;
+                    }
+                    4 => {
+                        pad.right = !forward;
+                        pad.left = forward;
+                    }
+                    5 => pad.up = true,
+                    6 => {
+                        pad.down = true;
+                        pad.right = forward;
+                        pad.left = !forward;
+                    }
+                    7 => pad.buttons = [3, 5, 6][(choice % 3) as usize],
+                    _ => {}
+                }
             }
         }
         pad
     }
+
     pub fn step(&mut self, input: [Pad; 2]) {
         // Tick through hit stop and the post-KO hold. Pause skips step entirely.
         for slot in &mut self.impacts {
@@ -412,6 +541,14 @@ impl Fight {
             return;
         }
         self.time += 1;
+        if self.pair.is_some() {
+            self.advance_pair(input);
+        } else {
+            self.exchange(input);
+        }
+        self.finish_tick();
+    }
+    fn exchange(&mut self, input: [Pad; 2]) {
         let previous = self.actors.each_ref().map(|a| a.position);
         let direction = (self.actors[1].position - self.actors[0].position).try_normalize().unwrap_or(Vec3::X);
         for (i, p) in self.actors.iter_mut().enumerate() {
@@ -419,7 +556,7 @@ impl Fight {
         }
         let delta = self.actors[1].position - self.actors[0].position;
         let mut gap = (0.65 - delta.dot(direction)).max(0.);
-        if delta.length_squared() < 1.65 * 1.65 {
+        if delta.length_squared() < 1.65 * 1.65 && !self.actors.iter().any(|p| matches!(p.action, Action::Reach(_))) {
             let toes = self.actors.each_ref().map(feet::planted);
             gap = gap.max(feet::separation(&toes[0], &toes[1], direction));
         }
@@ -452,7 +589,7 @@ impl Fight {
                     continue;
                 }
                 let defender = &self.actors[1 - i];
-                let guard = matches!(defender.action, Action::Guard | Action::Crouch);
+                let Some((guard, deflected)) = defense(defender.action, defender.frame, hit.level) else { continue };
                 let contact = if matches!(hit.limb, 2 | 4 | 0x10) && !p.swing.is_empty() {
                     let center = defender.position + Vec3::Y * defender.elevation;
                     let Some(point) = swept_contact(&p.swing, center, guard) else { continue };
@@ -470,6 +607,7 @@ impl Fight {
                     level: hit.level,
                     damage: hit.damage,
                     guarded: guard,
+                    deflected,
                     age: 0,
                 });
             }
@@ -478,6 +616,16 @@ impl Fight {
             let Some(hit) = contact else { continue };
             let (damage, guard) = (hit.damage, hit.guarded);
             self.actors[i].landed = true;
+            if hit.deflected {
+                let repel = self.actors[1 - i].action == Action::Repel;
+                let attacker = &mut self.actors[i];
+                attacker.set(Action::Hurt);
+                attacker.position += hit.toward_attacker * if repel { 0.41 } else { 0.16 };
+                self.actors[1 - i].set(if repel { Action::Repelled } else { Action::Parried });
+                self.freeze = 6;
+                self.impacts[1 - i] = Some(hit);
+                continue;
+            }
             let defender = &mut self.actors[1 - i];
             defender.position += direction * (if i == 0 { 1. } else { -1. }) * if guard { 0.08 } else { 0.23 };
             if !guard {
@@ -486,6 +634,7 @@ impl Fight {
                     self.combo_damage = if defender.action == Action::Hurt { self.combo_damage.saturating_add(damage) } else { damage };
                 }
                 defender.life = (defender.life - damage).max(0);
+                defender.queue = None;
                 defender.set(Action::Hurt);
                 defender.frame = 0;
             }
@@ -506,6 +655,16 @@ impl Fight {
             }
             if self.training && (p.life <= 0 || (self.time.is_multiple_of(240) && p.action == Action::Idle)) {
                 p.life = LIFE;
+            }
+        }
+        self.try_grab(input);
+    }
+    fn finish_tick(&mut self) {
+        if self.training && self.pair.is_none() {
+            for actor in &mut self.actors {
+                if actor.life == 0 {
+                    actor.life = LIFE;
+                }
             }
         }
         if !self.training && (self.time >= LIMIT || self.actors.iter().any(|p| p.life == 0)) {

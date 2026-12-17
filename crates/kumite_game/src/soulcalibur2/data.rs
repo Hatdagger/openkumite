@@ -1,4 +1,5 @@
 //! Binding the US version's action, motion and impact tables to the playable subset.
+use super::commands::{self, Commands, Scripts};
 use anyhow::{ensure, Context, Result};
 use glam::{Mat4, Quat, Vec3};
 use ok_soulcalibur2_converter::{
@@ -174,7 +175,7 @@ impl Level {
         match targets {
             0x49 => Self::High,
             0x4b | 0x6f => Self::Mid,
-            0x37 => Self::Low,
+            0x37 | 0x13 => Self::Low,
             _ => Self::Unknown,
         }
     }
@@ -182,6 +183,7 @@ impl Level {
 
 pub struct Attack {
     pub row: usize,
+    pub(super) links: Vec<commands::Link>,
     pub clip: Animation,
     pub start: usize,
     pub end: usize,
@@ -203,6 +205,9 @@ pub struct Style {
     pub back: Animation,
     pub impact: Animation,
     pub strikes: Vec<Attack>,
+    pub(super) commands: Commands,
+    pub(super) throws: [super::grapple::Throw; 2],
+    pub(super) defense: [Animation; 4],
 }
 fn half(b: &[u8], a: usize) -> Result<usize> {
     Ok(u16::from_le_bytes(b.get(a..a + 2).context("truncated move table")?.try_into()?) as usize)
@@ -224,31 +229,71 @@ impl Style {
         let moves = commands.get(word(commands, 48)?..word(commands, 52)?).context("invalid actions")?;
         let hits = commands.get(word(commands, 56)?..word(commands, 60)?).context("invalid impacts")?;
         ensure!(moves.len() % 96 == 0 && hits.len() % 96 == 0, "bad record sizes");
-        let clip = |i: usize| Animation::load(&bank, half(moves, i * 96)?);
+        let code = commands.get(word(commands, 52)?..word(commands, 56)?).context("invalid command scripts")?;
+        let scripts = Scripts::new(moves, code);
+        let routable = half(commands, 42)?;
+        ensure!(routable <= moves.len() / 96 && routable > 0, "invalid local action count");
+        let selectors = scripts.bindings()?;
+        let shared_bytes = record(root, 4, 0)?;
+        let shared_parts = sections(&shared_bytes);
+        let shared = Bank::read(shared_parts.get(1).context("missing common motion bank")?)?;
+        let load = |track: usize| -> Result<Animation> {
+            if track & 0xf000 == 0x1000 {
+                Animation::load(&shared, track & 0xfff)
+            } else {
+                Animation::load(&bank, track)
+            }
+        };
+        let clip = |i: usize| load(half(moves, i * 96)?);
+        let power = commands.get(word(commands, 60)?..word(commands, 64)?).context("throw damage table")?;
+        let throws = super::grapple::Throw::read(&moves[..routable * 96], hits, power, &scripts, load)?;
         let mut strikes = Vec::new();
-        // The basic sequence starts at different rows across the PS2 roster.
-        let first = [191, 181, 183, 176, 192, 181, 198, 193, 178, 187, 282, 204, 181, 191, 199, 182, 185, 191, 191, 191, 177, 176, 189, 182][index];
-        for row in first..moves.len() / 96 {
+        let mut indices = vec![None; routable];
+        let mut seen = vec![false; routable];
+        let mut todo: std::collections::VecDeque<_> = selectors.iter().map(|k| k.1).collect();
+        // Only decode reachable attacks. Stance, helper and reaction rows
+        // share the table, but are not standalone player commands.
+        while let Some(row) = todo.pop_front() {
+            if row >= routable || std::mem::replace(&mut seen[row], true) {
+                continue;
+            }
             let action = &moves[row * 96..][..96];
-            let track = half(action, 0)?;
             let hit = half(action, 88)?;
-            let duration = half(action, 52)?;
-            if track >= bank.count() || hit >= hits.len() / 96 || duration > 180 {
+            if hit >= hits.len() / 96 {
                 continue;
             }
             let r = &hits[hit * 96..][..96];
             let start = half(r, 54)?;
             let end = half(r, 56)?;
             let damage = half(r, 58)? as i32;
-            if start == 0 || start > end || end > duration || !(1..=120).contains(&damage) {
+            if start == 0 || start > end || end > 240 || !(1..=120).contains(&damage) {
                 continue;
             }
-            strikes.push(Attack { row, clip: Animation::load(&bank, track)?, start, end, damage, duration, limb: half(r, 2)? as u16, level: Level::from_targets(half(r, 50)?), arc: Vec::new() });
-            if strikes.len() >= 12 {
-                break;
+            let animation = clip(row)?;
+            let duration = match half(action, 52)? {
+                0xfffe => animation.ticks,
+                t => t,
+            };
+            if !(1..=300).contains(&duration) || start > duration {
+                continue;
             }
+            let links: Vec<_> = commands::links(scripts.get(row)?).filter(|l| l.button & commands::GUARD == 0 && l.row < routable).collect();
+            todo.extend(links.iter().map(|l| l.row));
+            indices[row] = Some(strikes.len());
+            strikes.push(Attack { row, links, clip: animation, start, end: end.min(duration), damage, duration, limb: half(r, 2)? as u16, level: Level::from_targets(half(r, 50)?), arc: Vec::new() });
         }
-        ensure!(strikes.len() >= 6, "missing attack clips");
+        for hit in &mut strikes {
+            hit.links.retain_mut(|link| {
+                if let Some(id) = indices[link.row] {
+                    link.row = id;
+                    return link.switch < hit.duration;
+                }
+                false
+            });
+        }
+        let commands = Commands(selectors.into_iter().filter_map(|(key, row)| Some((key, (*indices.get(row)?)?))).collect());
+        ensure!(commands.0.iter().take(3).map(|(k, _)| k.buttons).eq([1, 2, 4]), "missing primary strikes");
+        let defense = [clip(138)?, clip(146)?, clip(140)?, clip(147)?];
         let idle = clip(0)?;
         let mut scabbards = [None; 2];
         if index == 0 {
@@ -262,7 +307,22 @@ impl Style {
                 scabbards[i] = std::iter::once(&idle).chain(strikes.iter().map(|s| &s.clip)).filter_map(|clip| clip.frames.first()?.weapons[i]).find(|track| track.parent == parent);
             }
         }
-        let mut style = Self { rig: Vec::new(), rest_lift: 0., owner: index, scabbards, idle, guard: clip(5)?, crouch: clip(6)?, forward: clip(42)?, back: clip(43)?, impact: clip(11)?, strikes };
+        let mut style = Self {
+            commands,
+            defense,
+            throws,
+            rig: Vec::new(),
+            rest_lift: 0.,
+            owner: index,
+            scabbards,
+            idle,
+            guard: clip(5)?,
+            crouch: clip(6)?,
+            forward: clip(42)?,
+            back: clip(43)?,
+            impact: clip(11)?,
+            strikes,
+        };
         style.strike_paths(root, body_index)?;
         Ok(style)
     }

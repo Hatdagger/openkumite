@@ -465,8 +465,17 @@ pub fn headless(root: &Path, args: &[String]) -> Result<()> {
             anyhow::ensure!(i < f.actors[0].style.strikes.len(), "unknown move");
             f.actors[0].action = kumite_game::soulcalibur2::Action::Strike(i);
         }
-        for _ in 0..n {
+        let throw = match arg("--throw") {
+            Some("a") if f.training => 9,
+            Some("b") if f.training => 10,
+            None => 0,
+            Some(_) => anyhow::bail!("--throw expects a or b in Practice"),
+        };
+        for frame in 0..n {
             let mut input = if game.mode == 3 { [f.cpu(0), f.cpu(1)] } else { Default::default() };
+            if frame == 0 && throw != 0 {
+                input[0].buttons = throw;
+            }
             if guard {
                 input[1].buttons = 8;
             }

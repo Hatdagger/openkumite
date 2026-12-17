@@ -339,14 +339,39 @@ impl Scene {
     }
     pub fn prepare(&mut self, r: &Renderer, fight: &Fight) -> Result<Camera> {
         let [a, b] = fight.actors.each_ref().map(|p| p.position + Vec3::Y * p.elevation);
-        let target = (a + b) * 0.5 + Vec3::Y * 1.08;
+        let mut target = (a + b) * 0.5 + Vec3::Y * 1.08;
         let separation = a.distance(b);
         let distance = (3.82 + 0.78 * (separation - 1.6).max(0.)).max((separation + 2.5) / (r.aspect() * 0.72));
-        let side = (b - a).cross(Vec3::Y).try_normalize().unwrap_or(Vec3::Z);
+        // During a throw the two roots can cross or coincide. Keep the
+        // original viewing side and frame the airborne and grounded bodies.
+        let mut side = (b - a).cross(Vec3::Y).try_normalize().unwrap_or(Vec3::Z);
+        if side.z < 0. {
+            side = -side;
+        }
+        let mut half_height = 0.;
+        if matches!(fight.actors[0].action, Action::Throwing | Action::Thrown) {
+            let yaw = fight.actors[0].yaw;
+            side = Vec3::new(-yaw.cos(), 0., yaw.sin());
+            if side.z < 0. {
+                side = -side;
+            }
+            let mut top = target.y + 1.08;
+            let mut bottom = target.y - 1.08;
+            for (actor, player) in fight.actors.iter().zip(&self.players) {
+                let frame = actor.pose();
+                for bone in frame.matrices(&player.body.model, actor.world())?.iter().take(21) {
+                    top = top.max(bone.w_axis.y + 0.32);
+                    bottom = bottom.min(bone.w_axis.y - 0.16);
+                }
+            }
+            target.y = (top + bottom) * 0.5;
+            half_height = (top - bottom) * 0.5;
+        }
         // Use a longer lens in the shrine. Preserve the vertical extent as
         // the camera backs away, and keep foreground walls out of the shot.
         let shrine = self.arena.id == 20;
         let (distance, elevation, fov) = if shrine { (distance * 1.52, 0.5, 0.465) } else { (distance, 0.75, 0.66) };
+        let distance = distance.max(half_height / (0.5_f32 * fov).tan() + 0.42);
         let eye = target + side * distance + Vec3::Y * elevation;
         let mut cam = Camera::new(eye, target, fov);
         cam.gamma = true;

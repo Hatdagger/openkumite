@@ -32,6 +32,7 @@ pub fn complete(m: &Value, pack: &dyn Vfs) -> bool {
     m["disc"] == SERIAL
         && m["format"] == 1
         && [0, 5, 12, 20, 21].iter().all(|&i| record(2, i))
+        && record(4, 0)
         && kumite_catalog::SC2_STAGES.iter().all(|&stage| record(3, stage))
         && (0..FIGHTER_IDS.len()).all(|i| {
             let slot = fighter_slot(i);

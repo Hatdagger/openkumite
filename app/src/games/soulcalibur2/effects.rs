@@ -93,7 +93,13 @@ impl Effects {
         let origin = p + eye * 0.22;
         let age = hit.age as f32;
         let fade = (1. - age / 15.).powi(2);
-        let heat = if hit.guarded { Vec3::new(0.32, 0.66, 1.) } else { Vec3::new(1., 0.64, 0.14) };
+        let heat = if hit.deflected {
+            Vec3::new(0.1, 1., 0.42)
+        } else if hit.guarded {
+            Vec3::new(0.32, 0.66, 1.)
+        } else {
+            Vec3::new(1., 0.64, 0.14)
+        };
         let size = 0.8 + (hit.damage as f32 / 65.).min(0.6);
         if hit.age < 7 {
             let strength = 1.25 * (1. - age / 7.) * size;

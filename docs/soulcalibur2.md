@@ -15,13 +15,27 @@ Press Start, choose a mode and select a fighter. On the roster, use the first at
 | Practice | A stationary opponent, replenishing health and damage counters |
 | Watch | Two CPU players |
 
-Movement and buttons follow OpenKumite’s controller bindings. The first three attack buttons select different groups of strikes. Forward and down change the selection. The fourth button guards. Hold down with guard to crouch. Start pauses or resumes a match. Back returns to character selection.
+Movement follows OpenKumite’s controller bindings. The first three buttons are horizontal attack (A), vertical attack (B) and kick (K). The fourth is guard (G). Directions are relative to the opponent. Start pauses or resumes. Back returns to character selection.
+
+| Input | Behavior |
+| --- | --- |
+| Direction + A, B or K | Directional strike |
+| Tap the same direction twice, then attack | Running attack |
+| Hold down + G, release G and attack while down | Crouching attack |
+| Release down + G and attack as the fighter rises | Rising attack |
+| A+B, A+K or B+K | Simultaneous attack where decoded |
+| Forward + G or back + G | Attempt a high/mid repel or mid/low parry |
+| A+G or B+G | Attempt a front throw. Tap the corresponding A or B to escape. |
+
+The command reader follows the US action programs for standing, running, crouching and rising attacks. It reads recognized button and frame checks for follow-ups. For example, try AA, BB or KB with Mitsurugi. Releasing the first button between repeated presses matters. Some moves branch on stances, holds, hits, or other conditions the reader cannot resolve yet. The CPU uses the same input path as the players.
+
+The two basic front throws use the attacker's paired animation tracks, grab timing, damage table and event percentages. Both bodies move around a shared origin. Break windows, recovery, reach, wall adjustment and the timing of Guard Impact are estimates. Side, rear and special throws and complete throw-specific camera work remain open.
 
 ## Scope
 
 The game reads 24 fighter entries, their costumes, original compressed motion records, attack timing and damage tables, floor and wall triangles, terrain meshes and ADX music. The arena picker includes 41 stage records, including alternate versions of the same locations. The two narrow bridge variants start along the deck. Record 398 uses the collision and distant corridors from its matching bridge in 370. Record 316 only supplies a platform, so the renderer uses the surrounding hall from 302 while retaining the platform and its effects. These reconstructions still need comparison with the PS2 in the corresponding modes. Four fighters lack an image in the main portrait bank. Their menu portraits are rendered from the corresponding disc models.
 
-This is an early implementation. It has no verified PS2 gameplay parity. The command bindings cover a subset of moves. CPU decisions, attack reach, wall and ring-out behavior, camera, hit effects, music selection and menus are provisional. Some weapon attachments, clothing, transparency, backgrounds and dynamic stage objects render incorrectly. Charade and Inferno rotate through borrowed disciplines with a provisional sequence. Unlock progression, Weapon Master, the complete PS2 mode list, network play and Cross-fight integration remain open.
+This is an early implementation. It has no verified PS2 gameplay parity. The command bindings cover a subset of moves. Complex stance transitions, charge variations, multi-hit scripts, launchers and juggling are incomplete. CPU decisions, attack reach, wall and ring-out behavior, camera, hit effects, music selection and menus are provisional. Some weapon attachments, clothing, transparency, backgrounds and dynamic stage objects render incorrectly. Charade and Inferno rotate through borrowed disciplines with a provisional sequence. Unlock progression, Weapon Master, the complete PS2 mode list, network play and Cross-fight integration remain open.
 
 ## Lighting and surfaces
 
@@ -67,9 +81,9 @@ Use `--fight` to bypass the menus in an interactive session. Use `--title`, `--s
 
 The second capture reproduces the setup used for comparison with the US disc running in PCSX2 using software rendering. Check the altar direction, starting distance, framing, costumes, shadow contact and Practice counters. The PS2 reference is a quality target. Differences remain in lighting, weapon placement, materials, stage detail and the interface.
 
-To inspect a contact in a desktop capture, use `--practice --distance 1.43 --attack 2 --frames 13` with the fighters and arena above. The distance is in metres. Try `--attack 0` for the horizontal slash or `--attack 1` for the vertical slash. Add `--guard` for a blocking opponent. The close-range options apply to headless Practice.
+To inspect a contact in a desktop capture, use `--practice --distance 1.43 --attack 2 --frames 13` with the fighters and arena above. The distance is in metres. Try `--attack 0` for the horizontal slash or `--attack 1` for the vertical slash. Add `--guard` for a blocking opponent. For a front throw, use `--practice --distance 1.0 --throw a --frames 50` or `--throw b`. The close-range options apply to headless Practice.
 
-For the private tests set `OK_SC2` to an exported pack and `OK_SC2_DISC` to the source ISO. The installation test uses a temporary folder. It also checks that removing an action bank marks that copy incomplete. The private face test checks that different bones reconstruct the same mesh point along shared facial seams. The private fighter tests sample actual costume soles over idle, guard, walking and attack clips on a 25 mm raised floor. They also check guard contacts, a simultaneous knockout and the Practice readout.
+For the private tests set `OK_SC2` to an exported pack and `OK_SC2_DISC` to the source ISO. The installation test uses a temporary folder. It also checks that removing an action bank marks that copy incomplete. The private face test checks that different bones reconstruct the same mesh point along shared facial seams. The private command tests cover the 22 independent fighting styles and both front throws per style. Mitsurugi’s directional and follow-up selections were sampled in the original US game in Practice. His A+G and B+G throws deal 30 + 30 and 18 + 18 + 24 respectively. The private fighter tests sample actual costume soles over idle, guard, walking and attack clips on a 25 mm raised floor. They also check guard contacts, a simultaneous knockout and the Practice readout.
 
 ```sh
 cargo test --release -p kumite_game --lib soulcalibur2 -- --ignored --nocapture
