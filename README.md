@@ -557,7 +557,7 @@ Each game uses its own collision rules and move data.
 
 ## Experimental crossover
 
-To watch [Tekken 3’s EMBU with all 16 VF4 Evolution fighters](docs/crossover.md#tekken-3-embu-with-vf4-evolution), convert both games and run `openkumite --vf4-embu` on desktop. Add `--loop` to repeat the show.
+To watch [Tekken 3’s EMBU with all 16 VF4 Evolution fighters](docs/crossover.md#tekken-3-embu-with-vf4-evolution), convert both games and run `openkumite --vf4-embu` on desktop. Add `--loop` to repeat the show. Add `--embu-stage ttt` or `--embu-stage ttt2` for the enhanced Tag Theater arenas. See the [4K recording command](docs/crossover.md#tag-theater-stages-and-4k-recording).
 
 Choose any two different games in either order. The roster includes Tekken 3,
 Tekken Tag Tournament, Tekken 4, Virtua Fighter 4 Evolution, Dead or Alive 2 Hardcore,

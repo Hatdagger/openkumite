@@ -29,6 +29,20 @@ openkumite --vf4-embu --shot embu.png --frames 600 --size 1280x960
 
 Use `--variant 0`, `1` or `2` to select the source Tekken 3 script. The VF4 roles are the same in all three. The standard attract loop and `--screen embu` still use the Tekken 3 cast when `--vf4-embu` is absent.
 
+### Tag Theater stages and 4K recording
+
+With a Tekken Tag Tournament pack installed, choose either of its two Theater sets. The first uses the EMBU arena and the second uses the EMBU2 arena with its background cast. Both keep the Tekken 3 music, choreography and camera cuts. The Tag pack supplies the scene lighting, shadows, weather and dust at the scripted landings. The camera selects one detail level per floor tile as it moves. Move sparks still use the Tekken 3 effects sheet. The first set follows Theater’s lighting cues with the fight-only lightning disabled.
+
+```sh
+openkumite --vf4-embu --embu-stage ttt
+openkumite --vf4-embu --embu-stage ttt2 --loop
+openkumite --vf4-embu --embu-stage ttt --export-video embu --out show.mp4 --size 3840x2160
+```
+
+The Tag sets use the enhanced look by default. Use `--look original` or an individual graphics option to override it. For a separate Tag export, add `--ttt-pack "$OK_TTT"` pointing at the pack or its `assets` directory. Omit `--embu-stage` to keep the Tekken 3 arena.
+
+Video export records one performance at 60 fps, including the music and the final fade. Use `--frames N` to record a shorter excerpt from the beginning. The example uses 4K. Without `--size` the export uses 1920×1080.
+
 ## Tobal 2
 
 Install a current [Tobal 2 pack](tobal2.md). The picker reads all available

@@ -363,6 +363,7 @@ struct EmbuRun {
     scene: tekken::embu::EmbuScene,
     models: [HashMap<usize, SkinnedModel>; 2],
     guests: Option<vf4front::embu::Show>,
+    tag_stage: Option<games::tekken::embu_stage::TagStage>,
 }
 
 /// Tekken 4 as the main game: its fight (Steve and Paul by their own moves, [`kumite_game::tekken::t4`]) and their GPU models.
@@ -5592,7 +5593,10 @@ impl App {
         let data = self.embu_data.clone().context("no attract.json embu")?;
         let r = self.renderer.take().context("no renderer")?;
         let result = (|| -> Result<()> {
-            let mut stage = self.stage_scene(&r, data.stage);
+            let mut stage = match self.embu.as_mut().and_then(|run| run.tag_stage.as_mut()) {
+                Some(tag) => tag.scene(&r, &self.assets.root)?,
+                None => self.stage_scene(&r, data.stage),
+            };
             stage.models.clear();
             if let Some(guests) = self.embu.as_mut().and_then(|run| run.guests.as_mut()) {
                 guests.upload(&r);
@@ -5607,7 +5611,7 @@ impl App {
                     }
                 }
                 log::info!("embu variant {}: {} characters", self.attract.variant, scene.characters.len());
-                self.embu = Some(EmbuRun { scene, models, guests: None });
+                self.embu = Some(EmbuRun { scene, models, guests: None, tag_stage: None });
             }
             if let Some(v) = self.vfx.as_mut() {
                 v.clear();
@@ -6051,6 +6055,10 @@ impl App {
         let eye = run.scene.camera().0;
         let events = run.scene.events.clone();
         let models = run.scene.models;
+        let mut arena = run.tag_stage.as_mut().and_then(|t| t.effects.as_deref_mut()).map(|e| &mut e.arena);
+        if let Some(v) = arena.as_deref_mut() {
+            v.tick();
+        }
         for e in events {
             match e {
                 tekken::embu::EmbuEvent::Music(id) => {
@@ -6059,7 +6067,7 @@ impl App {
                     }
                 }
                 tekken::embu::EmbuEvent::GroundImpact(p) => {
-                    if let Some(v) = self.vfx.as_mut() {
+                    if let Some(v) = arena.as_deref_mut().or(self.vfx.as_mut()) {
                         v.ground_at(p);
                     }
                 }
@@ -6084,6 +6092,9 @@ impl App {
                         a.music(None);
                     }
                     run.scene.rewind();
+                    if let Some(v) = arena {
+                        v.clear();
+                    }
                     if let Some(v) = self.vfx.as_mut() {
                         v.clear();
                     }
@@ -8122,15 +8133,7 @@ impl App {
                     }
                 }
                 let (e, t, fov_y) = s.camera();
-                let mut cam = Camera::new(e, t, fov_y);
-                cam.sky = glam::Mat4::from_translation(glam::Vec3::new(0.0, -scene.sky_base_y, 0.0));
-                cam.sky_y_scale = scene.sky_y_scale;
-                cam.sky_first = scene.sky_first;
-                cam.sky_cull = !scene.sky_model || scene.sky_cull;
-                cam.sky_depth = scene.sky_model;
-                cam.sky_scene = scene.sky_model && !scene.sky_floor_depth;
-                cam.background = Some(scene.background);
-                scene_lighting(&mut cam, scene);
+                let mut cam = theater_camera(e, t, fov_y, scene);
                 // op 10's effect and op 16's beam light the actors too (0x3531F0 from 0x3A2BC0 / 0x3A8C50; PCSX2's
                 // ending 28: Jin red in his lightning)
                 cam.hit_light = self.vfx.as_ref().and_then(|v| v.hit_light()).map(|(c, k, p)| (c.map(|x| x * k), p));
@@ -8184,16 +8187,7 @@ impl App {
                 }
                 let fov_y = tekken::view_camera(&kumite_sim::camera::View { h: 500, ..Default::default() }).2;
                 let (e, t) = run.scene.camera();
-                let mut cam = Camera::new(e, t, fov_y);
-                cam.sky = glam::Mat4::from_translation(glam::Vec3::new(0.0, -scene.sky_base_y, 0.0));
-                cam.sky_y_scale = scene.sky_y_scale;
-                cam.sky_first = scene.sky_first;
-                // (an arcade stage's model: both sides of its faces)
-                cam.sky_cull = !scene.sky_model || scene.sky_cull;
-                cam.sky_depth = scene.sky_model;
-                cam.sky_scene = scene.sky_model && !scene.sky_floor_depth;
-                cam.background = Some(scene.background);
-                scene_lighting(&mut cam, scene);
+                let cam = theater_camera(e, t, fov_y, scene);
                 (cam, Vec::new())
             }
             // Tekken Bowl: its bowler, the hall's model as it stands (not following anyone), its camera
@@ -8498,7 +8492,20 @@ impl App {
         {
             // (Tekken Tag's dust: blended at its texture's alpha, as the arenas' soft particles)
             let (atlas, mut others): (Vec<_>, Vec<_>) = v.sprites().into_iter().partition(|s| s.sheet == 0);
-            effect_quads(&atlas, v.atlas(), &cam, &mut p_alpha, &mut p_add, &mut soft_alpha);
+            let arena_grid = if let Some(fx) = self.embu.as_ref().and_then(|run| run.tag_stage.as_ref()).and_then(|stage| stage.effects.as_deref()) {
+                if !atlas.is_empty() {
+                    let (mut half, mut add, mut alpha) = (Vec::new(), Vec::new(), Vec::new());
+                    effect_quads(&atlas, v.atlas(), &cam, &mut half, &mut add, &mut alpha);
+                    alpha.extend(half);
+                    sheets.push((fx.moves.clone(), alpha, add, Vec::new()));
+                }
+                let grid = fx.arena.atlas();
+                effect_quads(&fx.arena.sprites(), grid, &cam, &mut p_alpha, &mut p_add, &mut soft_alpha);
+                grid
+            } else {
+                effect_quads(&atlas, v.atlas(), &cam, &mut p_alpha, &mut p_add, &mut soft_alpha);
+                v.atlas()
+            };
             // (Tekken Tag's characters' own sheets, filtered as the PS2 does; Tekken 2's sparks' as the PS1's cells)
             let smooth = self.roster.ttt.is_some();
             others.sort_by_key(|s| s.sheet);
@@ -8536,7 +8543,7 @@ impl App {
                 let mut behind: Vec<_> = moved.filter(|s| (s.pos - cam.eye).dot(forward) >= far).collect();
                 // (the snow: its own VU1 program, in front of the fighters too)
                 behind.extend(w.snow(cam.eye, forward));
-                effect_quads(&behind, v.atlas(), &cam, &mut soft_alpha, &mut soft_add, &mut Vec::new());
+                effect_quads(&behind, arena_grid, &cam, &mut soft_alpha, &mut soft_add, &mut Vec::new());
             }
         }
         // Tekken 4's hits, guards and the moves' sparks ([`kumite_game::tekken::t4::fx`])
@@ -9823,6 +9830,27 @@ fn pulse_colour(a: [u8; 3], b: [u8; 3], step: u32, frame: u64) -> [u8; 3] {
     std::array::from_fn(|k| (i32::from(a[k]) + ((i32::from(b[k]) - i32::from(a[k])) * f + 0x200) / 1024).clamp(0, 255) as u8)
 }
 
+// Tag exports every detail level of each tile at the same height.
+// Both fights and fixed-origin Theater shots must select just one.
+fn floor_window(cam: &mut Camera, scene: &Scene, mid: glam::Vec3) {
+    cam.floor_levels =
+        scene.floor_levels.map(|l| kumite_render::FloorLevels { limits: l.limits, half: l.half, cell: l.cell, window: l.window.unwrap_or([0.0; 2]), reach: l.reach, centre: [mid.x, mid.z] });
+}
+
+fn theater_camera(eye: glam::Vec3, target: glam::Vec3, fov_y: f32, scene: &Scene) -> Camera {
+    let mut cam = Camera::new(eye, target, fov_y);
+    cam.sky = glam::Mat4::from_translation(glam::Vec3::new(0.0, -scene.sky_base_y, 0.0));
+    cam.sky_y_scale = scene.sky_y_scale;
+    cam.sky_first = scene.sky_first;
+    cam.sky_cull = !scene.sky_model || scene.sky_cull;
+    cam.sky_depth = scene.sky_model;
+    cam.sky_scene = scene.sky_model && !scene.sky_floor_depth;
+    cam.background = Some(scene.background);
+    floor_window(&mut cam, scene, glam::Vec3::ZERO);
+    scene_lighting(&mut cam, scene);
+    cam
+}
+
 fn scene_lighting(cam: &mut Camera, scene: &Scene) {
     cam.light = scene.light;
     if let Some(l) = cam.light.as_mut()
@@ -9994,8 +10022,7 @@ fn stage_view(cam: &mut Camera, scene: &Scene, pair: [glam::Vec3; 2], free_cam: 
         let h = n * tile / 2.0;
         cam.floor_clip = Some([cx - h, cx + h, cz - h, cz + h]);
     }
-    cam.floor_levels =
-        scene.floor_levels.map(|l| kumite_render::FloorLevels { limits: l.limits, half: l.half, cell: l.cell, window: l.window.unwrap_or([0.0; 2]), reach: l.reach, centre: [mid.x, mid.z] });
+    floor_window(cam, scene, mid);
     // the floor is laid around the midpoint (0x8004994C), so the arena never ends
     if let Some([px, pz]) = scene.floor_period {
         let snap = |v: f32, p: f32| (v / p).round() * p;
@@ -11076,13 +11103,20 @@ impl App {
 #[cfg(not(target_arch = "wasm32"))]
 fn export_video(app: &mut App, id: &str, frames: u64, out: &Path, (width, height): (u32, u32), hud: bool, free_cam: Option<debug::FreeCam>) -> Result<()> {
     // `--export-video fight --frames N`: the sandbox's fight as the command line sets it (Tekken Tag's has no replays)
-    let entry = if id == "fight" || id == "t4" { None } else { Some(replay::list().into_iter().find(|e| e.id == id || id == "latest").with_context(|| format!("no replay {id}"))?) };
+    let embu = id == "embu";
+    anyhow::ensure!(embu == app.embu.is_some(), "use --vf4-embu and --export-video embu together when recording the show");
+    let entry = if id == "fight" || id == "t4" || embu { None } else { Some(replay::list().into_iter().find(|e| e.id == id || id == "latest").with_context(|| format!("no replay {id}"))?) };
     let total = entry.as_ref().map_or(frames, |e| e.file.steps);
     let mut r = Renderer::headless(width, height)?;
     // (the picture at the video's size: the 3D at 1x, whatever the window's scale)
     r.set_settings(kumite_render::RenderSettings { scale: 1.0, ..app.graphics.render() });
     app.egui = Some(EguiLayer::new(r.device(), r.overlay_format(), None));
     app.audio = Some(audio::Audio::capture());
+    if embu {
+        app.renderer = Some(r);
+        app.start_embu()?;
+        return record_video(app, total, out, width, height, free_cam);
+    }
     // (`t4`: Tekken 4 from its front end, `--screen t4front`; its fight at once without one, or with `--screen t4`: the
     // command line's fight, `--practice`, `--start` and the pads too)
     if id == "t4" {
@@ -11112,7 +11146,9 @@ fn export_video(app: &mut App, id: &str, frames: u64, out: &Path, (width, height
 fn record_video(app: &mut App, mut total: u64, out: &Path, width: u32, height: u32, free_cam: Option<debug::FreeCam>) -> Result<()> {
     use std::io::Write;
     app.debug.free_cam = free_cam;
-    let mut all = total + video::FPS;
+    // The EMBU script ends with its own fade. Do not hold another
+    // second on white as we do for the last frame of a match.
+    let mut all = if app.embu.is_some() { total } else { total + video::FPS };
     // a long video in parts of [`video::PART`] frames, `NAME_partK.mp4` (the MP4's media box is 32-bit: a file stays
     // under 4 GB at the full rate)
     let parts = all.div_ceil(video::PART);
@@ -12022,6 +12058,9 @@ Game:
 Straight into a mode (debugging; past the menus):
   --vf4-embu                   Tekken 3's EMBU with the VF4 Evolution cast, play once and exit
   --vf4-pack DIR               use a separate VF4 pack with --vf4-embu
+  --embu-stage t3|ttt|ttt2     arena for --vf4-embu. Both Tag Theater sets default to enhanced graphics
+  --ttt-pack DIR               use a separate Tekken Tag pack with --embu-stage ttt or ttt2
+  --export-video embu          record --vf4-embu once, with sound. Use --out FILE.mp4 and optionally --size WxH
   --loop                       repeat the VF4 EMBU until Start or Escape
   --mode crossover             mixed matches between games, see docs/crossover.md
   --mode NAME                  arcade, vs, practice, time-attack, survival, ball, force, tag-free, tag-teams,
@@ -12329,7 +12368,19 @@ fn new_tekken(title: kumite_catalog::Game, root: std::path::PathBuf, args: Vec<S
     menu::set_difficulty(records.difficulty);
     menu::set_rules(records.rules.unwrap_or(menu::RULES));
     ttt::set_progress(records.ttt.clone());
-    let graphics = records.graphics.clone().with_args(|n| arg(n), |n| flag(n))?;
+    let tag_stage = if flag("--embu-stage") || flag("--ttt-pack") {
+        anyhow::ensure!(flag("--vf4-embu"), "--embu-stage and --ttt-pack require --vf4-embu");
+        let choice = arg("--embu-stage").context("specify --embu-stage ttt or ttt2 to load a Tag arena")?;
+        let pack = flag("--ttt-pack").then(|| arg("--ttt-pack").map(std::path::PathBuf::from).context("--ttt-pack needs a directory")).transpose()?;
+        games::tekken::embu_stage::TagStage::load(&assets.root, pack, &choice)?
+    } else {
+        None
+    };
+    let mut graphics = records.graphics.clone();
+    if tag_stage.is_some() {
+        graphics.enhance = graphics::Enhance::ENHANCED;
+    }
+    let graphics = graphics.with_args(|n| arg(n), |n| flag(n))?;
     let graphics_preset = arg("--graphics").map(|p| graphics::Preset::parse(&p)).transpose()?;
     let mut app = Box::new(App {
         title,
@@ -12602,7 +12653,7 @@ fn new_tekken(title: kumite_catalog::Game, root: std::path::PathBuf, args: Vec<S
             app.assets.root.join("packs/vf4/assets")
         };
         let guests = vf4front::embu::Show::load(&scene, &dir, flag("--loop"))?;
-        app.embu = Some(EmbuRun { scene, models: Default::default(), guests: Some(guests) });
+        app.embu = Some(EmbuRun { scene, models: Default::default(), guests: Some(guests), tag_stage });
         app.screen = None;
     }
     // the attract loop from its first step (boot: request_scene(3))
@@ -12623,7 +12674,15 @@ fn new_tekken(title: kumite_catalog::Game, root: std::path::PathBuf, args: Vec<S
         let out = arg("--out").context("--export-video ID --out FILE.mp4")?;
         let size = arg("--size").map_or(Ok((1920, 1080)), |s| s.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))).context("--size WIDTHxHEIGHT"))?;
         let free_cam = app.debug.free_cam;
-        let frames = arg("--frames").and_then(|f| f.parse().ok()).unwrap_or(600);
+        let frames = if let Some(run) = app.embu.as_ref() {
+            let data = &run.scene.data;
+            let length = u64::try_from(i64::from(data.wait_frames) + i64::from(data.end_frame) + 1).context("invalid EMBU duration")?;
+            let frames = arg("--frames").map(|f| f.parse::<u64>()).transpose().context("invalid --frames")?.unwrap_or(length);
+            anyhow::ensure!(frames > 0 && frames <= length, "EMBU recording length must be between 1 and {length} frames");
+            frames
+        } else {
+            arg("--frames").and_then(|f| f.parse().ok()).unwrap_or(600)
+        };
         return export_video(&mut app, &id, frames, Path::new(&out), size, !flag("--no-hud"), free_cam).map(|()| None);
     }
     #[cfg(not(target_arch = "wasm32"))]
