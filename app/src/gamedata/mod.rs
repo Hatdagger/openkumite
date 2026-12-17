@@ -229,6 +229,7 @@ const RED: Color32 = Color32::from_rgb(255, 107, 107);
 /// Keep the browser's conversion messages in web/index.html in sync.
 pub fn release_stage(p: Part) -> Option<&'static str> {
     match p {
+        Part::Sc2 => Some("PROTOTYPE"),
         Part::Vf4 | Part::Tobal2 | Part::Doa2 | Part::Br1 | Part::Br2 | Part::Br3 => Some("ALPHA"),
         _ => None,
     }
@@ -261,6 +262,7 @@ fn part_about(p: Part) -> &'static str {
         Part::Br1 => "PlayStation, USA (SCUS-94199). Four fighters and eleven stages. Also requires Bloody Roar 2.",
         Part::Br2 => "PlayStation, USA (SCUS-94424). Optional fighters and stages from Bloody Roar if installed.",
         Part::Br3 => "PlayStation 2, USA (SLUS-20212) or Europe (SLES-50203). Local multiplayer.",
+        Part::Sc2 => "PlayStation 2, USA (SLUS-20643). Native prototype. Choose an ISO or a 7z archive of your disc.",
         Part::Tobal2 => "PlayStation, Japan (SLPM-86033). Tournament, VS, Quest and multiplayer. Choose the disc CUE with its BIN beside it.",
         Part::Doa2 => "PlayStation 2, USA (SLUS-20071) or Japan (SLPS-25026).",
     }
@@ -272,7 +274,7 @@ fn part_input(p: Part, folders: bool) -> &'static str {
         (Part::Arcade, true) => "Choose the folder that holds its ROM set, MAME's tekken3.zip: a folder of its own, not Download itself.",
         (Part::Arcade, false) => "Choose its ROM set: MAME's tekken3.zip.",
         (Part::Br1 | Part::Br2 | Part::Br3, false) => "Choose its .cue with the .bin files beside it, or a .bin, .iso, .chd, .zip or .7z file.",
-        (Part::Ttt | Part::T4 | Part::Vf4 | Part::Tobal2 | Part::Doa2, false) => "Choose its disc image: the .cue (its .bin file beside it), .iso, .chd, or a .zip of it.",
+        (Part::Ttt | Part::T4 | Part::Vf4 | Part::Sc2 | Part::Tobal2 | Part::Doa2, false) => "Choose its disc image: the .cue (its .bin file beside it), .iso, .chd, or a .zip of it.",
         (_, true) => "Choose the folder that holds its disc image (a folder of its own, not Download itself): .cue with its .bin files, .chd, .iso, .pbp, or a .zip or .7z of them.",
         _ => "Choose its disc image: the .cue (its .bin files beside it), .chd, .iso, .pbp, .ccd, .mds, .ecm, or a .zip, .7z, .tar, .gz, .xz or .zst of it.",
     }
@@ -296,7 +298,7 @@ pub fn optional(p: Part) -> &'static [(&'static str, &'static str, u64)] {
         Part::T2 => &[("endings", "ENDING MOVIES", 267_000_000), ("music", "MUSIC", 668_000_000)],
         Part::Ttt => &[("endings", "ENDINGS", 178_000_000), ("opening", "OPENING MOVIE", 89_000_000), ("movies", "ARCADE MOVIE", 30_000_000), ("music", "MUSIC", 209_000_000)],
         Part::T4 => &[("music", "MUSIC", 230_000_000), ("movies", "MOVIES", 2_000_000_000)],
-        Part::Cs | Part::Arcade | Part::Vf4 | Part::Tobal2 | Part::Doa2 | Part::Br1 | Part::Br2 | Part::Br3 => &[],
+        Part::Cs | Part::Arcade | Part::Vf4 | Part::Sc2 | Part::Tobal2 | Part::Doa2 | Part::Br1 | Part::Br2 | Part::Br3 => &[],
     }
 }
 
@@ -846,7 +848,7 @@ impl Screen {
             // A player may convert a standalone game from its pack row without
             // changing Main game first. Launch the game named on this screen.
             let game = match o.kind {
-                Kind::Convert(p @ (Part::Br3 | Part::Tobal2 | Part::Doa2)) if p != status.main => Some(p),
+                Kind::Convert(p @ (Part::Br3 | Part::Sc2 | Part::Tobal2 | Part::Doa2)) if p != status.main => Some(p),
                 _ => None,
             };
             if o.ok {

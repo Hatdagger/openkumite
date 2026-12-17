@@ -17,6 +17,7 @@ br3-converter = ["converter", "dep:ok_br3_converter"]
 netplay-webrtc = ["kumite_net/netplay-webrtc"]
 
 [dependencies]
+ok_soulcalibur2_converter.workspace = true
 ok_tobal2_converter.workspace = true
 kumite_catalog.workspace = true
 kumite_br_packs.workspace = true

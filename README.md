@@ -9,7 +9,7 @@ Conversion is built in. The repository contains no game data.
 
 ## Games
 
-The launcher lists nine games and **Cross-fight** on Windows, macOS, Linux, Android and the web.
+The launcher lists ten games and **Cross-fight** on Windows, macOS, Linux, Android and the web.
 On Android, choose your disc image in **Game data**. The browser build needs WebGPU or WebGL 2, local
 storage and enough space for the converted files. Each device keeps its own copy.
 
@@ -24,6 +24,7 @@ storage and enough space for the converted files. Each device keeps its own copy
 | Bloody Roar 2 | **alpha** | PlayStation, USA (SCUS-94424) |
 | Bloody Roar 3 | **alpha** | PlayStation 2, USA (SLUS-20212) or Europe (SLES-50203) |
 | [Tobal 2](docs/tobal2.md) | **playable prototype**, Tournament, VS, Training, local and online 2v2, free-for-all and co-op Quest | PlayStation, Japan (SLPM-86033, tested with English v1.01b) |
+| [Soulcalibur II](docs/soulcalibur2.md) | **native prototype**, local Arcade, Versus, Practice and Watch | PlayStation 2, USA (SLUS-20643) |
 
 You can also [play Kasumi vs. Jenny or Bakuryu vs. Yoshimitsu](#experimental-crossover). [Two-player netplay](docs/crossover.md#two-player-netplay) is experimental.
 
@@ -47,6 +48,7 @@ The [launcher guide](#changing-launch-requirements) describes what is implemente
 | [`kumite_game::tekken`](crates/kumite_game/src/tekken) | Tekken 3, Tag Tournament and Tekken 4, including shared bouts, actors, Force and effects |
 | [`kumite_game::virtua_fighter::vf4`](crates/kumite_game/src/virtua_fighter/vf4) | Virtua Fighter 4 Evolution fight rules, rig evaluation and training |
 | [`kumite_game::tobal2`](crates/kumite_game/src/tobal2) | Tobal 2 action playback, pose targets, group fights, Quest and Cross-fight |
+| [`kumite_game::soulcalibur2`](crates/kumite_game/src/soulcalibur2) | Soulcalibur II motion playback and standalone two-fighter simulation |
 | [`kumite_game::dead_or_alive::doa2`](crates/kumite_game/src/dead_or_alive/doa2) | Dead or Alive 2 Hardcore fight rules, stage transitions and camera |
 | [`kumite_game::bloody_roar`](crates/kumite_game/src/bloody_roar) | Bloody Roar 1–3 fight logic, menus, deterministic sessions, replays and PS2 machine |
 | `crates/kumite_br_packs/` | Disc readers and pack writers shared by the native and browser conversion jobs |
@@ -93,6 +95,7 @@ the conversion log or drop a disc image onto the corresponding game.
 | Tekken 4 (PlayStation 2, Europe, SCES-50878) | its disc image and the Tekken Tag Tournament pack | Tekken 4 and 12 optional arenas for Tag Tournament. Enable them in **Options → Game options → Tekken 4 arenas**. |
 | Virtua Fighter 4 Evolution (PlayStation 2, USA, SLUS-20616) | its disc image | a game of its own, in **alpha**. |
 | Tobal 2 (PlayStation, Japan) | its disc image | [Native modes and save progress](docs/tobal2.md). Convert again for all 200 entries, 15 arenas and 106 recorded fights. |
+| Soulcalibur II (PlayStation 2, USA) | ISO or 7z of the US disc | [Native prototype and limitations](docs/soulcalibur2.md) |
 | Dead or Alive 2 Hardcore (PlayStation 2, USA or Japan) | its disc image | a game of its own, in **alpha**. Adds DOA2 fighters and stages to crossover matches. |
 | Bloody Roar (PlayStation, USA, SCUS-94199) | its disc image and the Bloody Roar 2 pack | Four fighters and eleven stages in a dedicated versus mode. Also adds them to Bloody Roar 2. |
 | Bloody Roar 2 (PlayStation, USA, SCUS-94424) | its disc image | Bloody Roar 2 and the base pack for Bloody Roar. |
@@ -253,6 +256,7 @@ packs/t4/                                  Tekken 4 (a game of its own over Tekk
 packs/vf4/                                 Virtua Fighter 4 Evolution (a game of its own: its `assets/` its game data)
 packs/doa2/                                Dead or Alive 2 Hardcore
 packs/tobal2/                              Tobal 2 match pack
+packs/sc2/                                 Soulcalibur II pack
 packs/br1/                                 Bloody Roar fighters and stages
 packs/br2/                                 Bloody Roar 2, also required for the Bloody Roar entry
 packs/br3/                                 Bloody Roar 3 (US or European edition)

@@ -1,0 +1,44 @@
+# Soulcalibur II
+
+The native prototype runs a local match from a US PlayStation 2 disc (SLUS-20643). In **Game data → Main game**, choose **Soulcalibur II (prototype)**, select your ISO or 7z archive and choose **Play** when conversion finishes. The converted files use about 1.12 GB. An archive needs extra space while it is unpacked.
+
+The [standalone converter](https://github.com/openkumite/ok_soulcalibur2_converter) also creates an offline gallery. Open its `index.html` to inspect the export. The game only needs the `pack` directory. Keep disc images, extracted data and galleries private.
+
+## Playing
+
+Press Start, choose a mode and select a fighter. In Versus, both players can select at once. In Practice and Watch, select both fighters in turn. Choose an arena with the directional controls and press Start to play.
+
+| Mode | Available now |
+| --- | --- |
+| Arcade | A provisional eight-match ladder against the CPU |
+| Versus | Two local players on gamepads or split keyboard |
+| Practice | A stationary opponent and replenishing health |
+| Watch | Two CPU players |
+
+Movement and buttons follow OpenKumite’s controller bindings. The first three attack buttons select different groups of strikes. Forward and down change the selection. The fourth button guards. Hold down with guard to crouch. Start pauses or resumes a match. Back returns to character selection.
+
+## Scope
+
+The game reads 24 fighter entries, their costumes, original compressed motion records, attack timing and damage tables, floor and wall triangles, terrain meshes and ADX music. The arena picker includes 41 stage records, including alternate versions of the same locations. Four fighters lack an image in the main portrait bank. Their menu portraits are rendered from the corresponding disc models.
+
+This is an early implementation. It has no verified PS2 gameplay parity. The command bindings cover a subset of moves. CPU decisions, attack reach, wall and ring-out behavior, camera, hit effects, music selection and menus are provisional. Some weapon attachments, clothing, transparency, backgrounds and dynamic stage objects render incorrectly. Charade and Inferno rotate through borrowed disciplines with a provisional sequence. Unlock progression, Weapon Master, the complete PS2 mode list, network play and Cross-fight integration remain open.
+
+## Local checks
+
+A desktop build accepts an existing pack directly.
+
+```sh
+cargo run --release -p openkumite --bin openkumite -- --sc2 "$OK_SC2"
+target/release/openkumite --sc2 "$OK_SC2" --watch --p1 MITSURUGI --p2 TAKI --arena 48 --frames 267 --shot fight.png
+```
+
+Use `--fight` to bypass the menus in an interactive session. Use `--title`, `--select` or `--stages` with `--shot` to inspect a menu. The `--arena` argument takes an OLK record number.
+
+For the private tests set `OK_SC2` to an exported pack and `OK_SC2_DISC` to the source ISO. The installation test uses a temporary folder. It also checks that removing an action bank marks that copy incomplete.
+
+```sh
+cargo test --release -p kumite_game --lib soulcalibur2 -- --ignored --nocapture
+cargo test --release -p openkumite --lib soulcalibur2_disc_to_playable_session -- --ignored --nocapture
+```
+
+The ordinary launch tests use synthetic pack inventories and require no disc.

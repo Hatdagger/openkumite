@@ -6,6 +6,8 @@ pub(crate) mod crossover;
 pub(crate) mod dead_or_alive;
 #[cfg(any(target_arch = "wasm32", target_os = "android"))]
 pub(crate) mod mobile;
+mod native;
+pub(crate) mod soulcalibur2;
 pub(crate) mod tekken;
 pub(crate) mod tobal2;
 pub(crate) mod virtua_fighter;
@@ -53,6 +55,22 @@ pub(crate) enum Session {
     VirtuaFighter(Box<virtua_fighter::vf4front::Play>),
     DeadOrAlive(Box<dead_or_alive::doa2play::Play>),
     Tobal(Box<tobal2::Play>),
+    Soulcalibur(Box<soulcalibur2::Play>),
+}
+
+// Keep each game's large temporary values out of the other games' startup
+// stacks. Tekken's first render also needs room for the shader compiler.
+#[inline(never)]
+fn start_native<G>(launcher: Option<Launcher<'_>>, create: impl FnOnce() -> Result<native::Host<G>>) -> Result<Box<native::Host<G>>>
+where
+    native::Host<G>: native::Runtime,
+{
+    let mut app = Box::new(create()?);
+    if let Some(mut l) = launcher {
+        let (w, r) = l.surface()?;
+        app.attach(w, r);
+    }
+    Ok(app)
 }
 
 impl Session {
@@ -106,14 +124,8 @@ impl Session {
                 }
                 Self::DeadOrAlive(app)
             }
-            Family::Tobal => {
-                let mut app = Box::new(tobal2::Play::new(&root, args)?);
-                if let Some(mut l) = launcher {
-                    let (w, r) = l.surface()?;
-                    app.attach(w, r);
-                }
-                Self::Tobal(app)
-            }
+            Family::Tobal => Self::Tobal(start_native(launcher, || tobal2::Play::new(&root, args))?),
+            Family::Soulcalibur => Self::Soulcalibur(start_native(launcher, || soulcalibur2::Play::new(&root, args))?),
         };
         Ok(Some(session))
     }
@@ -155,6 +167,14 @@ impl Session {
                 #[cfg(target_os = "android")]
                 suspended: app.suspended,
             }),
+
+            Self::Soulcalibur(app) if app.game_data => Some(ReturnToData {
+                window: app.window.take(),
+                renderer: app.renderer.take(),
+                message: app.message.take(),
+                #[cfg(target_os = "android")]
+                suspended: app.suspended,
+            }),
             _ => None,
         }
     }
@@ -165,6 +185,7 @@ impl Session {
             Self::VirtuaFighter(app) => app.result(),
             Self::DeadOrAlive(app) => app.result(),
             Self::Tobal(app) => app.result(),
+            Self::Soulcalibur(app) => app.result(),
             _ => Ok(()),
         }
     }
@@ -176,6 +197,7 @@ impl Session {
             Self::VirtuaFighter(app) => app.as_mut(),
             Self::DeadOrAlive(app) => app.as_mut(),
             Self::Tobal(app) => app.as_mut(),
+            Self::Soulcalibur(app) => app.as_mut(),
         }
     }
 }

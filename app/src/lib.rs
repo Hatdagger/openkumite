@@ -11855,6 +11855,13 @@ pub fn main() -> Result<()> {
         return run(kumite_catalog::Game::T3, Default::default(), Default::default(), args);
     }
     let env = |k: &str| std::env::var_os(k);
+    if let Some(dir) = args.windows(2).find(|pair| pair[0] == "--sc2").map(|pair| std::path::PathBuf::from(&pair[1])) {
+        if args.iter().any(|s| matches!(s.as_str(), "--frames" | "--shot")) {
+            return games::soulcalibur2::headless(&dir, &args);
+        }
+        let data = env("OPENKUMITE_ASSETS").map(std::path::PathBuf::from).or_else(|| assetdir::user_place(&env, std::env::consts::OS)).unwrap_or_else(|| dir.clone());
+        return run(kumite_catalog::Game::Sc2, data, dir, args);
+    }
     if let Some(dir) = args.windows(2).find(|pair| pair[0] == "--tobal2").map(|pair| std::path::PathBuf::from(&pair[1])) {
         if args.iter().any(|s| matches!(s.as_str(), "--frames" | "--shot")) {
             return games::tobal2::headless(&dir, &args);
@@ -11886,6 +11893,9 @@ pub fn main() -> Result<()> {
         return datascreen::Root::data(root, args).run();
     }
     let game_root = packs::game_root(&root, state.game);
+    if state.game == packs::Game::Sc2 && args.iter().any(|s| matches!(s.as_str(), "--frames" | "--shot")) {
+        return games::soulcalibur2::headless(&game_root, &args);
+    }
     if state.game == packs::Game::Tobal2 && args.iter().any(|s| matches!(s.as_str(), "--frames" | "--shot")) {
         return games::tobal2::headless(&game_root, &args);
     }
@@ -12042,6 +12052,7 @@ Debug and testing:
   --ko-boss                    the boss falls at once (testing)
 
 Headless (no window; the save is not written):
+  --sc2 DIR                    open a Soulcalibur II (USA) pack. Use --vs or --watch for local matches
   --tobal2 DIR                 open Tournament and VS from a Tobal 2 match pack or full export
   --vs                         open Tobal 2 two-player character select
   --title, --select            render a Tobal 2 menu with --shot

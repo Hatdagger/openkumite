@@ -5,7 +5,7 @@ import { initSync, state } from './pkg/kumite_convert_web.js';
 
 const read = (path) => readFileSync(new URL(path, import.meta.url));
 const cases = JSON.parse(read('../crates/kumite_catalog/tests/launch_cases.json'));
-const firstStore = { t3: 0, t2: 2, cs: 4, t3arcade: 9, ttt: 11, t4: 13, vf4: 15, br1: 17, br2: 19, br3: 21, doa2: 23, tobal2: 25 };
+const firstStore = { t3: 0, t2: 2, cs: 4, t3arcade: 9, ttt: 11, t4: 13, vf4: 15, br1: 17, br2: 19, br3: 21, doa2: 23, tobal2: 25, sc2: 27 };
 const stores = new Map();
 Object.assign(globalThis, {
   okc_store_size(id) { return stores.get(id)?.length ?? 0; },

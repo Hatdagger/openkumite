@@ -279,10 +279,10 @@
   window.__okaudio = { music: new Audio(), sfx: Array.from({ length: 10 }, () => new Audio()) };
   // a track from `start` s looping from `loopAt` (Tekken Tag's music, Tekken 3's sounds on their voices at a `rate`, kept:
   // audio_web.rs): Web Audio's buffer source loops seamlessly from a point, an element only from its start
-  window.__okpcm = (samples, volume) => {
+  window.__okpcm = (samples, volume, rate = 48000, looped = false, loopAt = 0) => {
     const a = window.__okaudio;
     const ctx = a.ctx ||= new (window.AudioContext || window.webkitAudioContext)();
-    const buf = ctx.createBuffer(2, samples.length >> 1, 48000);
+    const buf = ctx.createBuffer(2, samples.length >> 1, rate);
     for (let ch = 0; ch < 2; ch++) {
       const plane = buf.getChannelData(ch);
       for (let i = 0; i < plane.length; i++) plane[i] = samples[2*i + ch];
@@ -291,7 +291,10 @@
     node.buffer = buf;
     gain.gain.value = volume;
     node.connect(gain).connect(ctx.destination);
+    node.loop = looped;
+    node.loopStart = loopAt;
     node.start();
+    if (looped) return { stop() { node.stop(); gain.disconnect(); }, volume(v) { gain.gain.value = v; } };
   };
   window.__okaudio.loop = (src, start, loopAt, looped, volume, rate = 1, keep = false) => {
     const a = window.__okaudio;
@@ -723,7 +726,7 @@
       }
       return base;
     }
-    if (mountedGame === 'tobal2') return await pack(mountedGame);
+    if (mountedGame === 'tobal2' || mountedGame === 'sc2') return await pack(mountedGame);
     if (mountedGame === 'vf4' || mountedGame === 'doa2') {
       const source = await pack(mountedGame);
       if (!source?.files.has('manifest.json')) return null;
@@ -938,11 +941,11 @@
   const DISC_FILES = ['.cue', '.bin', '.iso', '.chd', '.ccd', '.img', '.mds', '.mdf', '.ecm', '.pbp', '.wav',
     '.zip', '.7z', '.tar', '.gz', '.tgz', '.xz', '.txz', '.zst', '.tzst'];
   const ARCHIVE = /\.(zip|7z|tar|gz|tgz|xz|txz|zst|tzst)$/i;
-  const NAMES = { t3: 'Tekken 3', t2: 'Tekken 2', cs: 'Counter-Strike', t3arcade: 'Tekken 3 arcade', ttt: 'Tekken Tag Tournament', t4: 'Tekken 4', vf4: 'Virtua Fighter 4 Evolution (alpha)', doa2: 'Dead or Alive 2 Hardcore (alpha)', br1: 'Bloody Roar', br2: 'Bloody Roar 2', br3: 'Bloody Roar 3', tobal2: 'Tobal 2 (prototype)' };
-  const PARTS = ['t3', 't2', 'cs', 't3arcade', 'ttt', 't4', 'vf4', 'doa2', 'br1', 'br2', 'br3', 'tobal2'];
+  const NAMES = { t3: 'Tekken 3', t2: 'Tekken 2', cs: 'Counter-Strike', t3arcade: 'Tekken 3 arcade', ttt: 'Tekken Tag Tournament', t4: 'Tekken 4', vf4: 'Virtua Fighter 4 Evolution (alpha)', doa2: 'Dead or Alive 2 Hardcore (alpha)', br1: 'Bloody Roar', br2: 'Bloody Roar 2', br3: 'Bloody Roar 3', tobal2: 'Tobal 2 (prototype)', sc2: 'Soulcalibur II (prototype)' };
+  const PARTS = ['t3', 't2', 'cs', 't3arcade', 'ttt', 't4', 'vf4', 'doa2', 'br1', 'br2', 'br3', 'tobal2', 'sc2'];
   // what a conversion writes (its pack and the extras it installs), and an archive's image unpacked
-  const NEEDED = { t3: 1.5e9, t2: 1.8e9, cs: 0.2e9, t3arcade: 0.03e9, ttt: 0.75e9, t4: 4.0e9, vf4: 3.0e9, doa2: 1.5e9, br1: 1.5e9, br2: 1.5e9, br3: 3.0e9, tobal2: 16e6 };
-  const STORES = { t3: ['assets.pack', 'assets.idx'], t2: ['t2.pack', 't2.idx'], cs: ['cs.pack', 'cs.idx'], t3arcade: ['arcade.pack', 'arcade.idx'], ttt: ['ttt.pack', 'ttt.idx'], t4: ['t4.pack', 't4.idx'], vf4: ['vf4.pack', 'vf4.idx'], doa2: ['doa2.pack', 'doa2.idx'], br1: ['br1.pack', 'br1.idx'], br2: ['br2.pack', 'br2.idx'], br3: ['br3.pack', 'br3.idx'], tobal2: ['tobal2.pack', 'tobal2.idx'] };
+  const NEEDED = { t3: 1.5e9, t2: 1.8e9, cs: 0.2e9, t3arcade: 0.03e9, ttt: 0.75e9, t4: 4.0e9, vf4: 3.0e9, doa2: 1.5e9, br1: 1.5e9, br2: 1.5e9, br3: 3.0e9, tobal2: 16e6, sc2: 1.2e9 };
+  const STORES = { t3: ['assets.pack', 'assets.idx'], t2: ['t2.pack', 't2.idx'], cs: ['cs.pack', 'cs.idx'], t3arcade: ['arcade.pack', 'arcade.idx'], ttt: ['ttt.pack', 'ttt.idx'], t4: ['t4.pack', 't4.idx'], vf4: ['vf4.pack', 'vf4.idx'], doa2: ['doa2.pack', 'doa2.idx'], br1: ['br1.pack', 'br1.idx'], br2: ['br2.pack', 'br2.idx'], br3: ['br3.pack', 'br3.idx'], tobal2: ['tobal2.pack', 'tobal2.idx'], sc2: ['sc2.pack', 'sc2.idx'] };
   const fileSize = async (name) => { try { return (await (await (await root()).getFileHandle(name)).getFile()).size; } catch { return 0; } };
   // the files picked or dropped for a part as [name, File]: a disc image's (the converter finds the image among
   // them), or the Half-Life folder's levels and textures by path below the folder
@@ -978,7 +981,7 @@
     }
   }
   const okData = window.okData = {
-    loading: true, state: null, sizes: { t3: 0, t2: 0, cs: 0, t3arcade: 0, ttt: 0, t4: 0, vf4: 0, doa2: 0, br1: 0, br2: 0, br3: 0, tobal2: 0 },
+    loading: true, state: null, sizes: { t3: 0, t2: 0, cs: 0, t3arcade: 0, ttt: 0, t4: 0, vf4: 0, doa2: 0, br1: 0, br2: 0, br3: 0, tobal2: 0, sc2: 0 },
     job: null, outcome: null, pending: null, picking: null, message: null,
     dropped: null, hovering: false, changed: false, open: false, worker: null,
     // what each part's next conversion leaves out, as the player chose it (none: what its pack left out)
@@ -1049,7 +1052,7 @@
       // archive's image or a copy left by a job stopped short
       const { quota = 0, usage = 0 } = await navigator.storage.estimate().catch(() => ({}));
       // A Bloody Roar or DOA2 replacement keeps the previous pack until its new index is committed.
-      const own = [...(part.startsWith('br') || part === 'doa2' || part === 'tobal2' ? [] : STORES[part]), ...(part === 't3' ? ['extras.pack', 'extras.idx'] : []), 'unpacked.tmp', 'assets.pack.new', 'assets.idx.new'];
+      const own = [...(part.startsWith('br') || part === 'doa2' || part === 'tobal2' || part === 'sc2' ? [] : STORES[part]), ...(part === 't3' ? ['extras.pack', 'extras.idx'] : []), 'unpacked.tmp', 'assets.pack.new', 'assets.idx.new'];
       const reclaimed = (await Promise.all(own.map(fileSize))).reduce((a, b) => a + b, 0);
       const free = Math.max(0, quota - usage + reclaimed);
       const pending = { part, files, image, needed: Math.round(needed), free: Math.round(free) };
@@ -1110,6 +1113,7 @@
           t3arcade: 'The arcade stages are converted: they replace the PlayStation ones (OPTION, GRAPHICS, STAGES chooses).', ttt: `${NAMES.ttt} is ready to play.`,
           t4: `${NAMES.t4} is converted. You also need the ${NAMES.ttt} pack to play it. To use its arenas in Tekken Tag Tournament, turn on OPTIONS → GAME OPTIONS → TEKKEN 4 ARENAS.`,
           br1: d.done?.br2 ? 'Bloody Roar is converted.' : 'Bloody Roar is converted. Install Bloody Roar 2 as well to play.', br2: 'Bloody Roar 2 is converted.', br3: 'Bloody Roar 3 is converted.',
+          sc2: 'Soulcalibur II prototype is ready.',
           tobal2: 'Tobal 2 is ready to play.', doa2: 'Dead or Alive 2 Hardcore is ready to play.', vf4: 'Virtua Fighter 4 Evolution (alpha) is converted: select it as the main game to play.' };
         const message = ok ? done[j.part] : d.cancelled ? (j.kind === 'convert' ? `${NAMES[j.part]} was not converted. Convert it again whenever you like.` : 'Stopped.')
           : d.quota ? 'Not enough space in this browser for that. Free some disk space, then try again.' : d.error;
@@ -1137,6 +1141,7 @@
   document.body.classList.toggle('beast', beast);
   if (beast) document.getElementById('hint').textContent = 'Click for keyboard and sound · WASD to move · J K L I to fight · Enter to start · F10 for Game data';
   if (mountedGame === 'vf4') document.getElementById('hint').textContent = 'Click the picture for keyboard and sound · arrows = move, J = guard, K = punch, L = kick, Enter = START, Esc = back · gamepads';
+  if (mountedGame === 'sc2') $('hint').textContent = 'WASD move · Enter confirm or pause · F horizontal · G vertical · V kick · B guard · Esc back';
   if (mountedGame === 'tobal2') $('hint').textContent = 'WASD move · Enter confirm or pause · F mid · G high · V low · B guard · B + V Quest stone · Esc back';
   if (mountedGame === 'doa2') $('hint').textContent = 'Arrows or pad to select · Enter to fight · Escape to go back';
   const kept = await stored(okData.state);
@@ -1159,7 +1164,7 @@
   window.okNoData = noData;
   okData.installLayers();
   let preload = [];
-  if (!noData && !beast && !['vf4', 'doa2', 'tobal2'].includes(mountedGame) && !location.hash.includes('nopreload')) {
+  if (!noData && !beast && !['vf4', 'doa2', 'tobal2', 'sc2'].includes(mountedGame) && !location.hash.includes('nopreload')) {
     try { preload = await (await fetch('preload.json')).json(); } catch (e) { /* none: everything as read */ }
   }
   const wanted = [[WASM, 0], ...preload];

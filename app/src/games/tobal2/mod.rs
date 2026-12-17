@@ -9,48 +9,24 @@ pub(crate) mod frame;
 mod hud;
 mod raster;
 mod view;
-use crate::{controls::Controls, debug::EguiLayer, gamepad::Gamepads, menu::Key};
+use super::native::{Host, Runtime};
+use crate::menu::Key;
 use anyhow::Result;
 use kumite_game::tobal2::fight::Fight;
-use kumite_render::Renderer;
 use std::{
-    collections::HashSet,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
 use view::Scene;
-use winit::{
-    application::ApplicationHandler,
-    event::{ElementState, WindowEvent},
-    event_loop::{ActiveEventLoop, ControlFlow},
-    keyboard::{KeyCode, PhysicalKey},
-    window::{Window, WindowId},
-};
-
-pub struct Play {
-    pub window: Option<Arc<Window>>,
-    pub renderer: Option<Renderer>,
-    pub game_data: bool,
-    pub message: Option<String>,
-    #[cfg(target_os = "android")]
-    pub suspended: bool,
-    #[cfg(target_arch = "wasm32")]
-    pending: std::rc::Rc<std::cell::RefCell<Option<Result<Renderer>>>>,
-    #[cfg(target_arch = "wasm32")]
-    page: [f64; 2],
-    #[cfg(not(target_arch = "wasm32"))]
-    error: Option<anyhow::Error>,
+use winit::{event::KeyEvent, keyboard::KeyCode};
+#[cfg(not(target_arch = "wasm32"))]
+use {crate::debug::EguiLayer, kumite_render::Renderer};
+pub(crate) type Play = Host<Tobal>;
+pub(crate) struct Tobal {
     root: PathBuf,
-    layer: Option<EguiLayer>,
     scene: Option<Scene>,
     fight: Fight,
-    controls: Controls,
-    pads: Gamepads,
-    held: HashSet<KeyCode>,
-    tapped: HashSet<KeyCode>,
-    clock: web_time::Instant,
-    elapsed: Duration,
     party: Option<Box<party::Party>>,
     signal: String,
     menu: Menu,
@@ -59,7 +35,6 @@ pub struct Play {
     tick: u32,
     paused: bool,
     countdown: u8,
-    audio: Option<kumite_audio::Audio>,
     impacts: [Arc<[f32]>; 2],
     stereo: [[Arc<[f32]>; 2]; 2],
 }
@@ -98,47 +73,51 @@ impl Play {
                 Arc::from(samples)
             })
         });
-        Ok(Self {
-            fight: Fight::load(root)?,
-            root: root.to_owned(),
-            game_data: false,
-            message: None,
-            window: None,
-            renderer: None,
-            #[cfg(target_os = "android")]
-            suspended: false,
-            #[cfg(target_arch = "wasm32")]
-            pending: Default::default(),
-            #[cfg(target_arch = "wasm32")]
-            page: [0.; 2],
-            #[cfg(not(target_arch = "wasm32"))]
-            error: None,
-            layer: None,
-            scene: None,
-            party: None,
-            signal: args.windows(2).find(|p| p[0] == "--signal").map_or_else(|| kumite_net::online::DEFAULT_SIGNAL.to_owned(), |p| p[1].clone()),
-            controls: records.controls.clone(),
-            records,
-            round: session::Round::default(),
-            pads: Gamepads::new(),
-            held: HashSet::new(),
-            tapped: HashSet::new(),
-            clock: web_time::Instant::now(),
-            elapsed: Duration::ZERO,
-            menu,
-            tick: 0,
-            paused: false,
-            countdown: 0,
-            audio: kumite_audio::Audio::new(),
-            impacts,
-            stereo,
-        })
+        let controls = records.controls.clone();
+        Ok(Host::create(
+            Tobal {
+                fight: Fight::load(root)?,
+                root: root.to_owned(),
+                scene: None,
+                party: None,
+                signal: args.windows(2).find(|p| p[0] == "--signal").map_or_else(|| kumite_net::online::DEFAULT_SIGNAL.to_owned(), |p| p[1].clone()),
+                records,
+                round: session::Round::default(),
+                menu,
+                tick: 0,
+                paused: false,
+                countdown: 0,
+                impacts,
+                stereo,
+            },
+            controls,
+        ))
     }
-    pub fn attach(&mut self, w: Arc<Window>, mut r: Renderer) {
-        let size = w.inner_size();
-        r.resize(size.width.max(1), size.height.max(1));
-        self.layer = Some(EguiLayer::new(r.device(), r.overlay_format(), Some(&w)));
-        self.scene = match Scene::new(&self.root, &self.fight) {
+    fn persist(&mut self) {
+        if std::mem::take(&mut self.game.menu.dirty) {
+            self.game.records.tobal2 = Some(std::mem::take(&mut self.game.menu.progress));
+            self.game.records.save_tobal2();
+            self.game.menu.progress = self.game.records.tobal2.take().unwrap_or_default();
+        }
+    }
+    fn load_match(&mut self) -> Result<()> {
+        let mut fight = Fight::matchup(&self.game.root, self.game.menu.picks)?;
+        self.game.round.start(&mut fight, &self.game.menu);
+        if let Some(scene) = &mut self.game.scene {
+            scene.select(&self.game.root, &fight, self.game.menu.arena)?;
+            scene.field(&self.game.root, &self.game.menu)?;
+        }
+        self.game.fight = fight;
+        self.game.countdown = if self.game.menu.training() { 0 } else { 45 };
+        self.elapsed = Duration::ZERO;
+        self.clock = web_time::Instant::now();
+        Ok(())
+    }
+}
+impl Runtime for Play {
+    const TITLE: &'static str = "OpenKumite · Tobal 2";
+    fn prepare(&mut self) {
+        self.game.scene = match Scene::new(&self.game.root, &self.game.fight) {
             Ok(scene) => Some(scene),
             Err(e) => {
                 self.message = Some(format!("Tobal 2 could not start. {e:#}"));
@@ -146,57 +125,99 @@ impl Play {
                 None
             }
         };
-        w.set_title("OpenKumite · Tobal 2");
-        self.window = Some(w);
-        self.renderer = Some(r);
-        self.clock = web_time::Instant::now();
     }
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn result(&mut self) -> Result<()> {
-        self.error.take().map_or(Ok(()), Err)
+    fn blur(&mut self) {
+        self.game.paused = self.game.menu.screen == Screen::Battle && self.game.countdown == 0 && self.game.fight.ended == 0;
+    }
+    fn pressed(&mut self, c: KeyCode, event: KeyEvent) {
+        if let Some(party) = &mut self.game.party {
+            if c == KeyCode::Escape {
+                party.back();
+            } else if party.editing {
+                if c == KeyCode::Enter {
+                    party.editing = false;
+                } else if c == KeyCode::Backspace {
+                    party.text('\u{8}');
+                } else if let Some(s) = event.text {
+                    for ch in s.chars() {
+                        party.text(ch);
+                    }
+                }
+            } else {
+                self.held.insert(c);
+                self.tapped.insert(c);
+            }
+            return;
+        }
+        if c == KeyCode::KeyM {
+            if let Some(audio) = &mut self.audio {
+                audio.toggle_mute();
+            }
+            return;
+        }
+        if let Some((side, key)) = self.controls.menu_key(c)
+            && (self.game.menu.screen != Screen::Battle || self.game.menu.mode == Mode::Demo || (self.game.menu.training() && self.game.paused) || matches!(key, Key::Start | Key::Back))
+        {
+            if self.game.menu.walking() && matches!(key, Key::Left | Key::Right | Key::Up | Key::Down) {
+                self.held.insert(c);
+                self.tapped.insert(c);
+                return;
+            }
+            // Both keyboard layouts steer 1P outside versus.
+            let player = if !self.game.menu.versus() && matches!(key, Key::Up | Key::Down | Key::Left | Key::Right) { 0 } else { side };
+            self.command(player, key);
+            return;
+        }
+        if self.game.menu.screen == Screen::Battle {
+            self.held.insert(c);
+            self.tapped.insert(c);
+        }
     }
     fn command(&mut self, side: usize, key: Key) {
-        if let Some(party) = &mut self.party {
+        if self.game.party.is_none() && self.game.menu.walking() && matches!(key, Key::Left | Key::Right | Key::Up | Key::Down) {
+            return;
+        }
+        if let Some(party) = &mut self.game.party {
             if key == Key::Back {
                 party.back();
             }
             return;
         }
-        if side == 0 && self.menu.screen == Screen::Title && self.menu.title == 5 && matches!(key, Key::Start | Key::Button(0..=2)) {
-            self.party = Some(Box::new(party::Party::new(&self.signal)));
+        if side == 0 && self.game.menu.screen == Screen::Title && self.game.menu.title == 5 && matches!(key, Key::Start | Key::Button(0..=2)) {
+            self.game.party = Some(Box::new(party::Party::new(&self.game.signal)));
             self.held.clear();
             self.tapped.clear();
-            self.menu.idle = 0;
+            self.game.menu.idle = 0;
             return;
         }
 
         if side >= 2 {
             return;
         }
-        let action = if self.menu.screen != Screen::Battle {
-            self.menu.seed = self.tick;
-            self.menu.input(side, key)
+        let action = if self.game.menu.screen != Screen::Battle {
+            self.game.menu.seed = self.game.tick;
+            self.game.menu.input(side, key)
         } else {
             match key {
                 Key::Back => {
-                    self.menu.leave();
+                    self.game.menu.leave();
                     Action::None
                 }
-                _ if self.menu.mode == Mode::Demo => {
-                    self.menu.leave();
+                _ if self.game.menu.mode == Mode::Demo => {
+                    self.game.menu.leave();
                     Action::None
                 }
-                Key::Start if self.fight.ended > 0 => self.menu.result(self.fight.winner, self.fight.players.each_ref().map(|p| p.hp)),
-                Key::Left | Key::Right if self.paused && self.menu.training() => {
-                    self.menu.dummy = (self.menu.dummy + if key == Key::Left { 3 } else { 1 }) % 4;
+                Key::Start if self.game.fight.ended > 0 => self.game.menu.result(self.game.fight.winner, self.game.fight.players.each_ref().map(|p| p.hp)),
+                Key::Left | Key::Right if self.game.paused && self.game.menu.training() => {
+                    self.game.menu.dummy = (self.game.menu.dummy + if key == Key::Left { 3 } else { 1 }) % 4;
                     return;
                 }
-                Key::Button(0) if self.paused && self.menu.training() => Action::Load,
+                Key::Button(0) if self.game.paused && self.game.menu.training() => Action::Load,
                 Key::Start => {
-                    if self.countdown > 0 {
-                        self.countdown = 0;
+                    if self.game.countdown > 0 {
+                        self.game.countdown = 0;
                     } else {
-                        self.paused = !self.paused;
+                        self.game.paused = !self.game.paused;
                     }
                     self.tapped.clear();
                     return;
@@ -205,7 +226,7 @@ impl Play {
             }
         };
         self.persist();
-        self.paused = false;
+        self.game.paused = false;
         self.held.clear();
         self.tapped.clear();
         match action {
@@ -219,26 +240,6 @@ impl Play {
             Action::None => {}
         }
     }
-    fn persist(&mut self) {
-        if std::mem::take(&mut self.menu.dirty) {
-            self.records.tobal2 = Some(std::mem::take(&mut self.menu.progress));
-            self.records.save_tobal2();
-            self.menu.progress = self.records.tobal2.take().unwrap_or_default();
-        }
-    }
-    fn load_match(&mut self) -> Result<()> {
-        let mut fight = Fight::matchup(&self.root, self.menu.picks)?;
-        self.round.start(&mut fight, &self.menu);
-        if let Some(scene) = &mut self.scene {
-            scene.select(&self.root, &fight, self.menu.arena)?;
-            scene.field(&self.root, &self.menu)?;
-        }
-        self.fight = fight;
-        self.countdown = if self.menu.training() { 0 } else { 45 };
-        self.elapsed = Duration::ZERO;
-        self.clock = web_time::Instant::now();
-        Ok(())
-    }
     fn redraw(&mut self) -> Result<()> {
         let now = web_time::Instant::now();
         let dt = Duration::from_secs_f64(1. / 60.);
@@ -246,88 +247,88 @@ impl Play {
         self.clock = now;
         while self.elapsed >= dt {
             self.elapsed -= dt;
-            self.tick = self.tick.wrapping_add(1);
-            if let Some(party) = &mut self.party {
+            self.game.tick = self.game.tick.wrapping_add(1);
+            if let Some(party) = &mut self.game.party {
                 let keys = self.controls.t4_keyboard_pads(true, |c| self.held.contains(&c) || self.tapped.contains(&c));
                 self.tapped.clear();
                 let pads = self.pads.frame_pads(&self.controls);
                 let input = std::array::from_fn(|i| crate::controls::merge(pads[i].unwrap_or_default(), keys.get(i).copied().unwrap_or_default()));
-                party.update(&self.root, &self.menu, input, self.tick);
+                party.update(&self.game.root, &self.game.menu, input, self.game.tick);
                 if let (Some(audio), Some(guard)) = (&mut self.audio, party.sound()) {
-                    audio.pcm(&self.impacts[usize::from(guard)]);
+                    audio.pcm(&self.game.impacts[usize::from(guard)]);
                 }
                 if party.exit {
-                    self.party = None;
+                    self.game.party = None;
                     self.held.clear();
                     self.tapped.clear();
                 }
                 continue;
             }
 
-            if self.menu.screen != Screen::Battle {
-                if self.menu.screen == Screen::Explore {
+            if self.game.menu.screen != Screen::Battle {
+                if self.game.menu.screen == Screen::Explore {
                     let mut keys = self.controls.keyboard_pads(false, |c| self.held.contains(&c) || self.tapped.contains(&c))[0];
                     self.tapped.clear();
                     if let Some(p) = self.pads.frame_pads(&self.controls)[0] {
                         keys = crate::controls::merge(p, keys);
                     }
-                    let action = self.menu.field_tick(keys);
+                    let action = self.game.menu.field_tick(keys);
                     if matches!(action, Action::Load | Action::Preview) {
                         self.load_match()?;
                         self.held.clear();
                     }
-                    if self.menu.screen == Screen::Explore
-                        && let Some(q) = &self.menu.progress.quest
+                    if self.game.menu.screen == Screen::Explore
+                        && let Some(q) = &self.game.menu.progress.quest
                     {
-                        self.fight.players[0].explore(glam::Vec2::from_array(q.face.map(|v| v as f32)), q.moving, self.tick);
-                        self.fight.players[1].preview(self.tick);
+                        self.game.fight.players[0].explore(glam::Vec2::from_array(q.face.map(|v| v as f32)), q.moving, self.game.tick);
+                        self.game.fight.players[1].preview(self.game.tick);
                     }
                     self.persist();
                     continue;
                 }
-                if self.menu.attract(&self.root)? == Action::Load {
+                if self.game.menu.attract(&self.game.root)? == Action::Load {
                     self.load_match()?;
                 }
-                if self.menu.screen == Screen::Select {
-                    for (player, locked) in self.fight.players.iter_mut().zip(self.menu.locked) {
+                if self.game.menu.screen == Screen::Select {
+                    for (player, locked) in self.game.fight.players.iter_mut().zip(self.game.menu.locked) {
                         if locked {
-                            player.preview(self.tick);
+                            player.preview(self.game.tick);
                         }
                     }
                 }
                 continue;
             }
-            if self.countdown > 0 {
-                self.countdown -= 1;
+            if self.game.countdown > 0 {
+                self.game.countdown -= 1;
                 self.tapped.clear();
                 continue;
             }
-            let keys = self.controls.keyboard_pads(self.menu.versus() || (self.menu.training() && self.menu.dummy == 3), |c| self.held.contains(&c) || self.tapped.contains(&c));
+            let keys = self.controls.keyboard_pads(self.game.menu.versus() || (self.game.menu.training() && self.game.menu.dummy == 3), |c| self.held.contains(&c) || self.tapped.contains(&c));
             self.tapped.clear();
             let pads = self.pads.frame_pads(&self.controls);
-            if !self.paused {
+            if !self.game.paused {
                 let input = std::array::from_fn(|i| pads[i].map_or(keys[i], |g| crate::controls::merge(g, keys[i])));
-                self.round.step(&mut self.fight, &mut self.menu, input);
+                self.game.round.step(&mut self.game.fight, &mut self.game.menu, input);
                 self.persist();
-                if self.fight.ended > 120 && matches!(self.menu.mode, Mode::Demo | Mode::Replay) {
-                    self.menu.leave();
+                if self.game.fight.ended > 120 && matches!(self.game.menu.mode, Mode::Demo | Mode::Replay) {
+                    self.game.menu.leave();
                 }
-                if let (Some(audio), Some((point, blocked, 10))) = (&mut self.audio, self.fight.flash) {
-                    let cues = if self.menu.progress.mono { &self.impacts } else { &self.stereo[usize::from(point.x > 0.)] };
+                if let (Some(audio), Some((point, blocked, 10))) = (&mut self.audio, self.game.fight.flash) {
+                    let cues = if self.game.menu.progress.mono { &self.game.impacts } else { &self.game.stereo[usize::from(point.x > 0.)] };
                     audio.pcm(&cues[usize::from(blocked)]);
                 }
             }
         }
-        if let (Some(r), Some(scene), Some(layer)) = (&mut self.renderer, &mut self.scene, &mut self.layer) {
+        if let (Some(r), Some(scene), Some(layer)) = (&mut self.renderer, &mut self.game.scene, &mut self.layer) {
             let size = r.size();
             let mut painted = Ok(());
             let mut overlay = layer.run(self.window.as_deref(), size, |ctx| {
-                if let Some(party) = &self.party {
-                    painted = scene.party(ctx, &self.root, party, &self.menu);
+                if let Some(party) = &self.game.party {
+                    painted = scene.party(ctx, &self.game.root, party, &self.game.menu);
                 } else {
-                    scene.paint(ctx, &self.fight, &self.menu, self.paused, self.countdown == 0, self.tick);
-                    if self.menu.screen == Screen::Battle {
-                        hud::status(ctx, &self.menu, &self.round, &self.fight, self.paused);
+                    scene.paint(ctx, &self.game.fight, &self.game.menu, self.game.paused, self.game.countdown == 0, self.game.tick);
+                    if self.game.menu.screen == Screen::Battle {
+                        hud::status(ctx, &self.game.menu, &self.game.round, &self.game.fight, self.game.paused);
                     }
                 }
                 #[cfg(target_os = "android")]
@@ -339,192 +340,6 @@ impl Play {
         Ok(())
     }
 }
-impl ApplicationHandler for Play {
-    fn resumed(&mut self, el: &ActiveEventLoop) {
-        if let Some(w) = self.window.clone() {
-            #[cfg(target_os = "android")]
-            if std::mem::take(&mut self.suspended) {
-                let size = w.inner_size();
-                if let Some(r) = &mut self.renderer
-                    && let Err(e) = r.set_surface(Some(w.into()), size.width.max(1), size.height.max(1))
-                {
-                    self.error = Some(e);
-                    el.exit();
-                }
-                self.clock = web_time::Instant::now();
-            }
-            #[cfg(not(target_os = "android"))]
-            let _ = w;
-            return;
-        }
-        let made = (|| -> Result<()> {
-            let attrs = Window::default_attributes().with_title("OpenKumite · Tobal 2").with_inner_size(winit::dpi::LogicalSize::new(1280, 720));
-            #[cfg(target_arch = "wasm32")]
-            let attrs = winit::platform::web::WindowAttributesExtWebSys::with_append(attrs, true);
-            let window = Arc::new(el.create_window(attrs)?);
-            let size = window.inner_size();
-            #[cfg(not(target_arch = "wasm32"))]
-            self.attach(window.clone(), Renderer::new(window, size.width.max(1), size.height.max(1))?);
-            #[cfg(target_arch = "wasm32")]
-            {
-                self.window = Some(window.clone());
-                let pending = self.pending.clone();
-                wasm_bindgen_futures::spawn_local(async move {
-                    let result = Renderer::new_async(window.clone(), size.width.max(1), size.height.max(1)).await;
-                    *pending.borrow_mut() = Some(result);
-                    window.request_redraw();
-                });
-            }
-            Ok(())
-        })();
-        if let Err(e) = made {
-            #[cfg(target_arch = "wasm32")]
-            crate::page_error(&format!("Tobal 2 {e:#}"));
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                self.error = Some(e);
-            }
-            el.exit();
-        }
-    }
-    #[cfg(target_os = "android")]
-    fn suspended(&mut self, _: &ActiveEventLoop) {
-        self.suspended = true;
-        self.held.clear();
-        self.pads.release_all();
-        self.tapped.clear();
-        if let Some(r) = &mut self.renderer {
-            let _ = r.set_surface(None, 0, 0);
-        }
-    }
-
-    fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
-        #[cfg(target_os = "android")]
-        if crate::games::mobile::input(&mut self.pads, self.window.as_deref(), &event) {
-            return;
-        }
-        match event {
-            WindowEvent::CloseRequested => el.exit(),
-            WindowEvent::Resized(s) => {
-                if let Some(r) = &mut self.renderer {
-                    r.resize(s.width.max(1), s.height.max(1));
-                }
-            }
-            WindowEvent::Focused(false) => {
-                self.held.clear();
-                self.tapped.clear();
-                self.paused = self.menu.screen == Screen::Battle && self.countdown == 0 && self.fight.ended == 0;
-            }
-            WindowEvent::KeyboardInput { event, .. } => {
-                #[cfg(target_os = "android")]
-                if event.physical_key == crate::android::BACK {
-                    if event.state == ElementState::Pressed && !event.repeat {
-                        self.command(0, Key::Back);
-                    }
-                    return;
-                }
-                let PhysicalKey::Code(c) = event.physical_key else {
-                    return;
-                };
-                if event.state == ElementState::Released {
-                    self.held.remove(&c);
-                    return;
-                }
-                if event.repeat {
-                    return;
-                }
-                if let Some(party) = &mut self.party {
-                    if c == KeyCode::Escape {
-                        party.back();
-                    } else if party.editing {
-                        if c == KeyCode::Enter {
-                            party.editing = false;
-                        } else if c == KeyCode::Backspace {
-                            party.text('\u{8}');
-                        } else if let Some(s) = event.text {
-                            for ch in s.chars() {
-                                party.text(ch);
-                            }
-                        }
-                    } else {
-                        self.held.insert(c);
-                        self.tapped.insert(c);
-                    }
-                    return;
-                }
-                if c == KeyCode::KeyM {
-                    if let Some(audio) = &mut self.audio {
-                        audio.toggle_mute();
-                    }
-                    return;
-                }
-                if let Some((side, key)) = self.controls.menu_key(c)
-                    && (self.menu.screen != Screen::Battle || self.menu.mode == Mode::Demo || (self.menu.training() && self.paused) || matches!(key, Key::Start | Key::Back))
-                {
-                    if self.menu.walking() && matches!(key, Key::Left | Key::Right | Key::Up | Key::Down) {
-                        self.held.insert(c);
-                        self.tapped.insert(c);
-                        return;
-                    }
-                    // Both keyboard layouts steer 1P outside versus.
-                    let player = if !self.menu.versus() && matches!(key, Key::Up | Key::Down | Key::Left | Key::Right) { 0 } else { side };
-                    self.command(player, key);
-                    return;
-                }
-                if self.menu.screen == Screen::Battle {
-                    self.held.insert(c);
-                    self.tapped.insert(c);
-                }
-            }
-            WindowEvent::RedrawRequested => {
-                if let Err(e) = self.redraw() {
-                    self.message = Some(e.to_string());
-                    self.game_data = true;
-                }
-            }
-            _ => {}
-        }
-    }
-    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
-        #[cfg(target_os = "android")]
-        if self.suspended {
-            el.set_control_flow(ControlFlow::Wait);
-            return;
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            crate::games::mobile::page(self.window.as_deref(), &mut self.page);
-            let arrived = self.pending.borrow_mut().take();
-            if let Some(result) = arrived {
-                match (result, self.window.clone()) {
-                    (Ok(renderer), Some(window)) => self.attach(window, renderer),
-                    (Err(e), _) => {
-                        crate::page_error(&format!("Tobal 2 {e:#}"));
-                        el.exit();
-                        return;
-                    }
-                    _ => return,
-                }
-            }
-            if crate::gamedata::web::open_asked() {
-                self.game_data = true;
-            }
-        }
-        for (i, _, key) in self.pads.poll(&self.controls) {
-            if let Some(key) = key {
-                if self.menu.walking() && matches!(key, Key::Left | Key::Right | Key::Up | Key::Down) {
-                    continue;
-                }
-                self.command(i, key);
-            }
-        }
-        el.set_control_flow(ControlFlow::Poll);
-        if let Some(w) = &self.window {
-            w.request_redraw();
-        }
-    }
-}
-
 #[cfg(not(target_arch = "wasm32"))]
 pub fn headless(root: &Path, args: &[String]) -> Result<()> {
     let arg = |key: &str| args.windows(2).find(|a| a[0] == key).map(|a| a[1].as_str());

@@ -2914,6 +2914,7 @@ dependencies = [
  "libm",
  "log",
  "ok_converter_common",
+ "ok_soulcalibur2_converter",
  "ok_tobal2_converter",
  "ok_vf4_converter",
  "png",
@@ -2952,6 +2953,7 @@ dependencies = [
  "kumite_catalog",
  "ok_converter_common",
  "ok_hl_cs_converter",
+ "ok_soulcalibur2_converter",
  "ok_tekken2_converter",
  "ok_tekken3_arcade_converter",
  "ok_tekken3_converter",
@@ -4094,6 +4096,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ok_soulcalibur2_converter"
+version = "0.1.0"
+source = "git+https://github.com/openkumite/ok_soulcalibur2_converter?rev=f7f6706a98e3596d29c02b27849706e809fc509d#f7f6706a98e3596d29c02b27849706e809fc509d"
+dependencies = [
+ "anyhow",
+ "glam",
+ "ok_converter_common",
+ "serde_json",
+]
+
+[[package]]
 name = "ok_tekken2_converter"
 version = "0.3.0"
 source = "git+https://github.com/openkumite/ok_tekken2_converter?branch=main#8e098c0446a097f74f932db10d7da4af4ce02084"
@@ -4258,6 +4271,7 @@ dependencies = [
  "ok_doa2_converter",
  "ok_hl_cs_converter",
  "ok_q3_converter",
+ "ok_soulcalibur2_converter",
  "ok_tekken2_converter",
  "ok_tekken3_arcade_converter",
  "ok_tekken3_converter",

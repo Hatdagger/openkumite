@@ -10,7 +10,7 @@
 //!
 //! The stores, by number: 0, 1 the base's pack and index; 2, 3 Tekken 2's; 4, 5 Counter-Strike's; 6, 7 the extras';
 //! 8 the scratch file an archive (.zip, .7z, ...) is unpacked into while a job converts (emptied after it); 9, 10
-//! the arcade stages' pack and index, 11–16 Tekken Tag Tournament, Tekken 4 and VF4, 17–22 Bloody Roar 1–3 and 23–24 DOA2, 25–26 Tobal 2.
+//! the arcade stages' pack and index, 11–16 Tekken Tag Tournament, Tekken 4 and VF4, 17–22 Bloody Roar 1–3 and 23–24 DOA2, 25–26 Tobal 2, 27–28 Soulcalibur II.
 
 use anyhow::{anyhow, bail, Context, Result};
 use kumite_catalog::{Game, Inventory, PackState, Part};
@@ -166,6 +166,7 @@ fn pack(part: Option<Part>) -> Result<PackVfs> {
         Some(Part::Br3) => 21,
         Some(Part::Doa2) => 23,
         Some(Part::Tobal2) => 25,
+        Some(Part::Sc2) => 27,
         None => 6,
     };
     PackVfs::open(Box::new(Opfs(first)), Box::new(Opfs(first + 1)))
@@ -215,6 +216,7 @@ fn manifests(inventory: &mut Inventory) -> Result<kumite_packs::Manifests> {
         vf4: m(Part::Vf4)?,
         doa2: m(Part::Doa2)?,
         tobal2: m(Part::Tobal2)?,
+        sc2: m(Part::Sc2)?,
         br1: m(Part::Br1)?,
         br2: m(Part::Br2)?,
         br3: m(Part::Br3)?,
@@ -235,7 +237,7 @@ fn state_json() -> Result<Value> {
     let incomplete: Vec<_> = Part::ALL.into_iter().filter(|p| inventory.get(*p) == PackState::Incomplete).map(Part::kind).collect();
     let playable: BTreeMap<_, _> = Game::ALL.into_iter().map(|g| (g.part().kind(), inventory.resolve(g).playable())).collect();
     Ok(json!({
-        "t3": m.t3, "t2": m.t2, "cs": m.cs, "t3arcade": m.arcade, "ttt": m.ttt, "t4": m.t4, "vf4": m.vf4, "doa2": m.doa2, "tobal2": m.tobal2,
+        "t3": m.t3, "t2": m.t2, "cs": m.cs, "t3arcade": m.arcade, "ttt": m.ttt, "t4": m.t4, "vf4": m.vf4, "doa2": m.doa2, "tobal2": m.tobal2, "sc2": m.sc2,
         "br1": m.br1, "br2": m.br2, "br3": m.br3, "installed": installed, "ttt_installed": ttt_installed,
         "playable": playable, "incomplete": incomplete, "install": inventory.needs_install(), "outdated": outdated,
         "fingerprint": manifest.as_ref().and_then(|v| v["fingerprint"].as_str()),
@@ -328,8 +330,15 @@ fn job(options: &str) -> Result<String> {
                         // checkpoints. Publish the index before reopening the pack.
                         out.checkpoint(&[])?;
                     }
-                    Part::Tobal2 => {
-                        kumite_packs::tobal2::convert(&disc()?, &out, &log)?;
+                    Part::Sc2 | Part::Tobal2 => {
+                        if part == Part::Sc2 {
+                            for entry in out.list("")? {
+                                out.remove_all(&entry.name)?;
+                            }
+                            kumite_packs::soulcalibur2::convert(&disc()?, &out, &log)?;
+                        } else {
+                            kumite_packs::tobal2::convert(&disc()?, &out, &log)?;
+                        }
                         if part.manifest(&out).is_none() {
                             bail!("The disc produced an incompatible pack");
                         }
@@ -350,7 +359,7 @@ fn job(options: &str) -> Result<String> {
             // (the unpacked archive's space given back)
             let _ = Opfs(SCRATCH).truncate(0);
             // (a pack cut off is no pack: emptied; Tekken 3's goes on from its last step next time)
-            if converted.is_err() && !matches!(part, Part::T3 | Part::Tobal2 | Part::Doa2 | Part::Br1 | Part::Br2 | Part::Br3) {
+            if converted.is_err() && !matches!(part, Part::T3 | Part::Sc2 | Part::Tobal2 | Part::Doa2 | Part::Br1 | Part::Br2 | Part::Br3) {
                 let _ = out.remove_all("").and_then(|()| out.checkpoint(&[]));
             }
             converted?;
@@ -381,7 +390,7 @@ fn job(options: &str) -> Result<String> {
         ttt.checkpoint(&[])?;
     }
     // (the arcade, Tekken Tag Tournament, Tekken 4 and VF4 packs are not installed: nothing of the extras changes with them)
-    if [Part::Arcade.kind(), Part::Ttt.kind(), Part::T4.kind(), Part::Vf4.kind(), Part::Tobal2.kind(), Part::Br1.kind(), Part::Br2.kind(), Part::Br3.kind()]
+    if [Part::Arcade.kind(), Part::Ttt.kind(), Part::T4.kind(), Part::Vf4.kind(), Part::Tobal2.kind(), Part::Sc2.kind(), Part::Br1.kind(), Part::Br2.kind(), Part::Br3.kind()]
         .contains(&o["part"].as_str().unwrap_or_default())
     {
         return Ok(state_json()?.to_string());

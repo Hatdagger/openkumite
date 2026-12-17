@@ -28,6 +28,7 @@ impl Loader<'_> {
         let dir = assets(root, title);
         let name = &choice.name;
         match title {
+            Title::Sc2 => anyhow::bail!("Soulcalibur II is available from the standalone launcher"),
             Title::Tobal2 => {
                 use kumite_game::tobal2::fight::{catalog, guest::Guest, Pick};
                 let (who, outfit) = name.split_once(':').unwrap_or((name, "1"));

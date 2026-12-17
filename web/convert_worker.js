@@ -2,12 +2,12 @@
 // one thread, with the functions it imports: the picked files (FileReaderSync on slices, 1 MB read ahead), the packs in
 // the site's storage (OPFS, through sync access handles: store 2k the pack, 2k + 1 its index, for the base, Tekken 2,
 // Counter-Strike and the extras; store 8 the scratch file an archive is unpacked into while a job converts; stores 9
-// and 10 the arcade stages' pack; 11 and 12 Tekken Tag Tournament's; 13 and 14 Tekken 4's; 15 and 16 VF4's, 17–22 the three Bloody Roar packs, 23 and 24 DOA2, 25 and 26 Tobal 2) and the log. Messages: {job: 'state' | 'convert' | 'remove' | 'strip' | 'install', part?,
+// and 10 the arcade stages' pack; 11 and 12 Tekken Tag Tournament's; 13 and 14 Tekken 4's; 15 and 16 VF4's, 17–22 the three Bloody Roar packs, 23 and 24 DOA2, 25 and 26 Tobal 2, 27 and 28 Soulcalibur II) and the log. Messages: {job: 'state' | 'convert' | 'remove' | 'strip' | 'install', part?,
 // files?: [[path, File]] (a disc image's files by name, the Half-Life folder's by path), now?, skip?: [the parts left out], what?: the part
 // stripped}; replies {log} as it
 // goes, then {done: state} or {error, quota}.
 const ready = import('./pkg/kumite_convert_web.js').then(async (m) => { await m.default(); return m; });
-const STORES = ['assets.pack', 'assets.idx', 't2.pack', 't2.idx', 'cs.pack', 'cs.idx', 'extras.pack', 'extras.idx', 'unpacked.tmp', 'arcade.pack', 'arcade.idx', 'ttt.pack', 'ttt.idx', 't4.pack', 't4.idx', 'vf4.pack', 'vf4.idx', 'br1.pack', 'br1.idx', 'br2.pack', 'br2.idx', 'br3.pack', 'br3.idx', 'doa2.pack', 'doa2.idx', 'tobal2.pack', 'tobal2.idx'];
+const STORES = ['assets.pack', 'assets.idx', 't2.pack', 't2.idx', 'cs.pack', 'cs.idx', 'extras.pack', 'extras.idx', 'unpacked.tmp', 'arcade.pack', 'arcade.idx', 'ttt.pack', 'ttt.idx', 't4.pack', 't4.idx', 'vf4.pack', 'vf4.idx', 'br1.pack', 'br1.idx', 'br2.pack', 'br2.idx', 'br3.pack', 'br3.idx', 'doa2.pack', 'doa2.idx', 'tobal2.pack', 'tobal2.idx', 'sc2.pack', 'sc2.idx'];
 // a part's pack's name (Tekken 3's is the base; the arcade stages' is a pack of its own, not installed)
 const PACK = { t3: 'assets', t3arcade: 'arcade' };
 

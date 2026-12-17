@@ -155,6 +155,27 @@ impl Audio {
         self.music = Some(m);
     }
 
+    pub fn ready_for_music(&self) -> bool {
+        allowed()
+    }
+    /// Keep the Web Audio handle so pause ducking and music(None) also apply
+    /// to tracks decoded directly from a game's archive.
+    pub fn music_pcm(&mut self, track: &Track, rate: u32, stereo: Vec<f32>) {
+        self.music(None);
+        if !allowed() || stereo.is_empty() || !stereo.len().is_multiple_of(2) {
+            return;
+        }
+        let Some(w) = web_sys::window() else { return };
+        if let Ok(play) = js_sys::Reflect::get(&w, &"__okpcm".into())
+            && let Some(f) = play.dyn_ref::<js_sys::Function>()
+        {
+            self.current = Some(track.clone());
+            self.started = true;
+            let args = js_sys::Array::of5(&js_sys::Float32Array::from(stereo.as_slice()), &self.level().into(), &rate.into(), &track.looped.into(), &track.loop_at.into());
+            self.looper = f.apply(&w, &args).ok();
+        }
+    }
+
     /// Stereo samples from the fighter's native sound bank.
     pub fn pcm(&mut self, samples: &[f32]) {
         if self.muted || !allowed() || samples.len() < 2 {

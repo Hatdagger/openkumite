@@ -7,7 +7,10 @@ use kumite_catalog::Part;
 /// Only games with a Cross-fight controller are valid in the picker,
 /// in command-line lineups or in peer selections.
 pub fn titles() -> impl Iterator<Item = Title> {
-    Title::ALL.into_iter()
+    Title::ALL.into_iter().filter(|title| match title {
+        Title::T3 | Title::Ttt | Title::T4 | Title::Vf4 | Title::Doa2 | Title::Br1 | Title::Br2 | Title::Br3 | Title::Tobal2 => true,
+        Title::Sc2 => false,
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,6 +49,7 @@ impl Lineup {
         ensure!((3..=super::party::MAX).contains(&players.len()), "expected three or four fighters");
         ensure!(players.iter().any(|p| p.title != players[0].title), "select at least two different games");
         for (i, p) in players.iter().enumerate() {
+            ensure!(titles().any(|game| game == p.title), "standalone game in Cross-fight lineup");
             ensure!(!players[..i].contains(p), "this fighter and outfit are already selected");
         }
         Ok(Self { players: players.to_vec(), stage: Self::arena(stage)? })
@@ -66,6 +70,17 @@ impl Lineup {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn standalone_games_cannot_enter_cross_fight() -> Result<()> {
+        assert!(Title::ALL.contains(&Title::Sc2));
+        assert!(!titles().any(|game| game == Title::Sc2));
+        assert!(Choice::parse("sc2:TAKI").is_err());
+        assert!(Lineup::arena("sc2:48").is_err());
+        let guest = Choice { title: Title::Sc2, name: "TAKI".into() };
+        let players = [Choice::parse("t4:Paul")?, Choice::parse("br3:Yugo")?, guest];
+        assert!(Lineup::party(&players, "vf4:NOH").is_err());
+        Ok(())
+    }
     #[test]
     fn group_packs_include_guests_and_their_dependencies() -> Result<()> {
         let mut players = ["t4:Paul:1", "t4:Paul:2", "br1:FOX:1", "ttt:7:1"].map(Choice::parse).into_iter().collect::<Result<Vec<_>>>()?;

@@ -1060,6 +1060,7 @@ dependencies = [
  "kumite_sim",
  "libm",
  "log",
+ "ok_soulcalibur2_converter",
  "ok_tobal2_converter",
  "ok_vf4_converter",
  "pollster",
@@ -1565,6 +1566,17 @@ dependencies = [
  "sevenz-rust2",
  "tar",
  "zip",
+]
+
+[[package]]
+name = "ok_soulcalibur2_converter"
+version = "0.1.0"
+source = "git+https://github.com/openkumite/ok_soulcalibur2_converter?rev=f7f6706a98e3596d29c02b27849706e809fc509d#f7f6706a98e3596d29c02b27849706e809fc509d"
+dependencies = [
+ "anyhow",
+ "glam",
+ "ok_converter_common",
+ "serde_json",
 ]
 
 [[package]]

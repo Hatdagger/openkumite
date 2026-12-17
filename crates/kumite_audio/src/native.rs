@@ -149,6 +149,33 @@ impl Audio {
         }
     }
 
+    pub fn ready_for_music(&self) -> bool {
+        self.sink.is_some()
+    }
+
+    /// Play decoded stereo music through the same volume, looping and stop
+    /// controls as file-backed tracks. The caller trims any trailing padding.
+    pub fn music_pcm(&mut self, track: &Track, rate: u32, stereo: Vec<f32>) {
+        self.music(None);
+        let (Some(sink), Some(ch), Some(hz)) = (&self.sink, rodio::ChannelCount::new(2), rodio::SampleRate::new(rate)) else { return };
+        if stereo.is_empty() || !stereo.len().is_multiple_of(2) {
+            return;
+        }
+        self.current = Some(track.clone());
+        let player = Player::connect_new(sink.mixer());
+        player.set_volume(self.level());
+        let frames = stereo.len() / 2;
+        let data = rodio::buffer::SamplesBuffer::new(ch, hz, stereo);
+        player.append(data.clone());
+        if track.looped {
+            let frame = (track.loop_at * rate as f64).round() as usize;
+            if frame < frames && track.loop_at >= 0. {
+                player.append(data.skip_duration(std::time::Duration::from_secs_f64(track.loop_at)).repeat_infinite());
+            }
+        }
+        self.music = Some(player);
+    }
+
     /// The music's volume: muted, ducked, the track's level.
     fn level(&self) -> f32 {
         let gain = self.current.as_ref().map_or(1.0, |t| t.gain);

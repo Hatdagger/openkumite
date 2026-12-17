@@ -2830,7 +2830,8 @@ fn a_move_reference_past_the_moves_is_a_load_error() {
     let mut checked = 0;
     for e in std::fs::read_dir(&dir).unwrap() {
         let path = e.unwrap().path();
-        if path.file_name().unwrap().to_string_lossy().starts_with("moveset_") {
+        // The browser build stores compressed copies next to the source JSON.
+        if path.extension().is_some_and(|ext| ext == "json") && path.file_name().unwrap().to_string_lossy().starts_with("moveset_") {
             kumite_sim::data::load::<Moveset>(&path).unwrap().check(common).unwrap_or_else(|e| panic!("{}: {e:#}", path.display()));
             checked += 1;
         }

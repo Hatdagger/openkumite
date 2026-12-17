@@ -62,7 +62,7 @@ impl Game {
         let base = match self {
             Self::T4 => Some(Part::Ttt),
             Self::Br1 => Some(Part::Br2),
-            Self::T3 | Self::Ttt | Self::Br2 | Self::Br3 | Self::Vf4 | Self::Doa2 | Self::Tobal2 => None,
+            Self::T3 | Self::Ttt | Self::Br2 | Self::Br3 | Self::Vf4 | Self::Doa2 | Self::Tobal2 | Self::Sc2 => None,
         };
         std::iter::once(self.part()).chain(base)
     }
@@ -134,6 +134,7 @@ mod tests {
                         Game::Vf4 => has(Part::Vf4),
                         Game::Doa2 => has(Part::Doa2),
                         Game::Tobal2 => has(Part::Tobal2),
+                        Game::Sc2 => has(Part::Sc2),
                     };
                     assert_eq!(inventory.resolve(game).playable(), expected, "{game:?} mask {mask}");
                 }

@@ -126,5 +126,53 @@
     "name": "Tobal 2 with a missing arena needs repair",
     "game": "tobal2", "repair": "tobal2",
     "packs": {"tobal2": {"manifest.json": {"format": 1, "pack": "tobal2", "disc": "SLPM-86033"}}}
+  },
+  {
+    "name": "Soulcalibur II works independently of the other games",
+    "game": "sc2", "play": true,
+    "packs": {"sc2": {
+      "sc2.json": {"version":1,"serial":"SLUS-20643","fighters":[{"id":1,"slot":46,"name":"test0"},{"id":2,"slot":85,"name":"test1"},{"id":3,"slot":124,"name":"test2"},{"id":4,"slot":163,"name":"test3"},{"id":5,"slot":202,"name":"test4"},{"id":6,"slot":241,"name":"test5"},{"id":11,"slot":280,"name":"test6"},{"id":12,"slot":319,"name":"test7"},{"id":13,"slot":358,"name":"test8"},{"id":15,"slot":397,"name":"test9"},{"id":17,"slot":436,"name":"test10"},{"id":18,"slot":475,"name":"test11"},{"id":20,"slot":514,"name":"test12"},{"id":21,"slot":553,"name":"test13"},{"id":22,"slot":592,"name":"test14"},{"id":23,"slot":631,"name":"test15"},{"id":25,"slot":670,"name":"test16"},{"id":26,"slot":709,"name":"test17"},{"id":24,"slot":748,"name":"test18"},{"id":19,"slot":787,"name":"test19"},{"id":30,"slot":826,"name":"test20"},{"id":31,"slot":865,"name":"test21"},{"id":32,"slot":904,"name":"test22"},{"id":28,"slot":943,"name":"test23"}]}, "olk/2-12.bin": {}, "olk/2-20.bin": {}, "olk/2-21.bin": {}, "olk/2-403.bin": {}, "olk/2-404.bin": {},
+      "olk/2-405.bin": {}, "olk/2-406.bin": {}, "olk/2-407.bin": {}, "olk/2-408.bin": {}, "olk/2-409.bin": {}, "olk/2-410.bin": {},
+      "olk/2-411.bin": {}, "olk/2-412.bin": {}, "olk/2-413.bin": {}, "olk/2-414.bin": {}, "olk/2-415.bin": {}, "olk/2-416.bin": {},
+      "olk/2-417.bin": {}, "olk/2-418.bin": {}, "olk/2-419.bin": {}, "olk/2-420.bin": {}, "olk/2-421.bin": {}, "olk/2-423.bin": {},
+      "olk/3-246.bin": {}, "olk/3-20.bin": {}, "olk/3-34.bin": {}, "olk/3-48.bin": {}, "olk/3-62.bin": {}, "olk/3-76.bin": {},
+      "olk/3-90.bin": {}, "olk/3-104.bin": {}, "olk/3-118.bin": {}, "olk/3-132.bin": {}, "olk/3-146.bin": {}, "olk/3-160.bin": {},
+      "olk/3-174.bin": {}, "olk/3-181.bin": {}, "olk/3-194.bin": {}, "olk/3-201.bin": {}, "olk/3-214.bin": {}, "olk/3-221.bin": {},
+      "olk/3-228.bin": {}, "olk/3-235.bin": {}, "olk/3-253.bin": {}, "olk/3-260.bin": {}, "olk/3-267.bin": {}, "olk/3-274.bin": {},
+      "olk/3-281.bin": {}, "olk/3-288.bin": {}, "olk/3-295.bin": {}, "olk/3-302.bin": {}, "olk/3-309.bin": {}, "olk/3-316.bin": {},
+      "olk/3-328.bin": {}, "olk/3-335.bin": {}, "olk/3-342.bin": {}, "olk/3-349.bin": {}, "olk/3-356.bin": {}, "olk/3-363.bin": {},
+      "olk/3-370.bin": {}, "olk/3-377.bin": {}, "olk/3-384.bin": {}, "olk/3-398.bin": {}, "olk/3-0.bin": {}, "olk/4-46.bin": {},
+      "olk/4-62.bin": {}, "olk/4-74.bin": {}, "olk/4-85.bin": {}, "olk/4-101.bin": {}, "olk/4-113.bin": {}, "olk/4-124.bin": {},
+      "olk/4-140.bin": {}, "olk/4-152.bin": {}, "olk/4-163.bin": {}, "olk/4-179.bin": {}, "olk/4-191.bin": {}, "olk/4-202.bin": {},
+      "olk/4-218.bin": {}, "olk/4-230.bin": {}, "olk/4-241.bin": {}, "olk/4-257.bin": {}, "olk/4-269.bin": {}, "olk/4-280.bin": {},
+      "olk/4-296.bin": {}, "olk/4-308.bin": {}, "olk/4-319.bin": {}, "olk/4-335.bin": {}, "olk/4-347.bin": {}, "olk/4-358.bin": {},
+      "olk/4-374.bin": {}, "olk/4-386.bin": {}, "olk/4-397.bin": {}, "olk/4-413.bin": {}, "olk/4-425.bin": {}, "olk/4-436.bin": {},
+      "olk/4-452.bin": {}, "olk/4-464.bin": {}, "olk/4-475.bin": {}, "olk/4-491.bin": {}, "olk/4-503.bin": {}, "olk/4-514.bin": {},
+      "olk/4-530.bin": {}, "olk/4-542.bin": {}, "olk/4-553.bin": {}, "olk/4-569.bin": {}, "olk/4-581.bin": {}, "olk/4-592.bin": {},
+      "olk/4-608.bin": {}, "olk/4-620.bin": {}, "olk/4-631.bin": {}, "olk/4-647.bin": {}, "olk/4-659.bin": {}, "olk/4-670.bin": {},
+      "olk/4-686.bin": {}, "olk/4-698.bin": {}, "olk/4-709.bin": {}, "olk/4-725.bin": {}, "olk/4-737.bin": {}, "olk/4-748.bin": {},
+      "olk/4-787.bin": {}, "olk/4-826.bin": {}, "olk/4-842.bin": {}, "olk/4-854.bin": {}, "olk/4-865.bin": {}, "olk/4-881.bin": {},
+      "olk/4-893.bin": {}, "olk/4-904.bin": {}, "olk/4-920.bin": {}, "olk/4-932.bin": {}, "olk/4-943.bin": {}, "olk/4-971.bin": {},
+      "bgm/0.adx": {}, "bgm/1.adx": {}, "bgm/2.adx": {}, "bgm/3.adx": {}, "bgm/4.adx": {}, "bgm/5.adx": {},
+      "bgm/6.adx": {}, "bgm/7.adx": {}, "bgm/8.adx": {}, "bgm/9.adx": {}, "bgm/10.adx": {}, "bgm/11.adx": {},
+      "bgm/12.adx": {}, "bgm/13.adx": {}, "bgm/14.adx": {}, "bgm/15.adx": {}, "bgm/16.adx": {}, "bgm/17.adx": {},
+      "bgm/18.adx": {}, "bgm/19.adx": {}, "bgm/20.adx": {}, "bgm/21.adx": {}, "bgm/22.adx": {}, "bgm/23.adx": {},
+      "bgm/24.adx": {}, "bgm/25.adx": {}, "bgm/26.adx": {}, "bgm/27.adx": {}, "bgm/28.adx": {}, "bgm/29.adx": {},
+      "bgm/30.adx": {}, "bgm/31.adx": {}, "bgm/32.adx": {}, "bgm/33.adx": {}, "bgm/34.adx": {}, "bgm/35.adx": {},
+      "bgm/36.adx": {}, "bgm/37.adx": {}, "bgm/38.adx": {}, "bgm/39.adx": {}, "bgm/40.adx": {}, "bgm/41.adx": {},
+      "bgm/42.adx": {}, "bgm/43.adx": {}, "bgm/44.adx": {}, "bgm/45.adx": {}, "bgm/46.adx": {}, "bgm/47.adx": {},
+      "bgm/48.adx": {}, "bgm/49.adx": {}, "bgm/50.adx": {}, "bgm/51.adx": {}, "bgm/52.adx": {}, "bgm/53.adx": {},
+      "bgm/54.adx": {}, "bgm/55.adx": {}, "bgm/56.adx": {}, "bgm/57.adx": {}, "bgm/58.adx": {}, "bgm/59.adx": {},
+      "bgm/60.adx": {}, "bgm/61.adx": {}, "bgm/62.adx": {}, "bgm/63.adx": {}, "bgm/64.adx": {}, "bgm/65.adx": {},
+      "bgm/66.adx": {}, "bgm/67.adx": {}, "bgm/68.adx": {}, "bgm/69.adx": {}, "bgm/70.adx": {}, "bgm/71.adx": {},
+      "bgm/72.adx": {}, "bgm/73.adx": {}, "bgm/74.adx": {}, "bgm/75.adx": {}
+    }}
+  },
+  {
+    "name": "Soulcalibur II with a truncated index needs repair",
+    "game": "sc2", "repair": "sc2",
+    "packs": {"sc2": {
+      "sc2.json": {"serial":"SLUS-20643","version":1}
+    }}
   }
 ]

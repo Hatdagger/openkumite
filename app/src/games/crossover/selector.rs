@@ -29,6 +29,7 @@ fn roster_menu(root: &Path, all: bool) -> Menu {
             }
         };
         match title {
+            Title::Sc2 => continue,
             Title::Tobal2 => {
                 let Ok(roster) = kumite_game::tobal2::fight::catalog(&dir) else { continue };
                 let progress = crate::save::Records::load_tobal2().tobal2.unwrap_or_default();
