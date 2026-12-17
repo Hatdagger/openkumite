@@ -220,10 +220,14 @@ impl Style {
         }
         ensure!(strikes.len() >= 6, "missing attack clips");
         let idle = clip(0)?;
-        // Taki's four independent roots are two swords and two scabbards.
-        // Retain the torso and hip mounts when she draws a sword.
         let mut scabbards = [None; 2];
-        if index == 2 {
+        if index == 0 {
+            // Mitsurugi's second root is the sheath. Many motions only
+            // key the sword. Keep the idle hip mount for the missing track.
+            scabbards[1] = idle.frames.first().and_then(|frame| frame.weapons[1]).filter(|a| a.parent == 14);
+        } else if index == 2 {
+            // Taki's four independent roots are two swords and two scabbards.
+            // Retain the torso and hip mounts when she draws a sword.
             for (i, parent) in [3, 14].into_iter().enumerate() {
                 scabbards[i] = std::iter::once(&idle).chain(strikes.iter().map(|s| &s.clip)).filter_map(|clip| clip.frames.first()?.weapons[i]).find(|track| track.parent == parent);
             }
@@ -271,6 +275,20 @@ mod tests {
         let root = std::path::PathBuf::from(std::env::var_os("OK_SC2").expect("set OK_SC2"));
         let mitsurugi = Style::load(&root, 0)?;
         assert_eq!(mitsurugi.idle.sample(0).weapons.map(|k| k.map(|a| a.parent)), [Some(9), Some(14), None]);
+        // With no second track the sheath must still follow a moving hip.
+        let bytes = record(&root, 4, fighter_slot(0) + 16)?;
+        let data = sections(&bytes).first().copied().context("missing weapon model")?;
+        let images = ok_soulcalibur2_converter::texture::textures(data)?;
+        let model = ok_soulcalibur2_converter::model::read(data, &images)?;
+        let mut body = [Mat4::IDENTITY; 21];
+        let idle = mitsurugi.idle.sample(0).weapon_matrices(&mitsurugi, &model, Mat4::IDENTITY, &body)?;
+        body[12] = Mat4::from_translation(Vec3::Z);
+        for clip in [&mitsurugi.guard, &mitsurugi.forward, &mitsurugi.strikes[0].clip] {
+            let frame = clip.sample(0);
+            assert!(frame.weapons[1].is_none());
+            let pose = frame.weapon_matrices(&mitsurugi, &model, Mat4::IDENTITY, &body)?;
+            assert!(pose[1].abs_diff_eq(body[12] * idle[1], 0.0001));
+        }
         let taki = Style::load(&root, 2)?;
         assert_eq!(taki.scabbards.map(|k| k.map(|a| a.parent)), [Some(3), Some(14)]);
         assert_eq!(taki.strikes[0].clip.sample(0).weapons[0].unwrap().parent, 9);
