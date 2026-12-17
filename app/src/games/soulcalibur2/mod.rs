@@ -2,7 +2,6 @@
 mod hud;
 mod light;
 mod portrait;
-mod shadow;
 mod view;
 use super::native::{Host, Runtime};
 use crate::menu::Key;
@@ -28,6 +27,8 @@ enum Screen {
 }
 const MODES: [&str; 4] = ["ARCADE", "VERSUS", "PRACTICE", "WATCH"];
 pub(crate) struct Game {
+    graphics: Option<(kumite_render::RenderSettings, bool)>,
+    polished: bool,
     root: PathBuf,
     names: Vec<String>,
     screen: Screen,
@@ -96,8 +97,12 @@ impl Game {
         } else {
             0
         };
+        let graphics = crate::graphics::Graphics::default().with_args(|k| opt(k).map(str::to_owned), flag)?.render();
+        let automatic = opt("--aa").is_none() && opt("--look").is_none();
         Ok(Self {
             root: root.to_owned(),
+            graphics: Some((graphics, automatic)),
+            polished: opt("--look") != Some("original"),
             names,
             screen,
             mode,
@@ -120,7 +125,7 @@ impl Game {
     fn stage_model(&mut self, r: &Renderer) -> Result<()> {
         let id = STAGES[self.stage];
         if self.preview.as_ref().is_none_or(|p| p.id != id) {
-            self.preview = Some(view::Preview::load(&self.root, r, id)?);
+            self.preview = Some(view::Preview::load(&self.root, r, id, self.polished)?);
         }
         Ok(())
     }
@@ -238,6 +243,18 @@ impl Game {
         false
     }
     fn draw(&mut self, r: &mut Renderer, layer: &mut crate::debug::EguiLayer, win: Option<&winit::window::Window>, _pads: &crate::gamepad::Gamepads) -> Result<()> {
+        if let Some((mut graphics, automatic)) = self.graphics.take() {
+            if automatic {
+                let [w, h] = r.size();
+                let gpu = crate::graphics::Gpu::of(r.device_type());
+                graphics.msaa = if !cfg!(any(target_os = "android", target_arch = "wasm32")) && w.saturating_mul(h) <= 1920 * 1080 && gpu != crate::graphics::Gpu::Software {
+                    4
+                } else {
+                    gpu.enhanced().msaa.max(1)
+                };
+            }
+            r.set_settings(graphics);
+        }
         if self.screen == Screen::Fight && self.fight.is_none() {
             self.start(r)?
         }
@@ -450,7 +467,7 @@ pub fn headless(root: &Path, args: &[String]) -> Result<()> {
     if let Some(path) = arg("--shot") {
         let mut r = Renderer::headless(1280, 720)?;
         if let Some(f) = &game.fight {
-            game.scene = Some(view::Scene::load(root, &r, view::Preview::load(root, &r, STAGES[game.stage])?, f, game.outfits)?);
+            game.scene = Some(view::Scene::load(root, &r, view::Preview::load(root, &r, STAGES[game.stage], game.polished)?, f, game.outfits)?);
         }
         let mut layer = crate::debug::EguiLayer::new(r.device(), r.overlay_format(), None);
         game.draw(&mut r, &mut layer, None, &crate::gamepad::Gamepads::new())?;

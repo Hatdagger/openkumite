@@ -13,6 +13,8 @@
 
 pub mod console;
 mod reflection;
+mod surface;
+pub use surface::Surface;
 
 use anyhow::{Context, Result};
 use bytemuck::{Pod, Zeroable};
@@ -149,7 +151,7 @@ pub struct StaticVertex {
 /// Camera in metre space (y up), like the web viewer.
 #[derive(Clone, Copy, Debug)]
 pub struct Camera {
-    /// Horizontal reflection plane; only meshes with blend 16 receive it.
+    /// Horizontal reflection plane for blend 16 and reflective lit scenery.
     pub reflection: Option<f32>,
     /// Capture geometry below the water plane for refractive receivers.
     pub refraction: bool,
@@ -391,6 +393,7 @@ pub struct Grass {
 
 /// The 3D pass's pipelines for one colour target format.
 struct Pipes {
+    surfaces: std::sync::OnceLock<surface::Pipelines>,
     reflection: wgpu::RenderPipeline,
     refraction: wgpu::RenderPipeline,
     skinned_pipeline: wgpu::RenderPipeline,
@@ -540,6 +543,7 @@ impl SkinnedModel {
 }
 
 pub struct StaticMesh {
+    surface: Option<Surface>,
     hidden: bool,
     mirror_plane: Option<Vec4>,
     vbuf: wgpu::Buffer,
@@ -624,6 +628,12 @@ fn level(vertices: &[StaticVertex]) -> bool {
 }
 
 impl StaticMesh {
+    /// Use the world-space lighting pass. The mesh must contain world positions,
+    /// with the material parameters described by [Surface].
+    pub fn lit_surface(self, surface: Surface) -> Self {
+        Self { surface: Some(surface), ..self }
+    }
+
     /// Skip an inactive sky mesh in every pass. Moving the mesh makes
     /// it visible again, without a round trip through zeroed vertices.
     pub fn set_hidden(&mut self, hidden: bool) {
@@ -1365,6 +1375,7 @@ impl Renderer {
                 cache: None,
             });
             Pipes {
+                surfaces: std::sync::OnceLock::new(),
                 refraction: make("refractive surface", &static_layout, "vs_static", "fs_refraction", &static_vb, false, LessEqual, tri, None),
                 reflection: make("reflection surface", &static_layout, "vs_static", "fs_reflection", &static_vb, false, LessEqual, tri, Some(blend)),
                 skinned_pipeline,
@@ -1798,6 +1809,16 @@ impl Renderer {
     /// Transparent texels keep their alpha; the mip levels average the opaque texels' colours so cut-outs do not
     /// darken at their edges.
     pub fn texture_filtered(&self, width: u32, height: u32, rgba: &[u8]) -> Arc<Texture> {
+        self.filtered_levels(width, height, rgba, true)
+    }
+
+    /// Filter a solid material whose fourth channel carries gloss. All
+    /// texels contribute to the diffuse mip levels, even completely matte ones.
+    pub fn texture_gloss(&self, width: u32, height: u32, rgba: &[u8]) -> Arc<Texture> {
+        self.filtered_levels(width, height, rgba, false)
+    }
+
+    fn filtered_levels(&self, width: u32, height: u32, rgba: &[u8], coverage: bool) -> Arc<Texture> {
         let mut levels = vec![(width, height, rgba.to_vec())];
         while let Some((w, h, px)) = levels.last().filter(|l| l.0 > 1 || l.1 > 1) {
             let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
@@ -1809,7 +1830,7 @@ impl Renderer {
                         let (sx, sy) = ((2 * x + dx).min(w - 1), (2 * y + dy).min(h - 1));
                         let i = ((sy * w + sx) * 4) as usize;
                         a += px[i + 3] as u32;
-                        if px[i + 3] >= 128 {
+                        if !coverage || px[i + 3] >= 128 {
                             n += 1;
                             for k in 0..3 {
                                 c[k] += px[i + k] as u32;
@@ -2050,6 +2071,7 @@ impl Renderer {
             blend: 0,
             late: false,
             first: false,
+            surface: None,
             shadowed: false,
             t4: false,
             flat: level(vertices),
@@ -2089,6 +2111,7 @@ impl Renderer {
             blend: 0,
             late: false,
             first: false,
+            surface: None,
             shadowed: false,
             t4: false,
             flat: level(vertices),
@@ -2263,7 +2286,7 @@ impl Renderer {
             grass_info: cam.grass.map_or([0.0; 4], |l| [l.row as f32, l.rows as f32, l.size, 1.0]),
             grass: cam.grass.map_or([[0.0; 4]; GRASS], |l| l.moves),
             fog_line: cam.fog.map_or([0.0; 4], |(_, l)| [l[0], l[1], l[2], if cam.fog_inverse.is_some() { 2.0 } else { 1.0 }]),
-            enhance: [f32::from(u8::from(self.settings.soft_shadows)), 0.0, 0.0, 0.0],
+            enhance: [f32::from(u8::from(self.settings.soft_shadows)), f32::from(u8::from(cam.reflection.is_some_and(f32::is_finite))), 0.0, 0.0],
             floor_grid: cam.floor_shades.map_or([0.0; 4], |f| [f.centre[0], f.centre[1], f.tile, (self.config.height as f32 * self.settings.scale).round().max(1.0) / 480.0]),
             floor_shades: std::array::from_fn(|i| std::array::from_fn(|k| cam.floor_shades.and_then(|f| f.shades.get(4 * i + k).copied()).map_or(0.0, f32::from))),
             env_turn: cam.env_turn.map_or([1.0, 0.0, 0.0, 0.0], |t| [t.cos(), t.sin(), 1.0, proj.y_axis.y / proj.x_axis.x]),
@@ -2328,6 +2351,8 @@ impl Renderer {
             self.glow_target(size);
         }
         let pipes = &self.pipes[usize::from(gamma)];
+        // Compile this pass only for games using world-space lit meshes.
+        let surfaces = statics.iter().any(|m| m.surface.is_some()).then(|| pipes.surfaces.get_or_init(|| surface::Pipelines::new(self, if gamma { self.gamma_format } else { self.frame_format })));
         let view_tex = match &scene {
             Some(s) if gamma => s.1.clone(),
             Some(s) => s.0.clone(),
@@ -2457,6 +2482,11 @@ impl Renderer {
                 multiview_mask: None,
             });
         };
+        if let Some(p) = surfaces
+            && map_shadow.is_some()
+        {
+            p.project(self, &mut enc, statics, smooth, &mut stats);
+        }
         // (a drum drawn first is no model over the floor: a wall, a drum around the camera)
         let sky_depth = cam.sky_depth && !cam.sky_first;
         {
@@ -2503,7 +2533,7 @@ impl Renderer {
                 let full = if std::ptr::eq(pipeline, &pipes.static_pipeline) { &pipes.static_z_pipeline } else { pipeline };
                 for (blend, pipeline) in [(0, pipeline), (5, pipeline), (4, full), (12, &pipes.sky_depth_biased)] {
                     pass.set_pipeline(pipeline);
-                    for m in meshes.iter().filter(|m| m.blend == blend && !m.late && !m.first && !m.in_order) {
+                    for m in meshes.iter().filter(|m| m.blend == blend && m.surface.is_none() && !m.late && !m.first && !m.in_order) {
                         let group = match (m.blend, &self.previous) {
                             (5, Some(p)) => &p.1,
                             (5, None) => continue,
@@ -2517,6 +2547,9 @@ impl Renderer {
                         stats.triangles += m.count / 3;
                     }
                 }
+            }
+            if let Some(p) = surfaces {
+                p.draw(self, &mut pass, statics, smooth, &mut stats);
             }
             for m in statics.iter().filter(|m| m.in_order && m.blend <= 3 && !m.late && !m.first) {
                 let Some(pipeline) = (if m.blend == 0 { Some(&pipes.static_pipeline) } else { pipes.strips_in_order.get(usize::from(m.blend) - 1) }) else { continue };
@@ -2643,7 +2676,7 @@ impl Renderer {
         if t4_strips.is_empty() {
             under(&mut enc)?;
         }
-        if map_shadow.is_some() {
+        if map_shadow.is_some() && (surfaces.is_none() || !models.is_empty()) {
             let view = self.shadow_map.create_view(&Default::default());
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("shadow picture"),
@@ -2794,14 +2827,16 @@ impl Renderer {
             }
             // Tekken Tag's: the floor darkened under the shadow picture, after the fighters: its depth, a hair nearer
             // than the floor's, would hide their feet where they meet it
-            if map_shadow.is_some() {
+            if map_shadow.is_some() && (surfaces.is_none() || !models.is_empty()) {
                 pass.set_pipeline(&pipes.floor_shadow_pipeline);
                 pass.set_bind_group(1, &self.shadow_map_group, &[]);
                 // (a mesh wholly off the picture would only be multiplied by 1: #418, 5616 meshes on stage 0)
                 // (and a Tekken 4 arena's floors, `shadowed`: the solid ones' overlapping layers darkened once, by the
                 // depth; the blended ones (9) after, their depth not written)
-                for m in
-                    statics.iter().filter(|m| !matches!(m.blend, 15..=19) && !off_shadow_picture(m.bounds, cam.floor, g.shadow, g.shadow_map)).chain(sky.iter().filter(|m| m.shadowed && m.blend != 9))
+                for m in statics
+                    .iter()
+                    .filter(|m| m.surface.is_none() && !matches!(m.blend, 15..=19) && !off_shadow_picture(m.bounds, cam.floor, g.shadow, g.shadow_map))
+                    .chain(sky.iter().filter(|m| m.shadowed && m.blend != 9))
                 {
                     pass.set_vertex_buffer(0, m.vbuf.slice(..));
                     pass.set_index_buffer(m.ibuf.slice(..), wgpu::IndexFormat::Uint32);

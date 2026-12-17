@@ -86,24 +86,86 @@ impl Lighting {
         (key.xz() / key.y.max(0.5)).clamp_length_max(0.94)
     }
 
-    pub fn shade(&self, normal: Vec3, eye: Vec3, metal: bool, occlusion: f32) -> Vec3 {
-        let mut rgb = Vec3::splat(0.41) + self.ambient * 0.58 + Vec3::splat(0.095 * normal.y);
-        for (i, light) in self.lights.iter().enumerate() {
-            let facing = normal.dot(light.direction);
-            let diffuse = (facing + 0.1).max(0.) * 0.87;
-            let half = (light.direction + eye).normalize_or_zero();
-            let spec = normal.dot(half).max(0.).powi(16);
-            let shine = if metal { 1.35 * spec * spec } else { 0.20 * spec };
-            let visibility = if i == 0 { 1. - 0.62 * occlusion } else { 1. };
-            rgb += light.colour * ((diffuse + shine) * visibility);
+    pub fn stage_light(&self) -> kumite_render::StageLight {
+        let [key, fill, back] = self.lights;
+        kumite_render::StageLight {
+            ambient: Vec3::splat(0.40) + self.ambient * 0.56,
+            key: key.colour * 1.05,
+            toward: key.direction,
+            material: Vec3::ONE,
+            fill: Vec3::ZERO,
+            pulse: None,
+            more: Some([(fill.colour, fill.direction), (back.colour, back.direction)]),
         }
-        rgb.min(Vec3::splat(2.4))
     }
 }
 
+/// Painted vertex colours describe pools of light and shade on the floor.
+/// Sample the closest visible layer under a fighter, even where a decorative
+/// surface sits a few centimetres above the flat collision floor.
+pub(super) struct Patch {
+    origin: Vec2,
+    u: Vec2,
+    v: Vec2,
+    heights: Vec3,
+    values: Vec3,
+}
+
+impl Patch {
+    pub fn new([a, b, c]: [Vec3; 3], colours: [Vec3; 3]) -> Option<Self> {
+        let heights = Vec3::new(a.y, b.y, c.y);
+        let n = (b - a).cross(c - a);
+        if heights.min_element() > 0.6 || heights.max_element() < -0.45 || n.y.abs() < 1e-6 || n.y * n.y < 0.5 * n.length_squared() {
+            return None;
+        }
+        let values = Vec3::from_array(colours.map(|rgb| rgb.dot(Vec3::new(0.21, 0.72, 0.07))));
+        Some(Self { origin: a.xz(), u: (c - a).xz().perp() / n.y, v: (a - b).xz().perp() / n.y, heights, values })
+    }
+
+    fn sample(&self, point: Vec3) -> Option<(f32, f32)> {
+        let p = point.xz() - self.origin;
+        let (u, v) = (self.u.dot(p), self.v.dot(p));
+        if u < 0. || v < 0. || u + v > 1. {
+            return None;
+        }
+        let weights = Vec3::new(1. - u - v, u, v);
+        let y = weights.dot(self.heights);
+        ((y - point.y).abs() < 0.1).then(|| (y, weights.dot(self.values)))
+    }
+}
+
+pub(super) fn exposure(patches: &[Patch], centre: Vec3) -> f32 {
+    let mut total = 0.;
+    let mut count = 0.;
+    // Average across a short footprint so narrow seams don't flash on a step.
+    for direction in [Vec3::ZERO, Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z] {
+        let p = centre + 0.19 * direction;
+        if let Some((_, brightness)) = patches.iter().filter_map(|face| face.sample(p)).max_by(|a, b| a.0.total_cmp(&b.0)) {
+            total += brightness;
+            count += 1.;
+        }
+    }
+    if count == 0. {
+        1.
+    } else {
+        (1. + (total / count - 0.79) * 0.78).clamp(0.72, 1.23)
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn light_follows_painted_tiles_and_skips_the_ceiling() {
+        let triangle = [Vec3::ZERO, Vec3::X * 3., Vec3::Z * 3.];
+        let flat = |y, intensity| Patch::new(triangle.map(|v| v + Vec3::Y * y), [Vec3::splat(intensity); 3]).unwrap();
+        let points = [flat(0., 1.), flat(0.025, 0.45), flat(0.5, 1.)];
+        assert!(exposure(&points, Vec3::new(0.6, 0., 0.6)) < 0.8);
+        assert_eq!(exposure(&points, Vec3::NEG_X), 1.);
+        let tile = Patch::new(triangle, [Vec3::ZERO, Vec3::ONE, Vec3::splat(0.5)]).unwrap();
+        assert_eq!(tile.sample(Vec3::X * 1.5), Some((0., 0.5)));
+        assert!(Patch::new([Vec3::ZERO, Vec3::X, Vec3::Y], [Vec3::ONE; 3]).is_none());
+    }
 
     fn record(kind: u8, h: f32, s: f32, v: f32, pitch: f32, yaw: f32) -> [u8; 176] {
         let mut r = [0; 176];
@@ -128,10 +190,10 @@ mod tests {
         assert_eq!(setup.ambient, Vec3::new(0.2, 0.2, 0.4));
         assert!(setup.slope().abs_diff_eq(Vec2::new(-0.94, 0.), 0.001));
         assert_eq!(setup.lights[1].colour, Vec3::ZERO);
-        let lit = setup.shade(Vec3::NEG_X, Vec3::Z, false, 0.);
-        let dark = setup.shade(Vec3::X, Vec3::Z, false, 0.);
-        assert!(lit.x > lit.z && lit.x > dark.x);
-        assert!(dark.z > dark.x);
+        let light = setup.stage_light();
+        assert!(light.key.x > light.key.z);
+        assert!(light.ambient.z > light.ambient.x);
+        assert!(light.toward.x < 0.);
     }
 
     #[test]
@@ -144,6 +206,6 @@ mod tests {
         let setup = Lighting::read(0, &data);
         assert_eq!(setup.slope(), fallback.slope());
         assert_eq!(setup.ambient, fallback.ambient);
-        assert!(setup.shade(Vec3::Y, -setup.lights[0].direction, true, 0.).is_finite());
+        assert!(setup.stage_light().toward.is_normalized());
     }
 }

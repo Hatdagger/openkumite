@@ -1,11 +1,10 @@
 //! Submit the PS2 draw packets to the shared renderer. Skin on the CPU for
 //! now, since the costume rigs exceed the shader's joint palette.
-use super::light::Lighting;
-use super::shadow::Shadow;
+use super::light::{self, Lighting, Patch};
 use anyhow::{ensure, Context, Result};
 use glam::{Mat4, Quat, Vec3};
 use kumite_game::soulcalibur2::{data::record, Actor, Fight};
-use kumite_render::{Camera, Overlay, Renderer, StaticMesh, StaticVertex};
+use kumite_render::{Camera, Overlay, Renderer, Shadow, StaticMesh, StaticVertex, Surface};
 use ok_soulcalibur2_converter::{
     archive::sections,
     fighter_slot,
@@ -14,6 +13,10 @@ use ok_soulcalibur2_converter::{
 };
 use std::{collections::BTreeMap, path::Path};
 
+// Exclude the tiles themselves from the mirrored image. The top faces
+// sit at 25 mm and have small variations across the bevels.
+const SHRINE_REFLECTION_PLANE: f32 = 0.030;
+
 struct Part {
     mesh: StaticMesh,
     remap: Vec<usize>,
@@ -21,13 +24,14 @@ struct Part {
 }
 struct Object {
     model: Model,
+    floor: Vec<Patch>,
     parts: Vec<Part>,
 }
 impl Object {
-    fn actor(r: &Renderer, root: &Path, slot: usize) -> Result<Self> {
-        Self::read(r, &sections(&record(root, 4, slot)?), 4, slot, false)
+    fn actor(r: &Renderer, root: &Path, slot: usize, weapon: bool) -> Result<Self> {
+        Self::read(r, &sections(&record(root, 4, slot)?), 4, slot, false, weapon)
     }
-    fn read(r: &Renderer, sections: &[&[u8]], group: usize, slot: usize, background: bool) -> Result<Self> {
+    fn read(r: &Renderer, sections: &[&[u8]], group: usize, slot: usize, background: bool, weapon: bool) -> Result<Self> {
         let data = sections.first().context("missing model")?;
         let images = texture::textures(data)?;
         let model = model::read(data, &images)?;
@@ -58,6 +62,7 @@ impl Object {
             }
         }
         let mut parts = Vec::new();
+        let mut floor = Vec::new();
         let mut ids = vec![u32::MAX; points.len()];
         for ((image, material), mut indices) in batches {
             if indices.is_empty() {
@@ -79,34 +84,56 @@ impl Object {
                 ids[i] = u32::MAX;
             }
             let tex = image.and_then(|id| images.iter().find(|t| t.index == id));
-            let mut pixels = tex.map(|t| t.decode());
-            match model::surface(group, slot, image, material, pixels.as_deref()) {
-                model::Surface::Omit => continue,
-                model::Surface::Opaque => {
-                    if let Some(rgba) = &mut pixels {
-                        for a in rgba.iter_mut().skip(3).step_by(4) {
-                            *a = 255;
-                        }
-                    }
-                }
-                model::Surface::Cutout => {}
+            let pixels = tex.map(|t| t.decode());
+            let surface = model::surface(group, slot, image, material, pixels.as_deref());
+            if surface == model::Surface::Omit {
+                continue;
             }
-            let tex = if let (Some(t), Some(rgba)) = (tex, pixels) { r.texture_filtered(t.w, t.h, &rgba) } else { r.texture(1, 1, &[255; 4]) };
-            let mesh = if group == 3 { r.static_mesh(&vertices, &indices, tex) } else { r.dynamic_mesh(&vertices, &indices, tex) };
+            // Preserve the secondary intensity channel on solid materials.
+            // It controls the specular response independently of coverage.
+            let solid = surface == model::Surface::Opaque;
+            let response = match (group, weapon, solid) {
+                // Only the two polished tile sheets in the shrine. The
+                // grout, steps and blue inlays retain their own finish.
+                (3, _, _) if slot == 20 && matches!(image, Some(30 | 32)) => [0., 1., 0., 0.64],
+                (3, _, true) => [0.32, 28., 1., 0.],
+                (3, _, false) => [0., 1., 0., 0.],
+                (_, true, _) => [0.72, 56., if solid { 1. } else { 0. }, 0.],
+                (_, _, true) => [0.29, 36., 1., 0.],
+                _ => [0.07, 18., 0., 0.],
+            };
+            for v in &mut vertices {
+                v.cell = response;
+            }
+            if group == 3 && !background {
+                floor.extend(indices.as_chunks::<3>().0.iter().filter_map(|face| {
+                    let tri = face.map(|i| &vertices[i as usize]);
+                    Patch::new(tri.map(|v| Vec3::from_array(v.pos)), tri.map(|v| Vec3::from_slice(&v.color)))
+                }));
+            }
+            let tex = if let (Some(t), Some(rgba)) = (tex, pixels) {
+                if solid {
+                    r.texture_gloss(t.w, t.h, &rgba)
+                } else {
+                    r.texture_filtered(t.w, t.h, &rgba)
+                }
+            } else {
+                r.texture(1, 1, &[255; 4])
+            };
+            let mesh = if group == 3 { r.static_mesh(&vertices, &indices, tex).lit_surface(Surface::Scenery) } else { r.dynamic_mesh(&vertices, &indices, tex).lit_surface(Surface::Actor) };
             parts.push(Part { mesh, vertices, remap });
         }
         ensure!(!parts.is_empty(), "empty model {group}/{slot}");
-        Ok(Self { model, parts })
+        Ok(Self { model, parts, floor })
     }
-    fn place(&mut self, r: &Renderer, bones: &[Mat4], shadow: &mut Shadow, light: &Lighting, eye: Vec3, weapon: bool) -> Result<()> {
+    fn place(&mut self, r: &Renderer, bones: &[Mat4], exposure: f32) -> Result<()> {
         let points = self.model.pose(bones)?;
-        shadow.cast(&points, &self.model.indices);
         for part in &mut self.parts {
             for (vertex, &id) in part.vertices.iter_mut().zip(&part.remap) {
                 let (point, normal) = points[id];
-                let light = light.shade(normal, (eye - point).normalize_or_zero(), weapon, shadow.occlusion(id));
                 vertex.pos = point.to_array();
-                vertex.color = (self.model.vertices[id].color.truncate() * light).extend(1.).to_array();
+                vertex.normal = normal.extend(0.).to_array();
+                vertex.cell[3] = exposure;
             }
             r.update_mesh(&mut part.mesh, &part.vertices);
         }
@@ -118,7 +145,6 @@ impl Object {
 }
 struct Player {
     body: Object,
-    shadow: Shadow,
     weapon: Option<Object>,
     weapon_style: Option<usize>,
     root: std::path::PathBuf,
@@ -126,28 +152,27 @@ struct Player {
 impl Player {
     fn load(r: &Renderer, root: &Path, actor: &Actor, outfit: usize) -> Result<Self> {
         let slot = fighter_slot(actor.slot) + outfit;
-        let body = Object::actor(r, root, slot)?;
-        Ok(Self { body, shadow: Shadow::default(), weapon: None, weapon_style: None, root: root.to_owned() })
+        let body = Object::actor(r, root, slot, false)?;
+        Ok(Self { body, weapon: None, weapon_style: None, root: root.to_owned() })
     }
-    fn pose(&mut self, r: &Renderer, actor: &Actor, light: &Lighting, eye: Vec3, shadow_bias: f32, shadows: &mut Vec<StaticVertex>) -> Result<()> {
+    fn pose(&mut self, r: &Renderer, actor: &Actor, floor: &[Patch]) -> Result<()> {
         let style = actor.style.owner;
         if self.weapon_style != Some(style) {
-            self.weapon = if style == 23 { None } else { Some(Object::actor(r, &self.root, fighter_slot(style) + 16)?) };
+            self.weapon = if style == 23 { None } else { Some(Object::actor(r, &self.root, fighter_slot(style) + 16, true)?) };
             self.weapon_style = Some(style);
         }
         let frame = actor.pose();
         let world = Mat4::from_rotation_translation(Quat::from_rotation_y(actor.yaw), actor.position + Vec3::Y * actor.elevation);
         let matrices = frame.matrices(&self.body.model, world)?;
-        self.shadow.begin(world.w_axis.truncate() + Vec3::Y * shadow_bias, light.slope());
-        self.body.place(r, &matrices, &mut self.shadow, light, eye, false)?;
+        let exposure = light::exposure(floor, world.w_axis.truncate());
+        self.body.place(r, &matrices, exposure)?;
         if let Some(weapon) = &mut self.weapon {
             let mut transforms = frame.weapon_matrices(&actor.style, &weapon.model, world, &matrices)?;
             if transforms.is_empty() {
                 transforms.push(world)
             }
-            weapon.place(r, &transforms, &mut self.shadow, light, eye, true)?;
+            weapon.place(r, &transforms, exposure)?;
         }
-        self.shadow.emit(shadows);
         Ok(())
     }
 }
@@ -155,13 +180,14 @@ pub struct Preview {
     pub id: usize,
     stage: Object,
     light: Lighting,
+    polished: bool,
 }
 impl Preview {
-    pub fn load(root: &Path, r: &Renderer, id: usize) -> Result<Self> {
+    pub fn load(root: &Path, r: &Renderer, id: usize, polished: bool) -> Result<Self> {
         let bytes = record(root, 3, id)?;
         let parts = sections(&bytes);
         let light = Lighting::read(id, parts.get(2).copied().unwrap_or_default());
-        let mut stage = Object::read(r, &parts, 3, id, false)?;
+        let mut stage = Object::read(r, &parts, 3, id, false, false)?;
         // 316 shares its surroundings with 302. 398 shares corridors with 370.
         // Keep the variants' own platforms and lights.
         let surroundings = match id {
@@ -171,15 +197,25 @@ impl Preview {
         };
         if let Some(source) = surroundings {
             let bytes = record(root, 3, source)?;
-            let background = Object::read(r, &sections(&bytes), 3, source, true)?;
+            let background = Object::read(r, &sections(&bytes), 3, source, true, false)?;
             stage.parts.extend(background.parts);
         }
-        Ok(Self { id, stage, light })
+        Ok(Self { id, stage, light, polished })
+    }
+    fn lighting(&self, camera: &mut Camera) {
+        let light = self.light.stage_light();
+        camera.light = Some(light);
+        camera.reflection = (self.polished && self.id == 20).then_some(SHRINE_REFLECTION_PLANE);
+        // A restrained colour wash past the fighters, tied to the ambient light.
+        let tint = (light.ambient * Vec3::new(0.83, 0.91, 1.)).to_array();
+        let distance = camera.eye.distance(camera.target);
+        camera.fog = Some((tint, [255. + distance * 4.0, -0.004, 218.]));
     }
     pub fn draw(&self, r: &mut Renderer, tick: usize, layer: &mut dyn Overlay) -> Result<()> {
         let (sin, cos) = (tick as f32 * 0.003).sin_cos();
         let mut camera = Camera::new(Vec3::new(4.3 * sin, 2.1, 4.3 * cos), Vec3::Y * 0.85, 0.86);
         camera.gamma = true;
+        self.lighting(&mut camera);
         camera.clip = Some((0.1, 10000.));
         let mut meshes = vec![];
         self.stage.meshes(&mut meshes);
@@ -209,11 +245,11 @@ impl Scene {
         let mut cam = Camera::new(eye, target, fov);
         cam.gamma = true;
         cam.clip = Some(((distance - 4.0).max(0.1), 10000.));
-        // The shrine's decorative tiles sit above the collision plane.
-        let shadow_bias = if shrine { 0.035 } else { 0.006 };
-        let mut shadows = Vec::new();
+        self.arena.lighting(&mut cam);
+        let slope = self.arena.light.slope();
+        cam.shadow = Some(Shadow { toward: Vec3::new(slope.x, 1., slope.y), floor: a.y.min(b.y), colour: Vec3::ZERO, alpha: Some(0.44), around: Some([a, b]) });
         for (p, actor) in self.players.iter_mut().zip(&fight.actors) {
-            p.pose(r, actor, &self.arena.light, eye, shadow_bias, &mut shadows)?;
+            p.pose(r, actor, &self.arena.stage.floor)?;
         }
         let mut meshes = Vec::new();
         self.arena.stage.meshes(&mut meshes);
@@ -223,7 +259,6 @@ impl Scene {
                 w.meshes(&mut meshes);
             }
         }
-        r.set_blob_shadows(shadows);
         r.render_with(&cam, &[], &meshes, &[], None, &[], Some(layer))?;
         Ok(())
     }

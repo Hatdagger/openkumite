@@ -27,7 +27,13 @@ This is an early implementation. It has no verified PS2 gameplay parity. The com
 
 The stage preview and fight use the shared renderer’s PS2 color mode where supported, with filtered mipmaps for tiled surfaces. The decoder now preserves both the upload rectangle and displayed dimensions of rectangular 4-bit textures. Existing packs work without another extraction.
 
-Fighters sample the arena’s ambient and directional light records. A neutral setup covers missing data. The main light drives a shared body and weapon silhouette on the floor, with softer edges and darker contact near the feet. The same projected depths shade occluded vertices. Lamp selection, brightness, highlights and shadows are approximations. The projected shadow uses the height of the floor under the actor, so it can cross ledges or intersect uneven surfaces.
+The renderer shades each visible pixel using the animated normals, the arena lights and the camera direction. A fighter crossing a painted pool of light picks up the local brightness from five samples of the floor mesh. Missing light records use a neutral fallback. Gloss maps retain their colors at a distance even on matte areas.
+
+Each frame the GPU projects the posed bodies and weapons along the main light. It keeps the highest and lowest surfaces along each ray. This allows shadows to land on the actual steps and platforms, darkens contact at the feet and lets a weapon cast a shadow on its owner or the opponent. Transparent areas of cutouts let light through. This pass is opt-in for games that animate their meshes in world space.
+
+Eurydice Shrine also uses a softened planar reflection on the two marble tile materials. This is a visual enhancement. The reflection plane, shading, distant haze and lamp selection are estimates. Other arenas keep their baked surfaces and use the same new light and shadow pass.
+
+Use `--look original` to turn off the extra shrine reflection and automatic anti-aliasing. `--aa off|2x|4x` overrides the sample count where supported. The automatic setting requests 4× on desktop hardware up to 1080p and otherwise follows the engine’s GPU recommendation. `--shadows soft` requests the larger shadow map.
 
 ## Local checks
 

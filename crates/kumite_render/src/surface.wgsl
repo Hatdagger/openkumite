@@ -1,0 +1,149 @@
+
+// The world-space pipelines bind a depth-range texture in place of bones.
+// Only their fragment stages sample this group.
+@group(2) @binding(0) var depth_range: texture_2d<f32>;
+@group(2) @binding(1) var range_sampler: sampler;
+@group(3) @binding(0) var planar: texture_2d<f32>;
+@group(3) @binding(1) var planar_sampler: sampler;
+
+@vertex
+fn vs_surface(@location(0) p: vec3<f32>, @location(1) uv: vec2<f32>,
+              @location(2) color: vec4<f32>, @location(3) material: vec4<f32>, @location(4) normal: vec4<f32>) -> VsOut {
+    var o: VsOut;
+    o.world = p;
+    o.clip = g.view_proj * vec4(p, 1.0);
+    o.fog = fog_of(vec4(0.0, 0.0, 0.0, 16.0), o.clip.w);
+    o.normal = normal.xyz;
+    o.uv = uv;
+    o.env = material;
+    o.color = color;
+    return o;
+}
+
+@vertex
+fn vs_depth_range(@location(0) p: vec3<f32>, @location(1) uv: vec2<f32>,
+                  @location(3) material: vec4<f32>) -> VsOut {
+    var o: VsOut;
+    let q = shadow_picture_at(p);
+    o.clip = vec4(q.x, -q.y, 0.5, 1.0);
+    o.world = p;
+    o.uv = uv;
+    o.env = material;
+    return o;
+}
+
+@fragment
+fn fs_depth_range(i: VsOut) -> @location(0) vec4<f32> {
+    let alpha = textureSample(tex, samp, i.uv).a;
+    if (i.env.z < 0.5 && alpha < 0.5) { discard; }
+    // MAX blending retains the highest and lowest points on each light
+    // ray independently. B stores coverage, including at filtered edges.
+    let h = clamp((i.world.y - g.shadow.z + 1.0) * 0.2, 0.0, 1.0);
+    return vec4(h, 1.0 - h, 1.0, 1.0);
+}
+
+// Body and weapon share a silhouette. The bottom of the depth range gives
+// tight contact shadow at the feet, the top occludes other visible surfaces.
+fn blocker(uv: vec2<f32>, h: f32, bias: f32) -> vec2<f32> {
+    let t = textureSampleLevel(depth_range, range_sampler, uv, 0.0).rgb;
+    if (any(abs(uv - 0.5) >= vec2(0.5))) { return vec2(0.0); }
+    let heights = t.rg * (5.0 / max(t.b, 0.001));
+    let covered = t.b * smoothstep(bias, bias + 0.036, heights.r - 1.0 - h);
+    let contact = 1.0 - smoothstep(0.02, 0.20, abs(4.0 - heights.g - h));
+    return vec2(covered, covered * contact);
+}
+
+fn visibility(p: vec3<f32>, bias: f32, radius: f32) -> vec2<f32> {
+    let uv = 0.5 + 0.5 * shadow_picture_at(p);
+    if (g.shadow_map.w <= 0.0 || any(abs(uv - 0.5) >= vec2(0.5))) { return vec2(0.0); }
+    let h = p.y - g.shadow.z;
+    let d = radius * 0.5 * g.shadow_map.z;
+    let mid = blocker(uv, h, bias);
+    // Two rotated crosses. Keep the contact footprint tighter than the
+    // penumbra so shoes do not appear to hover over bright surfaces.
+    var near = blocker(uv + vec2(0.43, 0.18) * d, h, bias) + blocker(uv - vec2(0.43, 0.18) * d, h, bias);
+    near += blocker(uv + vec2(-0.18, 0.43) * d, h, bias) + blocker(uv - vec2(-0.18, 0.43) * d, h, bias);
+    var far = blocker(uv + vec2(0.45, 0.88) * d, h, bias) + blocker(uv - vec2(0.45, 0.88) * d, h, bias);
+    far += blocker(uv + vec2(-0.88, 0.45) * d, h, bias) + blocker(uv - vec2(-0.88, 0.45) * d, h, bias);
+    return vec2((2.0 * mid.x + near.x + far.x) * 0.1, (2.0 * mid.y + near.y) / 6.0);
+}
+
+// Work in display colours as the authored modulation values do, including
+// on a renderer whose surface only accepts linear fragment output.
+fn finish_surface(rgb: vec3<f32>, a: f32) -> vec4<f32> {
+    return vec4(select(srgb_to_linear(rgb), rgb, g.gamma.x > 0.5), cut(a));
+}
+
+fn safe_unit(v: vec3<f32>) -> vec3<f32> {
+    return v * inverseSqrt(max(dot(v,v), 1e-8));
+}
+
+// A rough surface spreads the reflected image. Project through the same
+// lens as the main view so the reflection meets a moving foot at contact.
+fn polished(p: vec3<f32>, facing: f32) -> vec4<f32> {
+    let q = g.view_proj * vec4(p, 1.0);
+    let uv = q.xy / q.w * vec2(0.5, -0.5) + vec2(0.5);
+    let texels = vec2<f32>(textureDimensions(planar));
+    let d = vec2(1.2, 2.2) / texels;
+    var c = textureSampleLevel(planar, planar_sampler, uv, 0.0) * 2.0;
+    c += textureSampleLevel(planar, planar_sampler, uv + d, 0.0);
+    c += textureSampleLevel(planar, planar_sampler, uv - d, 0.0);
+    c += textureSampleLevel(planar, planar_sampler, uv + vec2(d.x, -d.y), 0.0);
+    c += textureSampleLevel(planar, planar_sampler, uv - vec2(d.x, -d.y), 0.0);
+    c *= 1.0 / 6.0;
+    let reflection = select(linear_to_srgb(c.rgb), c.rgb, g.gamma.x > 0.5);
+    return vec4(reflection, c.a * (0.07 + 0.93 * pow(1.0 - clamp(facing, 0.0, 1.0), 5.0)));
+}
+
+@fragment
+fn fs_scenery(i: VsOut) -> @location(0) vec4<f32> {
+    let t = textureSample(tex, samp, i.uv);
+    let n = safe_unit(cross(dpdx(i.world), dpdy(i.world)));
+    let view = safe_unit(g.eye.xyz - i.world);
+    let gloss = i.env.x * t.a;
+    let spec = pow(abs(dot(n, safe_unit(view + g.light_dir.xyz))), i.env.y);
+    let base = linear_to_srgb(t.rgb) * i.color.rgb;
+    let shade = visibility(i.world, 0.006, 0.049);
+    let darkness = min(0.72, shade.x * g.shadow_map.w + shade.y * 0.21);
+    let bounce = vec3(1.0) - darkness * vec3(1.0, 0.97, 0.90);
+    var rgb = base + g.key_color.rgb * gloss * (0.07 + 0.45 * spec);
+    if (g.enhance.y > 0.5 && i.env.w > 0.0 && abs(n.y) > 0.97) {
+        let reflected = polished(i.world, abs(dot(n, view)));
+        rgb = mix(rgb, reflected.rgb, reflected.a * i.env.w);
+    }
+    let haze = select(linear_to_srgb(g.fog_colour.rgb), g.fog_colour.rgb, g.gamma.x > 0.5);
+    return finish_surface(mix(rgb * bounce, haze, i.fog), select(t.a, 1.0, i.env.z > 0.5));
+}
+
+fn direct_light(n: vec3<f32>, view: vec3<f32>, l: vec3<f32>, gloss: f32, power: f32) -> vec2<f32> {
+    let nl = dot(n, l);
+    let diffuse = max(0.0, (nl + 0.12) / 1.12);
+    let highlight = pow(max(0.0, dot(n, safe_unit(l + view))), power);
+    return vec2(diffuse, gloss * highlight * smoothstep(0.0, 0.35, nl));
+}
+
+@fragment
+fn fs_actor(i: VsOut) -> @location(0) vec4<f32> {
+    let t = textureSample(tex, samp, i.uv);
+    let base = linear_to_srgb(t.rgb) * i.color.rgb;
+    let n = safe_unit(i.normal);
+    let v = safe_unit(g.eye.xyz - i.world);
+    let gloss = i.env.x * select(1.0, t.a, i.env.z > 0.5);
+    let key = direct_light(n, v, g.light_dir.xyz, gloss, i.env.y);
+    let fill = direct_light(n, v, g.lights[0].xyz, gloss, i.env.y);
+    let back = direct_light(n, v, g.lights[2].xyz, gloss, i.env.y);
+    let bias = 0.024 + 0.035 * (1.0 - abs(dot(n, g.light_dir.xyz)));
+    let shade = visibility(i.world, bias, 0.018);
+    let sun = g.key_color.rgb * (1.0 - 0.82 * shade.x) * i.env.w;
+    let hemi = g.ambient.rgb * (0.62 + 0.38 * i.env.w) + vec3(0.118 * n.y);
+    let diffuse = hemi + sun * key.x + g.lights[1].rgb * fill.x + g.lights[3].rgb * back.x;
+    let gloss_light = sun * key.y + g.lights[1].rgb * fill.y + g.lights[3].rgb * back.y;
+    let edge = pow(1.0 - clamp(abs(dot(n, v)), 0.0, 1.0), 3.0);
+    let rim = edge * max(n.y + 0.25, 0.0) * (g.ambient.rgb + sun) * 0.145;
+    var rgb = base * diffuse + gloss_light + rim;
+    // Preserve colour detail in white fabric and polished metal.
+    let bright = max(rgb.r, max(rgb.g, rgb.b));
+    let high = max(bright - 0.80, 0.0);
+    rgb *= (min(bright, 0.80) + high / (1.0 + high * 4.2)) / max(0.001, bright);
+    return finish_surface(rgb, select(t.a, 1.0, i.env.z > 0.5));
+}
