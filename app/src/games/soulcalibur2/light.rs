@@ -134,13 +134,17 @@ impl Patch {
     }
 }
 
+pub(super) fn surface(patches: &[Patch], p: Vec3) -> Option<(f32, f32)> {
+    patches.iter().filter_map(|face| face.sample(p)).max_by(|a, b| a.0.total_cmp(&b.0))
+}
+
 pub(super) fn exposure(patches: &[Patch], centre: Vec3) -> f32 {
     let mut total = 0.;
     let mut count = 0.;
     // Average across a short footprint so narrow seams don't flash on a step.
     for direction in [Vec3::ZERO, Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z] {
         let p = centre + 0.19 * direction;
-        if let Some((_, brightness)) = patches.iter().filter_map(|face| face.sample(p)).max_by(|a, b| a.0.total_cmp(&b.0)) {
+        if let Some((_, brightness)) = surface(patches, p) {
             total += brightness;
             count += 1.;
         }

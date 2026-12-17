@@ -1,4 +1,5 @@
 //! Soulcalibur II joins the same native shell as Tobal 2.
+mod effects;
 mod hud;
 mod light;
 mod portrait;
@@ -265,14 +266,15 @@ impl Game {
         }
         let size = r.size();
         let mut painted = Ok(());
+        let camera = if let (Some(fight), Some(scene)) = (&self.fight, &mut self.scene) { Some(scene.prepare(r, fight)?) } else { None };
         let mut overlay = layer.run(win, size, |ctx| {
             painted = hud::paint(self, ctx);
             #[cfg(target_os = "android")]
             super::mobile::draw(_pads, ctx, size);
         });
         painted?;
-        if let (Some(fight), Some(scene)) = (&self.fight, &mut self.scene) {
-            scene.draw(r, fight, &mut overlay)
+        if let (Some(camera), Some(scene)) = (camera, &self.scene) {
+            scene.draw(r, &camera, &mut overlay)
         } else if let Some(arena) = &self.preview {
             arena.draw(r, self.tick, &mut overlay)
         } else {
@@ -423,8 +425,10 @@ impl Runtime for Play {
                     input[1] = fight.cpu(1)
                 }
                 fight.step(input);
-                if let Some((_, guard, 10)) = fight.flash {
-                    self.game.cue = Some(if guard { 2 } else { 1 });
+                // One sound per contact tick. A trade must not replay on every
+                // frame of the round-end hold.
+                if let Some(cue) = fight.impacts.iter().flatten().filter(|hit| hit.age == 0).map(|hit| if hit.guarded { 2 } else { 1 }).min() {
+                    self.game.cue = Some(cue);
                 }
             }
             self.tapped.clear();
@@ -451,13 +455,20 @@ pub fn headless(root: &Path, args: &[String]) -> Result<()> {
     if !args.iter().any(|s| matches!(s.as_str(), "--select" | "--title" | "--stages")) {
         let mut f = Fight::on_stage(root, game.picks, STAGES[game.stage])?;
         f.training = game.mode == 2;
+        if let Some(distance) = arg("--distance") {
+            f.practice_distance(distance.parse()?)?;
+        }
+        let guard = f.training && args.iter().any(|s| s == "--guard");
         if let Some(attack) = arg("--attack") {
             let i = attack.parse::<usize>()?;
             anyhow::ensure!(i < f.actors[0].style.strikes.len(), "unknown move");
             f.actors[0].action = kumite_game::soulcalibur2::Action::Strike(i);
         }
         for _ in 0..n {
-            let input = if game.mode == 3 { [f.cpu(0), f.cpu(1)] } else { Default::default() };
+            let mut input = if game.mode == 3 { [f.cpu(0), f.cpu(1)] } else { Default::default() };
+            if guard {
+                input[1].buttons = 8;
+            }
             f.step(input);
         }
         eprintln!("Soulcalibur II · {n} frames · HP {} / {} · wins {:?}", f.actors[0].life, f.actors[1].life, f.wins);

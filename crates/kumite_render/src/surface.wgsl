@@ -141,6 +141,11 @@ fn fs_actor(i: VsOut) -> @location(0) vec4<f32> {
     let edge = pow(1.0 - clamp(abs(dot(n, v)), 0.0, 1.0), 3.0);
     let rim = edge * max(n.y + 0.25, 0.0) * (g.ambient.rgb + sun) * 0.145;
     var rgb = base * diffuse + gloss_light + rim;
+    // Short-lived light on nearby surfaces from a hit or a weapon clash.
+    let delta = g.hit_pos.xyz - i.world;
+    let falloff = max(0.0, 1.0 - dot(delta, delta) * 1.65);
+    let wrap = 0.45 + 0.55 * max(dot(n, safe_unit(delta)), 0.0);
+    rgb += g.hit_colour.rgb * falloff * falloff * wrap * (base + vec3(0.22));
     // Preserve colour detail in white fabric and polished metal.
     let bright = max(rgb.r, max(rgb.g, rgb.b));
     let high = max(bright - 0.80, 0.0);

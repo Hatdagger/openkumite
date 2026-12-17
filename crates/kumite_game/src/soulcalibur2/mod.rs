@@ -2,9 +2,10 @@
 //! style are provisional. Timings and model transforms come from the pack.
 mod arena;
 pub mod data;
+pub mod feet;
 use anyhow::Result;
 use data::{Animation, Frame, Style};
-use glam::Vec3;
+use glam::{Mat4, Quat, Vec3};
 pub use kumite_catalog::SC2_STAGES as STAGES;
 use kumite_sim::input::Pad;
 use std::path::Path;
@@ -51,25 +52,46 @@ pub struct Actor {
     pub position: Vec3,
     pub elevation: f32,
     pub yaw: f32,
+    /// Recent blade or kicking foot poses, in simulation ticks rather than rendered frames.
+    pub swing: std::collections::VecDeque<[Vec3; 2]>,
     prev: Option<Frame>,
     landed: bool,
     buttons: u8,
     queue: Option<(usize, usize)>,
 }
 impl Actor {
+    pub fn world(&self) -> Mat4 {
+        Mat4::from_rotation_translation(Quat::from_rotation_y(self.yaw), self.position + Vec3::Y * (self.elevation + self.style.rest_lift))
+    }
+
     fn new(root: &Path, slot: usize, seed: usize) -> Result<Self> {
         // Neither mimic owns a standard attack bank. Cycle matching weapons
         // and commands together. The original random selection is unresolved.
         let mut other_styles = std::collections::VecDeque::new();
         let style = if matches!(slot, 18 | 19) {
             for advance in [7, 13] {
-                other_styles.push_back(Style::load(root, (seed + advance) % 18)?);
+                other_styles.push_back(Style::for_body(root, (seed + advance) % 18, slot)?);
             }
-            Style::load(root, seed % 18)?
+            Style::for_body(root, seed % 18, slot)?
         } else {
             Style::load(root, slot)?
         };
-        Ok(Self { slot, style, other_styles, action: Action::Idle, frame: 0, life: LIFE, position: Vec3::ZERO, elevation: 0., yaw: 0., prev: None, landed: false, buttons: 0, queue: None })
+        Ok(Self {
+            slot,
+            style,
+            other_styles,
+            action: Action::Idle,
+            frame: 0,
+            life: LIFE,
+            position: Vec3::ZERO,
+            elevation: 0.,
+            yaw: 0.,
+            swing: Default::default(),
+            prev: None,
+            landed: false,
+            buttons: 0,
+            queue: None,
+        })
     }
     fn advance_style(&mut self) {
         if let Some(next) = self.other_styles.pop_front() {
@@ -105,12 +127,30 @@ impl Actor {
         self.prev = Some(self.pose());
         self.frame = 0;
         self.action = action;
+        self.swing.clear();
         self.landed = false;
+    }
+    fn sample_swing(&mut self) {
+        if let Action::Strike(i) = self.action {
+            let hit = &self.style.strikes[i];
+            if self.frame == 0 {
+                self.swing.clear();
+            }
+            if let Some(segment) = self.frame.checked_sub(hit.start.saturating_sub(5)).and_then(|f| hit.arc.get(f)) {
+                if self.swing.len() == 5 {
+                    self.swing.pop_front();
+                }
+                let world = self.world();
+                self.swing.push_back(segment.map(|p| world.transform_point3(p)));
+                return;
+            }
+        }
+        self.swing.clear();
     }
     fn active(&self) -> Option<usize> {
         if let Action::Strike(i) = self.action {
             let hit = &self.style.strikes[i];
-            if !self.landed && (hit.start..=hit.end).contains(&(self.frame + 1)) {
+            if !self.landed && (hit.start..=hit.end).contains(&self.frame) {
                 return Some(i);
             }
         }
@@ -182,11 +222,65 @@ impl Actor {
     }
 }
 
+// Test the moving segment against a vertical body volume. Sweep through
+// intermediate orientations for fast cuts which cross in a single tick.
+// The radius and height are provisional until hurt volumes are decoded.
+fn swept_contact(swing: &std::collections::VecDeque<[Vec3; 2]>, center: Vec3, guard: bool) -> Option<Vec3> {
+    let now = *swing.back()?;
+    let prev = swing.iter().rev().nth(1).copied().unwrap_or(now);
+    let radius = if guard { 0.43 } else { 0.32 };
+    let count = ((prev[0].distance(now[0]).max(prev[1].distance(now[1])) / 0.12).ceil() as usize).clamp(1, 20);
+    for step in (1..=count).rev() {
+        let t = step as f32 / count as f32;
+        let a = prev[0].lerp(now[0], t);
+        let b = prev[1].lerp(now[1], t);
+        let axis = b - a;
+        let horizontal = axis * Vec3::new(1., 0., 1.);
+        // Clip to the vertical span first. The closest horizontal point on
+        // an overhead swing can be above the head while the edge intersects.
+        let (min, max) = if axis.y.abs() > 1e-6 {
+            let low = (center.y + 0.1 - a.y) / axis.y;
+            let high = (center.y + 1.85 - a.y) / axis.y;
+            (low.min(high).max(0.), low.max(high).min(1.))
+        } else if (0.1..=1.85).contains(&(a.y - center.y)) {
+            (0., 1.)
+        } else {
+            continue;
+        };
+        if min > max {
+            continue;
+        }
+        let u = ((center - a).dot(horizontal) / horizontal.length_squared().max(1e-6)).clamp(min, max);
+        let nearest = a + axis * u;
+        let offset = nearest - center;
+        if offset.x * offset.x + offset.z * offset.z <= radius * radius {
+            return Some(nearest);
+        }
+    }
+    None
+}
+
+/// Snapshot before knockback. Keep one event per defender so a trade
+/// produces two contacts, even if a renderer skips the active tick.
+pub struct Impact {
+    pub contact: Option<Vec3>,
+    pub pose: Frame,
+    pub world: Mat4,
+    pub toward_attacker: Vec3,
+    pub level: data::Level,
+    pub damage: i32,
+    pub guarded: bool,
+    pub age: u8,
+}
+impl Impact {
+    pub const TICKS: u8 = 30;
+}
+
 pub struct Fight {
     pub actors: [Actor; 2],
     pub time: usize,
     pub freeze: u8,
-    pub flash: Option<(usize, bool, u8)>,
+    pub impacts: [Option<Impact>; 2],
     pub result: Option<usize>,
     pub wins: [u8; 2],
     pub round: u8,
@@ -196,6 +290,7 @@ pub struct Fight {
     pub finished: usize,
     arena: arena::Arena,
     pub ring_out: [bool; 2],
+    shoe_contact: bool,
     seed: u32,
 }
 impl Fight {
@@ -208,7 +303,7 @@ impl Fight {
             actors: [Actor::new(root, picks[0], stage + picks[1] % 18)?, Actor::new(root, picks[1], stage + 3 + picks[0] % 18)?],
             time: 0,
             freeze: 0,
-            flash: None,
+            impacts: [None, None],
             result: None,
             wins: [0; 2],
             round: 1,
@@ -218,20 +313,25 @@ impl Fight {
             finished: 0,
             arena: arena::Arena::load(root, stage)?,
             ring_out: [false; 2],
+            shoe_contact: false,
             seed: 0x534332,
         };
         this.reset();
         Ok(this)
     }
+    pub fn floor_height(&self, point: Vec3) -> Option<f32> {
+        self.arena.height(point)
+    }
     pub fn reset(&mut self) {
         self.time = 0;
         self.last_damage = 0;
         self.combo_damage = 0;
-        self.flash = None;
+        self.impacts = [None, None];
         self.result = None;
         self.freeze = 0;
         self.finished = 0;
         self.ring_out = [false; 2];
+        self.shoe_contact = false;
         let spacing = self.arena.start_x();
         for (i, p) in self.actors.iter_mut().enumerate() {
             p.position = Vec3::X * if i == 0 { -spacing } else { spacing };
@@ -241,10 +341,24 @@ impl Fight {
             p.action = Action::Idle;
             p.frame = 0;
             p.prev = None;
+            p.swing.clear();
             p.buttons = 0;
             p.queue = None;
             p.landed = false;
         }
+    }
+    /// Set up a close-range practice drill on the same floor as the start.
+    pub fn practice_distance(&mut self, distance: f32) -> Result<()> {
+        anyhow::ensure!(self.training && self.time == 0 && (0.65..=6.).contains(&distance), "expected a practice start distance from 0.65 to 6 metres");
+        let x = Vec3::X * distance * 0.5;
+        let positions = [-x, x];
+        let heights = positions.map(|p| self.arena.height(p));
+        let [Some(left), Some(right)] = heights else { anyhow::bail!("practice start outside arena") };
+        for ((actor, position), elevation) in self.actors.iter_mut().zip(positions).zip([left, right]) {
+            actor.position = position;
+            actor.elevation = elevation;
+        }
+        Ok(())
     }
     pub fn cpu(&mut self, i: usize) -> Pad {
         let p = &self.actors[i];
@@ -256,7 +370,9 @@ impl Fight {
         let coin = self.seed >> 16;
         if matches!(other.action, Action::Strike(_)) && distance < 2.3 && (self.time / 26 + i).is_multiple_of(4) {
             pad.buttons = 8
-        } else if distance > 1.35 {
+        // A long stance can stop an approach before the usual attack
+        // distance. Let the CPU strike instead of walking into the block.
+        } else if distance > 1.35 && !self.shoe_contact {
             pad.right = v.x >= 0.;
             pad.left = !pad.right;
             pad.up = v.x.abs() < 0.4;
@@ -271,6 +387,15 @@ impl Fight {
         pad
     }
     pub fn step(&mut self, input: [Pad; 2]) {
+        // Tick through hit stop and the post-KO hold. Pause skips step entirely.
+        for slot in &mut self.impacts {
+            if let Some(hit) = slot {
+                hit.age += 1;
+                if hit.age >= Impact::TICKS {
+                    *slot = None;
+                }
+            }
+        }
         if self.result.is_some() {
             self.finished += 1;
             if self.finished == 108 && !self.wins.contains(&2) {
@@ -281,9 +406,6 @@ impl Fight {
                 self.reset()
             }
             return;
-        }
-        if let Some((id, g, n)) = self.flash {
-            self.flash = if n > 1 { Some((id, g, n - 1)) } else { None }
         }
         if self.freeze > 0 {
             self.freeze -= 1;
@@ -296,13 +418,23 @@ impl Fight {
             p.step(input[i], if i == 0 { direction } else { -direction });
         }
         let delta = self.actors[1].position - self.actors[0].position;
-        let distance = delta.length();
-        if distance < 0.65 {
-            let push = direction * (0.65 - delta.dot(direction)) * 0.5;
+        let mut gap = (0.65 - delta.dot(direction)).max(0.);
+        if delta.length_squared() < 1.65 * 1.65 {
+            let toes = self.actors.each_ref().map(feet::planted);
+            gap = gap.max(feet::separation(&toes[0], &toes[1], direction));
+        }
+        self.shoe_contact = gap > 0.;
+        if gap > 0. {
+            let push = direction * gap * 0.5;
             self.actors[0].position -= push;
             self.actors[1].position += push;
         }
-        let mut contacts = [None; 2];
+        for p in &mut self.actors {
+            p.sample_swing();
+        }
+        let delta = self.actors[1].position - self.actors[0].position;
+        let distance = delta.length();
+        let mut contacts = [None, None];
         for (i, p) in self.actors.iter().enumerate() {
             if let Some(id) = p.active() {
                 let hit = &p.style.strikes[id];
@@ -316,14 +448,35 @@ impl Fight {
                 };
                 let forward = Vec3::new(p.yaw.sin(), 0., p.yaw.cos());
                 let to = if i == 0 { delta } else { -delta };
-                if distance <= reach && forward.dot(to) > distance * 0.50 {
-                    let guard = matches!(self.actors[1 - i].action, Action::Guard | Action::Crouch);
-                    contacts[i] = Some((hit.damage, guard));
+                if forward.dot(to) <= distance * 0.50 {
+                    continue;
                 }
+                let defender = &self.actors[1 - i];
+                let guard = matches!(defender.action, Action::Guard | Action::Crouch);
+                let contact = if matches!(hit.limb, 2 | 4 | 0x10) && !p.swing.is_empty() {
+                    let center = defender.position + Vec3::Y * defender.elevation;
+                    let Some(point) = swept_contact(&p.swing, center, guard) else { continue };
+                    Some(point)
+                } else if distance <= reach {
+                    None
+                } else {
+                    continue;
+                };
+                contacts[i] = Some(Impact {
+                    contact,
+                    pose: defender.pose(),
+                    world: defender.world(),
+                    toward_attacker: if i == 0 { -direction } else { direction },
+                    level: hit.level,
+                    damage: hit.damage,
+                    guarded: guard,
+                    age: 0,
+                });
             }
         }
         for (i, contact) in contacts.into_iter().enumerate() {
-            let Some((damage, guard)) = contact else { continue };
+            let Some(hit) = contact else { continue };
+            let (damage, guard) = (hit.damage, hit.guarded);
             self.actors[i].landed = true;
             let defender = &mut self.actors[1 - i];
             defender.position += direction * (if i == 0 { 1. } else { -1. }) * if guard { 0.08 } else { 0.23 };
@@ -336,8 +489,8 @@ impl Fight {
                 defender.set(Action::Hurt);
                 defender.frame = 0;
             }
-            self.freeze = if guard { 3 } else { 5 };
-            self.flash = Some((1 - i, guard, 10));
+            self.freeze = self.freeze.max(if guard { 3 } else { 5 });
+            self.impacts[1 - i] = Some(hit);
         }
         for (i, p) in self.actors.iter_mut().enumerate() {
             match self.arena.constrain(previous[i], &mut p.position) {
@@ -373,6 +526,21 @@ impl Fight {
 mod tests {
     use super::*;
     #[test]
+    fn blade_must_cross_the_target_and_respect_elevation() {
+        let slice = |x| [Vec3::new(x, 1., -1.), Vec3::new(x, 1., 0.2)];
+        let mut swing = std::collections::VecDeque::from([slice(-0.8)]);
+        assert_eq!(swept_contact(&swing, Vec3::ZERO, false), None);
+        swing.push_back(slice(0.8));
+        assert!(swept_contact(&swing, Vec3::ZERO, false).is_some());
+        assert!(swept_contact(&swing, Vec3::Y * 2., false).is_none());
+        assert!(swept_contact(&swing, Vec3::Z, false).is_none());
+        let guard = std::collections::VecDeque::from([slice(0.39)]);
+        assert!(swept_contact(&guard, Vec3::ZERO, false).is_none());
+        assert!(swept_contact(&guard, Vec3::ZERO, true).is_some());
+        let downward = std::collections::VecDeque::from([[Vec3::Y * 2.2, Vec3::Y]]);
+        assert!(swept_contact(&downward, Vec3::ZERO, false).is_some());
+    }
+    #[test]
     fn shrine_turn_preserves_height_and_other_arenas() {
         let point = Vec3::new(2., 0.5, -1.);
         assert_eq!(stage_position(20, point), Vec3::new(-2.9, 0.5, 2.25));
@@ -387,8 +555,8 @@ mod tests {
         fight.training = true;
         for guard in [true, false] {
             fight.reset();
-            fight.actors[0].position = -Vec3::X * 0.5;
-            fight.actors[1].position = Vec3::X * 0.5;
+            fight.practice_distance(1.)?;
+            let mut seen = 0;
             for tick in 0..120 {
                 let mut input = [Pad::default(), Pad::default()];
                 input[0].buttons = if tick == 0 { 1 } else { 0 };
@@ -396,7 +564,17 @@ mod tests {
                     input[1].buttons = 8;
                 }
                 fight.step(input);
+                if let Some(hit) = &fight.impacts[1] {
+                    assert_eq!(hit.guarded, guard);
+                    assert_eq!(hit.age, seen);
+                    assert_eq!(hit.level, data::Level::High);
+                    assert!(hit.toward_attacker.x < -0.99);
+                    seen += 1;
+                }
             }
+            assert_eq!(seen, Impact::TICKS);
+            assert!(fight.impacts.iter().all(Option::is_none));
+            assert!(fight.actors[0].swing.is_empty());
             let expected = if guard { 0 } else { fight.actors[0].style.strikes[0].damage };
             assert_eq!(fight.last_damage, expected);
             assert_eq!(fight.combo_damage, expected);
@@ -404,6 +582,71 @@ mod tests {
         }
         fight.reset();
         assert_eq!((fight.last_damage, fight.combo_damage), (0, 0));
+        Ok(())
+    }
+    #[test]
+    #[ignore = "needs an exported US disc in OK_SC2"]
+    fn double_knockout_keeps_both_contacts_once_and_then_fades() -> Result<()> {
+        let root = std::path::PathBuf::from(std::env::var_os("OK_SC2").expect("set OK_SC2"));
+        let mut fight = Fight::on_stage(&root, [0, 0], 20)?;
+        assert!(fight.practice_distance(1.).is_err());
+        for (actor, x) in fight.actors.iter_mut().zip([-0.55, 0.55]) {
+            actor.position = Vec3::X * x;
+            actor.life = 1;
+            actor.action = Action::Strike(0);
+        }
+        for _ in 0..40 {
+            fight.step(Default::default());
+            if fight.result.is_some() {
+                break;
+            }
+        }
+        assert_eq!(fight.result, Some(2));
+        for age in 0..Impact::TICKS {
+            for hit in &fight.impacts {
+                let hit = hit.as_ref().expect("both strikes connect");
+                assert_eq!(hit.age, age);
+                assert!(!hit.guarded);
+            }
+            fight.step(Default::default());
+        }
+        assert!(fight.impacts.iter().all(Option::is_none));
+        fight.reset();
+        assert!(fight.actors.iter().all(|p| p.swing.is_empty()));
+        Ok(())
+    }
+    #[test]
+    #[ignore = "needs an exported US disc in OK_SC2"]
+    fn shrine_training_hits_match_us_disc() -> Result<()> {
+        use data::Level::{High, Mid};
+        let root = std::path::PathBuf::from(std::env::var_os("OK_SC2").expect("set OK_SC2"));
+        let mut fight = Fight::on_stage(&root, [0, 2], 20)?;
+        fight.training = true;
+        assert!(fight.practice_distance(f32::NAN).is_err());
+        assert!(fight.practice_distance(0.).is_err());
+        for (i, (damage, level)) in [(13, High), (17, Mid), (14, High)].into_iter().enumerate() {
+            fight.reset();
+            fight.practice_distance(1.25)?;
+            fight.actors[0].action = Action::Strike(i);
+            for _ in 0..30 {
+                fight.step(Default::default());
+                if fight.impacts[1].is_some() {
+                    break;
+                }
+            }
+            let hit = fight.impacts[1].as_ref().expect("missing contact");
+            assert_eq!((hit.damage, hit.level), (damage, level));
+            assert_eq!(fight.last_damage, damage);
+            assert!(fight.actors[0].swing.len() > 1);
+            assert!(hit.contact.is_some());
+            assert!(fight.actors[0].frame >= fight.actors[0].style.strikes[i].start);
+            let point = hit.world.w_axis;
+            assert_ne!(point, fight.actors[1].world().w_axis);
+            for _ in 0..8 {
+                fight.step(Default::default());
+                assert_eq!(fight.impacts[1].as_ref().unwrap().world.w_axis, point);
+            }
+        }
         Ok(())
     }
     #[test]

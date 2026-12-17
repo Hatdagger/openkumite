@@ -35,6 +35,16 @@ Eurydice Shrine also uses a softened planar reflection on the two marble tile ma
 
 Use `--look original` to turn off the extra shrine reflection and automatic anti-aliasing. `--aa off|2x|4x` overrides the sample count where supported. The automatic setting requests 4× on desktop hardware up to 1080p and otherwise follows the engine’s GPU recommendation. `--shadows soft` requests the larger shadow map.
 
+## Foot placement and combat effects
+
+The simulation measures the body's resting height with the selected discipline, including borrowed styles. At close range it separates grounded shoes along the line between the fighters. The renderer evaluates the actual costume's skinned shoe vertices and uses the shared two-bone solver to place each supporting leg on the visible surface. The collision floor remains authoritative at ledges. A lifted foot can still leave the surface during a kick or jump.
+
+For the basic single-leg kicks and keyed primary blades, the game sweeps a segment from the previous animation tick through the current one. The target is still an approximate vertical volume. Other attacks, including chains and combinations of limbs, retain provisional reach checks. The contact location is saved before knockback, and simultaneous hits keep separate effects. Active weapon trails use the same motion samples as the strike.
+
+Practice shows the attack level for recognized target masks and the dealt damage. Mitsurugi's opening horizontal, vertical and kick were checked against Taki in the US disc's Practice mode. They show High 13, Mid 17 and High 14 respectively. The current Practice rules apply full damage. Scaling, hit timing for the rest of the roster and the effect choreography still need verification.
+
+The life bars, round markers, name sheet, timer frame and particle textures are loaded from the local pack. The positioning, timer numerals, light response and emitter timing are reconstructions. The game now checks for the two existing interface records used by these effects when validating a pack.
+
 ## Local checks
 
 A desktop build accepts an existing pack directly.
@@ -49,7 +59,9 @@ Use `--fight` to bypass the menus in an interactive session. Use `--title`, `--s
 
 The second capture reproduces the setup used for comparison with the US disc running in PCSX2 using software rendering. Check the altar direction, starting distance, framing, costumes, shadow contact and Practice counters. The PS2 reference is a quality target. Differences remain in lighting, weapon placement, materials, stage detail and the interface.
 
-For the private tests set `OK_SC2` to an exported pack and `OK_SC2_DISC` to the source ISO. The installation test uses a temporary folder. It also checks that removing an action bank marks that copy incomplete.
+To inspect a contact in a desktop capture, use `--practice --distance 1.43 --attack 2 --frames 13` with the fighters and arena above. The distance is in metres. Try `--attack 0` for the horizontal slash or `--attack 1` for the vertical slash. Add `--guard` for a blocking opponent. The close-range options apply to headless Practice.
+
+For the private tests set `OK_SC2` to an exported pack and `OK_SC2_DISC` to the source ISO. The installation test uses a temporary folder. It also checks that removing an action bank marks that copy incomplete. The private fighter tests sample actual costume soles over idle, guard, walking and attack clips on a 25 mm raised floor. They also check guard contacts, a simultaneous knockout and the Practice readout.
 
 ```sh
 cargo test --release -p kumite_game --lib soulcalibur2 -- --ignored --nocapture

@@ -1,7 +1,7 @@
 use super::{data, portrait, Game, Screen, MODES, STAGES};
 use anyhow::{Context, Result};
 use egui::{pos2, vec2, Align2, Color32 as C, ColorImage, FontId, Painter, Rect, TextureHandle, TextureOptions};
-use kumite_game::soulcalibur2::{LIFE, LIMIT};
+use kumite_game::soulcalibur2::{data::Level, Fight, Impact, LIFE, LIMIT};
 use ok_soulcalibur2_converter::{archive::sections, portrait_slot, texture};
 use std::{collections::BTreeMap, path::Path};
 
@@ -9,8 +9,24 @@ use std::{collections::BTreeMap, path::Path};
 pub struct Art {
     images: BTreeMap<usize, TextureHandle>,
     rendered: BTreeMap<usize, TextureHandle>,
+    battle: Option<Vec<TextureHandle>>,
 }
 impl Art {
+    fn battle(&mut self, root: &Path, ctx: &egui::Context) -> Result<&[TextureHandle]> {
+        if self.battle.is_none() {
+            let bytes = data::record(root, 2, 5)?;
+            let parts = sections(&bytes);
+            let bank = texture::textures(parts.get(3).context("battle interface")?)?;
+            let mut images = Vec::new();
+            for i in 0..12 {
+                let t = bank.iter().find(|t| t.index == i).context("missing battle texture")?;
+                let image = ColorImage::from_rgba_unmultiplied([t.w as usize, t.h as usize], &t.decode());
+                images.push(ctx.load_texture(format!("sc2/battle/{i}"), image, TextureOptions::LINEAR));
+            }
+            self.battle = Some(images);
+        }
+        self.battle.as_deref().context("missing battle art")
+    }
     fn face(&mut self, root: &Path, ctx: &egui::Context, index: usize) -> Result<(egui::TextureId, Rect)> {
         let uv = |bottom| Rect::from_min_max(pos2(0., 0.), pos2(1., bottom));
         if let Some(slot) = portrait_slot(index) {
@@ -43,9 +59,133 @@ const INK: C = C::from_rgb(13, 17, 31);
 const TEAM: [C; 2] = [C::from_rgb(125, 209, 255), C::from_rgb(255, 124, 95)];
 fn text(p: &Painter, center: egui::Pos2, size: f32, msg: &str, color: C) {
     let font = FontId::proportional(size);
-    p.text(center + vec2(1.5, 1.5), Align2::CENTER_CENTER, msg, font.clone(), C::BLACK);
+    p.text(center + vec2(1.5, 1.5), Align2::CENTER_CENTER, msg, font.clone(), C::from_black_alpha(color.a()));
     p.text(center, Align2::CENTER_CENTER, msg, font, color);
 }
+// Printed names in the US battle sheet. Each row is 20 texels tall.
+// Entries are indexed by roster slot, independently of the active weapon style.
+const NAMES: [(usize, usize, usize); 24] = [
+    (2, 0, 101),
+    (120, 5, 226),
+    (2, 1, 52),
+    (66, 1, 115),
+    (2, 3, 68),
+    (120, 6, 205),
+    (120, 0, 155),
+    (180, 0, 234),
+    (120, 2, 215),
+    (120, 3, 230),
+    (2, 4, 109),
+    (2, 5, 97),
+    (2, 7, 108),
+    (2, 8, 87),
+    (2, 9, 64),
+    (2, 10, 108),
+    (120, 7, 191),
+    (120, 4, 212),
+    (2, 11, 89),
+    (2, 6, 84),
+    (2, 2, 106),
+    (120, 1, 206),
+    (120, 11, 226),
+    (120, 8, 209),
+];
+fn battle(p: &Painter, screen: Rect, fight: &Fight, art: &[TextureHandle], mode: usize, ladder: usize) {
+    let s = (screen.width() / 640.).min(screen.height() / 448.);
+    let center = screen.center().x;
+    let half = (screen.width() * 0.5 / s).min(448.);
+    let at = |x: f32, y: f32| pos2(center + x * s, screen.top() + y * s);
+    let image = |index: usize, src: [f32; 4], dst: [f32; 4], mirror: bool| {
+        let t = &art[index];
+        let [w, h] = t.resolution().map(|v| v as f32);
+        let [x, y, right, bottom] = src;
+        let (l, r) = if mirror { (right - 0.5, x + 0.5) } else { (x + 0.5, right - 0.5) };
+        let uv = Rect::from_min_max(pos2(l / w, (y + 0.5) / h), pos2(r / w, (bottom - 0.5) / h));
+        p.image(t.id(), Rect::from_min_max(at(dst[0], dst[1]), at(dst[2], dst[3])), uv, C::WHITE);
+    };
+    for (id, actor) in fight.actors.iter().enumerate() {
+        let right = id == 1;
+        let side = |a: f32, b: f32, top: f32, bottom: f32| if right { [a, top, b, bottom] } else { [-b, top, -a, bottom] };
+        // Stretch only the straight run between the two silver fittings.
+        let outside = half - 11.;
+        image(0, [0., 0., 100., 42.], side(outside - 100., outside, 27., 69.), right);
+        image(0, [100., 0., 220., 42.], side(98., outside - 100., 27., 69.), right);
+        image(0, [220., 0., 264., 42.], side(54., 98., 27., 69.), right);
+        let ratio = (actor.life as f32 / LIFE as f32).clamp(0., 1.);
+        if ratio > 0. {
+            image(if ratio <= 0.25 { 3 } else { 2 }, [1., 0., 14., 16.], side(57., 57. + (outside - 68.) * ratio, 30., 47.), right);
+        }
+        let (a, row, b) = NAMES[actor.slot];
+        let y = (20 * row) as f32;
+        image(11, [a as f32, y, b as f32, y + 20.], side(outside - 15. - (b - a) as f32, outside - 15., 51., 71.), false);
+        for j in 0..2 {
+            let x = 56. + 22. * j as f32;
+            image(4, [0., 0., 27., 20.], side(x - 13., x + 14., 49., 69.), right);
+            if j < fight.wins[id] {
+                image(5, [0., 0., 16., 16.], side(x - 8., x + 8., 52., 68.), right);
+            }
+        }
+    }
+    image(1, [0., 0., 136., 62.], [-68., 9., 68., 71.], false);
+    text(p, at(0., 39.), 39. * s, &format!("{:02}", LIMIT.saturating_sub(fight.time).div_ceil(60)), C::from_rgb(215, 230, 255));
+    text(p, at(half - 140., 14.), 17. * s, MODES[mode], C::WHITE);
+    let desc =
+        if mode == 0 { format!("STAGE  {}     {}′ {:02}″ {:02}", ladder + 1, fight.time / 3600, fight.time / 60 % 60, fight.time % 60 * 100 / 60) } else { format!("ROUND  {}", fight.round) };
+    text(p, at(108. - half, 14.), 17. * s, &desc, C::WHITE);
+}
+fn practice(p: &Painter, screen: Rect, fight: &Fight, marks: [Option<glam::Vec2>; 2]) {
+    let s = (screen.width() / 640.).min(screen.height() / 448.);
+    let half = (screen.width() * 0.5 / s).min(448.);
+    let at = |x: f32, y: f32| pos2(screen.center().x + x * s, screen.top() + y * s);
+    let left = 43. - half;
+    let panel = Rect::from_min_max(at(left, 24.), at(left + 215., 87.));
+    p.rect_filled(panel, 1., C::from_black_alpha(166));
+    p.rect_stroke(panel, 1., egui::Stroke::new(1.6 * s, C::from_gray(215)), egui::StrokeKind::Inside);
+    let cyan = C::from_rgb(65, 239, 240);
+    let label = |x: f32, y: f32, size: f32, msg: &str, col| {
+        let pos = at(x, y);
+        let font = FontId::proportional(size * s);
+        p.text(pos + vec2(s, s), Align2::LEFT_CENTER, msg, font.clone(), C::BLACK);
+        p.text(pos, Align2::LEFT_CENTER, msg, font, col);
+    };
+    label(left + 6., 37., 17., "ATTACK DATA", C::YELLOW);
+    // Practice currently applies the full damage in the attack table.
+    label(left + 6., 56., 16., "DAMAGE :", cyan);
+    label(left + 96., 56., 16., &format!("{}   (100%)", fight.last_damage), C::WHITE);
+    label(left + 6., 74., 16., "TOTAL :", cyan);
+    label(left + 96., 74., 16., &fight.combo_damage.to_string(), C::WHITE);
+    label(half - 193., 14., 18., "P R A C T I C E", C::WHITE);
+    label(half - 292., 37., 17., "FREE STYLE", GOLD);
+    label(half - 292., 58., 17., "STAND NORMAL", C::WHITE);
+    for (hit, point) in fight.impacts.iter().zip(marks) {
+        let (Some(hit), Some(point)) = (hit, point) else { continue };
+        if hit.guarded {
+            continue;
+        }
+        let pos = screen.min + vec2(point.x * screen.width(), point.y * screen.height());
+        let alpha = ((Impact::TICKS - hit.age) as f32 / 7.).min(1.);
+        let word = match hit.level {
+            Level::High => Some(("HIGH", C::from_rgb(131, 38, 224))),
+            Level::Mid => Some(("MID", C::from_rgb(255, 204, 8))),
+            Level::Low => Some(("LOW", C::from_rgb(36, 148, 243))),
+            Level::Unknown => None,
+        };
+        if let Some((msg, color)) = word {
+            for j in 1..=12 {
+                let d = j as f32;
+                let bounds = Rect::from_center_size(pos, vec2(37. + d * 5., 10. + d * 2.2) * s);
+                p.rect_filled(bounds, 10. * s, color.gamma_multiply(alpha * 0.15));
+            }
+            text(p, pos, 18. * s, msg, C::WHITE.gamma_multiply(alpha));
+        }
+        let sign = if hit.toward_attacker.dot(fight.actors[0].position - fight.actors[1].position) > 0. { 1. } else { -1. };
+        let x = (pos.x + sign * (64. + 2. * hit.age as f32) * s).clamp(screen.left() + 18. * s, screen.right() - 18. * s);
+        let y = pos.y - (27. + hit.age as f32 * 1.8) * s;
+        let col = if hit.age < 16 { C::YELLOW } else { C::WHITE };
+        text(p, pos2(x, y), 25. * s, &hit.damage.to_string(), col.gamma_multiply(alpha));
+    }
+}
+
 pub fn paint(game: &mut Game, ctx: &egui::Context) -> Result<()> {
     let screen = ctx.content_rect();
     let w = screen.width().min(screen.height() * 1.9);
@@ -58,53 +198,10 @@ pub fn paint(game: &mut Game, ctx: &egui::Context) -> Result<()> {
     let uv = Rect::from_min_max(pos2(0., 0.), pos2(1., 1.));
     if let Some(fight) = &game.fight {
         if fight.training {
-            let panel = rect(295., 103., 364., 120.);
-            p.rect_filled(panel, 1., C::from_black_alpha(160));
-            p.rect_stroke(panel, 1., egui::Stroke::new(2. * s, C::from_gray(210)), egui::StrokeKind::Inside);
-            label(257., 67., 23., "ATTACK DATA", GOLD);
-            for (y, name, value) in [(104., "DAMAGE", fight.last_damage), (137., "TOTAL", fight.combo_damage)] {
-                label(213., y, 22., name, C::from_rgb(64, 229, 231));
-                label(356., y, 23., &value.to_string(), C::WHITE);
-            }
-            label(1010., 56., 26., "PRACTICE", C::WHITE);
-            label(840., 100., 21., "FREE STYLE", GOLD);
-            label(878., 134., 23., "STAND NORMAL", C::WHITE);
+            practice(&p, screen, fight, game.scene.as_ref().map(|scene| scene.effects.marks).unwrap_or_default());
         } else {
-            for (i, player) in fight.actors.iter().enumerate() {
-                let x = if i == 0 { 348. } else { 932. };
-                let edge = rect(x, 64., 476., 28.);
-                p.rect_filled(edge, 3., INK);
-                p.rect_filled(edge.shrink(2. * s), 2., EDGE);
-                let inner = edge.shrink(4. * s);
-                p.rect_filled(inner, 1., C::from_rgb(83, 19, 30));
-                let width = inner.width() * player.life as f32 / LIFE as f32;
-                let mut bar = inner;
-                if i == 0 {
-                    bar.min.x = bar.max.x - width
-                } else {
-                    bar.max.x = bar.min.x + width
-                }
-                p.rect_filled(bar, 1., C::from_rgb(56, 175, 140));
-                p.rect_filled(Rect::from_min_max(bar.min, bar.right_center()), 1., C::from_rgb(134, 236, 190));
-                label(if i == 0 { 205. } else { 1075. }, 94., 22., &game.names[player.slot], C::WHITE);
-                for j in 0..2 {
-                    let pos = at(if i == 0 { 571. - j as f32 * 19. } else { 709. + j as f32 * 19. }, 92.);
-                    p.circle_filled(pos, s * 8., EDGE);
-                    p.circle_filled(pos, s * 6., if fight.wins[i] > j { GOLD } else { INK });
-                }
-            }
-            p.circle_filled(at(640., 64.), 47. * s, EDGE);
-            p.circle_filled(at(640., 64.), 44. * s, INK);
-            label(640., 64., 47., &format!("{:02}", LIMIT.saturating_sub(fight.time).div_ceil(60)), GOLD);
-        }
-        if let Some((id, guard, n)) = fight.flash {
-            let pos = at(if id == 0 { 525. } else { 755. }, 338.);
-            let col = if guard { TEAM[0] } else { GOLD };
-            for i in 0..10 {
-                let dir = egui::Vec2::angled(i as f32 * 0.6283 + n as f32 * 0.07);
-                let a = pos + dir * (11 - n) as f32 * 3. * s;
-                p.line_segment([a, a + dir * n as f32 * 4. * s], egui::Stroke::new(2. * s, col));
-            }
+            let art = game.art.battle(&game.root, ctx)?;
+            battle(&p, screen, fight, art, game.mode, game.ladder);
         }
         if game.paused {
             label(640., 340., 56., "PAUSE", GOLD)
