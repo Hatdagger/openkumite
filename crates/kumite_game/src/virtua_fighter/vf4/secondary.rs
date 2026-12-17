@@ -113,10 +113,22 @@ impl State {
         let discontinuity = self.frame.is_some_and(|old| frame != old + 1);
         self.frame = Some(frame);
         self.chains.resize_with(rig.chains.len(), ChainState::default);
-        let spheres: Vec<_> = rig.colliders.iter().filter_map(|(i, p, r)| posed.get(*i).map(|m| (m.transform_point3(*p), *r))).collect();
+        let spheres: Vec<_> = rig.colliders.iter().filter_map(|(i, p, r)| posed.get(*i).map(|m| (*i, m.transform_point3(*p), *r))).collect();
         for (data, state) in rig.chains.iter().zip(&mut self.chains) {
             let root = posed[data.root] * data.offset;
             let anchor = root.w_axis.truncate();
+            // A short lock can start so far inside its own head sphere
+            // that even a fully extended first link cannot escape. Pushing
+            // it to the full radius every iteration makes it stick sideways.
+            // Let the hair touch its host at the anchor. Other contacts and
+            // every reachable sphere retain their recorded radii.
+            let contact = spheres.iter().enumerate().find_map(|(index, &(bone, centre, radius))| {
+                if bone != data.root {
+                    return None;
+                }
+                let gap = anchor.distance(centre);
+                (gap + data.links.first()?.length < radius).then_some((index, gap))
+            });
             let reset = discontinuity || state.tips.len() != data.links.len() || state.anchor.distance_squared(anchor) > 4.0;
             if reset {
                 state.tips.clear();
@@ -141,7 +153,11 @@ impl State {
                 for (i, link) in data.links.iter().enumerate() {
                     let p = &mut state.tips[i];
                     *p = parent + (*p - parent).normalize_or(root.x_axis.truncate()) * link.length;
-                    for &(centre, radius) in &spheres {
+                    for (index, &(_, centre, radius)) in spheres.iter().enumerate() {
+                        let radius = match contact {
+                            Some((host, gap)) if index == host => gap,
+                            _ => radius,
+                        };
                         let d = *p - centre;
                         if d.length_squared() < radius * radius && radius > 0.0 {
                             *p = centre + d.normalize_or((*p - parent).normalize_or(Vec3::Y)) * radius;
@@ -260,6 +276,26 @@ mod tests {
         for mode in [0, 1] {
             assert!(axis_rotation(local, [mode, 0]).x_axis.truncate().abs_diff_eq(local.normalize(), 0.00001));
         }
+    }
+
+    #[test]
+    fn a_short_lock_can_fall_beside_its_own_head() {
+        let rig = Rig {
+            chains: vec![Chain {
+                root: 0,
+                offset: Mat4::from_rotation_translation(glam::Quat::from_rotation_z(-std::f32::consts::FRAC_PI_2), Vec3::X * 0.07),
+                links: (1..=2).map(|joint| Link { joint, length: 0.08, pull: 0.003, drag: 0., gravity: 0., limits: [0, 0], rest_angles: [0, 0] }).collect(),
+            }],
+            colliders: vec![(0, Vec3::ZERO, 0.18)],
+            gravity: 0.003,
+        };
+        let mut state = State::default();
+        for frame in 0..90 {
+            state.step(&rig, &[Mat4::from_translation(Vec3::Y * 1.6)], 0., frame);
+        }
+        let chain = &state.chains[0];
+        assert!(chain.tips[1].y < chain.anchor.y - 0.15);
+        assert!((chain.tips[1].x - chain.anchor.x).abs() < 0.01);
     }
 
     #[test]

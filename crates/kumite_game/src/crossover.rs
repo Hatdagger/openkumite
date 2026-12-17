@@ -17,6 +17,7 @@ use std::{path::Path, sync::Arc};
 
 pub mod br3;
 mod camera;
+pub mod embu;
 mod terrain;
 pub use terrain::FootPlacement;
 pub mod psx;

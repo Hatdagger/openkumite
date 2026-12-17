@@ -8,6 +8,27 @@ Open [Game data](../README.md#assets) in OpenKumite, or run `openkumite --game-d
 Convert your chosen games and arena into the same asset root. For example, a DOA2 fighter
 against a BR3 fighter on the DOA2 rig only needs the DOA2 and BR3 packs. Tekken 4 arenas load directly from the Tekken 4 pack.
 
+## Tekken 3 EMBU with VF4 Evolution
+
+After installing Tekken 3 and Virtua Fighter 4 Evolution in Game data, run this desktop command.
+
+```sh
+openkumite --vf4-embu
+```
+
+The show plays once and exits. Add `--loop` for continuous playback. Press Start or Escape to leave early. The command leaves your launcher selection and unlocks alone.
+
+Tekken 3 supplies the 22 choreography clips, camera, stage, music, effects and fade. The cast follows the cuts so all 16 VF4 fighters appear, even when a Tekken actor returns later. Sarah opens with the high kicks, Wolf and Aoi perform the wrestling sequence and Akira closes the show. The fighters keep their VF4 builds, costumes, hair and cloth. The new proportions can change hand and foot contacts in paired shots.
+
+For separate exports, pass the Tekken 3 directory containing `gamedata` and the VF4 pack or its `assets` directory. The normal combined installation uses `packs/vf4/assets` under the Tekken 3 root.
+
+```sh
+openkumite --vf4-embu --assets "$OK_T3" --vf4-pack "$OK_VF4" --loop
+openkumite --vf4-embu --shot embu.png --frames 600 --size 1280x960
+```
+
+Use `--variant 0`, `1` or `2` to select the source Tekken 3 script. The VF4 roles are the same in all three. The standard attract loop and `--screen embu` still use the Tekken 3 cast when `--vf4-embu` is absent.
+
 ## Tobal 2
 
 Install a current [Tobal 2 pack](tobal2.md). The picker reads all available

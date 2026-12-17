@@ -362,6 +362,7 @@ impl Person {
 struct EmbuRun {
     scene: tekken::embu::EmbuScene,
     models: [HashMap<usize, SkinnedModel>; 2],
+    guests: Option<vf4front::embu::Show>,
 }
 
 /// Tekken 4 as the main game: its fight (Steve and Paul by their own moves, [`kumite_game::tekken::t4`]) and their GPU models.
@@ -5591,24 +5592,29 @@ impl App {
         let data = self.embu_data.clone().context("no attract.json embu")?;
         let r = self.renderer.take().context("no renderer")?;
         let result = (|| -> Result<()> {
-            let scene = tekken::embu::EmbuScene::new(&self.assets, data.clone(), self.attract.variant)?;
             let mut stage = self.stage_scene(&r, data.stage);
             stage.models.clear();
-            // each slot gets its own GPU copy of every cast mesh (both slots may show one model)
-            let mut models: [HashMap<usize, SkinnedModel>; 2] = Default::default();
-            for slot in &mut models {
-                for (&m, ch) in &scene.characters {
-                    slot.insert(m, skinned_character(&r, ch, tekken::embu::record(m), false));
+            if let Some(guests) = self.embu.as_mut().and_then(|run| run.guests.as_mut()) {
+                guests.upload(&r);
+                log::info!("Tekken 3 EMBU with 16 Virtua Fighter 4 performers, loop {}", guests.looping);
+            } else {
+                let scene = tekken::embu::EmbuScene::new(&self.assets, data.clone(), self.attract.variant)?;
+                // Each slot gets its own copy because both may show the same model.
+                let mut models: [HashMap<usize, SkinnedModel>; 2] = Default::default();
+                for slot in &mut models {
+                    for (&m, ch) in &scene.characters {
+                        slot.insert(m, skinned_character(&r, ch, tekken::embu::record(m), false));
+                    }
                 }
+                log::info!("embu variant {}: {} characters", self.attract.variant, scene.characters.len());
+                self.embu = Some(EmbuRun { scene, models, guests: None });
             }
             if let Some(v) = self.vfx.as_mut() {
                 v.clear();
             } else {
                 self.vfx = Some(tekken::vfx::Vfx::new(&self.assets));
             }
-            log::info!("embu variant {}: {} characters", self.attract.variant, scene.characters.len());
             self.scene = Some(stage);
-            self.embu = Some(EmbuRun { scene, models });
             self.screen = None;
             self.fight = None;
             Ok(())
@@ -6039,6 +6045,9 @@ impl App {
     fn step_embu(&mut self) {
         let Some(run) = self.embu.as_mut() else { return };
         run.scene.step();
+        if let Some(guests) = run.guests.as_mut() {
+            guests.step(&run.scene);
+        }
         let eye = run.scene.camera().0;
         let events = run.scene.events.clone();
         let models = run.scene.models;
@@ -6067,6 +6076,22 @@ impl App {
             v.tick();
         }
         if run.scene.done {
+            if let Some(guests) = &run.guests {
+                if guests.looping {
+                    // The mixer ignores a request for its current track.
+                    // Stop it so the script starts the song on beat again.
+                    if let Some(a) = self.audio.as_mut() {
+                        a.music(None);
+                    }
+                    run.scene.rewind();
+                    if let Some(v) = self.vfx.as_mut() {
+                        v.clear();
+                    }
+                } else {
+                    self.quit_in = Some(0);
+                }
+                return;
+            }
             self.embu = None;
             self.scene = None;
             self.screen = Some(Screen::Title { frame: menu::WHITE_HOLD, difficulty: menu::difficulty() });
@@ -7476,7 +7501,10 @@ impl App {
             return true;
         }
         // START during the embu: the main menu (no sound), and the attract loop moves on a step
-        if self.embu.is_some() {
+        if let Some(run) = &self.embu {
+            if run.guests.is_some() {
+                return !matches!(key, Key::Start | Key::Back);
+            }
             if key == Key::Start {
                 self.embu = None;
                 self.scene = None;
@@ -8147,7 +8175,9 @@ impl App {
             (None, Some(scene)) if self.embu.is_some() => {
                 let Some(run) = self.embu.as_ref() else { return };
                 for s in 0..2 {
-                    if let (Some((pose, place)), Some(model)) = (run.scene.pose(s), run.models[s].get(&run.scene.models[s])) {
+                    if let Some(model) = run.models[s].get(&run.scene.models[s])
+                        && let Some((pose, place)) = run.scene.pose(s)
+                    {
                         let ch = &run.scene.characters[&run.scene.models[s]];
                         r.update_bones(model, &ch.skin_matrices(&pose, place));
                     }
@@ -8393,7 +8423,8 @@ impl App {
             }
             (Some(s), None) if self.embu.is_some() => {
                 let Some(run) = self.embu.as_ref() else { return };
-                let shown = (0..2).filter(|&k| run.scene.pose(k).is_some()).filter_map(|k| run.models[k].get(&run.scene.models[k])).collect();
+                let shown =
+                    if let Some(guests) = &run.guests { guests.draw(r) } else { (0..2).filter(|&k| run.scene.motion(k).is_some()).filter_map(|k| run.models[k].get(&run.scene.models[k])).collect() };
                 (s.sky.iter().collect(), s.statics.iter().collect(), shown)
             }
             (Some(s), Some(f)) => match &f.cutscene {
@@ -10390,6 +10421,12 @@ impl App {
             event_loop.exit();
         }
         self.renderer = Some(renderer);
+        if self.embu.as_ref().is_some_and(|run| run.guests.is_some())
+            && let Err(e) = self.start_embu()
+        {
+            log::error!("loading the VF4 EMBU: {e:#}");
+            event_loop.exit();
+        }
         // Tekken 4 the main game: its front end
         if self.title == kumite_catalog::Game::T4
             && self.t4_online.is_none()
@@ -11884,6 +11921,9 @@ pub fn main() -> Result<()> {
     if args.windows(2).any(|a| a == ["--mode", "crossover"]) {
         return crossover::run(root, args);
     }
+    if args.iter().any(|a| a == "--vf4-embu") {
+        return run(kumite_catalog::Game::T3, root.clone(), root, args);
+    }
     let state = packs::activate(&root);
     if state.game == packs::Game::T3 && !state.inventory.installed {
         log::warn!("the packs in {} are not installed: Tekken 3 alone", root.display());
@@ -11980,6 +12020,9 @@ Game:
   --mute                       no sound (M toggles it in the game)
 
 Straight into a mode (debugging; past the menus):
+  --vf4-embu                   Tekken 3's EMBU with the VF4 Evolution cast, play once and exit
+  --vf4-pack DIR               use a separate VF4 pack with --vf4-embu
+  --loop                       repeat the VF4 EMBU until Start or Escape
   --mode crossover             mixed matches between games, see docs/crossover.md
   --mode NAME                  arcade, vs, practice, time-attack, survival, ball, force, tag-free, tag-teams,
                                tag-arcade, levels; ttt-vs: Tekken Tag's VS (--fighters A,B,C,D: A & C vs B & D);
@@ -12273,7 +12316,7 @@ fn new_tekken(title: kumite_catalog::Game, root: std::path::PathBuf, args: Vec<S
         d
     });
     // (and the AI's matches: what it wins is not the player's)
-    if arg("--shot").is_some() || flag("--ai") {
+    if arg("--shot").is_some() || flag("--ai") || flag("--vf4-embu") {
         save::set_read_only();
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -12540,8 +12583,38 @@ fn new_tekken(title: kumite_catalog::Game, root: std::path::PathBuf, args: Vec<S
     if app.pending_launch.is_some() {
         app.screen = None;
     }
+    if flag("--vf4-embu") {
+        anyhow::ensure!(
+            title == kumite_catalog::Game::T3 && !sandbox && !flag("--mode") && !flag("--replay") && !flag("--online") && !flag("--host") && !flag("--join"),
+            "--vf4-embu is a standalone Tekken 3 performance"
+        );
+        let data = app.embu_data.clone().context("missing Tekken 3 EMBU data, convert Tekken 3 or pass --assets DIR")?;
+        let variant = arg("--variant").map(|s| s.parse()).transpose().context("invalid EMBU --variant")?.unwrap_or(0);
+        let scene = tekken::embu::EmbuScene::new(&app.assets, data, variant)?;
+        let dir = if flag("--vf4-pack") {
+            let p = std::path::PathBuf::from(arg("--vf4-pack").context("--vf4-pack needs a directory")?);
+            if p.join("assets").is_dir() {
+                p.join("assets")
+            } else {
+                p
+            }
+        } else {
+            app.assets.root.join("packs/vf4/assets")
+        };
+        let guests = vf4front::embu::Show::load(&scene, &dir, flag("--loop"))?;
+        app.embu = Some(EmbuRun { scene, models: Default::default(), guests: Some(guests) });
+        app.screen = None;
+    }
     // the attract loop from its first step (boot: request_scene(3))
-    if !sandbox && arg("--arcade").is_none() && arg("--shot").is_none() && app.pending_launch.is_none() && arg("--online").is_none() && !flag("--host") && !flag("--join") && arg("--screen").is_none()
+    if app.embu.is_none()
+        && !sandbox
+        && arg("--arcade").is_none()
+        && arg("--shot").is_none()
+        && app.pending_launch.is_none()
+        && arg("--online").is_none()
+        && !flag("--host")
+        && !flag("--join")
+        && arg("--screen").is_none()
     {
         app.request_title();
     }
@@ -12558,7 +12631,7 @@ fn new_tekken(title: kumite_catalog::Game, root: std::path::PathBuf, args: Vec<S
         let frames = arg("--frames").and_then(|f| f.parse().ok()).unwrap_or(0);
         // (the same picture each run: the seed 1, but --seed's)
         app.seed = arg("--seed").and_then(|n| n.parse().ok()).unwrap_or(1);
-        let screen = arg("--screen");
+        let screen = if flag("--vf4-embu") { Some("embu".to_owned()) } else { arg("--screen") };
         return screenshot(&mut app, &path, frames, flag("--ui"), screen.as_deref()).map(|()| None);
     }
     if !flag("--mute") {

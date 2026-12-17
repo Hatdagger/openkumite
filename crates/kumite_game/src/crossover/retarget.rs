@@ -233,6 +233,13 @@ fn rotation(m: Mat4) -> Quat {
     m.to_scale_rotation_translation().1.normalize()
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Transfer {
+    Bind,
+    Limbs,
+    Tekken3ToVf4,
+}
+
 impl Rig {
     pub fn character(c: &Character, t4_scale: Option<f32>) -> Self {
         let parent: Vec<_> = c.nodes.iter().map(|n| n.parent).collect();
@@ -403,14 +410,18 @@ impl Rig {
     }
 
     pub fn map(&self, source: &Self, pose: &[Mat4]) -> Vec<Mat4> {
-        self.retarget(source, pose, false)
+        self.retarget(source, pose, Transfer::Bind)
     }
 
     pub(super) fn map_limbs(&self, source: &Self, pose: &[Mat4]) -> Vec<Mat4> {
-        self.retarget(source, pose, true)
+        self.retarget(source, pose, Transfer::Limbs)
     }
 
-    fn retarget(&self, source: &Self, pose: &[Mat4], limbs: bool) -> Vec<Mat4> {
+    pub(super) fn tekken3_to_vf4(&self, source: &Self, pose: &[Mat4]) -> Vec<Mat4> {
+        self.retarget(source, pose, Transfer::Tekken3ToVf4)
+    }
+
+    fn retarget(&self, source: &Self, pose: &[Mat4], transfer: Transfer) -> Vec<Mat4> {
         let Some(hip) = source.slot(Joint::Hips).filter(|i| *i < pose.len()) else { return Vec::new() };
         let Some(target_hip) = self.slot(Joint::Hips) else { return Vec::new() };
         let align = source.basis() * self.basis().inverse();
@@ -427,11 +438,20 @@ impl Rig {
             };
             let joint = if self.torso_driver == Some(i) { Some(Joint::Chest) } else { self.kind[i] };
             if let Some(k) = joint.and_then(|j| source.slot(j)).filter(|k| *k < pose.len()) {
-                rot = rotation(pose[k]) * rotation(source.bind[k]).inverse() * align * rotation(self.bind[i]);
+                // The Tekken 3 and VF4 arm joints share local axes even
+                // though their torsos do not. Both extend along +X with
+                // palms facing -Z on A/right and +Z on B/left. Applying
+                // torso alignment here rolls each wrist a quarter turn.
+                use Joint::*;
+                rot = if transfer == Transfer::Tekken3ToVf4 && matches!(joint, Some(ArmL | ArmR | ElbowL | ElbowR | HandL | HandR)) {
+                    rotation(pose[k])
+                } else {
+                    rotation(pose[k]) * rotation(source.bind[k]).inverse() * align * rotation(self.bind[i])
+                };
                 // Rest poses differ (arms down in BR2, extended in VF4).
                 // Keep the original twist, then swing the receiving bone
                 // towards the authored endpoint without stretching it.
-                if limbs
+                if transfer != Transfer::Bind
                     && let Some(end) = joint.and_then(Joint::distal)
                     && let Some(tip) = self.slot(end)
                     && let Some(src) = source.slot(end).and_then(|n| pose.get(n))
@@ -529,5 +549,28 @@ fn a_drive_keeps_the_hip_sockets_together_through_a_flip() {
             assert!(mapped[leg].abs_diff_eq(pose[leg], 1e-5));
         }
         assert!((mapped[0].w_axis.distance(mapped[1].w_axis) - 1.).abs() < 1e-5);
+    }
+}
+
+#[test]
+fn tekken_arms_keep_the_finger_axis_and_palm_normal_through_a_half_turn() {
+    use Joint::*;
+    let rig = |twist| Rig {
+        slots: Default::default(),
+        order: vec![0, 1, 2, 3],
+        bind: vec![Mat4::IDENTITY, Mat4::from_translation(Vec3::Y), Mat4::from_rotation_x(twist), Mat4::from_rotation_translation(Quat::from_rotation_x(twist), Vec3::X * 0.25)],
+        parent: vec![None, Some(0), Some(0), Some(2)],
+        kind: vec![Some(Hips), Some(Head), Some(ElbowL), Some(HandL)],
+        units: 1.,
+        torso_driver: None,
+    };
+    let source = rig(0.);
+    let target = rig(std::f32::consts::FRAC_PI_2);
+    for degrees in [0.0_f32, 90., 179.9, 180., 180.1, 270.] {
+        let mut pose = source.bind.clone();
+        pose[2] = Mat4::from_rotation_y(0.6);
+        pose[3] = pose[2] * Mat4::from_translation(Vec3::X * 0.25) * Mat4::from_rotation_x(degrees.to_radians());
+        let mapped = target.tekken3_to_vf4(&source, &pose);
+        assert!(mapped[3].abs_diff_eq(pose[3], 0.00001));
     }
 }

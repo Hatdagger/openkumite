@@ -293,6 +293,25 @@ impl EmbuScene {
         self.data.keys.get(k).map_or((Vec3::new(0.0, 1.5, 4.0), Vec3::new(0.0, 1.0, 0.0)), |&(e, t)| (to_m(e), to_m(t)))
     }
 
+    /// Active choreography clip and sample index. Multiple clips can use
+    /// one body and different casts use the same sequence of clip numbers.
+    pub fn motion(&self, slot: usize) -> Option<(usize, u32)> {
+        self.shown.get(slot).copied().flatten()
+    }
+
+    /// Restart the scripted performance while retaining its loaded assets.
+    pub fn rewind(&mut self) {
+        self.models = self.data.variants[self.variant].initial_models;
+        self.slots = [Slot::Hidden; 2];
+        self.shown = [None; 2];
+        self.next = 0;
+        self.c = -self.data.wait_frames;
+        self.fade = None;
+        self.white = 0;
+        self.done = false;
+        self.events.clear();
+    }
+
     /// The script frame shown last.
     pub fn frame(&self) -> i32 {
         self.c - 1

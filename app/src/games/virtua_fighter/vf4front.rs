@@ -17,6 +17,7 @@ use std::sync::Arc;
 mod cloth;
 mod destruction;
 mod dural;
+pub(crate) mod embu;
 mod lighting;
 mod reflections;
 mod snow;
@@ -359,24 +360,36 @@ fn body(r: &Renderer, model: &Model, rig: &[vf4::data::Joint], shadow: bool) -> 
 }
 
 impl Body {
+    fn upload(&self, r: &Renderer, worlds: &[Mat4]) {
+        let bones: Vec<Mat4> = self.joints.iter().map(|(j, ib)| worlds.get(*j).copied().unwrap_or(Mat4::IDENTITY) * *ib).collect();
+        for p in &self.pieces {
+            r.update_bones(&p.model, &bones);
+            if let Some(cloth) = &p.cloth {
+                cloth.upload(r, &p.model, &bones, self.shadow_piece.zip(p.shadow_offset).map(|(i, offset)| (&self.pieces[i].model, offset)));
+            }
+        }
+    }
+
     fn step_cloth(&mut self, setup: &Setup, fight: &Fight, i: usize, override_pose: Option<&[Mat4]>) {
         if !self.pieces.iter().any(|p| p.cloth.is_some()) {
             return;
         }
         let pose = override_pose.map_or_else(|| setup.pose(i, fight.displayed(i)), |p| p.to_vec());
-        let bones: Vec<_> = self.joints.iter().map(|(j, ib)| pose.get(*j).copied().unwrap_or(Mat4::IDENTITY) * *ib).collect();
         let data = &setup.fighters[i];
-        let spheres: Vec<_> = data
-            .spheres
+        self.advance_cloth(&pose, &data.joints, &data.spheres, setup.stage.floor_y, fight.frame);
+    }
+    fn advance_cloth(&mut self, pose: &[Mat4], joints: &[vf4::data::Joint], spheres: &[vf4::data::Sphere], floor: f32, frame: u64) {
+        let bones: Vec<_> = self.joints.iter().map(|(j, ib)| pose.get(*j).copied().unwrap_or(Mat4::IDENTITY) * *ib).collect();
+        let spheres: Vec<_> = spheres
             .iter()
             .filter_map(|s| {
-                let j = data.joints.iter().position(|j| j.name == s.joint)?;
+                let j = joints.iter().position(|j| j.name == s.joint)?;
                 Some((pose.get(j)?.transform_point3(s.offset.into()), s.radius))
             })
             .collect();
         for piece in self.pieces.iter_mut().filter(|p| p.cloth_parent.is_none()) {
             if let Some(cloth) = &mut piece.cloth {
-                cloth.step(&bones, &spheres, setup.stage.floor_y, fight.frame);
+                cloth.step(&bones, &spheres, floor, frame);
             }
         }
         for i in 0..self.pieces.len() {
@@ -649,6 +662,40 @@ impl Arena {
     }
 }
 
+// Some costumes, including Wolf's, have more than 160 joints. Only a
+// fraction actually skin vertices. Keep root slot zero for cloth and
+// compact the palette before building either the mesh or its shadow.
+// The renderer reserves the last uniform for its optional model matrix.
+fn costume_model(path: &Path) -> Result<Model> {
+    let mut model = read_model(path)?;
+    if model.joints.len() >= kumite_render::MAX_BONES {
+        let mut used = vec![false; model.joints.len()];
+        used[0] = true;
+        for v in model.parts.iter().flat_map(|p| &p.vertices) {
+            for (&j, w) in v.joints.iter().zip(v.weights) {
+                if w > 0. {
+                    *used.get_mut(j as usize).context("invalid VF4 costume joint")? = true;
+                }
+            }
+        }
+        let mut map = vec![0; used.len()];
+        let mut names = Vec::new();
+        let mut matrices = Vec::new();
+        for (i, _) in used.iter().enumerate().filter(|(_, yes)| **yes) {
+            map[i] = names.len() as u16;
+            names.push(model.joints[i].clone());
+            matrices.push(*model.inverse_bind.get(i).context("missing VF4 costume bind matrix")?);
+        }
+        anyhow::ensure!(names.len() < kumite_render::MAX_BONES, "VF4 costume skin exceeds GPU palette");
+        for v in model.parts.iter_mut().flat_map(|p| &mut p.vertices) {
+            v.joints = v.joints.map(|j| map.get(j as usize).copied().unwrap_or_default());
+        }
+        model.joints = names;
+        model.inverse_bind = matrices;
+    }
+    Ok(model)
+}
+
 struct FighterModels {
     main: Model,
     faces: Vec<Model>,
@@ -657,7 +704,7 @@ struct FighterModels {
 
 impl FighterModels {
     fn read(f: &vf4::data::Fighter) -> Result<Self> {
-        let main = read_model(&f.model)?;
+        let main = costume_model(&f.model)?;
         let mut faces = Vec::with_capacity(f.faces.len());
         for path in &f.faces {
             faces.push(path.as_deref().map(read_model).transpose()?.unwrap_or_default());
@@ -2929,18 +2976,7 @@ impl SoloBody {
     }
     pub(crate) fn load(r: &Renderer, setup: &Setup) -> Result<Self> {
         let data = &setup.fighters[0];
-        let load = |p: &Path| Model::from_glb(&kumite_fs::read(p)?);
-        let mut b = body(r, &load(&data.model)?, &data.joints, true);
-        for p in &data.faces {
-            let face = p.as_ref().map(|p| load(p)).transpose()?.unwrap_or_default();
-            b.faces.push(body(r, &face, &data.joints, false));
-        }
-        if let Some((path, rig)) = &data.talking_face {
-            let m = load(path)?;
-            let slots = m.joints.iter().map(|n| rig.slot(n).with_context(|| format!("unmapped facial joint {n}"))).collect::<Result<Vec<_>>>()?;
-            b.talking = Some(TalkingFace { body: Box::new(body(r, &m, &[], false)), slots });
-        }
-        Ok(Self(b))
+        Ok(Self(FighterModels::read(data)?.upload(r, data)))
     }
     pub(crate) fn draw<'a>(&'a self, r: &Renderer, setup: &Setup, fight: &Fight, pose: Option<&[Mat4]>) -> Result<Vec<&'a SkinnedModel>> {
         let i = 0;
@@ -2963,13 +2999,7 @@ impl SoloBody {
             }
         }
         let body = &self.0;
-        let bones: Vec<Mat4> = body.joints.iter().map(|(j, ib)| worlds.get(*j).copied().unwrap_or(Mat4::IDENTITY) * *ib).collect();
-        for p in &body.pieces {
-            r.update_bones(&p.model, &bones);
-            if let Some(cloth) = &p.cloth {
-                cloth.upload(r, &p.model, &bones, body.shadow_piece.zip(p.shadow_offset).map(|(i, offset)| (&body.pieces[i].model, offset)));
-            }
-        }
+        body.upload(r, &worlds);
         if let (Some(talking), Some((_, rig)), Some(motion)) = (&body.talking, &setup.fighters[i].talking_face, face_motion) {
             let deltas = rig.deltas(&motion.ch, f.mot.f);
             let head = setup.fighters[i].joints.iter().position(|j| j.name == "j_kubi").context("fighter has no head joint")?;

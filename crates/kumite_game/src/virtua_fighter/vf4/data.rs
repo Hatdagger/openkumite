@@ -877,16 +877,18 @@ pub struct Fighter {
     pub talking_face: Option<(PathBuf, vf4::face::Rig)>,
 }
 
-impl Fighter {
-    /// The fighter `dir` (AKI, LAU, ...) in costume `costume` (0: 1P) from the pack's game root `root`.
-    pub fn load(root: &Path, manifest: &Value, common: &Common, dir: &str, costume: usize) -> Result<Self> {
-        let Some(e) = manifest["fighters"].as_array().into_iter().flatten().find(|f| f["dir"].as_str() == Some(dir)) else { bail!("no fighter {dir} in the pack") };
-        let label = e["bank"].as_str().context("no motion bank")?;
-        let char_id = e["char_id"].as_u64().unwrap_or(0) as usize;
-        let mut moves = HashMap::new();
-        let mut names = HashMap::new();
-        let recovery_poses = load_moves(root, label, &mut moves, &mut names)?;
-        let c = e["costumes"].get(costume).or_else(|| e["costumes"].get(0)).context("no costume")?;
+/// The renderable portion of a fighter, also used for scripted appearances
+/// where a VF4 match and its motion banks are unnecessary.
+pub struct Costume {
+    pub skeleton: usize,
+    pub joints: Vec<Joint>,
+    pub spheres: Vec<Sphere>,
+    pub secondary: vf4::secondary::Rig,
+    pub model: PathBuf,
+}
+
+impl Costume {
+    pub fn read(root: &Path, c: &Value, char_id: usize, collision: &Value) -> Result<Self> {
         let rig = json(root, c["rig"].as_str().unwrap_or_default())?;
         let joints = rig["joints"]
             .as_array()
@@ -901,16 +903,7 @@ impl Fighter {
         if joints.iter().any(|j| j.parent.is_some_and(|p| p >= joints.len())) {
             bail!("a rig's joint has no parent there");
         }
-        let basic_record = common.basic["characters"].as_array().and_then(|cs| cs.iter().find(|c| c["char_id"].as_u64() == Some(char_id as u64)));
-        let basic_styles: Vec<Vec<Option<String>>> = basic_record
-            .and_then(|c| c["tables"].as_array())
-            .map(|tables| {
-                tables.iter().map(|t| t.as_array().into_iter().flatten().map(|id| id.as_u64().and_then(|id| common.basic["names"][id.to_string()].as_str()).map(str::to_string)).collect()).collect()
-            })
-            .unwrap_or_default();
-        let basic = basic_styles.first().cloned().unwrap_or_default();
-        let styles = basic_record.and_then(|c| c.get("styles")).map(|v| serde_json::from_value(v.clone())).transpose()?.unwrap_or_default();
-        let spheres: Vec<Sphere> = common.collision["characters"]
+        let spheres: Vec<Sphere> = collision["characters"]
             .as_array()
             .and_then(|cs| cs.iter().find(|c| c["char_id"].as_u64() == Some(char_id as u64)))
             .and_then(|c| c["spheres"].as_array())
@@ -920,6 +913,36 @@ impl Fighter {
                     .collect()
             })
             .unwrap_or_default();
+        Ok(Self {
+            skeleton: rig["skeleton"].as_u64().unwrap_or(0) as usize,
+            secondary: vf4::secondary::Rig::load(root, &joints, &spheres)?,
+            joints,
+            spheres,
+            model: root.join(c["file"].as_str().context("missing costume model")?),
+        })
+    }
+}
+
+impl Fighter {
+    /// The fighter `dir` (AKI, LAU, ...) in costume `costume` (0: 1P) from the pack's game root `root`.
+    pub fn load(root: &Path, manifest: &Value, common: &Common, dir: &str, costume: usize) -> Result<Self> {
+        let Some(e) = manifest["fighters"].as_array().into_iter().flatten().find(|f| f["dir"].as_str() == Some(dir)) else { bail!("no fighter {dir} in the pack") };
+        let label = e["bank"].as_str().context("no motion bank")?;
+        let char_id = e["char_id"].as_u64().unwrap_or(0) as usize;
+        let mut moves = HashMap::new();
+        let mut names = HashMap::new();
+        let recovery_poses = load_moves(root, label, &mut moves, &mut names)?;
+        let c = e["costumes"].get(costume).or_else(|| e["costumes"].get(0)).context("no costume")?;
+        let Costume { skeleton, joints, spheres, secondary, model } = Costume::read(root, c, char_id, &common.collision)?;
+        let basic_record = common.basic["characters"].as_array().and_then(|cs| cs.iter().find(|c| c["char_id"].as_u64() == Some(char_id as u64)));
+        let basic_styles: Vec<Vec<Option<String>>> = basic_record
+            .and_then(|c| c["tables"].as_array())
+            .map(|tables| {
+                tables.iter().map(|t| t.as_array().into_iter().flatten().map(|id| id.as_u64().and_then(|id| common.basic["names"][id.to_string()].as_str()).map(str::to_string)).collect()).collect()
+            })
+            .unwrap_or_default();
+        let basic = basic_styles.first().cloned().unwrap_or_default();
+        let styles = basic_record.and_then(|c| c.get("styles")).map(|v| serde_json::from_value(v.clone())).transpose()?.unwrap_or_default();
         Ok(Self {
             dir: dir.into(),
             name: e["name"].as_str().unwrap_or(dir).into(),
@@ -934,13 +957,13 @@ impl Fighter {
             basic_styles,
             styles,
             recovery_poses,
-            skeleton: rig["skeleton"].as_u64().unwrap_or(0) as usize,
+            skeleton,
             hip_offset: basic_record.map_or(0.0, |r| f(r, "hip_offset")),
             attack_height: basic_record.map_or(0.0, |r| f(r, "attack_height")),
-            secondary: vf4::secondary::Rig::load(root, &joints, &spheres)?,
+            secondary,
             joints,
             spheres,
-            model: root.join(c["file"].as_str().unwrap_or_default()),
+            model,
             talking_face: c["talking_face"].as_str().map(|file| vf4::face::Rig::load(root, char_id, costume).map(|rig| (root.join(file), rig))).transpose()?,
             faces: std::array::from_fn(|i| {
                 c["faces"].as_array().into_iter().flatten().find(|f| f["name"].as_str().is_some_and(|n| n.ends_with(&format!("_{:02}", i + 1)))).and_then(|f| f["file"].as_str()).map(|f| root.join(f))
