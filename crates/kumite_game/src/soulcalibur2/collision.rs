@@ -113,7 +113,7 @@ fn sweep(prev: Volume, now: Volume, old_target: Vec3, target: Vec3, radius: f32)
     let [c, d] = now.ends.map(|v| v - target);
     let range = radius + now.radius;
     let speed = a.distance(c).max(b.distance(d));
-    let steps = (speed / range.max(0.02)).ceil().clamp(1., 64.) as usize;
+    let steps = (2. * speed / range.max(0.02)).ceil().clamp(1., 64.) as usize;
     for n in 0..=steps {
         let t = n as f32 / steps as f32;
         let start = a.lerp(c, t);
@@ -133,7 +133,13 @@ pub(super) fn contact(attacker: &Actor, defender: &Actor, mask: u32, prev: [Opti
     let [old_a, old_b] = [prev[0].unwrap_or(&a), prev[1].unwrap_or(&b)];
     let rig = &attacker.style.collision;
     for &shape in rig.attacks.iter().filter(|s| mask & s.mask != 0) {
-        let Some(end) = a.place(shape) else { continue };
+        let Some(mut end) = a.place(shape) else { continue };
+        // The weapon records store a center line. Give the swept blade a
+        // small contact envelope. At the US Practice spacing a zero-width
+        // Mitsurugi 2A passes about 26 mm below Taki's forearm sphere.
+        if shape.radius == 0. && shape.ends.iter().any(|p| p.bone >= 23) {
+            end.radius = 0.03;
+        }
         let start = old_a.place(shape).unwrap_or(end);
         for &ball in &defender.style.collision.body {
             if let Some(hit) = sweep(start, end, old_b.place(ball)?.ends[0], b.place(ball)?.ends[0], ball.radius) {

@@ -330,7 +330,11 @@ pub fn paint(game: &mut Game, ctx: &egui::Context) -> Result<()> {
                 Mode::Team => "Build a team of two or three and face eight CPU teams",
                 Mode::VersusTeam => "Two players  ·  Choose up to eight fighters per side",
             };
-            label(640., 630., 23., hint, C::WHITE);
+            label(640., 612., 22., hint, C::WHITE);
+            if !matches!(game.mode, Mode::Practice | Mode::Versus | Mode::VersusTeam) {
+                let level = if game.cpu_level == 0 { "AUTO".to_string() } else { game.cpu_level.to_string() };
+                label(640., 644., 20., &format!("‹    CPU LEVEL    {level}    ›"), GOLD);
+            }
             if game.mode == Mode::Survival {
                 let best = game.records.survival.first().map_or(0, |v| v.1);
                 label(640., 671., 19., &format!("BEST    {best} WINS"), GOLD);

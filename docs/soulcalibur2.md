@@ -39,19 +39,30 @@ Movement follows OpenKumite’s controller bindings. The first three buttons are
 | Down, down-forward, forward + attack | Quarter circle forward. Reverse left and right for the opposite direction. |
 | G during startup | Cancel into the recovery animation when the move allows it |
 | Forward + G or back + G | Attempt a high/mid repel or mid/low parry |
-| A+G or B+G | Attempt a front throw. Tap the corresponding A or B to escape. |
+| Up, up-forward or up-back + G, then A, B or K | Jump straight, forward or backward. Try attacking early and again on a later jump after eight ticks. |
+| A+G or B+G | Grab an opponent in reach. Their facing determines a front, side or rear throw. Tap the matching A or B to escape a front or side grab. |
+| Forward, forward + B+G with Taki | Attempt her running command throw. |
+| Forward or back when down | Roll in that direction and stand. G or up starts a normal recovery. |
 
 For Mitsurugi, try A twice, B twice or K followed by B. Release the button between taps. Forward + A+B followed by A and back + A+B followed by A lead to different attacks. Try down + B+K followed by A, then delay A to change the follow-up. Neutral A+B has a second active window. G can cancel a basic slash during startup.
 
-The US action programs supply the button combinations, ranges of frames, destination moves and starting frames of recognized transitions. The reader also handles some holds, releases, changes of direction, distance checks and stance loops. It skips unsupported script operations. The US pack test finds 1,940 input bindings and 2,714 damaging action records across 22 independent styles. Several records can describe different phases or variants of one move.
+The US action programs supply the button combinations, ranges of frames, destination moves and starting frames of recognized transitions. The reader also handles some holds, releases, changes of direction, distance checks and stance loops. It skips unsupported script operations. The US pack test finds 2,142 input bindings, 3,218 transitions and 3,188 damaging action records across 22 independent styles. Several records can describe different phases or variants of one move.
+
+### Hit reactions and throws
+
+The simulation reads the 676-row reaction table from the shared motion bank. Each hit selects a normal or counter-hit row, then the defender’s posture and facing select the reaction. Hits, launches, air hits and blocks have separate movement data. The defender can land, stay down for a short time or roll up. Wall contact limits travel. Going over an open edge can end a round. Practice keeps both fighters in the arena.
+
+In Practice, try Mitsurugi against Taki at Eurydice Shrine. Down-forward + B launches her, down + K knocks her down, and neutral A+B can hit again while she is airborne. The regression checks cover 14 sampled attacks and their initial reactions, plus both damage events of A+B. The US Practice capture put Taki’s hips at a peak of 2.17 m for down-forward + B and 3.145 m for A+B. The test also checks horizontal travel to first landing. The simulation uses these samples to estimate launch speed, so results for the other fighters still need independent comparisons. Mitsurugi’s down + A exposed a near miss when the sword was treated as a line. Weapon segments now have an estimated 30 mm contact radius.
+
+The US pack tests play 128 pairs of attacker and victim clips through their final frames. These include both front throws, both sides and the rear for each of the 22 styles, plus recognized command throws, stance reaches and throws that follow a successful strike. For example, Mitsurugi’s B+K can enter a paired sequence after a close hit. A block, miss or trade prevents the catch. The two bodies share an origin and slide together against walls. The camera tracks the upper and lower bounds of both poses during the throw. The seven-tick escape window, unbreakable rear catches, recovery timing and camera path are native approximations. Some conditional grabs and chained throws still need decoding.
 
 ### CPU opponents
 
 The CPU reads each style’s command directory, timed controller inputs and preference tables from OLK group 1. It chooses among recognized sequences using the recorded range and startup, mirrors left and right for the other side and plays each input through the same simulation as a player. Hit stop pauses the sequence. Being interrupted cancels it. The two controllers have independent random streams.
 
-OpenKumite starts with preference row 4 and advances one row per cleared encounter up to row 9. This interpretation, the reaction time, defense, spacing and response to a whiff are estimates. Some conditional and stance-specific CPU programs remain unsupported. Existing full exports already contain these tables.
+On Mode Select, use up and down to choose a mode. For modes with CPU players, left and right choose Auto or a fixed level from 1 to 10. Auto starts with preference row 4 and advances one row per cleared encounter up to row 9. On desktop, use `--cpu-level 1` through `--cpu-level 10` to set the level at launch.
 
-The two basic front throws use the attacker's paired animation tracks, grab timing, damage table and event percentages. Both bodies move around a shared origin. Break windows, recovery, wall adjustment and the timing of Guard Impact are estimates. Side, rear and special throws and complete throw-specific camera work remain open.
+CPU players can follow up launches, punish missed attacks, try to escape a grab and choose recovery rolls with room to land. Stance programs need a matching button, heading, startup and damage before the CPU can use them. The preference rows come from the export. Their mapping to difficulty levels and the decisions about timing, defense and spacing are estimates. Some conditional sequences and stance changes remain unsupported. Existing full exports already contain the tables.
 
 ## Scope
 
@@ -107,7 +118,7 @@ Wall contact sweeps a disc along the fighter’s path and checks the rounded end
 
 The simulation measures the body's resting height with the selected discipline, including borrowed styles. At close range it separates grounded shoes along the line between the fighters. The renderer evaluates the actual costume's skinned shoe vertices and uses the shared two-bone solver to place each supporting leg on the visible surface. The collision floor remains authoritative at ledges. A lifted foot can still leave the surface during a kick or jump.
 
-Combat reads 17 defensive spheres from each body and the attack shapes from the equipped style. The full 32-bit attack mask can select several limbs, weapon edges, tips and secondary attachments at once. The simulation sweeps each active shape against the moving opponent’s spheres. Strikes follow the heading they start with. The skeleton already contains the turn, so rotating it by the motion heading again points some kicks backwards. Planted shoes separate according to their overlap in three dimensions. Front throws check the grabbing hand and arm shapes. The renderer takes trails and hit effects from the same poses. The sweep, guard response, optional attachments and timing still need comparison against the original. A valid shape on a move does not establish that its reach matches the PS2.
+Combat reads 17 defensive spheres from each body and the attack shapes from the equipped style. The full 32-bit attack mask can select several limbs, weapon edges, tips and secondary attachments at once. The simulation sweeps each active shape against the moving opponent’s spheres. Strikes follow the heading they start with. The skeleton already contains the turn, so rotating it by the motion heading again points some kicks backwards. Planted shoes separate according to their overlap in three dimensions. Throws check the grabbing hand and arm shapes. The renderer takes trails and hit effects from the same poses. The sweep, guard response, optional attachments and timing still need comparison against the original. A valid shape on a move does not establish that its reach matches the PS2.
 
 Practice shows the attack level for recognized target masks and the dealt damage. Mitsurugi's opening horizontal, vertical and kick were checked against Taki in the US disc's Practice mode. They show High 13, Mid 17 and High 14 respectively. The current Practice rules apply full damage. Scaling, hit timing for the rest of the roster and the effect choreography still need verification.
 

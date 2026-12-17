@@ -11,6 +11,7 @@ pub(super) enum Motion {
     #[default]
     Standing,
     Running,
+    LateJump,
     QuarterForward,
     QuarterBack,
     Crouching,
@@ -32,6 +33,7 @@ pub(super) struct Input {
     held: u8,
     running: bool,
     crouch: u8,
+    jump: u8,
     arc: [u8; 2],
     arc_age: u8,
     special: Option<Motion>,
@@ -74,6 +76,11 @@ impl Input {
             self.crouch = 5;
         } else {
             self.crouch = self.crouch.saturating_sub(1);
+        }
+        let jumping = self.jump;
+        self.jump = if dir >= 7 && buttons == GUARD { self.jump.saturating_add(1) } else { 0 };
+        if (1..=23).contains(&jumping) && dir >= 7 && (pressed & 7).count_ones() == 1 {
+            return Some(Key { motion: if jumping >= 8 { Motion::LateJump } else { Motion::Standing }, direction: dir, buttons: pressed & 7 });
         }
         if pressed == 0 {
             return None;
@@ -157,16 +164,21 @@ impl<'a> Scripts<'a> {
             }
             if let [.., 0x8b, h, l, 0x25, 7, 1, 8, 2] = code {
                 let dest = u16::from_be_bytes([*h, *l]) as usize;
-                if (177..routable).contains(&dest) {
+                if (167..routable).contains(&dest) {
                     next = Some(dest);
                 }
             }
         }
-        links.retain(|l| l.row < routable && l.row >= 177 && l.row != row);
+        links.retain(|l| l.row < routable && l.row >= 167 && l.row != row);
         Ok((links, next))
     }
     // All US disciplines have the same four input programs. Their row
     // numbers and branch destinations vary, even for neutral A, B and K.
+    pub fn turned(&self, routable: usize) -> Result<[usize; 12]> {
+        // A rear-facing attack selects the turning side, then A/B/K,
+        // then crouching or standing. Resolve the local targets per style.
+        branches(self.get(routable + 1011 + 162)?)
+    }
     pub fn bindings(&self) -> Result<Vec<(Key, usize)>> {
         let mut result = Vec::new();
         let prefix = [1, 0, 0, 0x8b, 0, 6, 0x8b, 0, 1, 0xa5, 1, 2, 0x28];
@@ -209,6 +221,17 @@ impl<'a> Scripts<'a> {
         for (i, group) in running.as_chunks::<8>().0.iter().enumerate() {
             for (n, d) in [8, 9, 7, 2, 3, 1, 6, 4].into_iter().enumerate() {
                 bind(Motion::Running, d, i, group[n]);
+            }
+        }
+        // Rows 35–37 branch to early or late attacks, copying the
+        // jump clock (0x6800) into the attack. Some styles have extra
+        // transitions before the two ordered A/B/K groups.
+        for (n, direction) in [8, 9, 7].into_iter().enumerate() {
+            let code = self.get(35 + n)?;
+            let destinations: Vec<_> = code.windows(15).filter(|w| w[..7] == [0x8b, 0, 0x31, 0x25, 10, 1, 0x8b] && w[9..] == [0x8b, 0x68, 0, 0x25, 7, 2]).map(|w| be(w, 7)).collect();
+            let [.., a, b, k] = destinations.as_slice() else { anyhow::bail!("missing jump selector") };
+            for (i, row) in [*a, *b, *k].into_iter().enumerate() {
+                bind(Motion::LateJump, direction, i, row);
             }
         }
         // US style-specific command programs follow the common routines.
@@ -309,28 +332,25 @@ mod tests {
             assert_eq!(key.motion, Motion::Crouching);
         }
     }
-    fn play_command(key: Key, facing: f32) -> Option<Key> {
+    fn command_input(key: Key, facing: f32) -> Vec<Pad> {
         let dir = key.direction;
         let mut pad = Pad { buttons: key.buttons, down: dir <= 3, up: dir >= 7, left: matches!(dir, 1 | 4 | 7), right: matches!(dir, 3 | 6 | 9), ..Default::default() };
         if facing < 0. {
             std::mem::swap(&mut pad.left, &mut pad.right);
         }
+        let mut pads = match key.motion {
+            Motion::Standing => Vec::new(),
+            Motion::LateJump => vec![Pad { buttons: GUARD, ..pad }; 10],
+            Motion::Running => vec![Pad { buttons: 0, ..pad }, Pad::default()],
+            Motion::Crouching | Motion::Rising => vec![Pad { down: true, buttons: GUARD, ..Default::default() }],
+            Motion::QuarterForward | Motion::QuarterBack => vec![Pad { down: true, ..Default::default() }, Pad { down: true, buttons: 0, ..pad }],
+        };
+        pads.push(pad);
+        pads
+    }
+    fn play_command(key: Key, facing: f32) -> Option<Key> {
         let mut input = Input::default();
-        match key.motion {
-            Motion::Standing => {}
-            Motion::Running => {
-                input.read(Pad { buttons: 0, ..pad }, facing);
-                input.read(Pad::default(), facing);
-            }
-            Motion::Crouching | Motion::Rising => {
-                input.read(Pad { down: true, buttons: GUARD, ..Default::default() }, facing);
-            }
-            Motion::QuarterForward | Motion::QuarterBack => {
-                input.read(Pad { down: true, ..Default::default() }, facing);
-                input.read(Pad { down: true, buttons: 0, ..pad }, facing);
-            }
-        }
-        input.read(pad, facing)
+        command_input(key, facing).into_iter().fold(None, |_, p| input.read(p, facing))
     }
 
     #[test]
@@ -422,7 +442,7 @@ mod tests {
             }
             for hit in &style.strikes {
                 assert!(hit.start <= hit.end && hit.end <= hit.duration);
-                assert!(hit.links.iter().all(|l| l.row < style.strikes.len()));
+                assert!(hit.links.iter().all(|l| l.row < if l.grab { style.throws.len() } else { style.strikes.len() }));
             }
             direct += count;
             follow += linked;
@@ -453,5 +473,61 @@ mod tests {
             }
         }
         anyhow::bail!("no guard impact");
+    }
+
+    #[test]
+    #[ignore = "uses a US pack in OK_SC2"]
+    fn guard_motions_keep_their_posture_and_command_priority() -> Result<()> {
+        use super::super::{Action, Fight};
+        let root = std::path::PathBuf::from(std::env::var_os("OK_SC2").unwrap());
+        let mut f = Fight::on_stage(&root, [4, 15], 20)?;
+        f.training = true;
+        let idle = Pad::default();
+        f.step([Pad { buttons: 10, ..idle }, Pad { right: true, buttons: 8, ..idle }]);
+        assert_eq!(f.actors[0].action, Action::Reach(1));
+        assert_eq!(f.actors[1].action, Action::Parry);
+        f.reset();
+        f.actors[0].yaw = -std::f32::consts::FRAC_PI_2;
+        f.step([Pad { buttons: 10, ..idle }, Pad { down: true, ..idle }]);
+        f.step([idle, Pad { down: true, right: true, ..idle }]);
+        f.step([idle, Pad { right: true, buttons: 8, ..idle }]);
+        for (p, row) in f.actors.iter().zip([397, 454]) {
+            let Action::Strike(id) = p.action else { panic!("expected {row}, got {:?}", p.action) };
+            assert_eq!(p.style.strikes[id].row, row);
+        }
+        for _ in 0..18 {
+            f.step(Default::default());
+        }
+        let Action::Reach(id) = f.actors[0].action else { panic!("lost turning throw {:?}", f.actors[0].action) };
+        assert_eq!(f.actors[0].style.throws[id].start, 398);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "uses a US pack in OK_SC2"]
+    fn every_registered_key_starts_its_move_from_both_sides() -> Result<()> {
+        use super::super::{Action, Fight};
+        let root = std::path::PathBuf::from(std::env::var_os("OK_SC2").unwrap());
+        for slot in (0..24).filter(|n| !matches!(n, 18 | 19)) {
+            let mut f = Fight::on_stage(&root, [slot, 2], 20)?;
+            f.training = true;
+            for (key, id) in f.actors[0].style.commands.0.clone() {
+                for facing in [1., -1.] {
+                    f.reset();
+                    for p in &mut f.actors {
+                        p.position.x *= facing;
+                        p.yaw *= facing;
+                    }
+                    if matches!(f.actors[0].style.strikes[id].next, Some(Action::Reach(_))) {
+                        f.actors[0].yaw *= -1.;
+                    }
+                    for p in command_input(key, facing) {
+                        f.step([p, Pad::default()]);
+                    }
+                    assert_eq!(f.actors[0].action, Action::Strike(id), "style {slot}, {key:?}, facing {facing}");
+                }
+            }
+        }
+        Ok(())
     }
 }

@@ -47,6 +47,7 @@ pub(crate) struct Game {
     names: Vec<String>,
     screen: Screen,
     mode: Mode,
+    cpu_level: usize,
     picks: [usize; 2],
     unlock_all: bool,
     skip_intro: bool,
@@ -132,6 +133,8 @@ impl Game {
         } else {
             Mode::Arcade
         };
+        let cpu_level = opt("--cpu-level").map(str::parse::<usize>).transpose()?;
+        anyhow::ensure!(cpu_level.is_none_or(|level| (1..=10).contains(&level)), "--cpu-level expects 1 to 10");
         let team_size = opt("--team-size").map(str::parse::<usize>).transpose()?.unwrap_or(3);
         anyhow::ensure!((2..=mode.max_team()).contains(&team_size), "invalid team size");
         let graphics = crate::graphics::Graphics::default().with_args(|k| opt(k).map(str::to_owned), flag)?.render();
@@ -144,6 +147,7 @@ impl Game {
             names,
             screen,
             mode,
+            cpu_level: cpu_level.unwrap_or_default(),
             picks,
             unlock_all,
             skip_intro: flag("--no-intro"),
@@ -196,7 +200,7 @@ impl Game {
         }
         let mut fight = Fight::on_stage(&self.root, self.picks, STAGES[self.stage])?;
         fight.training = self.mode == Mode::Practice;
-        fight.cpu_profile(4 + self.series.cleared.min(5) as usize);
+        fight.cpu_profile(self.cpu_level.checked_sub(1).unwrap_or(4 + self.series.cleared.min(5) as usize));
         if self.mode.one_round() {
             fight.target_wins = 1;
         }
@@ -359,7 +363,11 @@ impl Game {
                 }
             }
             Screen::Mode => {
-                self.mode = Mode::ALL[advance(self.mode as usize, Mode::ALL.len(), 1)];
+                if matches!(key, Key::Left | Key::Right) && !matches!(self.mode, Mode::Practice | Mode::Versus | Mode::VersusTeam) {
+                    self.cpu_level = advance(self.cpu_level, 11, 1);
+                } else {
+                    self.mode = Mode::ALL[advance(self.mode as usize, Mode::ALL.len(), 1)];
+                }
                 if confirm {
                     self.ready = [false; 2];
                     self.series = Series::default();
@@ -814,6 +822,23 @@ mod mode_tests {
     use super::*;
     use kumite_game::soulcalibur2::LIFE;
 
+    #[test]
+    #[ignore = "uses a US pack in OK_SC2"]
+    fn controller_and_cli_select_cpu_level() -> Result<()> {
+        let root = PathBuf::from(std::env::var_os("OK_SC2").context("set OK_SC2")?);
+        for value in ["0", "11", "-1", "high"] {
+            assert!(Game::new(&root, &["--cpu-level".into(), value.into()]).is_err());
+        }
+        let mut g = Game::new(&root, &["--cpu-level".into(), "10".into()])?;
+        g.choose(0, Key::Start);
+        assert_eq!(g.cpu_level, 10);
+        g.choose(0, Key::Right);
+        assert_eq!(g.cpu_level, 0);
+        g.choose(0, Key::Left);
+        assert_eq!(g.cpu_level, 10);
+        assert_eq!(g.mode, Mode::Arcade);
+        Ok(())
+    }
     fn game(mode: Mode) -> Result<Game> {
         let root = PathBuf::from(std::env::var_os("OK_SC2").context("set OK_SC2")?);
         let mut g = Game::new(&root, &[])?;

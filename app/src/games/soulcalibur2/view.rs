@@ -280,7 +280,7 @@ impl Player {
             root: root.to_owned(),
         })
     }
-    fn pose(&mut self, r: &Renderer, actor: &Actor, floor: &[Patch], fight: &Fight, cut: Option<Cut>) -> Result<Option<Framing>> {
+    fn pose(&mut self, r: &Renderer, actor: &Actor, floor: &[Patch], fight: &Fight, cut: Option<Cut>) -> Result<Framing> {
         let style = actor.style.owner;
         if self.weapon_style != Some(style) {
             self.weapon = if style == 23 { None } else { Some(Object::actor(r, &self.root, fighter_slot(style) + 16, true)?) };
@@ -304,10 +304,14 @@ impl Player {
         let mut matrices = frame.matrices(&self.body.model, world)?;
         let forward = world.z_axis.truncate();
         let resting = cut.is_none() && matches!(actor.action, Action::Idle | Action::Guard | Action::Crouch);
-        let lift = self.feet.plant(&self.body.model, &mut matrices, ground.y, forward, resting, |p| {
-            let y = fight.floor_height(p)?;
-            Some(light::surface(floor, Vec3::new(p.x, y, p.z)).map_or(y, |(height, _)| height))
-        });
+        let lift = if actor.airborne() || actor.downed() {
+            0.
+        } else {
+            self.feet.plant(&self.body.model, &mut matrices, ground.y, forward, resting, |p| {
+                let y = fight.floor_height(p)?;
+                Some(light::surface(floor, Vec3::new(p.x, y, p.z)).map_or(y, |(height, _)| height))
+            })
+        };
         world.w_axis.y += lift;
         let performance = cut.and_then(|c| c.clip(fight)).map(|(_, anim)| anim);
         if let Some(clip) = performance {
@@ -329,7 +333,7 @@ impl Player {
             }
             weapon.place(r, &transforms, exposure)?;
         }
-        Ok(cut.map(|_| Framing::new(&matrices, ground)))
+        Ok(Framing::new(&matrices, ground))
     }
 }
 pub struct Preview {
@@ -397,7 +401,7 @@ impl Scene {
         let eased = t * t * (3. - 2. * t);
         let mut camera = if let Some((i, _)) = cut.clip(fight) {
             let actor = &fight.actors[i];
-            let body = self.players[i].pose(r, actor, &self.arena.stage.floor, fight, Some(cut))?.context("missing presentation pose")?;
+            let body = self.players[i].pose(r, actor, &self.arena.stage.floor, fight, Some(cut))?;
             let ground = body.ground;
             let (turn, pitch) = cut.angles(fight, eased);
             let (eye, target, distance) = body.camera(turn, pitch, eased, r.aspect(), matches!(cut.shot, Shot::Entrance(_)));
@@ -436,30 +440,27 @@ impl Scene {
         if side.z < 0. {
             side = -side;
         }
-        let mut half_height = 0.;
-        if matches!(fight.actors[0].action, Action::Throwing | Action::Thrown) {
+        let phase = fight.throw_phase();
+        let arc = phase.map_or(0., |t| (t * std::f32::consts::PI).sin().powi(2));
+        if phase.is_some() {
             let yaw = fight.actors[0].yaw;
             side = Vec3::new(-yaw.cos(), 0., yaw.sin());
             if side.z < 0. {
                 side = -side;
             }
-            let mut top = target.y + 1.08;
-            let mut bottom = target.y - 1.08;
-            for (actor, player) in fight.actors.iter().zip(&self.players) {
-                let frame = actor.pose();
-                for bone in frame.matrices(&player.body.model, actor.world())?.iter().take(21) {
-                    top = top.max(bone.w_axis.y + 0.32);
-                    bottom = bottom.min(bone.w_axis.y - 0.16);
-                }
-            }
-            target.y = (top + bottom) * 0.5;
-            half_height = (top - bottom) * 0.5;
         }
+        // Reuse the two rendered poses. Some reaction clips contain their
+        // own vertical travel without a simulated launch (e.g. row 346).
+        let mut pose = |i: usize| self.players[i].pose(r, &fight.actors[i], &self.arena.stage.floor, fight, None);
+        let bodies = [pose(0)?, pose(1)?];
+        let (focus, half_height) = Framing::fight_height(&bodies, target.y);
+        target.y = focus;
         // Use a longer lens in the shrine. Preserve the vertical extent as
         // the camera backs away, and keep foreground walls out of the shot.
         let (distance, elevation, fov) = if shrine { (distance * 1.52, 0.50, 0.435) } else { (distance, 0.75, 0.66) };
         let distance = distance.max(half_height / (0.5_f32 * fov).tan() + 0.42);
-        let eye = target + side * distance + Vec3::Y * elevation;
+        let side = Quat::from_rotation_y(0.48 * arc) * side;
+        let eye = target + side * distance + Vec3::Y * (elevation + arc * 0.85);
         let mut cam = Camera::new(eye, target, fov);
         cam.gamma = true;
         cam.clip = Some(((distance - 4.0).max(0.1), 10000.));
@@ -468,9 +469,8 @@ impl Scene {
         let [ga, gb] = [a, b].map(|p| light::surface(&self.arena.stage.floor, p).map_or(p.y, |(y, _)| y));
         cam.shadow = Some(Shadow { toward: Vec3::new(slope.x, 1., slope.y), floor: ga.min(gb), colour: Vec3::ZERO, alpha: Some(0.54), around: Some([a, b]) });
         self.effects.begin();
-        for (i, p) in self.players.iter_mut().enumerate() {
+        for (i, p) in self.players.iter().enumerate() {
             let actor = &fight.actors[i];
-            p.pose(r, actor, &self.arena.stage.floor, fight, None)?;
             if let Some(hit) = &fight.impacts[i] {
                 self.effects.contact(i, hit, &p.body.model, &mut cam, r.aspect())?;
             }

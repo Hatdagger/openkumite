@@ -4,6 +4,7 @@ mod commands;
 mod cpu;
 mod grapple;
 pub mod hands;
+mod reaction;
 mod routes;
 use commands::{Input, GUARD};
 use data::Level;
@@ -48,6 +49,7 @@ pub enum Action {
     Guard,
     Crouch,
     Strike(usize),
+    Jump(usize),
     Reach(usize),
     Throwing,
     Recover,
@@ -57,6 +59,14 @@ pub enum Action {
     Repelled,
     Parried,
     Hurt,
+    Down,
+    GetUp,
+}
+#[derive(Clone, Copy)]
+struct BufferedAttack {
+    attack: usize,
+    key: commands::Key,
+    age: u8,
 }
 pub struct Actor {
     pub slot: usize,
@@ -73,9 +83,10 @@ pub struct Actor {
     prev: Option<Frame>,
     paired: Option<Frame>,
     landed: bool,
+    response: reaction::ResponseState,
     input: Input,
     follow: Option<routes::Link>,
-    queue: Option<(usize, usize)>,
+    queue: Option<BufferedAttack>,
 }
 impl Actor {
     pub fn world(&self) -> Mat4 {
@@ -108,6 +119,7 @@ impl Actor {
             prev: None,
             paired: None,
             landed: false,
+            response: Default::default(),
             input: Input::default(),
             follow: None,
             queue: None,
@@ -126,7 +138,8 @@ impl Actor {
             Action::Guard => &self.style.guard,
             Action::Crouch => &self.style.crouch,
             Action::Strike(i) => &self.style.strikes[i].clip,
-            Action::Hurt => &self.style.impact,
+            Action::Hurt | Action::Down | Action::GetUp => self.response.row.and_then(|id| self.style.reactions.clip(id)).unwrap_or(&self.style.impact),
+            Action::Jump(i) => &self.style.jump[i],
             Action::Reach(i) => &self.style.throws[i].reach,
             Action::Throwing | Action::Thrown | Action::Recover => &self.style.idle,
             Action::Repel => &self.style.defense[0],
@@ -140,7 +153,10 @@ impl Actor {
             return frame.clone();
         }
         let clip = self.clip();
-        let f = clip.sample(self.frame.min(clip.ticks - 1));
+        let mut f = clip.sample(if self.action == Action::Down { clip.ticks - 1 } else { self.frame.min(clip.ticks - 1) });
+        if self.response.height > 0. {
+            f.pose.root.y = self.response.height;
+        }
         let blend = if self.action == Action::Recover { 14 } else { 5 };
         if let Some(prev) = &self.prev
             && self.frame < blend
@@ -155,6 +171,7 @@ impl Actor {
             return;
         }
         self.prev = Some(self.pose());
+        self.response = Default::default();
         self.frame = 0;
         self.action = action;
         self.follow = None;
@@ -196,13 +213,16 @@ impl Actor {
         let walking = (i32::from(input.right) - i32::from(input.left)) as f32 * direction.x.signum();
         let sidestep = (i32::from(input.down) - i32::from(input.up)) as f32;
         let guard = input.buttons & 8 != 0;
-        if self.queue.is_some_and(|(_, age)| age > 7) {
+        if self.queue.is_some_and(|q| q.age > 7) {
             self.queue = None;
         }
-        if let Some((_, age)) = &mut self.queue {
-            *age += 1
+        if let Some(q) = &mut self.queue {
+            q.age += 1
         }
         self.frame += 1;
+        if self.step_response(input, direction) {
+            return;
+        }
         if let Action::Strike(i) = self.action {
             let hit = &self.style.strikes[i];
             if self.follow.is_none() {
@@ -211,40 +231,91 @@ impl Actor {
                     self.queue = None;
                 }
             }
-            if hit.damage == 0 && guard && self.follow.is_none() && (hit.next.is_some() || !hit.links.is_empty()) {
+            if hit.damage == 0 && key.is_some_and(|k| k.buttons == GUARD) && self.follow.is_none() && (hit.next.is_some() || !hit.links.is_empty()) {
                 self.set(Action::Guard);
                 self.queue = None;
             }
         }
-        if let Some(key) = key {
-            if matches!(key.buttons, 9 | 10) && matches!(self.action, Action::Idle | Action::Advance | Action::Retreat | Action::Guard | Action::Crouch) {
-                self.set(Action::Reach(usize::from(key.buttons == 10)));
+        if let Action::Jump(i) = self.action {
+            if self.frame <= 23
+                && let Some(k) = key
+                && (k.buttons & 7).count_ones() == 1
+            {
+                let key = commands::Key { direction: [8, 9, 7][i], buttons: k.buttons & 7, motion: if self.frame >= 8 { commands::Motion::LateJump } else { commands::Motion::Standing } };
+                if let Some(id) = self.style.commands.resolve(key) {
+                    let tick = self.frame;
+                    self.set(Action::Strike(id));
+                    self.frame = tick.min(self.style.strikes[id].duration - 1);
+                }
+            }
+        } else if let Some(key) = key {
+            let free = matches!(self.action, Action::Idle | Action::Advance | Action::Retreat | Action::Guard | Action::Crouch);
+            // A style-specific guard motion can take precedence over a
+            // parry. Voldo's turning B+G also has a separate entry clip
+            // that must finish before the reach starts.
+            let special = if free && key.buttons & GUARD != 0 {
+                self.style.commands.0.iter().find_map(|&(k, id)| {
+                    if k != key {
+                        return None;
+                    }
+                    let rear = matches!(self.style.strikes[id].next, Some(Action::Reach(_))) && (Quat::from_rotation_y(-self.yaw) * direction).z < 0.;
+                    (rear || matches!(k.motion, commands::Motion::QuarterBack | commands::Motion::QuarterForward)).then_some(id)
+                })
+            } else {
+                None
+            };
+            if let Some(id) = special {
+                self.set(Action::Strike(id));
                 self.queue = None;
-            } else if key.buttons == GUARD && matches!(key.direction, 4 | 6) && matches!(self.action, Action::Idle | Action::Advance | Action::Retreat | Action::Guard | Action::Crouch) {
+            } else if key.buttons == GUARD && key.direction >= 7 && free {
+                self.set(Action::Jump(match key.direction {
+                    9 => 1,
+                    7 => 2,
+                    _ => 0,
+                }));
+                self.queue = None;
+            } else if let Some(kind) = grapple::Throw::resolve(&self.style.throws, key)
+                && free
+            {
+                self.set(Action::Reach(kind));
+                self.queue = None;
+            } else if key.buttons == GUARD && matches!(key.direction, 4 | 6) && free {
                 self.set(if key.direction == 6 { Action::Repel } else { Action::Parry });
                 self.queue = None;
             } else if self.follow.is_none()
                 && let Some(i) = self.style.commands.resolve(key)
             {
-                self.queue = Some((i, 0));
+                self.queue = Some(BufferedAttack { attack: i, key, age: 0 });
             }
         }
         if let Some(link) = self.follow
             && self.frame >= link.switch
         {
-            let at = if link.carry { self.frame.min(self.style.strikes[link.row].duration - 1) } else { link.enter };
-            self.set(Action::Strike(link.row));
-            self.frame = at;
+            let at = if link.carry { self.frame } else { link.enter };
+            if link.grab {
+                self.set(Action::Reach(link.row));
+                self.frame = at.min(self.clip().ticks - 1);
+            } else {
+                self.set(Action::Strike(link.row));
+                self.frame = at.min(self.style.strikes[link.row].duration - 1);
+            }
         } else if let Action::Strike(i) = self.action
             && self.frame >= self.style.strikes[i].duration
             && let Some(next) = self.style.strikes[i].next
         {
-            self.set(Action::Strike(next));
+            self.set(next);
+            if matches!(next, Action::Reach(_)) {
+                let yaw = direction.x.atan2(direction.z);
+                if let Some(last) = &mut self.prev {
+                    last.pose.yaw += self.yaw - yaw;
+                }
+                self.yaw = yaw;
+            }
             self.frame = 0;
         }
         let locked = match self.action {
             Action::Strike(i) => self.frame < self.style.strikes[i].duration,
-            Action::Hurt | Action::Reach(_) => self.frame < self.clip().ticks,
+            Action::Hurt | Action::Jump(_) | Action::Reach(_) => self.frame < self.clip().ticks,
             Action::Repel | Action::Parry => self.frame < self.clip().ticks.clamp(14, 36),
             Action::Recover => self.frame < 14,
             Action::Repelled => self.frame < 16,
@@ -252,15 +323,26 @@ impl Actor {
             _ => false,
         };
         if !locked {
-            self.yaw = direction.x.atan2(direction.z);
-            let next = if guard {
+            let facing = Quat::from_rotation_y(-self.yaw) * direction;
+            // A strike buffered during a pass must turn through its motion.
+            // Snapping the heading first would play an ordinary front attack.
+            if facing.z < 0.
+                && let Some(q) = &mut self.queue
+                && matches!(q.key.buttons, 1 | 2 | 4)
+            {
+                let index = usize::from(facing.x < 0.) * 6 + q.key.buttons.trailing_zeros() as usize * 2 + usize::from(q.key.direction > 3);
+                q.attack = self.style.turned[index];
+            } else {
+                self.yaw = direction.x.atan2(direction.z);
+            }
+            let next = if guard && (self.queue.is_none() || key.is_none_or(|k| k.buttons & 7 == 0)) {
                 if input.down {
                     Action::Crouch
                 } else {
                     Action::Guard
                 }
-            } else if let Some((attack, _)) = self.queue.take() {
-                Action::Strike(attack)
+            } else if let Some(q) = self.queue.take() {
+                Action::Strike(q.attack)
             } else if walking > 0. {
                 Action::Advance
             } else if walking < 0. {
@@ -286,7 +368,7 @@ impl Actor {
         // as Xianghua's forward+B+K and leaves the blade on the wrong side.
         let direction = if matches!(self.action, Action::Strike(_)) { Vec3::new(self.yaw.sin(), 0., self.yaw.cos()) } else { direction };
         let side = Vec3::new(direction.z, 0., -direction.x);
-        if matches!(self.action, Action::Advance | Action::Retreat | Action::Strike(_) | Action::Reach(_)) {
+        if matches!(self.action, Action::Advance | Action::Retreat | Action::Strike(_) | Action::Jump(_) | Action::Reach(_)) {
             self.position += direction * motion.z.clamp(-0.3, 0.3) + side * motion.x.clamp(-0.3, 0.3);
         }
     }
@@ -422,6 +504,7 @@ impl Fight {
             p.action = Action::Idle;
             p.frame = 0;
             p.paired = None;
+            p.response = Default::default();
             p.prev = None;
             p.swing.clear();
             p.input = Input::default();
@@ -492,14 +575,17 @@ impl Fight {
         for (i, p) in self.actors.iter_mut().enumerate() {
             p.step(input[i], if i == 0 { direction } else { -direction }, distance);
             // Resolve motion before sampling weapon, hurt and throw positions.
+            let goal = p.position;
             self.arena.block_walls(previous[i], &mut p.position);
+            p.wall_contact(p.position - goal);
         }
         let delta = self.actors[1].position - self.actors[0].position;
         // Use the new line of centers for separation, shoe contacts and
         // knockback. Tangential travel creates no penetration.
         let direction = delta.try_normalize().unwrap_or(direction);
-        let mut gap = (0.65 - delta.length()).max(0.);
-        if delta.length_squared() < 1.65 * 1.65 && !self.actors.iter().any(|p| matches!(p.action, Action::Reach(_))) {
+        let separate = self.actors.iter().all(|p| !p.airborne() && !p.downed());
+        let mut gap = if separate { (0.65 - delta.length()).max(0.) } else { 0. };
+        if separate && delta.length_squared() < 1.65 * 1.65 && !self.actors.iter().any(|p| matches!(p.action, Action::Reach(_))) {
             let toes = self.actors.each_ref().map(feet::planted);
             gap = gap.max(feet::separation(&toes[0], &toes[1], direction));
         }
@@ -531,24 +617,33 @@ impl Fight {
             if let Some(id) = p.active() {
                 let hit = &p.style.strikes[id];
                 let defender = &self.actors[1 - i];
+                if !hit.blow.accepts(defender) {
+                    continue;
+                }
                 let Some((guard, deflected)) = defense(defender.action, defender.frame, hit.level) else { continue };
                 let prev = if active_next[i] && p.frame > 0 { [last[i].as_ref(), last[1 - i].as_ref()] } else { [None, None] };
                 let Some(point) = collision::contact(p, defender, hit.mask, prev) else { continue };
-                contacts[i] = Some(Impact {
-                    contact: Some(point),
-                    pose: defender.pose(),
-                    world: defender.world(),
-                    toward_attacker: if i == 0 { -direction } else { direction },
-                    level: hit.level,
-                    damage: hit.damage,
-                    guarded: guard,
-                    deflected,
-                    age: 0,
-                });
+                contacts[i] = Some((
+                    hit.blow,
+                    defender.counterable(),
+                    Impact {
+                        contact: Some(point),
+                        pose: defender.pose(),
+                        world: defender.world(),
+                        toward_attacker: if i == 0 { -direction } else { direction },
+                        level: hit.level,
+                        damage: hit.damage,
+                        guarded: guard,
+                        deflected,
+                        age: 0,
+                    },
+                ));
             }
         }
+        let mut capture = None;
+        let trade = contacts.iter().all(Option::is_some);
         for (i, contact) in contacts.into_iter().enumerate() {
-            let Some(hit) = contact else { continue };
+            let Some((blow, counter, hit)) = contact else { continue };
             let (damage, guard) = (hit.damage, hit.guarded);
             self.actors[i].landed = true;
             if hit.deflected {
@@ -561,17 +656,24 @@ impl Fight {
                 self.impacts[1 - i] = Some(hit);
                 continue;
             }
+            if !trade
+                && !guard
+                && let Action::Strike(id) = self.actors[i].action
+                && let Some(kind) = self.hit_throw(i, self.actors[i].style.strikes[id].row)
+            {
+                capture = Some((i, kind, damage));
+            }
             let defender = &mut self.actors[1 - i];
-            defender.position += direction * (if i == 0 { 1. } else { -1. }) * if guard { 0.08 } else { 0.23 };
+
             if !guard {
                 if self.training && i == 0 {
                     self.last_damage = damage;
                     self.combo_damage = if defender.action == Action::Hurt { self.combo_damage.saturating_add(damage) } else { damage };
                 }
                 defender.life = (defender.life - damage).max(0);
-                defender.queue = None;
-                defender.set(Action::Hurt);
-                defender.frame = 0;
+            }
+            if capture.is_none() || defender.life == 0 {
+                defender.receive(blow, -hit.toward_attacker, guard, counter);
             }
             self.freeze = self.freeze.max(if guard { 3 } else { 5 });
             self.impacts[1 - i] = Some(hit);
@@ -592,7 +694,13 @@ impl Fight {
                 p.life = LIFE;
             }
         }
-        self.try_grab(input, &last);
+        if let Some((i, kind, damage)) = capture
+            && self.actors.iter().all(|p| p.life > 0)
+        {
+            self.start_pair(i, kind, 0, damage);
+        } else {
+            self.try_grab(input, &last);
+        }
     }
     fn finish_tick(&mut self) {
         if self.training && self.pair.is_none() {

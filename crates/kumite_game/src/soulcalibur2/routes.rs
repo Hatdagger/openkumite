@@ -22,6 +22,7 @@ pub(super) struct Link {
     pub until: usize,
     pub switch: usize,
     pub row: usize,
+    pub grab: bool,
     pub enter: usize,
     pub carry: bool,
     pub trigger: Trigger,
@@ -53,7 +54,7 @@ fn bounds(a: usize, b: usize) -> RangeInclusive<usize> {
     (if a == 0x7fff { 0 } else { a })..=(if b == 0x7fff { u16::MAX as usize } else { b })
 }
 
-fn matches_dir(test: u16, d: u8) -> bool {
+pub(super) fn matches_dir(test: u16, d: u8) -> bool {
     match test {
         0 => true,
         0x1000 => d == 5,
@@ -132,7 +133,7 @@ fn parse(code: &[u8], mut at: usize) -> Option<Branch> {
             (5 | 6, _) if l.button == 0 && b.is_none() => {
                 let button = match a {
                     1 | 2 | 4 | 8 => a,
-                    0x300 | 0x500 | 0x600 | 0x700 | 0x900 | 0xa00 => a >> 8,
+                    0x300 | 0x500 | 0x600 | 0x700 | 0x900 | 0xa00 | 0xc00 => a >> 8,
                     _ => return None,
                 };
                 l.button = button as u8;
@@ -306,7 +307,7 @@ pub(super) fn selectors(code: &[u8], motion: Motion) -> Vec<(Key, usize)> {
     for b in branches(code) {
         let l = b.link;
         let mode = b.motion.unwrap_or(motion);
-        if b.timed || l.trigger != Trigger::Press || l.distance.is_some() || l.button & 8 != 0 || (l.button.count_ones() < 2 && !matches!(mode, Motion::QuarterForward | Motion::QuarterBack)) {
+        if b.timed || l.trigger != Trigger::Press || l.distance.is_some() || (l.button.count_ones() < 2 && !matches!(mode, Motion::QuarterForward | Motion::QuarterBack)) {
             continue;
         }
         for direction in 1..=9 {
@@ -331,7 +332,7 @@ pub(super) fn selectors(code: &[u8], motion: Motion) -> Vec<(Key, usize)> {
 pub(super) fn links(code: &[u8], stance: bool) -> impl Iterator<Item = Link> + '_ {
     branches(code).filter_map(move |b| {
         let mut l = b.link;
-        if b.motion.is_some() || l.button > 8 || l.enter > 300 || l.switch > 300 {
+        if b.motion.is_some() || (l.button > 8 && !stance) || l.enter > 300 || l.switch > 300 {
             return None;
         }
         match l.trigger {
@@ -339,7 +340,7 @@ pub(super) fn links(code: &[u8], stance: bool) -> impl Iterator<Item = Link> + '
                 l.trigger = Trigger::Direction;
                 Some(l)
             }
-            Trigger::Press if b.timed || (stance && b.terms == 1) => Some(l),
+            Trigger::Press if b.timed || (stance && (b.terms == 1 || l.direction != 0)) => Some(l),
             Trigger::Hold | Trigger::Release | Trigger::ReleasedAll if b.timed && l.direction == 0 => Some(l),
             Trigger::Clock if b.timed && (l.carry || (l.enter > 0 && l.enter == l.switch && l.from == l.enter)) => Some(l),
             _ => None,

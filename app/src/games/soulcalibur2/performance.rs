@@ -93,6 +93,20 @@ impl Framing {
         }
         Self { center: (low + high) * 0.5, points, head, ground }
     }
+    pub(super) fn fight_height(bodies: &[Self; 2], focus: f32) -> (f32, f32) {
+        let mut top = focus + 1.08;
+        let mut bottom = focus - 1.08;
+        for point in bodies.iter().flat_map(|body| &body.points) {
+            top = top.max(point.y + 0.32);
+            bottom = bottom.min(point.y - 0.16);
+        }
+        // Ease in clearance for the life bars as a fighter rises. Leave
+        // the normal camera alone when a planted foot shifts slightly.
+        let lift = top - (focus + 1.08);
+        bottom = bottom.max(focus - 1.08 - lift);
+        top += (lift * 0.65).min((top - bottom) * 0.17);
+        ((top + bottom) * 0.5, (top - bottom) * 0.5)
+    }
     pub fn camera(&self, turn: f32, pitch: f32, progress: f32, aspect: f32, entrance: bool) -> (Vec3, Vec3, f32) {
         // A narrow view needs a longer camera arm. Reduce the tilt
         // before fitting the pose to keep the lens above the stage.
@@ -133,6 +147,24 @@ impl Framing {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn elevated_reaction_keeps_the_head_below_the_hud_and_the_opponents_feet_visible() {
+        let mut bones = [Mat4::IDENTITY; 21];
+        bones[3] = Mat4::from_translation(Vec3::Y * 1.65);
+        let standing = || Framing::new(&bones, Vec3::ZERO);
+        let focus = 1.08;
+        let (rest, _) = Framing::fight_height(&[standing(), standing()], focus);
+        assert!((rest - focus).abs() < 0.001);
+        // Voldo's authored reaction to Cassandra on the bridge lifts
+        // his hips by a metre and can freeze there during a ring-out.
+        let raised = bones.map(|m| Mat4::from_translation(Vec3::Y * 1.06) * m);
+        let elevated = Framing::new(&raised, Vec3::ZERO);
+        let head = elevated.head.y;
+        let (target, extent) = Framing::fight_height(&[elevated, standing()], focus);
+        assert!(target - extent < 0.);
+        assert!(head + 0.2 < target + extent * 0.76);
+    }
+
     #[test]
     fn upright_entrance_closes_in_without_cutting_off_the_face() {
         let mut bones = [Mat4::IDENTITY; 21];

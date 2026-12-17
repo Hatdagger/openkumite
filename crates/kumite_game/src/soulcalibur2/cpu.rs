@@ -20,6 +20,7 @@ struct Plan {
     range: u16,
     startup: u8,
     first: Option<usize>,
+    stance: Option<usize>,
 }
 
 pub(super) struct Library(Vec<Plan>);
@@ -109,7 +110,7 @@ impl Library {
             let end = if i + 1 == count { programs.len() } else { half(&entry[50..]) * 4 };
             let raw = programs.get(start..end).context("invalid CPU sequence extent")?;
             let range = half(&entry[40..]) as u16;
-            if half(entry) != i || half(&entry[44..]) != 0 || range == 0 || entry[46] == 0 || entry[47] == 0 {
+            if half(entry) != i || range == 0 || entry[46] == 0 || entry[47] == 0 {
                 continue;
             }
             let weights = std::array::from_fn(|p| half(&weights[(WIDTH * p + i) * 2..]) as u16);
@@ -120,6 +121,31 @@ impl Library {
                 let Some((inputs, chance)) = program(raw, half(&entry[42..]) as u16, alternate) else { continue };
                 let mut input = Input::default();
                 let Some(key) = inputs.iter().filter_map(|&p| input.read(p, 1.)).find(|k| k.buttons & 7 != 0) else { continue };
+                if half(&entry[44..]) != 0 {
+                    // A nonzero posture selector names a style-specific
+                    // stance. Require an actual transition with the same
+                    // button, heading, startup and damage before playing it.
+                    for (id, stance) in strikes.iter().enumerate().filter(|(_, a)| a.damage == 0) {
+                        let Some(link) = stance.links.iter().find(|l| {
+                            if l.grab || l.trigger != Trigger::Press || l.button != key.buttons || !super::routes::matches_dir(l.direction, key.direction) {
+                                return false;
+                            }
+                            let next = &strikes[l.row];
+                            next.start == usize::from(entry[47]) && next.damage == i32::from(entry[46])
+                        }) else {
+                            continue;
+                        };
+                        let first_press = inputs.iter().position(|p| p.buttons & 7 != 0).unwrap_or(0) + 1;
+                        let delay = link.from.saturating_sub(first_press);
+                        if first_press + delay > link.until || first_press + delay >= stance.duration {
+                            continue;
+                        }
+                        let mut timed = vec![Pad::default(); delay];
+                        timed.extend_from_slice(&inputs);
+                        plans.push(Plan { inputs: timed, weights, chance, range, startup: entry[47], first: Some(link.row), stance: Some(id) });
+                    }
+                    continue;
+                }
                 let first = if matches!(key.buttons, 9 | 10) {
                     None
                 } else {
@@ -134,10 +160,10 @@ impl Library {
                     }
                     Some(id)
                 };
-                plans.push(Plan { inputs, weights, chance, range, startup: entry[47], first });
+                plans.push(Plan { inputs, weights, chance, range, startup: entry[47], first, stance: None });
             }
         }
-        ensure!(!plans.is_empty(), "no compatible CPU commands");
+        ensure!(plans.iter().any(|p| p.stance.is_none()), "no compatible CPU commands");
         Ok(Self(plans))
     }
 }
@@ -148,6 +174,31 @@ struct Brain {
     recent: [Option<usize>; 2],
     threat: Option<(usize, usize, u32)>,
     seed: u32,
+}
+
+// Check the motion of a proposed attack against the same floor and
+// wall geometry used during a bout. A move can step sideways across
+// an open edge and return before the end of the clip.
+fn has_footing(actor: &Actor, target: &Actor, arena: &super::arena::Arena, strike: &Attack) -> bool {
+    let facing = (target.position - actor.position).try_normalize().unwrap_or(glam::Vec3::X);
+    let side = glam::Vec3::new(facing.z, 0., -facing.x);
+    let clip = &strike.clip;
+    let mut last = actor.position;
+    let mut root = clip.frames[0].pose.root;
+    let frames = clip.frames.iter().take((strike.duration - 1).div_ceil(clip.step) + 1);
+    for frame in frames.skip(1) {
+        let change = frame.pose.root - root;
+        let mut next = last + facing * change.z + side * change.x;
+        if last.distance_squared(next) < 0.04 * 0.04 {
+            continue;
+        }
+        if arena.constrain(last, &mut next).is_none() {
+            return false;
+        }
+        root = frame.pose.root;
+        last = next;
+    }
+    true
 }
 
 impl Brain {
@@ -168,19 +219,33 @@ impl Brain {
     fn choose(&mut self, actor: &Actor, target: &Actor, distance: u16, profile: usize, close: bool) -> Option<usize> {
         let book = &actor.style.cpu;
         let recent = self.recent;
+        let stance = match actor.action {
+            Action::Strike(id) if actor.style.strikes[id].damage == 0 => Some(id),
+            _ => None,
+        };
         let weight = |plan: &Plan| -> u32 {
+            if plan.stance != stance {
+                return 0;
+            }
             let base = u32::from(plan.weights[profile].min(100)) * plan.chance;
             if base == 0 || (distance > plan.range && !close) {
                 return 0;
             }
             let Some(i) = plan.first else {
-                return if distance <= 1320 && target.action != Action::Crouch { base * if target.action == Action::Guard { 5 } else { 1 } } else { 0 };
+                return if distance <= 1320 && target.action != Action::Crouch && !target.airborne() && !target.downed() { base * if target.action == Action::Guard { 5 } else { 1 } } else { 0 };
             };
             let h = &actor.style.strikes[i];
-            if target.action == Action::Crouch && h.level == Level::High {
+            if (target.action == Action::Crouch && h.level == Level::High) || !h.blow.accepts(target) {
                 return 0;
             }
+            // A missed strike is punishable only until its recovery ends.
+            // Give fast sequences priority when the actual window fits.
             let advantage = match (target.action, h.level) {
+                (Action::Strike(id), _) if profile >= 3 && target.frame > target.style.strikes[id].end && target.frame + usize::from(plan.startup) < target.style.strikes[id].duration => {
+                    2 + profile as u32
+                }
+                (Action::Hurt, _) if target.airborne() && plan.startup <= 18 => 4 + profile as u32,
+                (Action::Down, _) if plan.startup <= 18 => 4,
                 (Action::Crouch, Level::Mid) | (Action::Guard, Level::Low) => 3,
                 (Action::Hurt, _) if plan.startup <= 16 => 2,
                 _ => 1,
@@ -208,6 +273,39 @@ impl Brain {
         })?;
         self.recent = [book.0[id].first, self.recent[0]];
         Some(id)
+    }
+    // Play a legal continuation through the same pad parser as a human.
+    // The script can require an exact heading, a range, or a held chord.
+    fn follow(&mut self, actor: &Actor, strike: &Attack, forward: bool, distance: u16, profile: usize) -> Option<Pad> {
+        if actor.follow.is_some() {
+            return None;
+        }
+        let stance = strike.damage == 0;
+        if !stance && (!actor.landed || self.next() % 100 >= 12 + profile as u32 * 7) {
+            return None;
+        }
+        let mut selected = None;
+        let mut count = 0;
+        for l in &strike.links {
+            if !matches!(l.trigger, Trigger::Press | Trigger::Hold)
+                || l.button >= 8
+                || l.button == 0
+                || !(l.from..=l.until).contains(&(actor.frame + 1))
+                || l.distance.is_some_and(|(a, b)| !(a..=b).contains(&distance))
+            {
+                continue;
+            }
+            let Some(d) = [5, 6, 4, 2, 8, 3, 1, 9, 7].into_iter().find(|&d| super::routes::matches_dir(l.direction, d)) else { continue };
+            let Some(mut input) = pad(1 << d | (u16::from(l.button) << 10)) else { continue };
+            if !forward {
+                std::mem::swap(&mut input.left, &mut input.right);
+            }
+            count += 1;
+            if self.next().is_multiple_of(count) {
+                selected = Some(input);
+            }
+        }
+        selected
     }
     fn react(&mut self, other: &Actor, distance: u16, forward: bool, profile: usize) -> Option<Pad> {
         let hit = match other.action {
@@ -269,53 +367,93 @@ impl Fight {
     }
     pub fn cpu(&mut self, i: usize) -> Pad {
         let idle = Pad::default();
+        let escape = self.escape_window(i);
         let brain = &mut self.opponents.brains[i];
         let profile = self.opponents.profile;
         let me = &self.actors[i];
         let other = &self.actors[1 - i];
-        if self.result.is_some() || self.pair.is_some() || matches!(me.action, Action::Reach(_) | Action::Hurt | Action::Repel | Action::Parry | Action::Repelled | Action::Parried | Action::Recover) {
-            brain.playing = None;
+        if self.result.is_some() || self.freeze > 0 {
             return idle;
         }
-        if self.freeze > 0 {
+        if self.pair.is_some() {
+            brain.playing = None;
+            // A single delayed attempt, never an input on every frame.
+            if let Some((tick, button)) = escape
+                && tick == 6 - profile / 2
+                && brain.next() % 100 < 8 + profile as u32 * 6
+            {
+                return Pad { buttons: button, ..idle };
+            }
             return idle;
         }
         let delta = other.position - me.position;
         let forward = delta.x >= 0.;
         let distance = (delta.length() * 1000.) as u16;
+        if me.action == Action::Down {
+            brain.playing = None;
+            if me.frame < 10 - profile {
+                return idle;
+            }
+            // Test the full travel of the longest roll before committing.
+            let roll = delta.normalize_or_zero() * 2.1;
+            let back = distance < 1550;
+            let safe = self.arena.height(me.position + if back { -roll } else { roll }).is_some();
+            if safe && brain.next() % 10 < profile as u32 {
+                return Pad { right: forward != back, left: forward == back, ..idle };
+            }
+            return Pad { buttons: GUARD, ..idle };
+        }
+        if me.response.guard > 0 || matches!(me.action, Action::Reach(_) | Action::Hurt | Action::GetUp | Action::Repel | Action::Parry | Action::Repelled | Action::Parried | Action::Recover) {
+            brain.playing = None;
+            return idle;
+        }
+        if !matches!(me.action, Action::Strike(_))
+            && let Some(pad) = brain.react(other, distance, forward, profile)
+        {
+            brain.playing = None;
+            return pad;
+        }
         if let Some(pad) = brain.play(&me.style.cpu, forward) {
             return pad;
         }
-        if let Action::Strike(id) = me.action {
-            let strike = &me.style.strikes[id];
-            if strike.damage == 0 && me.follow.is_none() && me.frame >= 5 {
-                let mut choices = strike.links.iter().filter(|l| l.trigger == Trigger::Press && l.button < 8 && (l.from..=l.until).contains(&(me.frame + 1)));
-                let count = choices.clone().count();
-                if count > 0
-                    && let Some(next) = choices.nth(brain.next() as usize % count)
-                {
-                    return Pad { buttons: next.button, ..idle };
-                }
-                if me.frame >= 20 {
-                    return Pad { buttons: GUARD, ..idle };
-                }
-            }
+        if matches!(me.action, Action::Jump(_)) {
             return idle;
         }
-        if let Some(pad) = brain.react(other, distance, forward, profile) {
-            return pad;
+        if let Action::Strike(id) = me.action {
+            let strike = &me.style.strikes[id];
+            if strike.damage == 0
+                && me.follow.is_none()
+                && me.frame == 0
+                && let Some(plan) = brain.choose(me, other, distance, profile, self.shoe_contact)
+                && me.style.cpu.0[plan].first.is_none_or(|id| has_footing(me, other, &self.arena, &me.style.strikes[id]))
+            {
+                brain.playing = Some((plan, 0));
+                return brain.play(&me.style.cpu, forward).unwrap_or(idle);
+            }
+            if let Some(pad) = brain.follow(me, strike, forward, distance, profile) {
+                return pad;
+            }
+            if strike.damage == 0 && me.frame >= 20 && me.follow.is_none() {
+                return Pad { buttons: GUARD, ..idle };
+            }
+            return idle;
         }
         let approach = Pad { right: forward, left: !forward, ..idle };
         if distance > 3000 && !self.shoe_contact {
             return approach;
         }
-        if distance > 1750 && !self.shoe_contact && !brain.next().is_multiple_of(6) {
+        if !other.airborne() && !other.downed() && distance > 1750 && !self.shoe_contact && !brain.next().is_multiple_of(6) {
             return approach;
         }
         if (brain.next() % 12) as usize > profile + 2 {
             return idle;
         }
         let Some(id) = brain.choose(me, other, distance, profile, self.shoe_contact) else { return approach };
+        if let Some(first) = me.style.cpu.0[id].first
+            && !has_footing(me, other, &self.arena, &me.style.strikes[first])
+        {
+            return if distance > 1600 { approach } else { idle };
+        }
         brain.playing = Some((id, 0));
         brain.play(&me.style.cpu, forward).unwrap_or(idle)
     }
@@ -439,5 +577,77 @@ mod tests {
             assert_eq!(a.actors.each_ref().map(|p| (p.position, p.action, p.frame, p.life)), b.actors.each_ref().map(|p| (p.position, p.action, p.frame, p.life)));
         }
         Ok(())
+    }
+
+    #[test]
+    #[ignore = "uses an exported US disc in OK_SC2"]
+    fn preferences_and_recorded_stance_commands_are_playable() -> Result<()> {
+        let root = std::path::PathBuf::from(std::env::var_os("OK_SC2").unwrap());
+        let mut f = Fight::on_stage(&root, [0, 2], 20)?;
+        f.training = true;
+        let mut matched = 0;
+        let mut seen = std::collections::BTreeSet::new();
+        for level in 0..PROFILES {
+            f.cpu_profile(level);
+            f.reset();
+            assert_eq!(f.opponents.profile, level);
+            let mut events = 0;
+            for _ in 0..1200 {
+                let inputs = [f.cpu(0), f.cpu(1)];
+                f.step(inputs);
+                for p in &f.actors {
+                    if let Action::Strike(i) = p.action {
+                        seen.insert((p.style.owner, p.style.strikes[i].row));
+                    }
+                }
+                events += f.impacts.iter().flatten().filter(|hit| hit.age == 0).count();
+            }
+            assert!(events > 0, "level {level}");
+        }
+        assert!(seen.len() > 30);
+        f.cpu_profile(usize::MAX);
+        assert_eq!(f.opponents.profile, PROFILES - 1);
+        for id in 0..f.actors[0].style.cpu.0.len() {
+            let plan = &f.actors[0].style.cpu.0[id];
+            let Some(stance) = plan.stance else {
+                continue;
+            };
+            let first = plan.first.unwrap();
+            let inputs = plan.inputs.clone();
+            f.reset();
+            f.practice_distance(1.25)?;
+            f.actors[0].set(Action::Strike(stance));
+            for pad in inputs.into_iter().chain(std::iter::repeat_n(Pad::default(), 30)) {
+                f.step([pad, Pad::default()]);
+                if f.actors[0].action == Action::Strike(first) {
+                    matched += 1;
+                    break;
+                }
+            }
+        }
+        assert!(matched > 0);
+        eprintln!("Mitsurugi triggered {matched} stance plans, CPU bouts used {} distinct actions", seen.len());
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "uses an exported US disc in OK_SC2"]
+    fn ai_checks_sideways_travel_before_attacking_on_a_bridge() -> Result<()> {
+        let root = std::path::PathBuf::from(std::env::var_os("OK_SC2").unwrap());
+        let mut f = Fight::on_stage(&root, [8, 15], 398)?;
+        let [a, b] = &f.actors;
+        let sweep = a.style.strikes.iter().find(|s| s.row == 226).context("bridge sweep")?;
+        assert!(!has_footing(a, b, &f.arena, sweep));
+        assert!(has_footing(a, b, &f.arena, &a.style.strikes[0]));
+        f.cpu_profile(0);
+        for _ in 0..600 {
+            let input = [f.cpu(0), f.cpu(1)];
+            f.step(input);
+            assert!(!f.ring_out.contains(&true));
+            if f.impacts.iter().any(Option::is_some) {
+                return Ok(());
+            }
+        }
+        anyhow::bail!("no contact on the bridge")
     }
 }

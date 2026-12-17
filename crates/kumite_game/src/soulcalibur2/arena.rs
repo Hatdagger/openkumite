@@ -257,4 +257,36 @@ mod tests {
         }
         Ok(())
     }
+
+    #[test]
+    #[ignore = "uses an exported US disc in OK_SC2"]
+    fn same_impact_at_a_wall_an_open_edge_and_in_practice() -> Result<()> {
+        use super::super::{Fight, LIFE};
+        let root = std::path::PathBuf::from(std::env::var_os("OK_SC2").unwrap());
+        let mut f = Fight::on_stage(&root, [0, 2], 20)?;
+        let edge = 1.14;
+        f.arena.floor = vec![Floor::new([Vec3::new(-6., 0., 0.), Vec3::new(edge, 0., -4.), Vec3::new(edge, 0., 4.)]).unwrap()];
+        for (wall, training) in [(true, false), (false, true), (false, false)] {
+            f.arena.walls.clear();
+            if wall {
+                f.arena.walls.push(Wall { start: Vec2::new(edge, -4.), end: Vec2::new(edge, 4.) });
+            }
+            f.reset();
+            f.training = training;
+            f.actors[0].position = Vec3::X * (-0.6);
+            f.actors[1].position = Vec3::X * 0.76;
+            let blow = f.actors[0].style.strikes[0].blow;
+            f.actors[1].receive(blow, Vec3::X, false, false);
+            for _ in 0..24 {
+                f.step(Default::default());
+            }
+            assert_eq!(f.ring_out, [false, !wall && !training]);
+            if wall {
+                assert!(f.actors[1].position.x <= edge - RADIUS + 1e-4);
+            }
+            assert_eq!(f.actors[1].life, if !wall && !training { 0 } else { LIFE });
+            assert_eq!(f.result, (!wall && !training).then_some(0));
+        }
+        Ok(())
+    }
 }
