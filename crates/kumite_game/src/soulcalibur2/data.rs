@@ -101,6 +101,9 @@ impl Frame {
         out.weapons = std::array::from_fn(|i| Attachment::blend(self.weapons[i], other.weapons[i], t));
         out
     }
+    pub(super) fn held_by(&self, parent: u8) -> bool {
+        self.weapons.iter().flatten().any(|key| key.parent == parent)
+    }
     fn root_matrix(&self, world: Mat4) -> Mat4 {
         world * Mat4::from_translation(Vec3::Y * self.pose.root.y) * Mat4::from_rotation_y(self.pose.yaw)
     }
@@ -158,18 +161,32 @@ pub struct Animation {
     pub step: usize,
     /// VTB sequence selected by the presentation action, if present.
     pub voice: Option<usize>,
+    hand_events: Vec<(usize, usize, usize)>,
 }
 impl Animation {
     fn load(bank: &Bank<'_>, id: usize) -> Result<Self> {
         let clip = bank.clip(id)?;
         let frames = clip.samples()?.iter().map(|s| Frame::new(s, &clip)).collect::<Result<_>>()?;
-        Ok(Self { frames, ticks: clip.frames, step: clip.step, voice: None })
+        Ok(Self { frames, ticks: clip.frames, step: clip.step, voice: None, hand_events: Vec::new() })
     }
     pub fn sample(&self, tick: usize) -> Frame {
         let i = tick.min(self.ticks - 1);
         let a = i / self.step;
         let b = (a + 1).min(self.frames.len() - 1);
         self.frames[a].blend(&self.frames[b], (i % self.step) as f32 / self.step as f32)
+    }
+    pub(super) fn hand_pose(&self, side: usize, tick: usize) -> Option<(usize, usize)> {
+        let mut gesture = None;
+        for &(at, hand, selector) in &self.hand_events {
+            if at <= tick && hand == side {
+                gesture = match selector {
+                    3 => Some((at, 3)),
+                    0 if matches!(gesture, Some((_, 3))) => Some((at, 0)),
+                    _ => None,
+                };
+            }
+        }
+        gesture
     }
     pub fn displacement(&self, tick: usize) -> Vec3 {
         if tick == 0 {
@@ -274,7 +291,22 @@ impl Style {
         let presentation = |i| -> Result<Animation> {
             let mut anim = clip(i)?;
             if index == body_index {
-                anim.voice = scripts.get(i)?.windows(6).find(|w| w[..5] == [0x8b, 7, 0xdf, 0x8b, 0]).map(|w| usize::from(w[5]));
+                let program = scripts.get(i)?;
+                // Compare the action clock with a literal tick, then call
+                // 0x28 with a hand, channel and gesture. Other calls may
+                // use expressions or different channels and are left alone.
+                for w in program.windows(27) {
+                    if w[..4] == [0x8b, 0, 8, 0x89]
+                        && w[6..10] == [0xa5, 1, 2, 0x28]
+                        && w[12..17] == [0x8b, 0, 0x28, 0x8b, 0]
+                        && w[17] < 2
+                        && w[18..23] == [0x8b, 0, 0, 0x8b, 0]
+                        && w[24..] == [0x25, 3, 4]
+                    {
+                        anim.hand_events.push((usize::from(u16::from_be_bytes([w[4], w[5]])), usize::from(w[17]), usize::from(w[23])));
+                    }
+                }
+                anim.voice = program.windows(6).find(|w| w[..5] == [0x8b, 7, 0xdf, 0x8b, 0]).map(|w| usize::from(w[5]));
             }
             Ok(anim)
         };

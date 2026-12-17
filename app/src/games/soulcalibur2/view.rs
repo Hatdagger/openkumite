@@ -7,7 +7,7 @@ use super::performance::Framing;
 use super::{Cut, Shot};
 use anyhow::{ensure, Context, Result};
 use glam::{Mat4, Quat, Vec3};
-use kumite_game::soulcalibur2::{data::record, feet::Feet, Action, Actor, Fight};
+use kumite_game::soulcalibur2::{data::record, feet::Feet, hands::Hands, Action, Actor, Fight};
 use kumite_render::{Camera, Overlay, Renderer, Shadow, StaticMesh, StaticVertex, Surface};
 use ok_soulcalibur2_converter::{
     archive::sections,
@@ -242,6 +242,7 @@ struct Player {
     hair: Hair,
     skirt: Skirt,
     feet: Feet,
+    hands: Option<Hands>,
     body: Object,
     weapon: Option<Object>,
     weapon_style: Option<usize>,
@@ -251,7 +252,16 @@ impl Player {
     fn load(r: &Renderer, root: &Path, actor: &Actor, outfit: usize) -> Result<Self> {
         let slot = fighter_slot(actor.slot) + outfit;
         let body = Object::actor(r, root, slot, false)?;
-        Ok(Self { hair: Hair::new(&body.model), skirt: Skirt::new(&body.model), feet: Feet::new(&body.model), body, weapon: None, weapon_style: None, root: root.to_owned() })
+        Ok(Self {
+            hands: Hands::load(root).map_err(|e| log::warn!("Soulcalibur II hands: {e:#}")).ok(),
+            hair: Hair::new(&body.model),
+            skirt: Skirt::new(&body.model),
+            feet: Feet::new(&body.model),
+            body,
+            weapon: None,
+            weapon_style: None,
+            root: root.to_owned(),
+        })
     }
     fn pose(&mut self, r: &Renderer, actor: &Actor, floor: &[Patch], fight: &Fight, cut: Option<Cut>) -> Result<Option<Framing>> {
         let style = actor.style.owner;
@@ -282,6 +292,10 @@ impl Player {
             Some(light::surface(floor, Vec3::new(p.x, y, p.z)).map_or(y, |(height, _)| height))
         });
         world.w_axis.y += lift;
+        if let Some(hands) = &self.hands {
+            let performance = cut.and_then(|c| c.clip(fight)).map(|(_, anim)| anim);
+            hands.pose(&self.body.model.joints, &mut matrices, style, &frame, stamp.1, performance);
+        }
         self.skirt.pose(&mut matrices);
         ground.y = light::surface(floor, ground).map_or(ground.y, |(y, _)| y);
         self.hair.pose(&mut matrices, stamp, ground.y);

@@ -138,6 +138,12 @@ OPENKUMITE_SAVE_DIR="$(mktemp -d)" cargo test --release -p openkumite --lib soul
 
 Use a fresh save directory for the record test. The private mode tests exercise two independent controllers, the lead fighters in arena selection, replacements, the Arcade finale and saving both records. The ordinary launch tests use synthetic pack inventories and require no disc.
 
+## Hand motion
+
+The renderer decodes the original five-finger motions from the shared hand bank. Each finger has a rotating base and two hinges. The opposite hand mirrors the rotations, keeping the costume’s own bone lengths. The hand motion runs below the wrist so it does not move the weapon or affect combat.
+
+The default grip pairs for Mitsurugi, Taki and Xianghua were checked against the US game. Mitsurugi changes grip during his first entrance at tick 100. The renderer handles the corresponding timed gesture and return commands. Other styles currently choose a grip from the weapon attachment or a fallback pose. Some gestures and transitions still need verification.
+
 ## Weapon attachments
 
 The motion header identifies which joint drives each weapon track. The renderer follows keyed attachments when switching hands, drawing a sword or moving a linked weapon. Taki’s sheath mounts use her chest and waist keys. Mitsurugi keeps his idle hip mount in motions that omit the sheath track. Unkeyed attachments can still use fallback hand placements. Existing packs already contain the motion headers.

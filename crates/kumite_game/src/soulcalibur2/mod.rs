@@ -3,6 +3,7 @@ mod collision;
 mod commands;
 mod cpu;
 mod grapple;
+pub mod hands;
 mod routes;
 use commands::{Input, GUARD};
 use data::Level;
