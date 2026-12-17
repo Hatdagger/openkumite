@@ -1010,7 +1010,7 @@ dependencies = [
 
 [[package]]
 name = "kumite_assets"
-version = "0.9.3"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -1034,11 +1034,11 @@ dependencies = [
 
 [[package]]
 name = "kumite_catalog"
-version = "0.9.3"
+version = "0.10.0"
 
 [[package]]
 name = "kumite_fs"
-version = "0.9.3"
+version = "0.10.0"
 dependencies = [
  "js-sys",
  "wasm-bindgen",
@@ -1048,7 +1048,7 @@ dependencies = [
 
 [[package]]
 name = "kumite_game"
-version = "0.9.3"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "ciborium",
@@ -1060,6 +1060,7 @@ dependencies = [
  "kumite_sim",
  "libm",
  "log",
+ "ok_tobal2_converter",
  "ok_vf4_converter",
  "pollster",
  "postcard",
@@ -1069,7 +1070,7 @@ dependencies = [
 
 [[package]]
 name = "kumite_net"
-version = "0.9.3"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "bincode",
@@ -1082,7 +1083,7 @@ dependencies = [
 
 [[package]]
 name = "kumite_sim"
-version = "0.9.3"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "glam",
@@ -1564,6 +1565,14 @@ dependencies = [
  "sevenz-rust2",
  "tar",
  "zip",
+]
+
+[[package]]
+name = "ok_tobal2_converter"
+version = "0.1.0"
+source = "git+https://github.com/openkumite/ok_tobal2_converter?rev=faa143570c96b5003357228fa7af6e25c5db1c06#faa143570c96b5003357228fa7af6e25c5db1c06"
+dependencies = [
+ "anyhow",
 ]
 
 [[package]]

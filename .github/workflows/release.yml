@@ -336,8 +336,9 @@ jobs:
           Open **Game data**, select **Main game** and choose your own disc image. OpenKumite converts it on your device.
           Keep CUE sheets and BIN tracks together. No games or disc images are included.
 
-          All eight games and Cross-fight run on Windows, macOS, Linux, Android and the web.
+          All nine games and Cross-fight run on Windows, macOS, Linux, Android and the web.
           Bloody Roar requires both US PlayStation discs. Tekken 4 also needs Tekken Tag Tournament.
+          For the full Tobal 2 roster and arenas, convert your disc again if you used a development build.
           Check the [supported discs and game status](https://github.com/$GH_REPO/blob/$TAG/README.md#games) for this release.
 
           Play in your browser at https://play.openkumiteengine.dev or https://openkumite.github.io/openkumite/.
