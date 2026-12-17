@@ -24,7 +24,7 @@ storage and enough space for the converted files. Each device keeps its own copy
 | Bloody Roar 2 | **alpha** | PlayStation, USA (SCUS-94424) |
 | Bloody Roar 3 | **alpha** | PlayStation 2, USA (SLUS-20212) or Europe (SLES-50203) |
 | [Tobal 2](docs/tobal2.md) | **playable prototype**, Tournament, VS, Training, local and online 2v2, free-for-all and co-op Quest | PlayStation, Japan (SLPM-86033, tested with English v1.01b) |
-| [Soulcalibur II](docs/soulcalibur2.md) | **native prototype**, local Arcade, Versus, Practice, Watch, Time Attack, Survival, Team Battle and VS Team Battle | PlayStation 2, USA (SLUS-20643) |
+| [Soulcalibur II](docs/soulcalibur2.md) | **native prototype**, local Arcade, Versus, Practice, Watch, Time Attack, Survival, Team Battle and VS Team Battle. Includes disc movies, fighter voices and 20 illustrated Arcade endings | PlayStation 2, USA (SLUS-20643) |
 
 You can also [play Kasumi vs. Jenny or Bakuryu vs. Yoshimitsu](#experimental-crossover). [Two-player netplay](docs/crossover.md#two-player-netplay) is experimental.
 

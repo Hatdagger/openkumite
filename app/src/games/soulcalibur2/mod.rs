@@ -1,4 +1,5 @@
 //! Soulcalibur II joins the same native shell as Tobal 2.
+mod cinema;
 mod effects;
 mod hair;
 mod hud;
@@ -8,6 +9,7 @@ mod portrait;
 mod roster;
 use performance::{Cut, Shot};
 mod view;
+mod voices;
 use super::native::{Host, Runtime};
 use crate::menu::Key;
 use anyhow::{Context, Result};
@@ -17,7 +19,7 @@ use kumite_game::soulcalibur2::{
     Fight, STAGES,
 };
 use kumite_render::{Camera, Renderer};
-use ok_soulcalibur2_converter::{archive::sections, audio};
+use ok_soulcalibur2_converter::audio;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -60,8 +62,12 @@ pub(crate) struct Game {
     team_size: usize,
     new_record: bool,
     records: crate::save::Records,
-    sounds: Vec<Arc<[f32]>>,
+    sounds: [Option<Arc<[f32]>>; 3],
+    voices: [voices::Bank; 2],
+    name: Option<Arc<[f32]>>,
     cue: Option<usize>,
+    cinema: Option<Box<cinema::Player>>,
+    reel: usize,
     track: Option<usize>,
 }
 // The first eight slots are full-detail costumes. The next eight contain
@@ -152,11 +158,19 @@ impl Game {
             team_size,
             series: Series::default(),
             new_record: false,
-            sounds: Vec::new(),
+            sounds: Default::default(),
+            voices: Default::default(),
+            name: None,
             cue: None,
+            cinema: None,
+            reel: 0,
             track: None,
         };
-        if screen == Screen::Roster {
+        if let Some(item) = opt("--movie").map(|v| v.parse::<usize>()).transpose()?.map(cinema::Item::Movie).or_else(|| flag("--ending").then_some(cinema::Item::Story(picks[0]))) {
+            game.screen = Screen::Title;
+            game.cinema = Some(cinema::Player::new(root, item)?);
+        }
+        if game.screen == Screen::Roster {
             game.roster();
         }
         Ok(game)
@@ -196,6 +210,7 @@ impl Game {
         // Play the full entrance for fresh lineups, keeping rapid
         // replacement bouts and Survival streaks moving.
         self.cut = if self.skip_intro || self.series.current != [0, 0] || (self.mode == Mode::Survival && self.series.cleared > 0) { None } else { Cut::opening(self.mode, self.tick) };
+        self.voices = self.picks.map(|slot| voices::Bank::read(&self.root, slot));
         self.fight = Some(fight);
         self.scene = Some(scene);
         self.screen = Screen::Fight;
@@ -206,6 +221,7 @@ impl Game {
         self.scene = None;
         self.cut = None;
         self.fight = None;
+        self.voices = Default::default();
         self.paused = false;
         self.ready = [false; 2];
         self.roster();
@@ -285,7 +301,12 @@ impl Game {
         };
         let cleared = self.series.cleared;
         if !self.series.advance(winner, fight.actors[winner].life) {
+            let finale = self.mode == Mode::Arcade && self.series.cleared == 8 && winner == 0;
+            let hero = self.picks[0];
             self.leave();
+            if finale {
+                self.cinema = cinema::Player::finale(&self.root, hero).ok();
+            }
             return false;
         }
         if self.series.cleared > cleared {
@@ -297,7 +318,22 @@ impl Game {
         }
         true
     }
+    fn end_cinema(&mut self, all: bool) {
+        let ended = self.cinema.take();
+        if !all {
+            self.cinema = ended.and_then(|player| player.next(&self.root))
+        }
+        self.track = None;
+        self.cue = None;
+    }
     fn choose(&mut self, side: usize, key: Key) -> bool {
+        if let Some(player) = self.cinema.as_mut() {
+            if player.input(key) {
+                self.end_cinema(key == Key::Back)
+            }
+            return false;
+        }
+
         let confirm = matches!(key, Key::Start | Key::Button(0..=2));
         let back = matches!(key, Key::Back | Key::Button(3));
         let advance = |i: usize, n: usize, vertical: usize| match key {
@@ -310,6 +346,12 @@ impl Game {
         let s = side.min(1);
         match self.screen {
             Screen::Title => {
+                if matches!(key, Key::Left | Key::Right) {
+                    self.reel = 1 - self.reel;
+                }
+                if key == Key::Button(3) {
+                    self.cinema = cinema::Player::new(&self.root, cinema::Item::Movie(self.reel)).ok();
+                }
                 if confirm {
                     self.screen = Screen::Mode
                 }
@@ -365,11 +407,17 @@ impl Game {
                     }
                     self.pick(seat, roster::navigate(self.picks[seat], key, self.unlock_all));
                     if confirm {
+                        let chosen = self.picks[seat];
                         if self.mode.team() {
+                            let len = self.series.teams[seat].len();
                             self.choose_member(seat);
+                            if self.series.teams[seat].len() == len {
+                                return false;
+                            }
                         } else {
                             self.ready[seat] = true;
                         }
+                        self.name = voices::name(&self.root, chosen, seat);
                         if self.mode.single() && self.ready[0] {
                             let mut opponent = (self.picks[0] + 2) % self.names.len();
                             if self.mode == Mode::Arcade {
@@ -505,30 +553,10 @@ fn music(root: &Path, id: usize, player: &mut kumite_audio::Audio) -> Result<()>
     player.music_pcm(&track, pcm.rate, pcm.samples.into_iter().map(|v| v as f32 / 32768.).collect());
     Ok(())
 }
-fn cues(root: &Path) -> Result<Vec<Arc<[f32]>>> {
-    let mut out = Vec::new();
-    let bytes = data::record(root, 4, 46)?;
-    for i in [2, 12] {
-        let Some(&b) = sections(&bytes).get(i) else { continue };
-        for sample in audio::samples(b)? {
-            if sample.bytes.len() < 700 || sample.bytes.len() > 8192 {
-                continue;
-            }
-            let pcm = sample.decode()?;
-            let count = pcm.samples.len() * 48000 / pcm.rate as usize;
-            let stereo: Vec<f32> = (0..count).flat_map(|j| [pcm.samples[j * pcm.rate as usize / 48000] as f32 / 48000.; 2]).collect();
-            out.push(Arc::from(stereo));
-            if out.len() == 4 {
-                return Ok(out);
-            }
-        }
-    }
-    Ok(out)
-}
 impl Play {
     pub fn new(root: &Path, args: &[String]) -> Result<Self> {
         let mut game = Game::new(root, args)?;
-        game.sounds = cues(root)?;
+        game.sounds = voices::effects(root);
         Ok(Host::create(game, crate::save::Records::load(&[], &[]).controls))
     }
 }
@@ -554,12 +582,18 @@ impl Runtime for Play {
         if side > 1 {
             return;
         }
-        if self.game.screen == Screen::Title && key == Key::Back {
+        if self.game.cinema.is_none() && self.game.screen == Screen::Title && key == Key::Back {
             self.game_data = true;
             return;
         }
-        if self.game.screen != Screen::Fight {
+        if self.game.cinema.is_none() && self.game.screen != Screen::Fight {
             self.game.cue = Some(0);
+        }
+        if self.game.screen == Screen::Fight
+            && matches!(key, Key::Start | Key::Back)
+            && let Some(a) = &mut self.audio
+        {
+            a.voices_off(false);
         }
         if self.game.choose(side, key) {
             self.held.clear();
@@ -573,21 +607,42 @@ impl Runtime for Play {
         }
     }
     fn redraw(&mut self) -> Result<()> {
+        if let Some(movie) = &mut self.game.cinema {
+            match movie.load(true) {
+                Ok(true) => self.clock = web_time::Instant::now(),
+                Ok(false) => {}
+                Err(e) => {
+                    log::warn!("Soulcalibur II cinematic: {e:#}");
+                    self.game.end_cinema(false);
+                }
+            }
+        }
         if let Some(player) = &mut self.audio
             && player.ready_for_music()
         {
-            let id = match self.game.screen {
-                Screen::Title | Screen::Mode => 1,
-                Screen::TeamSize | Screen::Roster | Screen::Arena => 2,
-                Screen::Fight => battle_music(STAGES[self.game.stage]),
-            };
-            if self.game.track != Some(id) {
-                self.game.track = Some(id);
-                player.music(None);
-                if let Err(e) = music(&self.game.root, id, player) {
-                    log::warn!("Soulcalibur II music {id} unavailable: {e:#}");
+            if let Some(movie) = self.game.cinema.as_mut().filter(|m| matches!(m.item, cinema::Item::Movie(_))) {
+                if self.game.track.take().is_some() {
+                    player.music(None);
                 }
-                self.clock = web_time::Instant::now();
+                movie.play_sound(player);
+            } else {
+                let id = if self.game.cinema.is_some() {
+                    75
+                } else {
+                    match self.game.screen {
+                        Screen::Title | Screen::Mode => 1,
+                        Screen::TeamSize | Screen::Roster | Screen::Arena => 2,
+                        Screen::Fight => battle_music(STAGES[self.game.stage]),
+                    }
+                };
+                if self.game.track != Some(id) {
+                    self.game.track = Some(id);
+                    player.music(None);
+                    if let Err(e) = music(&self.game.root, id, player) {
+                        log::warn!("Soulcalibur II music {id} unavailable: {e:#}");
+                    }
+                    self.clock = web_time::Instant::now();
+                }
             }
             player.duck(self.game.paused);
         }
@@ -598,10 +653,23 @@ impl Runtime for Play {
         self.clock = now;
         while self.elapsed >= dt {
             self.elapsed -= dt;
+            if let Some(movie) = &mut self.game.cinema {
+                if movie.step().unwrap_or_else(|e| {
+                    log::warn!("Soulcalibur II cinematic: {e:#}");
+                    true
+                }) {
+                    self.game.end_cinema(false);
+                }
+                self.tapped.clear();
+                continue;
+            }
             self.game.tick = self.game.tick.wrapping_add(1);
             if let (Some(cut), Some(fight)) = (self.game.cut, &self.game.fight)
                 && !self.game.paused
             {
+                if let Some(a) = &mut self.audio {
+                    voices::Bank::cut(&self.game.voices, cut, fight, a);
+                }
                 self.game.cut = cut.step(fight);
             } else if let Some(fight) = &mut self.game.fight
                 && !self.game.paused
@@ -618,7 +686,13 @@ impl Runtime for Play {
                 if fight.result.is_none() {
                     self.game.series.elapsed = self.game.series.elapsed.saturating_add(1);
                 }
+                let before = fight.actors.each_ref().map(|p| (p.action, p.frame));
                 fight.step(input);
+                if let Some(a) = &mut self.audio {
+                    for (i, prev) in before.into_iter().enumerate() {
+                        self.game.voices[i].battle(i, fight, prev, a);
+                    }
+                }
                 // One sound per contact tick. A trade must not replay on every
                 // frame of the round-end hold.
                 if let Some(cue) = fight.impacts.iter().flatten().filter(|hit| hit.age == 0).map(|hit| if hit.guarded { 2 } else { 1 }).min() {
@@ -635,8 +709,13 @@ impl Runtime for Play {
                 self.game.update_record();
             }
             self.tapped.clear();
+            if let Some(name) = self.game.name.take()
+                && let Some(a) = &mut self.audio
+            {
+                a.pcm_voice(&name, Some(4))
+            }
             if let Some(i) = self.game.cue.take()
-                && let Some(sound) = self.game.sounds.get(i)
+                && let Some(sound) = self.game.sounds.get(i).and_then(Option::as_ref)
                 && let Some(audio) = &mut self.audio
             {
                 audio.pcm(sound);
@@ -655,7 +734,10 @@ pub fn headless(root: &Path, args: &[String]) -> Result<()> {
     let n = arg("--frames").unwrap_or("0").parse::<usize>()?;
     anyhow::ensure!(n <= 3_600_000, "frame limit");
     let mut game = Game::new(root, args)?;
-    if !args.iter().any(|s| matches!(s.as_str(), "--modes" | "--select" | "--title" | "--stages")) {
+    if let Some(player) = &mut game.cinema {
+        player.load(false)?;
+        anyhow::ensure!(!player.seek(n)?, "past end of cinematic");
+    } else if !args.iter().any(|s| matches!(s.as_str(), "--modes" | "--select" | "--title" | "--stages")) {
         let mut f = game.start_bout()?;
         if let Some(distance) = arg("--distance") {
             f.practice_distance(distance.parse()?)?;
@@ -679,6 +761,9 @@ pub fn headless(root: &Path, args: &[String]) -> Result<()> {
             let seat = side.parse::<usize>()?;
             anyhow::ensure!((1..=2).contains(&seat), "--victory expects 1 or 2");
             game.cut = Some(Cut::winner(seat - 1, take));
+        }
+        if game.cut.is_some() {
+            game.voices = game.picks.map(|slot| voices::Bank::read(root, slot));
         }
         for frame in 0..n {
             if let Some(cut) = game.cut {
@@ -860,6 +945,11 @@ mod mode_tests {
             assert_eq!(g.choose(0, Key::Start), n < 7);
         }
         assert!(g.screen == Screen::Roster);
+        assert_eq!(g.cinema.as_ref().unwrap().item, cinema::Item::Movie(2));
+        g.choose(0, Key::Start);
+        assert_eq!(g.cinema.as_ref().unwrap().item, cinema::Item::Story(0));
+        g.choose(0, Key::Back);
+        assert!(g.cinema.is_none() && g.screen == Screen::Roster);
         Ok(())
     }
     #[test]

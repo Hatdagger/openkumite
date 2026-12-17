@@ -59,11 +59,21 @@ The game reads 24 fighter entries, their costumes, original compressed motion re
 
 This is an early implementation. It has no verified PS2 gameplay parity. The command bindings cover a subset of moves. Complex stance transitions, charge variations, multi-hit scripts, launchers and juggling are incomplete. CPU decisions, attack reach, wall and ring-out behavior, camera, hit effects, music selection and menus are provisional. Some weapon attachments, clothing, transparency, backgrounds and dynamic stage objects render incorrectly. Charade and Inferno rotate through borrowed disciplines with a provisional sequence. Unlock progression, Weapon Master, the complete PS2 mode list, network play and Cross-fight integration remain open.
 
+## Movies and Arcade endings
+
+On the title screen, press Left or Right to choose the console or Arcade opening. Press Guard (Circle, or B on the default player one keyboard) to watch it. Start still opens mode select from the title.
+
+Clearing Arcade plays the shared finale. For 20 fighters, the game then shows the two original illustrations and English text from the US pack. Inferno, Lizardman, Assassin and Berserker have no individual page set on this disc. They return to selection after the shared film.
+
+During playback, Start skips the current item. Back leaves the entire sequence. Use Left and Right to turn pages or wait for automatic advance. The engine decodes the movies and their stereo ADX soundtracks locally. An existing complete pack works without another conversion. The ending page timing, fades and background track are provisional.
+
 ## Entrances and victories
 
 A new match opens with an arena view and each fighter’s entrance. Press Start to skip to the fight. Practice opens immediately. Replacement team members and the next Survival challenger skip the sequence. The timer and CPUs stay stopped during these scenes. After a deciding round, Start during the victory motion goes to the last pose. Press Start at the result to continue.
 
-The action programs in the existing US pack supply 60 entrance choices and 114 victory choices across 22 disciplines. Mitsurugi’s first entrance was checked against action 0x1002 in the US game. Mimics use the active discipline. The take selection, camera path and transitions are provisional. The port lacks matching voice lines, captions, special rival scenes and endings.
+The action programs in the existing US pack supply 60 entrance choices and 114 victory choices across 22 disciplines. Mitsurugi’s first entrance was checked against action 0x1002 in the US game. Mimics use the active discipline. The engine reads timed voice events from the presentation action’s VTB group and plays available English clips from the matching sound banks. The mimics do not borrow another fighter’s speech. The game shows an English subtitle when the recording labels match a complete entry in the fighter’s text table. Fighter selection calls, attacks and damage reactions use the original samples. Combat cue selection, the camera path and take selection are reconstructions. Some motions have no mapped dialogue. Full subtitle coverage, lip sync and special rival scenes remain open.
+
+The camera moves closer during upright entrances and pulls back for an inverted pose. The root motion follows the walkable floor and solid walls. Foot placement, hair motion, floor lighting and shadow height follow the presentation pose without moving the fighter in the simulation.
 
 ## Lighting and surfaces
 
@@ -86,6 +96,8 @@ Eurydice Shrine also uses a softened planar reflection on the two marble tile ma
 Use `--look original` to turn off the extra shrine reflection and automatic anti-aliasing. `--aa off|2x|4x` overrides the sample count where supported. The automatic setting requests 4× on desktop hardware up to 1080p and otherwise follows the engine’s GPU recommendation. `--shadows soft` requests the larger shadow map.
 
 ## Foot placement and combat effects
+
+Wall contact sweeps a disc along the fighter’s path and checks the rounded ends of solid segments. The earliest contact determines the slide, including a second wall at a corner. When one fighter is pinned, the other takes the remaining separation. Open edges still allow ring-outs in combat.
 
 The simulation measures the body's resting height with the selected discipline, including borrowed styles. At close range it separates grounded shoes along the line between the fighters. The renderer evaluates the actual costume's skinned shoe vertices and uses the shared two-bone solver to place each supporting leg on the visible surface. The collision floor remains authoritative at ledges. A lifted foot can still leave the surface during a kick or jump.
 
@@ -110,6 +122,8 @@ Use `--fight` to bypass the menus in an interactive session. Use `--title`, `--m
 For a timed run use `--time-attack` or `--survival`. Team modes accept `--team-battle` or `--vs-team` with `--team-size N`. Launching a team match directly fills the remaining slots in roster order. For example, to draft both teams by hand, run `target/release/openkumite --sc2 "$OK_SC2" --vs-team --team-size 4 --select`. Add `--cpu-demo` to a timed or team fight capture to drive both sides with CPU inputs.
 
 The second capture reproduces the setup used for comparison with the US disc running in PCSX2 using software rendering. Check the altar direction, starting distance, framing, costumes, shadow contact and Practice counters. The PS2 reference is a quality target. Differences remain in lighting, weapon placement, materials, stage detail and the interface.
+
+For local playback or a frame capture, add `--movie 0` for the console opening, `--movie 1` for the Arcade opening or `--movie 2` for the Arcade finale. Use `--ending --p1 MITSURUGI` to inspect an individual epilogue. For example, `target/release/openkumite --sc2 "$OK_SC2" --ending --p1 HEIHACHI --frames 920 --shot ending.png` captures the second illustration. Frame numbers are 60 Hz simulation ticks.
 
 Headless fight captures skip the opening unless you pass `--intro`. Try `--arena 34 --p1 MITSURUGI --p2 XIANGHUA --intro --frames 195` to inspect the first entrance. Use `--victory 1` or `--victory 2` with `--frames` for a pose. The optional `--take N` selects a clip starting at zero. The interactive desktop launcher also accepts `--no-intro`.
 

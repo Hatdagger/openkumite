@@ -32,23 +32,68 @@ struct Wall {
     end: Vec2,
 }
 impl Wall {
-    fn resolve(&self, p: &mut Vec2, previous: Vec2) {
+    // Sweep a disc against the finite segment and both rounded end caps.
+    // Return the earliest contact and the supporting plane at that point.
+    fn hit(&self, origin: Vec2, delta: Vec2) -> Option<(f32, Vec2, Vec2)> {
         let edge = self.end - self.start;
         let n = edge.length_squared();
         if n < 1.0e-8 {
-            return;
+            return None;
         }
-        let t = ((*p - self.start).dot(edge) / n).clamp(0., 1.);
-        let closest = self.start + edge * t;
-        let v = *p - closest;
-        let normal = edge.perp().normalize();
-        let before = (previous - self.start).dot(normal);
-        let after = (*p - self.start).dot(normal);
-        if before * after <= 0. && t > 0. && t < 1. {
-            *p = closest + normal * before.signum() * RADIUS;
-        } else if v.length_squared() < RADIUS * RADIUS {
-            *p = closest + v.try_normalize().unwrap_or(normal) * RADIUS;
+        let along = |p: Vec2| (p - self.start).dot(edge) / n;
+        let closest = self.start + edge * along(origin).clamp(0., 1.);
+        let gap = origin - closest;
+        if gap.length_squared() < RADIUS * RADIUS - 1.0e-6 {
+            let normal = gap.try_normalize().unwrap_or_else(|| {
+                let v = edge.perp().normalize();
+                if delta.dot(v) < 0. {
+                    -v
+                } else {
+                    v
+                }
+            });
+            if (origin + delta - closest).dot(normal) < RADIUS {
+                return Some((0., normal, closest));
+            }
         }
+        let mut normal = edge.perp().normalize();
+        if gap.dot(normal) < 0. {
+            normal = -normal
+        }
+        let speed = -delta.dot(normal);
+        if speed > 1.0e-7 {
+            let t = ((origin - self.start).dot(normal) - RADIUS) / speed;
+            if t <= 1. && t * speed >= -1.0e-5 && (0. ..=1.).contains(&along(origin + delta * t)) {
+                return Some((t.max(0.), normal, self.start));
+            }
+        }
+        let a = delta.length_squared();
+        if a < 1.0e-12 {
+            return None;
+        }
+        [self.start, self.end]
+            .into_iter()
+            .filter_map(|cap| {
+                let rel = origin - cap;
+                let b = rel.dot(delta);
+                if b >= 0. {
+                    return None;
+                }
+                let d = b * b - a * (rel.length_squared() - RADIUS * RADIUS);
+                if d <= 0. {
+                    return None;
+                }
+                let t = ((-b - d.sqrt()) / a).max(0.);
+                if t > 1. {
+                    return None;
+                }
+                let center = origin + t * delta;
+                if along(center).clamp(0., 1.) != along(cap) {
+                    return None;
+                }
+                Some((t, (center - cap).try_normalize()?, cap))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
     }
 }
 pub struct Arena {
@@ -123,13 +168,25 @@ impl Arena {
     pub fn height(&self, p: Vec3) -> Option<f32> {
         self.floor.iter().filter_map(|face| face.height(p.xz())).filter(|h| (-0.32..=0.49).contains(h)).max_by(f32::total_cmp)
     }
-    pub fn constrain(&self, previous: Vec3, next: &mut Vec3) -> Option<f32> {
-        let mut p = next.xz();
-        for wall in &self.walls {
-            wall.resolve(&mut p, previous.xz());
+    fn slide(&self, mut origin: Vec2, mut goal: Vec2) -> Vec2 {
+        // Resolve in travel order, including a second wall after a slide.
+        for _ in 0..4 {
+            let delta = goal - origin;
+            let Some((t, normal, base)) = self.walls.iter().filter_map(|w| w.hit(origin, delta)).min_by(|a, b| a.0.total_cmp(&b.0)) else { return goal };
+            origin += delta * t;
+            let clear = |p: Vec2| p + normal * (RADIUS + 0.000002 - (p - base).dot(normal)).max(0.);
+            origin = clear(origin);
+            goal = clear(goal);
         }
-        next.x = p.x;
-        next.z = p.y;
+        origin
+    }
+    pub(super) fn block_walls(&self, previous: Vec3, pos: &mut Vec3) {
+        let p = self.slide(previous.xz(), pos.xz());
+        pos.x = p.x;
+        pos.z = p.y;
+    }
+    pub fn constrain(&self, previous: Vec3, next: &mut Vec3) -> Option<f32> {
+        self.block_walls(previous, next);
         self.height(*next)
     }
 }
@@ -147,13 +204,26 @@ mod tests {
     }
     #[test]
     fn walls_block_crossings_but_allow_movement_past_the_end() {
-        let wall = Wall { start: Vec2::NEG_Y, end: Vec2::Y };
-        let mut p = Vec2::new(-0.1, 0.2);
-        wall.resolve(&mut p, Vec2::X);
+        let arena = Arena { floor: vec![], walls: vec![Wall { start: Vec2::NEG_Y, end: Vec2::Y }] };
+        let p = arena.slide(Vec2::X, Vec2::new(-0.1, 0.2));
         assert!((p.x - RADIUS).abs() < 0.00001);
-        let mut end = Vec2::new(-0.1, 2.);
-        wall.resolve(&mut end, Vec2::new(0.05, 2.));
-        assert_eq!(end, Vec2::new(-0.1, 2.));
+        let end = Vec2::new(-0.1, 2.);
+        assert_eq!(arena.slide(Vec2::new(0.05, 2.), end), end);
+        let slide = arena.slide(Vec2::X, Vec2::new(-1., 1.4));
+        assert!((slide.x - RADIUS).abs() < 0.00001 && (slide.y - 1.4).abs() < 0.00001);
+        let cap = arena.slide(Vec2::new(0.9, 1.1), Vec2::new(-0.9, 1.1));
+        assert!(cap.y > 1.1 && cap.distance(Vec2::Y) >= RADIUS);
+        let tangent = Vec2::new(RADIUS, 0.8);
+        assert_eq!(arena.slide(Vec2::new(RADIUS, 0.), tangent), tangent);
+    }
+    #[test]
+    fn corners_stop_a_fast_slide_independent_of_wall_order() {
+        let mut arena = Arena { floor: vec![], walls: vec![Wall { start: Vec2::ZERO, end: Vec2::Y * 2. }, Wall { start: Vec2::X * 2., end: Vec2::ZERO }] };
+        for _ in 0..2 {
+            let p = arena.slide(Vec2::ONE, Vec2::new(-2., -1.));
+            assert!(p.distance(Vec2::splat(RADIUS)) < 0.00001, "{p}");
+            arena.walls.reverse();
+        }
     }
     #[test]
     fn truncated_grid_is_rejected() {

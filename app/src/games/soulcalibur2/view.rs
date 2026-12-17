@@ -260,13 +260,16 @@ impl Player {
             self.weapon_style = Some(style);
         }
         let mut world = actor.world();
+        let mut ground = actor.position + Vec3::Y * actor.elevation;
         let (frame, stamp) = if let Some(take) = cut
             && let Some((seat, clip)) = take.clip(fight)
         {
             let frame = clip.sample(take.tick);
             let offset = frame.pose.root - clip.sample(0).pose.root;
             let shift = world.transform_vector3(Vec3::new(offset.x, 0., offset.z));
-            world.w_axis += shift.extend(0.);
+            let moved = fight.presentation_ground(actor, shift);
+            world.w_axis += (moved - ground).extend(0.);
+            ground = moved;
             (frame, (240 + seat as u8, take.tick))
         } else {
             (actor.pose(), (fight.round, fight.time))
@@ -274,14 +277,15 @@ impl Player {
         let mut matrices = frame.matrices(&self.body.model, world)?;
         let forward = world.z_axis.truncate();
         let resting = cut.is_none() && matches!(actor.action, Action::Idle | Action::Guard | Action::Crouch);
-        let lift = self.feet.plant(&self.body.model, &mut matrices, actor.elevation, forward, resting, |p| {
+        let lift = self.feet.plant(&self.body.model, &mut matrices, ground.y, forward, resting, |p| {
             let y = fight.floor_height(p)?;
             Some(light::surface(floor, Vec3::new(p.x, y, p.z)).map_or(y, |(height, _)| height))
         });
         world.w_axis.y += lift;
         self.skirt.pose(&mut matrices);
-        self.hair.pose(&mut matrices, stamp, actor.elevation);
-        let exposure = light::exposure(floor, actor.position + Vec3::Y * actor.elevation);
+        ground.y = light::surface(floor, ground).map_or(ground.y, |(y, _)| y);
+        self.hair.pose(&mut matrices, stamp, ground.y);
+        let exposure = light::exposure(floor, ground);
         self.body.place(r, &matrices, exposure)?;
         if let Some(weapon) = &mut self.weapon {
             let mut transforms = frame.weapon_matrices(&actor.style, &weapon.model, world, &matrices)?;
@@ -290,7 +294,7 @@ impl Player {
             }
             weapon.place(r, &transforms, exposure)?;
         }
-        Ok(cut.map(|_| Framing::new(&matrices)))
+        Ok(cut.map(|_| Framing::new(&matrices, ground)))
     }
 }
 pub struct Preview {
@@ -357,10 +361,10 @@ impl Scene {
         let mut camera = if let Some((i, _)) = cut.clip(fight) {
             let actor = &fight.actors[i];
             let body = self.players[i].pose(r, actor, &self.arena.stage.floor, fight, Some(cut))?.context("missing presentation pose")?;
-            let ground = actor.position + Vec3::Y * actor.elevation;
+            let ground = body.ground;
             let yaw = if actor.yaw.sin() >= 0. { 1. } else { -1. };
             let turn = yaw * (0.49 + eased * 0.76);
-            let (eye, target, distance) = body.camera(turn, eased, r.aspect());
+            let (eye, target, distance) = body.camera(turn, eased, r.aspect(), matches!(cut.shot, Shot::Entrance(_)));
             let mut cam = Camera::new(eye, target, 0.63);
             cam.clip = Some(((distance - 2.15).max(0.1), 10000.));
             let slope = self.arena.light.slope();
@@ -425,7 +429,8 @@ impl Scene {
         cam.clip = Some(((distance - 4.0).max(0.1), 10000.));
         self.arena.lighting(&mut cam);
         let slope = self.arena.light.slope();
-        cam.shadow = Some(Shadow { toward: Vec3::new(slope.x, 1., slope.y), floor: a.y.min(b.y), colour: Vec3::ZERO, alpha: Some(0.44), around: Some([a, b]) });
+        let [ga, gb] = [a, b].map(|p| light::surface(&self.arena.stage.floor, p).map_or(p.y, |(y, _)| y));
+        cam.shadow = Some(Shadow { toward: Vec3::new(slope.x, 1., slope.y), floor: ga.min(gb), colour: Vec3::ZERO, alpha: Some(0.44), around: Some([a, b]) });
         self.effects.begin();
         for (i, p) in self.players.iter_mut().enumerate() {
             let actor = &fight.actors[i];

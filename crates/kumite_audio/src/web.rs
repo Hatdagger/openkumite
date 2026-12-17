@@ -178,6 +178,14 @@ impl Audio {
 
     /// Stereo samples from the fighter's native sound bank.
     pub fn pcm(&mut self, samples: &[f32]) {
+        self.pcm_voice(samples, None)
+    }
+
+    /// A keyed sample replaces its predecessor and can be stopped on a scene skip.
+    pub fn pcm_voice(&mut self, samples: &[f32], voice: Option<u8>) {
+        if let Some(v) = voice {
+            self.key_off(v);
+        }
         if self.muted || !allowed() || samples.len() < 2 {
             return;
         }
@@ -185,7 +193,10 @@ impl Audio {
         if let Ok(play) = js_sys::Reflect::get(&window, &"__okpcm".into())
             && let Some(f) = play.dyn_ref::<js_sys::Function>()
         {
-            let _ = f.call2(&window, &js_sys::Float32Array::from(samples), &self.sfx_volume.into());
+            let played = f.call2(&window, &js_sys::Float32Array::from(samples), &self.sfx_volume.into());
+            if let (Some(v), Ok(handle)) = (voice, played) {
+                self.voices.insert(v, handle);
+            }
         }
     }
 

@@ -378,6 +378,28 @@ impl Fight {
     pub fn floor_height(&self, point: Vec3) -> Option<f32> {
         self.arena.height(point)
     }
+    /// A cutscene uses the same wall segments as combat, but stepping
+    /// off the platform during root motion must not trigger a ring-out.
+    pub fn presentation_ground(&self, actor: &Actor, shift: Vec3) -> Vec3 {
+        let start = actor.position;
+        let mut end = start + shift;
+        self.arena.block_walls(start, &mut end);
+        if let Some(y) = self.arena.height(end) {
+            return end + Vec3::Y * y;
+        }
+        let mut valid = start;
+        let mut y = actor.elevation;
+        for _ in 0..10 {
+            let mid = valid.lerp(end, 0.5);
+            if let Some(h) = self.arena.height(mid) {
+                valid = mid;
+                y = h
+            } else {
+                end = mid
+            }
+        }
+        valid + Vec3::Y * y
+    }
     pub fn reset(&mut self) {
         self.reset_cpu();
         self.time = 0;
@@ -468,6 +490,8 @@ impl Fight {
         let direction = (self.actors[1].position - self.actors[0].position).try_normalize().unwrap_or(Vec3::X);
         for (i, p) in self.actors.iter_mut().enumerate() {
             p.step(input[i], if i == 0 { direction } else { -direction }, distance);
+            // Resolve motion before sampling weapon, hurt and throw positions.
+            self.arena.block_walls(previous[i], &mut p.position);
         }
         let delta = self.actors[1].position - self.actors[0].position;
         // Use the new line of centers for separation, shoe contacts and
@@ -480,9 +504,23 @@ impl Fight {
         }
         self.shoe_contact = gap > 0.;
         if gap > 0. {
-            let push = direction * gap * 0.5;
-            self.actors[0].position -= push;
-            self.actors[1].position += push;
+            let starts = self.actors.each_ref().map(|p| p.position);
+            let mut moved = [0.; 2];
+            for (i, actor) in self.actors.iter_mut().enumerate() {
+                let away = if i == 0 { -direction } else { direction };
+                actor.position += away * gap * 0.5;
+                self.arena.block_walls(starts[i], &mut actor.position);
+                moved[i] = (actor.position - starts[i]).dot(away);
+            }
+            // A pinned fighter cannot accept half the separation. Give the
+            // unblocked partner the remainder before resolving contact.
+            let remaining = gap - moved[0] - moved[1];
+            if remaining > 0.00001 {
+                let i = usize::from(moved[1] > moved[0]);
+                let p = &mut self.actors[i].position;
+                *p += if i == 0 { -direction } else { direction } * remaining;
+                self.arena.block_walls(starts[i], p);
+            }
         }
         for p in &mut self.actors {
             p.sample_swing();

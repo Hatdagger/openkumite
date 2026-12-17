@@ -294,7 +294,7 @@
     node.loop = looped;
     node.loopStart = loopAt;
     node.start();
-    if (looped) return { stop() { node.stop(); gain.disconnect(); }, volume(v) { gain.gain.value = v; } };
+    return { stop() { node.stop(); gain.disconnect(); }, volume(v) { gain.gain.value = v; } };
   };
   window.__okaudio.loop = (src, start, loopAt, looped, volume, rate = 1, keep = false) => {
     const a = window.__okaudio;

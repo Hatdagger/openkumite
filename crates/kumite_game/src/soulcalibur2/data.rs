@@ -156,12 +156,14 @@ pub struct Animation {
     pub frames: Vec<Frame>,
     pub ticks: usize,
     pub step: usize,
+    /// VTB sequence selected by the presentation action, if present.
+    pub voice: Option<usize>,
 }
 impl Animation {
     fn load(bank: &Bank<'_>, id: usize) -> Result<Self> {
         let clip = bank.clip(id)?;
         let frames = clip.samples()?.iter().map(|s| Frame::new(s, &clip)).collect::<Result<_>>()?;
-        Ok(Self { frames, ticks: clip.frames, step: clip.step })
+        Ok(Self { frames, ticks: clip.frames, step: clip.step, voice: None })
     }
     pub fn sample(&self, tick: usize) -> Frame {
         let i = tick.min(self.ticks - 1);
@@ -269,8 +271,15 @@ impl Style {
         let count = half(commands, 206)?;
         ensure!(base + count <= moves.len() / 96, "invalid presentation actions");
         let [intro, victory] = scripts.performances(base, count)?;
-        let entrances = intro.into_iter().map(clip).collect::<Result<Vec<_>>>()?;
-        let victories = victory.into_iter().map(clip).collect::<Result<Vec<_>>>()?;
+        let presentation = |i| -> Result<Animation> {
+            let mut anim = clip(i)?;
+            if index == body_index {
+                anim.voice = scripts.get(i)?.windows(6).find(|w| w[..5] == [0x8b, 7, 0xdf, 0x8b, 0]).map(|w| usize::from(w[5]));
+            }
+            Ok(anim)
+        };
+        let entrances = intro.into_iter().map(presentation).collect::<Result<Vec<_>>>()?;
+        let victories = victory.into_iter().map(presentation).collect::<Result<Vec<_>>>()?;
         let power = commands.get(word(commands, 60)?..word(commands, 64)?).context("throw damage table")?;
         let throws = super::grapple::Throw::read(&moves[..routable * 96], hits, power, &scripts, load)?;
         let mut strikes = Vec::new();

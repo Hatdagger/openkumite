@@ -199,6 +199,10 @@ fn practice(p: &Painter, screen: Rect, fight: &Fight, marks: [Option<glam::Vec2>
 }
 
 pub fn paint(game: &mut Game, ctx: &egui::Context) -> Result<()> {
+    if let Some(player) = &mut game.cinema {
+        player.paint(ctx);
+        return Ok(());
+    }
     let touch = crate::hud::touch_controls();
     let screen = if game.fight.is_some() && game.cut.is_none() { crate::hud::play_area(ctx) } else { ctx.content_rect() };
     let w = screen.width().min(screen.height() * 1.9);
@@ -220,8 +224,14 @@ pub fn paint(game: &mut Game, ctx: &egui::Context) -> Result<()> {
                 Shot::Entrance(i) => &game.names[game.picks[i]],
                 Shot::Victory(i) => &format!("{}    WINS", game.names[game.picks[i]]),
             };
-            p.rect_filled(rect(640., 665., 1280., 110.), 0., C::from_black_alpha(146));
-            label(640., 659., 40., title, GOLD);
+            if let Some(line) = super::voices::Bank::subtitle(&game.voices, cut, fight) {
+                let width = (line.chars().count() as f32 * 16. + 112.).clamp(480., 1230.);
+                p.rect_filled(rect(640., 590., width, 49.), 3., C::from_black_alpha(160));
+                label(640., 590., 28.0_f32.min(1740. / line.len().max(1) as f32), line, C::WHITE);
+            } else {
+                p.rect_filled(rect(640., 665., 1280., 110.), 0., C::from_black_alpha(146));
+                label(640., 659., 40., title, GOLD);
+            }
             let hold = cut.holding(fight);
             if let Shot::Victory(i) = cut.shot {
                 let score = match game.mode {
@@ -294,6 +304,8 @@ pub fn paint(game: &mut Game, ctx: &egui::Context) -> Result<()> {
     }
     match game.screen {
         Screen::Title => {
+            label(640., 655., 21., if game.reel == 0 { "‹   CONSOLE OPENING   ›" } else { "‹   ARCADE OPENING   ›" }, GOLD);
+            label(640., 684., 17., "GUARD    PLAY MOVIE", C::WHITE);
             if game.tick % 90 < 74 {
                 label(640., 475., 32., "PRESS START", GOLD)
             }

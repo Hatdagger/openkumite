@@ -335,8 +335,12 @@ pub fn mix(events: &[(u64, Event)], steps: u64, music_volume: f32) -> Vec<f32> {
         }
     }
     for (n, (step, e)) in events.iter().enumerate() {
-        if let Event::Pcm(samples, volume) = e {
-            for (o, s) in out.iter_mut().skip(sample_of(*step)).zip(samples.iter()) {
+        let end_of = |voice: Option<u8>| {
+            let cut = voice.and_then(|v| events[n + 1..].iter().find(|(_, e)| matches!(e, Event::Sfx(_, _, _, Some(w), _) | Event::Pcm(_, _, Some(w)) | Event::Off(w) if *w == v)));
+            cut.map_or(len, |c| sample_of(c.0)).min(len)
+        };
+        if let Event::Pcm(samples, volume, voice) = e {
+            for (o, s) in out[..end_of(*voice)].iter_mut().skip(sample_of(*step)).zip(samples.iter()) {
                 *o += s * volume;
             }
             continue;
@@ -344,8 +348,7 @@ pub fn mix(events: &[(u64, Event)], steps: u64, music_volume: f32) -> Vec<f32> {
         let Event::Sfx(path, volume, speed, voice, loop_at) = e else { continue };
         let Some(s) = clip(path) else { continue };
         let at = sample_of(*step);
-        let cut = voice.and_then(|v| events[n + 1..].iter().find(|(_, e)| matches!(e, Event::Sfx(_, _, _, Some(w), _) | Event::Off(w) if *w == v)));
-        let end = cut.map_or(len, |c| sample_of(c.0)).min(len);
+        let end = end_of(*voice);
         let frames = s.len() / 2;
         let back = loop_at.map(|t| (t.max(0.0) * RATE as f64) as usize).filter(|&b| b < frames);
         // (at its speed: linear between the two nearest)
@@ -407,11 +410,19 @@ mod tests {
 
     #[test]
     fn decoded_stereo_cue_plays_once_at_its_recorded_frame() {
-        let events = vec![(1, Event::Pcm(vec![0.3, -0.4, 0.2, 0.1].into(), 0.5))];
+        let events = vec![(1, Event::Pcm(vec![0.3, -0.4, 0.2, 0.1].into(), 0.5, None))];
         let out = mix(&events, 2, 0.);
         let start = sample_of(1);
         assert_eq!(&out[start..start + 4], &[0.15, -0.2, 0.1, 0.05]);
         assert!(out[..start].iter().chain(&out[start + 4..]).all(|&s| s == 0.));
+    }
+
+    #[test]
+    fn skipping_a_line_stops_only_that_channel() {
+        let sound: std::sync::Arc<[f32]> = vec![0.2; sample_of(3)].into();
+        let events = vec![(0, Event::Pcm(sound.clone(), 1., Some(0))), (0, Event::Pcm(sound, 1., Some(1))), (1, Event::Off(1)), (2, Event::Off(0))];
+        let out = mix(&events, 3, 0.);
+        assert_eq!([out[0], out[sample_of(1)], out[sample_of(2)]], [0.4, 0.2, 0.]);
     }
 
     #[test]

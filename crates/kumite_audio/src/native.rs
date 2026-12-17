@@ -23,7 +23,7 @@ pub enum Event {
     /// voice's next sound or key off) and a looping one's loop point ([`Sound`]).
     Sfx(PathBuf, f32, f32, Option<u8>, Option<f64>),
     /// One-shot decoded by a native game mixer, interleaved stereo at 48 kHz.
-    Pcm(std::sync::Arc<[f32]>, f32),
+    Pcm(std::sync::Arc<[f32]>, f32, Option<u8>),
     /// A voice keyed off.
     Off(u8),
     /// The music's level against the track's (a pause's duck, a fade out; a new track starts at 1).
@@ -205,16 +205,35 @@ impl Audio {
     }
 
     pub fn pcm(&mut self, samples: &std::sync::Arc<[f32]>) {
+        self.pcm_voice(samples, None)
+    }
+
+    /// A keyed sample replaces its predecessor and can be stopped on a scene skip.
+    pub fn pcm_voice(&mut self, samples: &std::sync::Arc<[f32]>, voice: Option<u8>) {
+        if let Some(v) = voice {
+            self.key_off(v);
+        }
         if self.muted {
             return;
         }
         if let Some(c) = &mut self.capture {
             // Keep the sample data out of the debug event log.
-            c.events.push((c.step, Event::Pcm(samples.clone(), self.sfx_volume)));
+            c.events.push((c.step, Event::Pcm(samples.clone(), self.sfx_volume, voice)));
+            if let Some(v) = voice {
+                self.voices.insert(v, None);
+            }
         } else if let Some(sink) = &self.sink {
             let (Some(stereo), Some(rate)) = (rodio::ChannelCount::new(2), rodio::SampleRate::new(48_000)) else { return };
             let clip = rodio::buffer::SamplesBuffer::new(stereo, rate, samples.to_vec()).amplify(self.sfx_volume);
-            if self.mono {
+            if let Some(v) = voice {
+                let player = Player::connect_new(sink.mixer());
+                if self.mono {
+                    player.append(ChannelVolume::new(clip, vec![1.0; 2]));
+                } else {
+                    player.append(clip);
+                }
+                self.voices.insert(v, Some(player));
+            } else if self.mono {
                 sink.mixer().add(ChannelVolume::new(clip, vec![1.0; 2]));
             } else {
                 sink.mixer().add(clip);
