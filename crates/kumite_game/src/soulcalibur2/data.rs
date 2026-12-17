@@ -238,9 +238,10 @@ pub struct Style {
     pub(super) reactions: super::reaction::Reactions,
     pub(super) collision: super::collision::Rig,
     pub(crate) rest_lift: f32,
-    pub(super) rig: Vec<ok_soulcalibur2_converter::model::Joint>,
+    pub(crate) rig: Vec<ok_soulcalibur2_converter::model::Joint>,
     scabbards: [Option<Attachment>; 2],
     pub owner: usize,
+    pub weapon: usize,
     pub idle: Animation,
     pub guard: Animation,
     pub crouch: Animation,
@@ -269,6 +270,10 @@ impl Style {
         Self::for_body(root, index, index)
     }
     pub(super) fn for_body(root: &Path, index: usize, body_index: usize) -> Result<Self> {
+        Self::equipped(root, index, body_index, 0)
+    }
+    pub(super) fn equipped(root: &Path, index: usize, body_index: usize, weapon_id: usize) -> Result<Self> {
+        ensure!(weapon_id < 12, "invalid weapon");
         ensure!(index < FIGHTER_IDS.len() && !matches!(index, 18 | 19), "missing discipline");
         let bytes = record(root, 4, fighter_slot(index) + 28)?;
         let parts = sections(&bytes);
@@ -384,7 +389,7 @@ impl Style {
                 hit.next = indices[row].map(Action::Strike).or_else(|| throws.iter().position(|t| t.start == row).map(Action::Reach));
             }
             hit.links.retain_mut(|link| {
-                if link.button > 8
+                if (link.button > 8 || (hit.damage == 0 && link.button == 0))
                     && let Some(id) = throws.iter().position(|t| t.start == link.row)
                 {
                     link.row = id;
@@ -424,7 +429,7 @@ impl Style {
         let body_parts = sections(&body_bytes);
         let body = read(body_parts.first().context("missing combat rig")?)?;
         let rig = body.joints.get(..21).context("missing combat joints")?.to_vec();
-        let weapon_bytes = record(root, 4, fighter_slot(index) + 16)?;
+        let weapon_bytes = record(root, 4, fighter_slot(index) + 16 + weapon_id)?;
         let weapon_parts = sections(&weapon_bytes);
         let weapon = read(weapon_parts.first().context("missing weapon rig")?)?;
         let collision =
@@ -449,6 +454,7 @@ impl Style {
             collision,
             rest_lift,
             owner: index,
+            weapon: weapon_id,
             scabbards,
             idle,
             guard: clip(5)?,

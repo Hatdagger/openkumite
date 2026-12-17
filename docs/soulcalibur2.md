@@ -1,6 +1,6 @@
 # Soulcalibur II
 
-The native prototype runs a local match from a US PlayStation 2 disc (SLUS-20643). In **Game data → Main game**, choose **Soulcalibur II (prototype)**, select your ISO or 7z archive and choose **Play** when conversion finishes. The converted files use about 1.12 GB. An archive needs extra space while it is unpacked.
+The native prototype uses a US PlayStation 2 disc (SLUS-20643). In **Game data → Main game**, choose **Soulcalibur II (prototype)**, select your ISO or 7z archive and choose **Play** when conversion finishes. The converted files use about 1.12 GB. An archive needs extra space while it is unpacked.
 
 The [standalone converter](https://github.com/openkumite/ok_soulcalibur2_converter) also creates an offline gallery. Open its `index.html` to inspect the export. The game only needs the `pack` directory. Keep disc images, extracted data and galleries private.
 
@@ -8,13 +8,14 @@ The [standalone converter](https://github.com/openkumite/ok_soulcalibur2_convert
 
 Press Start, choose a mode and select a fighter. On the roster, use the first attack button (Square, or F for player one) to cycle full-detail costumes. Press Start to confirm. Player two defaults to the second costume when available. In Versus, both players can select at once. In Practice and Watch, select both fighters in turn. Choose an arena with the directional controls and press Start to play.
 
-The global **Unlock All Characters** switch starts enabled and shows 24 slots. With it off, the picker follows the 15 starting positions checked on the US disc. Both cursors and team drafting skip unavailable slots. The nine extra positions are OpenKumite assignments. The port currently has no way to earn the five unlockable fighters with that setting off.
+The global **Unlock All Characters** switch starts enabled and shows 24 slots. With it off, the picker follows the 15 starting positions checked on the US disc. Both cursors and team drafting skip unavailable slots. The nine extra positions are OpenKumite assignments. Weapon Master clears can unlock additional slots when the switch is off.
 
 | Mode | Available now |
 | --- | --- |
 | Arcade | Six preliminary opponents, a rival battle and Inferno |
-| Versus | Two local players on gamepads or split keyboard |
-| Practice | A stationary opponent, replenishing health and damage counters |
+| Versus | Two local players or two peers using rollback |
+| Practice | A command list, input history, frame data, combo counters and five dummy settings |
+| Weapon Master | Play missions, earn gold, buy weapons and unlock fighters |
 | Watch | Two CPU players |
 | Time Attack | Eight CPU matches with a cumulative clock and a best time per fighter |
 | Survival | One round per opponent with partial healing and a running win count |
@@ -42,6 +43,7 @@ Movement follows OpenKumite’s controller bindings. The first three buttons are
 | Up, up-forward or up-back + G, then A, B or K | Jump straight, forward or backward. Try attacking early and again on a later jump after eight ticks. |
 | A+G or B+G | Grab an opponent in reach. Their facing determines a front, side or rear throw. Tap the matching A or B to escape a front or side grab. |
 | Forward, forward + B+G with Taki | Attempt her running command throw. |
+| Down, down-forward, forward + A+G or B+G with Kilik | Start a crouch dash into a command throw. Talim also has a throw on the B+G sequence. |
 | Forward or back when down | Roll in that direction and stand. G or up starts a normal recovery. |
 
 For Mitsurugi, try A twice, B twice or K followed by B. Release the button between taps. Forward + A+B followed by A and back + A+B followed by A lead to different attacks. Try down + B+K followed by A, then delay A to change the follow-up. Neutral A+B has a second active window. G can cancel a basic slash during startup.
@@ -54,7 +56,7 @@ The simulation reads the 676-row reaction table from the shared motion bank. Eac
 
 In Practice, try Mitsurugi against Taki at Eurydice Shrine. Down-forward + B launches her, down + K knocks her down, and neutral A+B can hit again while she is airborne. The regression checks cover 14 sampled attacks and their initial reactions, plus both damage events of A+B. The US Practice capture put Taki’s hips at a peak of 2.17 m for down-forward + B and 3.145 m for A+B. The test also checks horizontal travel to first landing. The simulation uses these samples to estimate launch speed, so results for the other fighters still need independent comparisons. Mitsurugi’s down + A exposed a near miss when the sword was treated as a line. Weapon segments now have an estimated 30 mm contact radius.
 
-The US pack tests play 128 pairs of attacker and victim clips through their final frames. These include both front throws, both sides and the rear for each of the 22 styles, plus recognized command throws, stance reaches and throws that follow a successful strike. For example, Mitsurugi’s B+K can enter a paired sequence after a close hit. A block, miss or trade prevents the catch. The two bodies share an origin and slide together against walls. The camera tracks the upper and lower bounds of both poses during the throw. The seven-tick escape window, unbreakable rear catches, recovery timing and camera path are native approximations. Some conditional grabs and chained throws still need decoding.
+The US pack tests play 139 pairs of attacker and victim clips through their final frames. These include both front throws, both sides and the rear for each of the 22 styles, plus recognized command throws, stance reaches and throws that follow a successful strike. For example, Mitsurugi’s B+K can enter a paired sequence after a close hit. A block, miss or trade prevents the catch. The two bodies share an origin and slide together against walls. The camera tracks the upper and lower bounds of both poses during the throw. The seven-tick escape window, unbreakable rear catches, recovery timing and camera path are native approximations. The paired scripts include conditional transitions for Sophitia, Kilik and Talim. The [command guide](https://gamefaqs.gamespot.com/ps2/471044-soulcalibur-ii/faqs/18787) helps identify input sequences. Other conditional grabs still need decoding.
 
 ### CPU opponents
 
@@ -68,7 +70,42 @@ CPU players can follow up launches, punish missed attacks, try to escape a grab 
 
 The game reads 24 fighter entries, their costumes, original compressed motion records, attack timing and damage tables, floor and wall triangles, terrain meshes and ADX music. The arena picker includes 41 stage records, including alternate versions of the same locations. The two narrow bridge variants start along the deck. Record 398 uses the collision and distant corridors from its matching bridge in 370. Record 316 only supplies a platform, so the renderer uses the surrounding hall from 302 while retaining the platform and its effects. These reconstructions still need comparison with the PS2 in the corresponding modes. Four fighters lack an image in the main portrait bank. Their menu portraits are rendered from the corresponding disc models.
 
-This is an early implementation. It has no verified PS2 gameplay parity. The command bindings cover a subset of moves. Complex stance transitions, charge variations, multi-hit scripts, launchers and juggling are incomplete. CPU decisions, attack reach, wall and ring-out behavior, camera, hit effects, music selection and menus are provisional. Some weapon attachments, clothing, transparency, backgrounds and dynamic stage objects render incorrectly. Charade and Inferno rotate through borrowed disciplines with a provisional sequence. Unlock progression, Weapon Master, the complete PS2 mode list, network play and Cross-fight integration remain open.
+This is an early implementation. It has no verified PS2 gameplay parity. The command bindings cover a subset of moves. Complex stance transitions, charge variations, multi-hit scripts, launchers and juggling are incomplete. CPU decisions, attack reach, wall and ring-out behavior, camera, hit effects, music selection and menus are provisional. Some weapon attachments, clothing, transparency, backgrounds and dynamic stage objects render incorrectly. Charade and Inferno rotate through borrowed disciplines with a provisional sequence. Weapon Master is a partial reconstruction. Remaining work includes original dungeon layouts, full mission and shop rules, console menu timing, special weapon properties and independent measurements for every discipline.
+
+## Practice and replay
+
+Press Start to pause Practice. Left and Right cycle the dummy through P2 control, standing guard, crouching guard, CPU and guard after a hit. Up and Down page through commands. The first attack resets the drill. Press Start again to continue. The list shows actions recognized by the current decoder.
+
+A decisive local knockout or ring-out in Arcade, Versus, Watch or Weapon Master replays the last 84 ticks at half speed. Start skips the replay. Team and timed modes keep their normal pace. The live score, timer and controller state remain frozen while the replay camera moves. The US announcer bank supplies round numbers, fight starts, knockouts, ring-outs, time limits and mission results. Playback timing is reconstructed.
+
+## Weapon Master
+
+Choose a fighter, browse unlocked missions with the directional controls and press Start to fight. The first lesson asks for A, B, K, G, A+G and B+G in sequence. Use the first attack on the map to open the shop. Choose a weapon and press Start to buy or equip it. Back returns to the map. Progress, gold and equipment are saved in `openkumite_weapon_master.json`, separate from Arcade records.
+
+The converter supplies the chapter text, 58 locations, 116 objective descriptions and 228 weapon entries. Weapon models and contact rigs change with equipment. Mission rules include ring-outs, wall and airborne combos, timed hit goals, Guard Impact, poison, wind and bombs. Dungeon missions use successive fights. Opponent paths, economy, rewards, tutorial steps and some extra mission conditions remain estimates. The [US manual](https://www.videogamemanual.com/PS2/Soul%20Calibur%20II%20%28USA%29.pdf#page=9), [campaign guide](https://gamefaqs.gamespot.com/ps2/471044-soulcalibur-ii/faqs/29273) and [unlock guide](https://gamefaqs.gamespot.com/ps2/471044-soulcalibur-ii/cheats) describe the console progression.
+
+## Versus with rollback
+
+Both players must use the same build, pack, fighters, costumes and arena. On desktop, run the host command on one machine and the guest command on the other. Each player uses the first local controller. Use a private room code.
+
+```sh
+target/release/openkumite --sc2 "$OK_SC2" --vs --p1 MITSURUGI --p2 TAKI --arena 20 --online CODE --host-room
+target/release/openkumite --sc2 "$OK_SC2" --vs --p1 MITSURUGI --p2 TAKI --arena 20 --online CODE
+```
+
+For direct UDP, replace the room flags with `--net-local 26841 --net-peer 127.0.0.1:26842 --net-player 0`. Reverse the ports and use player 1 on the other process. Replace loopback with peer addresses for LAN play.
+
+On native builds add `--save-replay bout.okr` to local or network Versus. Use a new path. Replay with the same lineup and `--play-replay bout.okr`, omitting networking flags. The file contains a pack and lineup fingerprint followed by confirmed controller inputs. Recording is bounded to 7,200 ticks. A direct TCP spectator can join with `--spectate 127.0.0.1:26843` if one player supplied `--spectator-bind 127.0.0.1:26843`. Use loopback or a trusted LAN. The spectator feed is unencrypted and has no access control. A late viewer starts at the first input.
+
+[Cross-fight](crossover.md#soulcalibur-ii) supports mixed games and up to four local players. Its network mode is two-player.
+
+## Checking PS2 measurements
+
+```sh
+OK_SC2=/path/to/pack cargo run --release -p kumite_game --example sc2_compare
+```
+
+The default [numeric cases](../crates/kumite_game/examples/sc2_us.json) check Mitsurugi against Taki in US Practice at the shrine. The tool checks the ordered contacts, reaction rows, damage and selected launch peaks and landing distances. It prints observed contact ticks. Only fields supplied in a case are scored. Send an additional JSON file after `--` to test a different matchup. Each input segment contains duration, player one direction and buttons, then player two direction and buttons. Directions use the physical keypad, with 5 neutral. A, B, K and G use bits 1, 2, 4 and 8. Optional `ticks` are counted from one. Each optional `joints` entry supplies `frame`, zero-based `seat` and `index`, a world-space `xyz` triple and `tolerance` in metres. The program exits unsuccessfully on any mismatch.
 
 ## Movies and Arcade endings
 
@@ -98,7 +135,7 @@ The renderer shades each visible pixel using the animated normals, the arena lig
 
 The US castle uses different flags for its active lights. Where an arena supplies a valid haze range, the renderer takes the horizon color and distances from its lighting header. The castle metalwork, blue temple tiles, gold pillars and horse reliefs use their secondary channel for gloss. The renderer blends mist and water over the solid scenery and adds light from moving torch flames. The flames use the local 32-frame sheets. Their playback speed, glow intensity and the mapping of atmospheric layers are estimates. Some stage controllers still have no native equivalent.
 
-The skeletal reader applies the original rest orientation to facial joints before posing the head. This keeps the eyelids, cheeks and jaw aligned with the eyes and mouth. The port still lacks full PS2 facial animation.
+The skeletal reader applies the original rest orientation to facial joints before posing the head. This keeps the eyelids, cheeks and jaw aligned with the eyes and mouth. The renderer estimates jaw opening from the selected voice recording and adds blinks and pain expressions on compatible face rigs. These are procedural approximations.
 
 Costume rendering uses the original texture binding to distinguish gloss from coverage. This keeps low-gloss clothing and armor solid while preserving gaps between hair strands and around decals. When multiple images share the same graphics memory addresses, the page and local image number distinguish them. Extended material commands set the highlight strength and width. Skin uses softer highlights and a warmer transition into shadow. The engine estimates which materials are skin from their light coefficients because the commands do not name them.
 

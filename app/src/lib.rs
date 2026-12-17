@@ -12134,7 +12134,12 @@ Debug and testing:
   --ko-boss                    the boss falls at once (testing)
 
 Headless (no window; the save is not written):
-  --sc2 DIR                    open a Soulcalibur II (USA) pack. Use --vs or --watch for local matches
+  --sc2 DIR                    open a Soulcalibur II (USA) pack. Choose --p1, --p2 and --arena
+  --weapon-master --map        open the Soulcalibur II campaign. --mission N selects an unlocked mission
+  --practice --commands        show the paused Practice move list in a Soulcalibur II capture
+  --vs --online CODE           play Soulcalibur II Versus. One peer also supplies --host-room
+  --vs --save-replay FILE      record Versus pads. Replay with --play-replay FILE and the same lineup
+  --vs --spectator-bind IP:PORT  share with trusted spectators. Watch with --spectate IP:PORT
   --tobal2 DIR                 open Tournament and VS from a Tobal 2 match pack or full export
   --vs                         open Tobal 2 two-player character select
   --title, --select            render a Tobal 2 menu with --shot

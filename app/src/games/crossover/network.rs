@@ -1,134 +1,32 @@
-//! The game owns simulation and checkpoints. GGRS owns pad order and the
-//! prediction window. Only a new display frame may advance audio and effects.
+//! Cross-fight fingerprints and rollback hooks.
+use super::super::versus::{Network as Duel, Rollback};
 use super::*;
 use kumite_game::crossover::Checkpoint;
-use kumite_net::driver::{self, NetPlay};
-use kumite_net::{
-    driver::NetAddr,
-    link::{Link, LinkSocket},
-    lockstep::webrtc::Room,
-    online, LobbyMsg,
-};
-use std::{cell::RefCell, rc::Rc};
+pub(super) type Network = Duel<Match>;
 
-enum State {
-    Waiting { link: Rc<RefCell<Link>>, since: Instant, status: String, local: usize },
-    Playing(Box<NetPlay<Rc<Checkpoint>>>),
-}
-
-pub(super) struct Network {
-    state: State,
-    seed: u64,
-    rewinds: u64,
-    pub peer: bool,
-}
-
-impl Network {
-    pub fn local(&self) -> usize {
-        match &self.state {
-            State::Waiting { local, .. } => *local,
-            State::Playing(s) => s.local[0],
-        }
+impl Rollback for Match {
+    type State = Checkpoint;
+    fn checkpoint(&self) -> Checkpoint {
+        Match::checkpoint(self)
     }
-    pub fn load(args: &[String], root: &Path, lineup: &Lineup, game: &Match, ai: [bool; 2]) -> Result<Option<Self>> {
-        let direct = args.iter().any(|a| a.starts_with("--net-"));
-        let online = args.iter().any(|a| a == "--online");
-        ensure!(online || !args.iter().any(|a| matches!(a.as_str(), "--signal" | "--host-room")), "specify --online CODE");
-        if !direct && !online {
-            return Ok(None);
-        }
-        ensure!(!ai.contains(&true), "network matches require two human players. Remove --ai");
-        let seed = fingerprint(root, lineup, game)?;
-        if online {
-            ensure!(!direct, "choose WebRTC or direct networking");
-            let code = arg(args, "--online").context("--online CODE")?;
-            let signal = arg(args, "--signal").unwrap_or_else(|| online::DEFAULT_SIGNAL.into());
-            let room = Room::new(&signal, &code).map_err(anyhow::Error::msg)?;
-            let host = args.iter().any(|a| a == "--host-room");
-            let local = usize::from(!host);
-            let mut link = online::room_link(&room.signal, &format!("ok-cross-{}?next=2", room.code), if host { "P1" } else { "P2" }, 1, host);
-            link.assets = format!("cross-v1-{seed:016x}");
-            let status = format!("Room {}   P{}   Waiting for P{}...", room.code, local + 1, 2 - local);
-            let state = State::Waiting { link: Rc::new(RefCell::new(link)), since: Instant::now(), status, local };
-            return Ok(Some(Self { state, seed, rewinds: 0, peer: true }));
-        }
-        let sync = args.iter().any(|a| a == "--net-synctest");
-        let udp = args.iter().any(|a| matches!(a.as_str(), "--net-peer" | "--net-local" | "--net-player"));
-        ensure!(sync != udp, "choose --net-synctest N or --net-local PORT --net-peer ADDRESS:PORT --net-player 0|1");
-        ensure!(sync || arg(args, "--net-player").is_some(), "both peers must specify --net-player 0 or 1");
-        let session = NetPlay::from_args(args)?.context("incomplete cross-fight network arguments")?;
-        Ok(Some(Self { state: State::Playing(Box::new(session)), seed, rewinds: 0, peer: udp }))
+    fn rewind(&mut self, saved: &Checkpoint) {
+        Match::rewind(self, saved)
     }
-
-    // Freeze the simulation until the shared link accepts the other build, lineup
-    // and pack fingerprints. Only then can GGRS snapshot the room's seat order.
-    fn connect(&mut self) -> Result<()> {
-        let State::Waiting { link, since, local, .. } = &self.state else { return Ok(()) };
-        ensure!(since.elapsed().as_secs() < 60, "Room timed out. Check the server, room code, host and lineup.");
-        let mut room = link.borrow_mut();
-        for (token, msg) in room.take() {
-            match msg {
-                LobbyMsg::Refused(reason) => bail!("{reason}. Check the fighters, outfits, stage, rules and packs."),
-                LobbyMsg::Hello { host, locals, .. } => {
-                    ensure!(host != room.host && locals == 1, "Choose one host and one guest");
-                    room.seats = if room.host { vec![room.token, token] } else { vec![token, room.token] };
-                    drop(room);
-                    let socket = LinkSocket::open(link.clone(), 1);
-                    let mut players = [None, None];
-                    players[1 - *local] = Some(NetAddr::Seat((1 - *local) as u8));
-                    self.state = State::Playing(Box::new(NetPlay::p2p(socket, &players)?));
-                    return Ok(());
-                }
-                _ => {}
-            }
-        }
-        if let Some(e) = &room.failed {
-            bail!("Could not join room: {e}");
-        }
-        Ok(())
+    fn checksum(&self, seed: u64) -> u64 {
+        Match::checksum(self, seed)
     }
-
-    pub fn step(&mut self, game: &mut Match, pads: [Pad; 2]) -> Result<bool> {
-        self.connect()?;
-        let State::Playing(session) = &mut self.state else { return Ok(false) };
-        let local = session.local[0];
-        let requests = session.tick(if self.peer { &pads[local..=local] } else { &pads });
-        let status = &session.status;
-        ensure!(session.gone.is_none(), "peer disconnected, {status}");
-        ensure!(!status.starts_with("DESYNC") && !status.starts_with("SYNC TEST FAILED"), "{status}. Check game versions, fighter packs, lineup, stage and rules");
-        let seed = self.seed;
-        let (n, fresh) = driver::apply_with(
-            session,
-            game,
-            requests,
-            |g| (Rc::new(g.checkpoint()), g.checksum(seed)),
-            |g, state| {
-                g.rewind(&state);
-                true
-            },
-            &mut |g, input| g.step_pads([input[0], input[1]]),
-        );
-        self.rewinds += n.saturating_sub(usize::from(fresh)) as u64;
-        Ok(fresh)
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn report(&self, game: &Match) -> serde_json::Value {
-        let State::Playing(session) = &self.state else { return serde_json::json!({"status":"waiting"}) };
-        serde_json::json!({"frame":session.frame(),"checksum":format!("{:016x}",game.checksum(self.seed)),"resimulated":self.rewinds,"status":session.status})
-    }
-    pub fn draw(&self, ctx: &egui::Context) {
-        let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("cross_net")));
-        let at = ctx.content_rect().center_bottom() - egui::vec2(0., 6.);
-        let status = match &self.state {
-            State::Waiting { status, .. } => status,
-            State::Playing(session) => &session.status,
-        };
-        let font = egui::FontId::proportional(15.);
-        p.text(at + egui::vec2(1., 1.), egui::Align2::CENTER_BOTTOM, status, font.clone(), egui::Color32::BLACK);
-        p.text(at, egui::Align2::CENTER_BOTTOM, status, font, egui::Color32::WHITE);
+    fn step_pads(&mut self, pads: [Pad; 2]) {
+        Match::step_pads(self, pads)
     }
 }
-
+impl Duel<Match> {
+    pub(super) fn load(args: &[String], root: &Path, lineup: &Lineup, game: &Match, ai: [bool; 2]) -> Result<Option<Self>> {
+        Self::open(args, "cross", || {
+            ensure!(!ai.contains(&true), "network matches require two human players. Remove --ai");
+            fingerprint(root, lineup, game)
+        })
+    }
+}
 // Exclude local paths, music, HUD, controls, display options and player number.
 fn fingerprint(root: &Path, lineup: &Lineup, game: &Match) -> Result<u64> {
     let mut key = format!(
@@ -153,6 +51,20 @@ fn fingerprint(root: &Path, lineup: &Lineup, game: &Match) -> Result<u64> {
         }
     }
     for part in lineup.packs() {
+        if part == kumite_catalog::Part::Sc2 {
+            let mut fighters = Vec::new();
+            let mut styles = std::collections::BTreeSet::new();
+            for f in &game.fighters {
+                if let Fighter::Soul(guest) = f {
+                    fighters.push(guest.actor.slot);
+                    styles.insert(guest.actor.style.owner);
+                }
+            }
+            let stage = (lineup.stage.title == Title::Sc2).then(|| lineup.stage.name.parse()).transpose()?;
+            let pack = load::assets(root, Title::Sc2);
+            let digest = sc2::network::assets_hash(&pack, "cross-sc2-v1", stage, &fighters, styles)?;
+            key.push_str(&format!("|sc2={digest:016x}"));
+        }
         if part == kumite_catalog::Part::Br3 {
             // Older guests keep stale guard and impact flags after recovery.
             key.push_str("|br3-contact=2");

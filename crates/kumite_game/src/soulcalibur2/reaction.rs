@@ -47,6 +47,9 @@ impl Blow {
         let hit = std::array::from_fn(|i| Response { index: usize::from(half(72 + 2 * i)), push: Force::read(&r[8 + 12 * i..]), launch: Force::read(&r[14 + 12 * i..]) });
         Self { hit, air: Force::read(&r[32..]), block: Force::read(&r[38..]), guard_ticks: usize::from(half(64)).min(60), targets: half(50) }
     }
+    pub(super) fn knocks_down(self, counter: bool, actor: &Actor) -> bool {
+        actor.style.reactions.select(self.hit[usize::from(counter)].index, 0).is_some_and(|(id, fall)| fall || matches!(id, 269..=284))
+    }
     pub fn accepts(self, actor: &Actor) -> bool {
         if actor.downed() {
             self.targets & 0x10 != 0
@@ -127,8 +130,26 @@ pub(super) struct ResponseState {
     pub height: f32,
     velocity: f32,
     floor: bool,
-    wall: bool,
+    pub(super) wall: bool,
     pub chain: u8,
+}
+impl ResponseState {
+    pub(super) fn wind(&mut self) {
+        if self.height > 0. {
+            self.velocity += 0.0018;
+        }
+    }
+    pub(super) fn boost(&mut self) {
+        self.drift *= 1.5;
+    }
+    pub(super) fn lift(&mut self) {
+        if self.height > 0. {
+            self.velocity = self.velocity.max(0.2);
+        }
+    }
+    pub(super) fn hash_fields(&self) -> impl std::hash::Hash {
+        (self.row, self.guard, self.drift.to_array().map(f32::to_bits), self.fall, self.height.to_bits(), self.velocity.to_bits(), self.floor, self.wall, self.chain)
+    }
 }
 pub(super) fn direction(facing: f32, away: Vec3) -> usize {
     let local = Quat::from_rotation_y(-facing) * -away;
@@ -275,6 +296,27 @@ impl Actor {
         }
         self.set(Action::Idle);
         false
+    }
+    pub(super) fn foreign_hit(&mut self, down: bool) {
+        self.set(Action::Hurt);
+        self.frame = 0;
+        self.paired = None;
+        self.response = ResponseState { row: Some(if down { LAND } else { 117 }), fall: down, ..Default::default() };
+    }
+    pub(super) fn knockout(&mut self) {
+        // Let authored tumbles and airborne motion play first. A light
+        // finishing blow may otherwise return the loser to standing idle.
+        if self.action == Action::Down || self.airborne() || self.response.floor {
+            return;
+        }
+        if self.action == Action::Hurt && (self.response.fall || self.frame < 7) && self.response.row.is_some() {
+            return;
+        }
+        let prev = self.pose();
+        self.set(Action::Hurt);
+        self.frame = 0;
+        self.prev = Some(prev);
+        self.response = ResponseState { row: Some(LAND), fall: true, drift: self.response.drift, ..Default::default() };
     }
     pub(super) fn wall_contact(&mut self, correction: Vec3) {
         if self.action != Action::Hurt || self.response.wall || correction.length_squared() < 0.000001 {

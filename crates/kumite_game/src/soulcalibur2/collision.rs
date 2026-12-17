@@ -78,6 +78,7 @@ struct Volume {
     radius: f32,
 }
 
+#[derive(Clone)]
 pub(super) struct Pose {
     body: Vec<Mat4>,
     weapon: Vec<Mat4>,
@@ -102,10 +103,32 @@ impl Pose {
             let matrix = if p.bone < 23 { self.body.get(p.bone - 2)? } else { self.weapon.get(p.bone - 23)? };
             Some(matrix.transform_point3(p.offset))
         };
-        Some(Volume { ends: [point(shape.ends[0])?, point(shape.ends[1])?], radius: shape.radius })
+        // Sword segments in the disc table are centre lines. Include the
+        // edge in both native and mixed bouts (Mitsurugi 2A needs 26 mm).
+        let radius = if shape.radius == 0. && shape.ends.iter().any(|p| p.bone >= 23) { 0.03 } else { shape.radius };
+        Some(Volume { ends: [point(shape.ends[0])?, point(shape.ends[1])?], radius })
     }
 }
 
+impl Pose {
+    pub(super) fn volumes(&self, actor: &Actor, previous: Option<&Self>, attack: Option<u32>) -> Vec<kumite_sim::crossover::Sweep> {
+        use kumite_sim::crossover::Sweep;
+        let rig = &actor.style.collision;
+        let shapes = if attack.is_some() { &rig.attacks } else { &rig.body };
+        let mut out = Vec::new();
+        for &shape in shapes.iter().filter(|s| attack.is_none_or(|mask| mask & s.mask != 0)) {
+            let Some(now) = self.place(shape) else { continue };
+            let old = previous.and_then(|p| p.place(shape)).unwrap_or(now);
+            let part = |i| Sweep { from: old.ends[i], to: now.ends[i], radius: now.radius.max(0.02) };
+            if now.ends[0] == now.ends[1] {
+                out.push(part(0))
+            } else {
+                out.extend(part(0).along(part(1)));
+            }
+        }
+        out
+    }
+}
 // Sweep relative to the moving defender. Attacking spheres have coincident
 // ends. A blade can pass entirely through a wrist between two rendered poses.
 fn sweep(prev: Volume, now: Volume, old_target: Vec3, target: Vec3, radius: f32) -> Option<Vec3> {
@@ -133,13 +156,7 @@ pub(super) fn contact(attacker: &Actor, defender: &Actor, mask: u32, prev: [Opti
     let [old_a, old_b] = [prev[0].unwrap_or(&a), prev[1].unwrap_or(&b)];
     let rig = &attacker.style.collision;
     for &shape in rig.attacks.iter().filter(|s| mask & s.mask != 0) {
-        let Some(mut end) = a.place(shape) else { continue };
-        // The weapon records store a center line. Give the swept blade a
-        // small contact envelope. At the US Practice spacing a zero-width
-        // Mitsurugi 2A passes about 26 mm below Taki's forearm sphere.
-        if shape.radius == 0. && shape.ends.iter().any(|p| p.bone >= 23) {
-            end.radius = 0.03;
-        }
+        let Some(end) = a.place(shape) else { continue };
         let start = old_a.place(shape).unwrap_or(end);
         for &ball in &defender.style.collision.body {
             if let Some(hit) = sweep(start, end, old_b.place(ball)?.ends[0], b.place(ball)?.ends[0], ball.radius) {

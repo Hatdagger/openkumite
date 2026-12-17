@@ -6,7 +6,7 @@ use anyhow::{ensure, Context, Result};
 use kumite_sim::input::Pad;
 
 pub(super) const GUARD: u8 = 8;
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(super) enum Motion {
     #[default]
     Standing,
@@ -17,14 +17,14 @@ pub(super) enum Motion {
     Crouching,
     Rising,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct Key {
     // Keypad relative to the opponent. 5 is neutral, 6 is forward.
     pub direction: u8,
     pub buttons: u8,
     pub motion: Motion,
 }
-#[derive(Default)]
+#[derive(Clone, Default, Hash)]
 pub(super) struct Input {
     buttons: u8,
     pub(super) direction: u8,
@@ -40,6 +40,9 @@ pub(super) struct Input {
 }
 
 impl Input {
+    pub(super) fn buttons(&self) -> u8 {
+        self.buttons
+    }
     pub fn read(&mut self, pad: Pad, facing: f32) -> Option<Key> {
         let buttons = pad.buttons & 15;
         let pressed = buttons & !self.buttons;
@@ -241,6 +244,25 @@ impl<'a> Scripts<'a> {
                 if !result.iter().any(|&(k, _)| k == key) {
                     result.push((key, row));
                 }
+            }
+        }
+        // A dash may test the chord immediately OR with the stick already
+        // neutral. Both success paths dispatch the same entry motion.
+        for w in self.get(base + 281)?.windows(78) {
+            if w[..10] != [0x8b, 0, 0x2c, 0x8b, 0, 0x4c, 0xa5, 1, 2, 0x28]
+                || w[12..16] != [0x8b, 0, 6, 0x8b]
+                || !matches!(w[16], 9 | 10)
+                || w[17..22] != [0, 0xa5, 1, 2, 0x29]
+                || w[24..30] != [0x8b, 0, 0x24, 0x8b, 0x10, 0]
+                || w[36..42] != w[12..18]
+                || w[72] != 0x8b
+                || w[75..] != [0x25, 7, 1]
+            {
+                continue;
+            }
+            let key = Key { motion: Motion::QuarterForward, direction: 6, buttons: w[16] };
+            if !result.iter().any(|&(k, _)| k == key) {
+                result.push((key, be(w, 73)));
             }
         }
         // Some disciplines dispatch the quarter circle to a movement

@@ -1,0 +1,17 @@
+{"fighters":[0,2],"arena":20,"frames":210,"cases":[
+  {"name": "5 A", "distance": 1.77, "pads": [[5, 5, 1, 5, 0]], "contacts": [[191, 117]], "damage": 13},
+  {"name": "5 B", "distance": 1.77, "pads": [[5, 5, 2, 5, 0]], "contacts": [[192, 141]], "damage": 17},
+  {"name": "5 K", "distance": 1.77, "pads": [[5, 5, 4, 5, 0]], "contacts": [[193, 31]], "damage": 14},
+  {"name": "6 B", "distance": 1.77, "pads": [[5, 6, 2, 5, 0]], "contacts": [[195, 161]], "damage": 24},
+  {"name": "6 K", "distance": 1.77, "pads": [[5, 6, 4, 5, 0]], "contacts": [[196, 35]], "damage": 23},
+  {"name": "4 B", "distance": 1.77, "pads": [[5, 4, 2, 5, 0]], "contacts": [[198, 213]], "damage": 42},
+  {"name": "4 K", "distance": 1.77, "pads": [[5, 4, 4, 5, 0]], "contacts": [[199, 294]], "damage": 24},
+  {"name": "2 A", "distance": 1.77, "pads": [[5, 2, 1, 5, 0]], "contacts": [[243, 133]], "damage": 12},
+  {"name": "2 B", "distance": 1.77, "pads": [[5, 2, 2, 5, 0]], "contacts": [[244, 141]], "damage": 17},
+  {"name": "2 K", "distance": 1.77, "pads": [[5, 2, 4, 5, 0]], "contacts": [[245, 286]], "damage": 23},
+  {"name": "3 A", "distance": 1.77, "pads": [[5, 3, 1, 5, 0]], "contacts": [[246, 213]], "damage": 21},
+  {"name": "3 B", "distance": 1.77, "pads": [[5, 3, 2, 5, 0]], "contacts": [[247, 269]], "damage": 33, "peak": [2.17, 0.04], "travel": [0.42, 0.06]},
+  {"name": "5 A+B", "distance": 1.77, "pads": [[5, 5, 3, 5, 0]], "contacts": [[307, 269], [308, 856]], "damage": 65, "peak": [3.145, 0.05], "travel": [1.043, 0.06]},
+  {"name": "1 A", "distance": 1.77, "pads": [[5, 1, 1, 5, 0]], "contacts": [[330, 286]], "damage": 42},
+  {"name": "2 A outside range", "distance": 2.03, "pads": [[1, 2, 1, 5, 0]], "contacts": [], "damage": 0}
+]}

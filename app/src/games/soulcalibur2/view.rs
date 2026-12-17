@@ -251,7 +251,13 @@ impl Skirt {
     }
 }
 
-struct Player {
+enum Source<'a> {
+    Local(&'a Fight, Option<Cut>),
+    Guest(u32, Option<&'a [Mat4]>),
+}
+pub(in crate::games) struct Player {
+    guest_voices: Option<super::voices::Bank>,
+    speech: f32,
     correctives: super::correctives::Correctives,
     hair: Hair,
     skirt: Skirt,
@@ -263,12 +269,14 @@ struct Player {
     root: std::path::PathBuf,
 }
 impl Player {
-    fn load(r: &Renderer, root: &Path, actor: &Actor, outfit: usize) -> Result<Self> {
+    pub(in crate::games) fn load(r: &Renderer, root: &Path, actor: &Actor, outfit: usize) -> Result<Self> {
         let slot = fighter_slot(actor.slot) + outfit;
         let bytes = record(root, 4, slot)?;
         let parts = sections(&bytes);
         let body = Object::read(r, &parts, 4, slot, false, false)?;
         Ok(Self {
+            guest_voices: None,
+            speech: 0.,
             hands: Hands::load(root).map_err(|e| log::warn!("Soulcalibur II hands: {e:#}")).ok(),
             correctives: super::correctives::Correctives::new(&body.model.joints, parts[0]),
             hair: Hair::new(&body.model),
@@ -280,15 +288,38 @@ impl Player {
             root: root.to_owned(),
         })
     }
-    fn pose(&mut self, r: &Renderer, actor: &Actor, floor: &[Patch], fight: &Fight, cut: Option<Cut>) -> Result<Framing> {
+    pub(in crate::games) fn load_guest(r: &Renderer, root: &Path, actor: &Actor, outfit: usize) -> Result<Self> {
+        let mut player = Self::load(r, root, actor, outfit)?;
+        player.guest_voices = Some(super::voices::Bank::read(root, actor.slot));
+        Ok(player)
+    }
+    pub(in crate::games) fn guest_voice(&self, guest: &kumite_game::soulcalibur2::guest::Guest, phase: kumite_game::crossover::Phase) -> Option<std::sync::Arc<[f32]>> {
+        self.guest_voices.as_ref()?.guest(guest, phase)
+    }
+    pub(in crate::games) fn prepare_guest(&mut self, r: &Renderer, guest: &kumite_game::soulcalibur2::guest::Guest, paired: Option<&[Mat4]>) -> Result<()> {
+        self.pose(r, &guest.actor, &[], Source::Guest(guest.tick, paired))?;
+        Ok(())
+    }
+    pub(in crate::games) fn meshes<'a>(&'a self, out: &mut Vec<&'a StaticMesh>) {
+        self.body.meshes(out);
+        if let Some(w) = &self.weapon {
+            w.meshes(out);
+        }
+    }
+    fn pose(&mut self, r: &Renderer, actor: &Actor, floor: &[Patch], src: Source<'_>) -> Result<Framing> {
+        let (local, cut, clock, paired) = match src {
+            Source::Local(f, c) => (Some(f), c, (f.round, f.time + f.finished), None),
+            Source::Guest(t, p) => (None, None, (0, t as usize), p),
+        };
         let style = actor.style.owner;
-        if self.weapon_style != Some(style) {
-            self.weapon = if style == 23 { None } else { Some(Object::actor(r, &self.root, fighter_slot(style) + 16, true)?) };
-            self.weapon_style = Some(style);
+        let weapon_slot = fighter_slot(style) + 16 + actor.style.weapon;
+        if self.weapon_style != Some(weapon_slot) {
+            self.weapon = if style == 23 { None } else { Some(Object::actor(r, &self.root, weapon_slot, true)?) };
+            self.weapon_style = Some(weapon_slot);
         }
         let mut world = actor.world();
         let mut ground = actor.position + Vec3::Y * actor.elevation;
-        let (frame, stamp) = if let Some(take) = cut
+        let (frame, stamp) = if let (Some(fight), Some(take)) = (local, cut)
             && let Some((seat, clip)) = take.clip(fight)
         {
             let frame = clip.sample(take.tick);
@@ -299,27 +330,39 @@ impl Player {
             ground = moved;
             (frame, (240 + seat as u8, take.tick))
         } else {
-            (actor.pose(), (fight.round, fight.time))
+            (actor.pose(), clock)
         };
         let mut matrices = frame.matrices(&self.body.model, world)?;
+        if let Some(adjusted) = paired.filter(|p| p.len() >= 21) {
+            let original = matrices.clone();
+            matrices[..21].copy_from_slice(&adjusted[..21]);
+            for i in 21..matrices.len() {
+                if let Some(j) = self.body.model.joints[i].parent {
+                    matrices[i] = matrices[j] * original[j].inverse() * original[i];
+                }
+            }
+        }
         let forward = world.z_axis.truncate();
         let resting = cut.is_none() && matches!(actor.action, Action::Idle | Action::Guard | Action::Crouch);
-        let lift = if actor.airborne() || actor.downed() {
+        let lift = if paired.is_some() || actor.airborne() || actor.downed() || actor.fall_distance > 0. {
             0.
         } else {
             self.feet.plant(&self.body.model, &mut matrices, ground.y, forward, resting, |p| {
-                let y = fight.floor_height(p)?;
+                let y = local.map_or(Some(ground.y), |f| f.floor_height(p))?;
                 Some(light::surface(floor, Vec3::new(p.x, y, p.z)).map_or(y, |(height, _)| height))
             })
         };
         world.w_axis.y += lift;
-        let performance = cut.and_then(|c| c.clip(fight)).map(|(_, anim)| anim);
+        let performance = cut.zip(local).and_then(|(c, f)| c.clip(f)).map(|(_, anim)| anim);
         if let Some(clip) = performance {
             clip.place_wrists(stamp.1, &self.body.model.joints, &mut matrices);
         }
         if let Some(hands) = &self.hands {
             hands.pose(&self.body.model.joints, &mut matrices, style, &frame, stamp.1, performance);
         }
+        let pain = if cut.is_none() && actor.action == Action::Hurt { 1. - (actor.frame as f32 / 15.).min(1.) } else { 0. };
+        let tick = cut.map_or(clock.1, |c| c.tick);
+        super::expression::apply(&self.body.model.joints, &mut matrices, tick + actor.slot * 47, if cut.is_some() { self.speech } else { 0. }, pain);
         self.correctives.pose(&mut matrices);
         self.skirt.pose(&mut matrices);
         ground.y = light::surface(floor, ground).map_or(ground.y, |(y, _)| y);
@@ -362,9 +405,19 @@ impl Preview {
         }
         Ok(Self { id, stage, light, polished })
     }
-    fn lighting(&self, camera: &mut Camera, tick: usize) {
+    pub(in crate::games) fn meshes(&self) -> Vec<&StaticMesh> {
+        let mut out = Vec::new();
+        self.stage.meshes(&mut out);
+        out
+    }
+    pub(in crate::games) fn lighting(&self, camera: &mut Camera, tick: usize) {
         camera.surface_tick = tick as u32;
-        let light = self.light.stage_light();
+        let mut light = self.light.stage_light();
+        if self.polished {
+            let pulse = super::scenery::flame_light(self.id, tick);
+            light.fill += Vec3::new(1., 0.6, 0.2) * pulse;
+            light.fill = light.fill.max(Vec3::ZERO);
+        }
         camera.light = Some(light);
         camera.reflection = (self.polished && self.id == 20).then_some(SHRINE_REFLECTION_PLANE);
         if let Some((colour, near, far)) = self.light.haze {
@@ -385,15 +438,24 @@ impl Preview {
         Ok(())
     }
 }
-pub struct Scene {
+pub(super) struct Scene {
     arena: Preview,
     players: [Player; 2],
     pub effects: Effects,
     shot: Option<Shot>,
+    disappeared: [bool; 2],
+    weapon_only: bool,
 }
 impl Scene {
     pub fn load(root: &Path, r: &Renderer, stage: Preview, fight: &Fight, outfits: [usize; 2]) -> Result<Self> {
-        Ok(Self { arena: stage, shot: None, effects: Effects::load(root, r)?, players: [Player::load(r, root, &fight.actors[0], outfits[0])?, Player::load(r, root, &fight.actors[1], outfits[1])?] })
+        Ok(Self {
+            arena: stage,
+            disappeared: [false; 2],
+            weapon_only: false,
+            shot: None,
+            effects: Effects::load(root, r)?,
+            players: [Player::load(r, root, &fight.actors[0], outfits[0])?, Player::load(r, root, &fight.actors[1], outfits[1])?],
+        })
     }
     fn performance(&mut self, r: &Renderer, fight: &Fight, cut: Cut) -> Result<Camera> {
         self.effects.begin();
@@ -401,7 +463,7 @@ impl Scene {
         let eased = t * t * (3. - 2. * t);
         let mut camera = if let Some((i, _)) = cut.clip(fight) {
             let actor = &fight.actors[i];
-            let body = self.players[i].pose(r, actor, &self.arena.stage.floor, fight, Some(cut))?;
+            let body = self.players[i].pose(r, actor, &self.arena.stage.floor, Source::Local(fight, Some(cut)))?;
             let ground = body.ground;
             let (turn, pitch) = cut.angles(fight, eased);
             let (eye, target, distance) = body.camera(turn, pitch, eased, r.aspect(), matches!(cut.shot, Shot::Entrance(_)));
@@ -424,9 +486,14 @@ impl Scene {
         self.arena.lighting(&mut camera, cut.tick);
         Ok(camera)
     }
-    pub fn prepare(&mut self, r: &Renderer, fight: &Fight, cut: Option<Cut>) -> Result<Camera> {
+    pub fn prepare(&mut self, r: &Renderer, fight: &Fight, cut: Option<Cut>, replay: Option<f32>, speech: f32) -> Result<Camera> {
         self.shot = cut.map(|c| c.shot);
+        self.weapon_only = cut.is_none() && fight.mission.as_ref().is_some_and(|m| m.hide_body());
+        self.disappeared = fight.actors.each_ref().map(|a| cut.is_none() && a.fall_distance > 4.5);
         if let Some(take) = cut {
+            if let Some((seat, _)) = take.clip(fight) {
+                self.players[seat].speech = speech;
+            }
             return self.performance(r, fight, take);
         }
         let [a, b] = fight.actors.each_ref().map(|p| p.position + Vec3::Y * p.elevation);
@@ -451,7 +518,7 @@ impl Scene {
         }
         // Reuse the two rendered poses. Some reaction clips contain their
         // own vertical travel without a simulated launch (e.g. row 346).
-        let mut pose = |i: usize| self.players[i].pose(r, &fight.actors[i], &self.arena.stage.floor, fight, None);
+        let mut pose = |i: usize| self.players[i].pose(r, &fight.actors[i], &self.arena.stage.floor, Source::Local(fight, None));
         let bodies = [pose(0)?, pose(1)?];
         let (focus, half_height) = Framing::fight_height(&bodies, target.y);
         target.y = focus;
@@ -459,18 +526,25 @@ impl Scene {
         // the camera backs away, and keep foreground walls out of the shot.
         let (distance, elevation, fov) = if shrine { (distance * 1.52, 0.50, 0.435) } else { (distance, 0.75, 0.66) };
         let distance = distance.max(half_height / (0.5_f32 * fov).tan() + 0.42);
-        let side = Quat::from_rotation_y(0.48 * arc) * side;
+        let angle = replay.map_or(0., |t| (t - 0.5) * 0.76);
+        let side = Quat::from_rotation_y(0.48 * arc + angle) * side;
         let eye = target + side * distance + Vec3::Y * (elevation + arc * 0.85);
         let mut cam = Camera::new(eye, target, fov);
         cam.gamma = true;
-        cam.clip = Some(((distance - 4.0).max(0.1), 10000.));
-        self.arena.lighting(&mut cam, fight.time);
+        // Allow space in front of both fighters, including a long weapon
+        // and the near end of the action when the replay camera turns.
+        let depth = side.dot(b - a).abs() * 0.5;
+        cam.clip = Some(((distance - depth - 2.25).max(0.1), 10000.));
+        self.arena.lighting(&mut cam, fight.time + fight.finished);
         let slope = self.arena.light.slope();
         let [ga, gb] = [a, b].map(|p| light::surface(&self.arena.stage.floor, p).map_or(p.y, |(y, _)| y));
         cam.shadow = Some(Shadow { toward: Vec3::new(slope.x, 1., slope.y), floor: ga.min(gb), colour: Vec3::ZERO, alpha: Some(0.54), around: Some([a, b]) });
         self.effects.begin();
         for (i, p) in self.players.iter().enumerate() {
             let actor = &fight.actors[i];
+            if actor.action == Action::Down && actor.fall_distance == 0. && actor.frame < 16 {
+                self.effects.dust(actor.position.with_y([ga, gb][i]), actor.frame, &cam);
+            }
             if let Some(hit) = &fight.impacts[i] {
                 self.effects.contact(i, hit, &p.body.model, &mut cam, r.aspect())?;
             }
@@ -492,7 +566,12 @@ impl Scene {
                 Some(Shot::Entrance(n) | Shot::Victory(n)) if i != n => continue,
                 _ => {}
             }
-            p.body.meshes(&mut meshes);
+            if self.disappeared[i] {
+                continue;
+            }
+            if !self.weapon_only || i == 0 || p.weapon.is_none() {
+                p.body.meshes(&mut meshes);
+            }
             if let Some(w) = &p.weapon {
                 w.meshes(&mut meshes);
             }

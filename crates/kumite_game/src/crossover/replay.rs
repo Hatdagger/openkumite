@@ -19,6 +19,7 @@ pub(super) enum Presentation {
     Virtua(Box<vf4::fight::Fighter>),
     Doa(Box<Doa2Shown>),
     BloodyRoar(Box<br3::State>),
+    Soul(Box<crate::soulcalibur2::guest::Guest>),
     Tobal(Box<crate::tobal2::fight::guest::Guest>),
     Psx(Box<psx::Display>),
 }
@@ -30,6 +31,7 @@ impl Presentation {
             Fighter::Tekken4(t) => Self::Tekken4(Box::new(t.crossover_snapshot())),
             Fighter::Virtua(v) => Self::Virtua(Box::new(v.fight.f[0].clone())),
             Fighter::Doa(d, _) => Self::Doa(Box::new(doa2_shown(&d.f))),
+            Fighter::Soul(b) => Self::Soul(b.clone()),
             Fighter::Tobal(b) => Self::Tobal(b.clone()),
             Fighter::Psx(b) => Self::Psx(Box::new(b.snapshot())),
             Fighter::BloodyRoar(b) => Self::BloodyRoar(Box::new(b.state.clone())),
@@ -49,6 +51,10 @@ impl Presentation {
                 }
             }
             (Self::Doa(a), Fighter::Doa(d, _)) => doa2_show(&mut d.f, **a),
+            (Self::Soul(a), Fighter::Soul(b)) => {
+                b.clone_from(a);
+                b.shift(position - b.position());
+            }
             (Self::Tobal(a), Fighter::Tobal(b)) => {
                 b.clone_from(a);
                 b.shift(position - b.position());
@@ -127,6 +133,7 @@ impl Match {
                 } else {
                     let position = match &s {
                         Presentation::BloodyRoar(b) => b.position,
+                        Presentation::Soul(b) => b.position(),
                         Presentation::Tobal(b) => b.position(),
                         Presentation::Psx(b) => b.place.position,
                         _ => Vec3::ZERO,

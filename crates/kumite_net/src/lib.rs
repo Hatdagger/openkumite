@@ -25,6 +25,8 @@ mod transport;
 pub const MAX_NAME: usize = 16;
 
 pub mod peers;
+#[cfg(all(not(target_arch = "wasm32"), feature = "runtime"))]
+pub mod recording;
 pub mod reliable;
 
 use kumite_sim::input::{Pad, TAG, TARGET};

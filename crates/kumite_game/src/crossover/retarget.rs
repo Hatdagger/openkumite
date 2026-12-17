@@ -256,6 +256,37 @@ impl Rig {
     pub fn doa2(c: &Character) -> Self {
         Self { kind: c.nodes.iter().map(|n| doa2(&n.name)).collect(), ..Self::character(c, None) }
     }
+    pub fn soul(b: &crate::soulcalibur2::guest::Guest) -> Self {
+        use Joint::*;
+        let joints = &b.actor.style.rig;
+        let parent: Vec<_> = joints.iter().map(|j| j.parent).collect();
+        let bind = ok_soulcalibur2_converter::model::world(joints).unwrap_or_else(|_| b.matrices());
+        let kind = [
+            Some(Waist),
+            Some(Chest),
+            None,
+            Some(Head),
+            Some(CollarL),
+            Some(ArmL),
+            Some(ElbowL),
+            Some(HandL),
+            Some(CollarR),
+            Some(ArmR),
+            Some(ElbowR),
+            Some(HandR),
+            Some(Hips),
+            Some(ThighL),
+            Some(KneeL),
+            Some(FootL),
+            Some(ToeL),
+            Some(ThighR),
+            Some(KneeR),
+            Some(FootR),
+            Some(ToeR),
+        ]
+        .to_vec();
+        Self { slots: Default::default(), order: order(&parent), parent, units: 1., bind, kind, torso_driver: None }
+    }
     pub fn tobal(b: &crate::tobal2::fight::guest::Guest) -> Self {
         use Joint::*;
         let units = crate::tobal2::fight::guest::UNIT;

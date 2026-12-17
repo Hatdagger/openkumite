@@ -117,6 +117,10 @@ impl Effects {
         let flare = if hit.guarded { [384, 128, 128, 128] } else { [256, 0, 128, 128] };
         self.sprite(origin, (right * cos + up * sin) * radius, (up * cos - right * sin) * radius, flare, heat.lerp(Vec3::ONE, 0.65).extend(fade));
         self.sprite(origin, right * radius, up * radius, [384, 0, 128, 128], heat.extend(0.43 * fade));
+        if hit.deflected {
+            let ring = 0.17 + age * 0.045;
+            self.sprite(origin, right * ring, up * ring, [384, 128, 128, 128], Vec4::new(0.26, 1., 0.74, fade));
+        }
         let cell = hit.age as usize;
         if !hit.guarded {
             self.sprite(origin, right * 0.44, up * 0.44, [cell % 4 * 64, cell / 4 * 64, 64, 64], Vec4::ONE);
@@ -137,6 +141,17 @@ impl Effects {
             }
         }
         Ok(())
+    }
+    pub fn dust(&mut self, p: Vec3, tick: usize, cam: &Camera) {
+        let axis = Vec3::Y.cross(cam.eye - p).normalize_or_zero();
+        let t = tick as f32 / 16.;
+        for i in 0..8 {
+            let angle = i as f32 * 2.4;
+            let (s, c) = angle.sin_cos();
+            let pt = p + Vec3::new(c, 0., s) * (0.18 + t * (0.32 + 0.14 * c)) + Vec3::Y * (0.035 + 0.105 * t);
+            let w = 0.085 + 0.17 * t;
+            self.sprite(pt, axis * w, Vec3::Y * w * 0.55, [384, 0, 128, 128], Vec4::new(0.77, 0.68, 0.53, 0.27 * (1. - t).powi(2)));
+        }
     }
     pub fn trail(&mut self, actor: &Actor, finished: usize) {
         let mut prev = None;

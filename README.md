@@ -24,7 +24,7 @@ storage and enough space for the converted files. Each device keeps its own copy
 | Bloody Roar 2 | **alpha** | PlayStation, USA (SCUS-94424) |
 | Bloody Roar 3 | **alpha** | PlayStation 2, USA (SLUS-20212) or Europe (SLES-50203) |
 | [Tobal 2](docs/tobal2.md) | **playable prototype**, Tournament, VS, Training, local and online 2v2, free-for-all and co-op Quest | PlayStation, Japan (SLPM-86033, tested with English v1.01b) |
-| [Soulcalibur II](docs/soulcalibur2.md) | **native prototype**, local Arcade, Versus, Practice, Watch, Time Attack, Survival, Team Battle and VS Team Battle. Includes ten CPU settings plus Auto, launchers, air combos, directional throws, animated torchlight, disc movies, fighter voices and 20 illustrated Arcade endings | PlayStation 2, USA (SLUS-20643) |
+| [Soulcalibur II](docs/soulcalibur2.md) | **native prototype**, Arcade, Versus with rollback, Practice, Watch, Time Attack, Survival, team modes, Weapon Master and Cross-fight. Includes replay, fighter voices and 20 illustrated Arcade endings | PlayStation 2, USA (SLUS-20643) |
 
 You can also [play Kasumi vs. Jenny or Bakuryu vs. Yoshimitsu](#experimental-crossover). [Two-player netplay](docs/crossover.md#two-player-netplay) is experimental.
 
@@ -570,6 +570,7 @@ profiles with measured poses across all nine Cross-fight games and marks gaps in
 Use [Game data](#assets) to convert the fighters’ games and the arena pack into one asset folder.
 **Game data → Unlock All Characters** defaults to **On** for every game.
 Turn it off to use each game's existing progression rules where available.
+[Soulcalibur II](docs/crossover.md#soulcalibur-ii) adds 24 roster slots and 41 arena records.
 Tobal 2 adds up to 200 fighters and 15 battle arenas to [Cross-fight](docs/crossover.md#tobal-2).
 Choose **Cross-fight** on the Game data screen. Two to four local players can browse fighters
 and outfits at the same time. Press **Start** on an extra controller during fighter select to join.
@@ -586,7 +587,7 @@ See [controls and local match rules](docs/crossover.md#local-play).
 For [two-player rollback](docs/crossover.md#two-player-netplay), select **Online** on the arena
 screen on both devices. Enter the same Matchbox server and room code, then host as P1 or join as P2.
 
-The original eight Cross-fight adapters can initiate and receive standing throws. Tobal 2 fighters can receive them. During a throw or hold,
+Nine Cross-fight games can initiate and receive standing throws. Tobal 2 fighters can receive them. During a throw or hold,
 the attacker's game directs the action and camera. Between throws, VF4 Evolution's
 camera follows both fighters. On uneven ground, foot IK bends each supporting
 leg and tilts the foot to match the surface. [See how it works](docs/crossover.md#throws-cameras-and-foot-placement).

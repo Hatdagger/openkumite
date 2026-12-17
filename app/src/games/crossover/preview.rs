@@ -3,6 +3,7 @@
 use super::*;
 
 enum Stage {
+    Soul(Box<sc2::view::Preview>),
     Tekken(Box<Scene>),
     Virtua(Box<vf4front::Arena>),
     Doa(Box<cage::Arena>),
@@ -18,6 +19,11 @@ impl Backdrop {
         let id = Choice::parse(key)?;
         let dir = load::assets(root, id.title);
         let (stage, center) = match id.title {
+            Title::Sc2 => {
+                let n = id.name.parse()?;
+                ensure!(kumite_game::soulcalibur2::STAGES.contains(&n), "invalid Soulcalibur II arena");
+                (Stage::Soul(Box::new(sc2::view::Preview::load(&dir, r, n, true)?)), Vec3::ZERO)
+            }
             Title::Tobal2 => (Stage::Tekken(Box::new(super::super::tobal2::frame::gpu::arena(r, &dir, id.name.parse()?)?)), Vec3::ZERO),
             Title::Ttt | Title::T4 => {
                 let n = id.name.parse()?;
@@ -91,6 +97,12 @@ impl Preview {
         let (mut cam, pair) = orbit(scene.center, (p.elapsed % (std::f64::consts::TAU / 0.16)) as f32);
         let ticks = (p.elapsed * 60.) as u64;
         let (sky, statics) = match &mut scene.stage {
+            Stage::Soul(s) => {
+                cam.gamma = true;
+                cam.clip = Some((0.1, 10000.));
+                s.lighting(&mut cam, ticks as usize);
+                (vec![], s.meshes())
+            }
             Stage::Tekken(s) => {
                 stage_view(&mut cam, s, pair, false);
                 scene_lighting(&mut cam, s);

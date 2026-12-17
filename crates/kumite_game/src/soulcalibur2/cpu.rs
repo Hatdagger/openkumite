@@ -168,7 +168,7 @@ impl Library {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Brain {
     playing: Option<(usize, usize)>,
     recent: [Option<usize>; 2],
@@ -345,6 +345,7 @@ impl Brain {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Opponents {
     profile: usize,
     brains: [Brain; 2],

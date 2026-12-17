@@ -145,7 +145,7 @@ fn battle(p: &Painter, screen: Rect, fight: &Fight, art: &[TextureHandle], run: 
     };
     text(p, at(inset - half, 14.), 17. * s, &desc, C::WHITE);
 }
-fn practice(p: &Painter, screen: Rect, fight: &Fight, marks: [Option<glam::Vec2>; 2]) {
+fn practice(p: &Painter, screen: Rect, fight: &Fight, training: &super::practice::Training, marks: [Option<glam::Vec2>; 2]) {
     let s = (screen.width() / 640.).min(screen.height() / 448.);
     let half = (screen.width() * 0.5 / s).min(448.);
     let at = |x: f32, y: f32| pos2(screen.center().x + x * s, screen.top() + y * s);
@@ -168,7 +168,18 @@ fn practice(p: &Painter, screen: Rect, fight: &Fight, marks: [Option<glam::Vec2>
     label(left + 96., 74., 16., &fight.combo_damage.to_string(), C::WHITE);
     label(half - 193., 14., 18., "P R A C T I C E", C::WHITE);
     label(half - 292., 37., 17., "FREE STYLE", GOLD);
-    label(half - 292., 58., 17., "STAND NORMAL", C::WHITE);
+    label(half - 292., 58., 17., training.name(), C::WHITE);
+    if training.hits > 1 {
+        label(left + 6., 104., 18., &format!("{} HITS", training.hits), GOLD);
+    }
+    for (i, key) in training.history.iter().enumerate() {
+        label(left + 6., 128. + 19. * i as f32, 15., key, if i == 0 { GOLD } else { C::WHITE });
+    }
+    if let kumite_game::soulcalibur2::Action::Strike(id) = fight.actors[0].action {
+        let a = &fight.actors[0].style.strikes[id];
+        label(half - 292., 80., 15., &format!("FRAME {} / {}    ACTIVE {}–{}", fight.actors[0].frame, a.duration, a.start, a.end), cyan);
+    }
+
     for (hit, point) in fight.impacts.iter().zip(marks) {
         let (Some(hit), Some(point)) = (hit, point) else { continue };
         if hit.guarded {
@@ -213,6 +224,13 @@ pub fn paint(game: &mut Game, ctx: &egui::Context) -> Result<()> {
     let rect = |x, y, w, h| Rect::from_center_size(at(x, y), vec2(w, h) * s);
     let label = |x, y, sz, m: &str, col| text(&p, at(x, y), sz * s, m, col);
     let uv = Rect::from_min_max(pos2(0., 0.), pos2(1., 1.));
+    if let Some((_, progress)) = game.replay.current() {
+        label(640., 58., 28., "REPLAY", GOLD);
+        p.rect_filled(rect(640., 656., 380., 3.), 0., EDGE);
+        p.rect_filled(rect(450. + 190. * progress, 656., 380. * progress, 3.), 0., GOLD);
+        label(640., 683., 18., if game.paused { "PAUSED" } else { "START    SKIP" }, C::WHITE);
+        return Ok(());
+    }
     if let Some(fight) = &game.fight {
         if let Some(cut) = game.cut {
             use super::Shot;
@@ -231,6 +249,26 @@ pub fn paint(game: &mut Game, ctx: &egui::Context) -> Result<()> {
             } else {
                 p.rect_filled(rect(640., 665., 1280., 110.), 0., C::from_black_alpha(146));
                 label(640., 659., 40., title, GOLD);
+            }
+            if cut.shot == Shot::Arena {
+                let t = (progress * 5.).clamp(0., 1.);
+                let dx = (1. - t).powi(3) * 440.;
+                let exit = ((progress - 0.78) * 5.).clamp(0., 1.).powi(2) * 390.;
+                for (i, &slot) in game.picks.iter().enumerate() {
+                    let sign = if i == 0 { -1. } else { 1. };
+                    let x = 640. + sign * (417. + dx + exit);
+                    let (id, crop) = game.art.face(&game.root, ctx, slot)?;
+                    let panel = rect(x, 316., 270., 202.);
+                    p.rect_filled(panel.expand(3. * s), 2., EDGE);
+                    p.image(id, panel, crop, C::WHITE);
+                    p.rect_filled(rect(x, 445., 276., 52.), 1., C::from_black_alpha(218));
+                    label(x, 444., 29., &game.names[slot], TEAM[i]);
+                }
+                let alpha = (t * (1. - exit / 390.) * 255.) as u8;
+                if alpha > 0 {
+                    p.rect_filled(rect(640., 347., 110., 77.), 5., C::from_black_alpha(alpha / 2));
+                    label(640., 343., 54., "VS", C::from_rgba_unmultiplied(255, 216, 134, alpha));
+                }
             }
             let hold = cut.holding(fight);
             if let Shot::Victory(i) = cut.shot {
@@ -255,12 +293,47 @@ pub fn paint(game: &mut Game, ctx: &egui::Context) -> Result<()> {
             return Ok(());
         }
         if fight.training {
-            practice(&p, screen, fight, game.scene.as_ref().map(|scene| scene.effects.marks).unwrap_or_default());
+            practice(&p, screen, fight, &game.training, game.scene.as_ref().map(|scene| scene.effects.marks).unwrap_or_default());
         } else {
             let art = game.art.battle(&game.root, ctx)?;
             battle(&p, screen, fight, art, &game.series);
+            if let Some(m) = &fight.mission {
+                let hint = if m.id == 0 {
+                    format!("TRAINING      {}", ["A", "B", "K", "G", "A+G", "B+G", "CLEAR"][m.exercise.min(6)])
+                } else if m.wall_goal() || m.air_goal() {
+                    format!("{} COMBO HITS    {}", if m.wall_goal() { "WALL" } else { "AIR" }, m.goal_hits)
+                } else if m.id % 58 == 3 {
+                    format!("{} / 20 HITS", m.hits)
+                } else if m.id % 58 == 10 || m.id == 91 {
+                    format!("BOMB    P{}", m.bomb + 1)
+                } else {
+                    format!("BATTLE  {} / {}", game.campaign.wave + 1, kumite_game::soulcalibur2::master::waves(m.id))
+                };
+                label(640., 131., 22., &hint, GOLD);
+            }
         }
-        if game.paused {
+        if game.paused && fight.training {
+            let t = &game.training;
+            let rows = super::practice::ROWS;
+            p.rect_filled(rect(640., 360., 828., 590.), 6., C::from_black_alpha(229));
+            label(640., 111., 34., "COMMAND LIST", GOLD);
+            label(640., 157., 23., &format!("‹    OPPONENT     {}    ›", t.name()), C::WHITE);
+            for (x, heading) in [(430., "INPUT"), (650., "ACTIVE"), (807., "LENGTH"), (952., "DAMAGE")] {
+                label(x, 207., 20., heading, GOLD);
+            }
+            for (i, action) in t.moves.iter().skip(t.page * rows).take(rows).enumerate() {
+                let y = 246. + i as f32 * 36.;
+                if i % 2 == 0 {
+                    p.rect_filled(rect(640., y, 784., 34.), 0., EDGE);
+                }
+                label(430., y, 20., &action.input, C::WHITE);
+                label(650., y, 20., &format!("{}–{}", action.first, action.last), C::WHITE);
+                label(807., y, 20., &action.duration.to_string(), C::WHITE);
+                label(952., y, 20., &action.damage.to_string(), C::WHITE);
+            }
+            label(640., 578., 20., &format!("UP / DOWN     PAGE {} / {}", t.page + 1, t.moves.len().div_ceil(rows)), GOLD);
+            label(640., 619., 20., "A   RESET POSITION         START   RESUME         BACK   LEAVE", C::WHITE);
+        } else if game.paused {
             label(640., 340., 56., "PAUSE", GOLD)
         } else if let Some(winner) = fight.result {
             let msg = if winner == 2 {
@@ -313,7 +386,7 @@ pub fn paint(game: &mut Game, ctx: &egui::Context) -> Result<()> {
         Screen::Mode => {
             label(640., 72., 38., "MODE SELECT", GOLD);
             for (i, mode) in Mode::ALL.into_iter().enumerate() {
-                let y = 151. + i as f32 * 58.;
+                let y = 135. + i as f32 * 54.;
                 let selected = mode == game.mode;
                 let frame = rect(640., y, 495., 51.);
                 p.rect_filled(frame, 2., if selected { GOLD } else { EDGE });
@@ -325,6 +398,7 @@ pub fn paint(game: &mut Game, ctx: &egui::Context) -> Result<()> {
                 Mode::Versus => "Two players  ·  Local match",
                 Mode::Practice => "Practice  ·  Unlimited time",
                 Mode::Watch => "Watch two CPU opponents",
+                Mode::WeaponMaster => "Choose a fighter, clear missions and collect weapons",
                 Mode::TimeAttack => "Clear eight stages as quickly as possible",
                 Mode::Survival => "Defeat consecutive opponents with one life bar",
                 Mode::Team => "Build a team of two or three and face eight CPU teams",
@@ -339,6 +413,51 @@ pub fn paint(game: &mut Game, ctx: &egui::Context) -> Result<()> {
                 let best = game.records.survival.first().map_or(0, |v| v.1);
                 label(640., 671., 19., &format!("BEST    {best} WINS"), GOLD);
             }
+        }
+        Screen::Master => {
+            use kumite_game::soulcalibur2::master::{chapter, number, price, PLACES};
+            let c = &game.campaign;
+            let hero = game.picks[0];
+            let profile = &c.profile;
+            let id = c.index;
+            let n = chapter(id);
+            let gold = profile.gold;
+            let items = &c.book.weapons[hero];
+            p.rect_filled(rect(640., 360., 1056., 650.), 4., C::from_black_alpha(197));
+            label(640., 85., 38., if c.shop { "WEAPON SHOP" } else { "WEAPON MASTER" }, GOLD);
+            label(640., 138., 23., &format!("{}       LV {}       {} EXP       {} GOLD", game.names[hero], profile.level(), profile.xp, gold), C::WHITE);
+            if c.shop {
+                for (i, item) in items.iter().enumerate() {
+                    let x = 403. + 474. * (i / 6) as f32;
+                    let y = 211. + 56. * (i % 6) as f32;
+                    let status = if i == profile.weapon(hero) {
+                        "EQUIPPED".into()
+                    } else if profile.owned(hero, i) {
+                        "OWNED".into()
+                    } else {
+                        format!("{} G", price(i))
+                    };
+                    let selected = c.item == i;
+                    p.rect_filled(rect(x, y, 458., 53.), 2., if selected { C::from_rgb(38, 75, 132) } else { EDGE });
+                    label(x, y - 11., if item.len() > 34 { 14. } else { 18. }, item, if selected { GOLD } else { C::WHITE });
+                    label(x, y + 11., 15., &status, GOLD);
+                }
+                label(640., 636., 20., "START    BUY / EQUIP           BACK    RETURN", C::WHITE);
+            } else {
+                let prefix = if id >= PLACES { "EXTRA MISSION" } else { "MISSION" };
+                label(640., 199., 26., &format!("{}    ·    {}", c.book.map[n], c.book.titles[n]), GOLD);
+                label(640., 246., 18., &format!("{prefix}   {}     ·     {}", number(id), if profile.done(id) { "CLEARED" } else { "AVAILABLE" }), C::WHITE);
+                label(640., 295., 34., &format!("‹    {}    ›", c.book.map[16 + id % PLACES]), GOLD);
+                let galley = p.layout(c.book.objectives[id].clone(), FontId::proportional(23. * s), C::WHITE, 827. * s);
+                p.galley(at(640., 386.) - galley.size() * 0.5, galley, C::WHITE);
+                if let Some(name) = items.get(profile.weapon(hero)) {
+                    label(640., 484., 20., &format!("EQUIPPED    {name}"), GOLD);
+                }
+                let completed = (0..2 * PLACES).filter(|&i| profile.done(i)).count();
+                label(640., 528., 20., &format!("{completed} / {}   MISSIONS COMPLETE", 2 * PLACES), C::WHITE);
+                label(640., 636., 20., "START    FIGHT         A    SHOP         BACK    FIGHTER", C::WHITE);
+            }
+            label(640., 580., 20., &c.message, GOLD);
         }
         Screen::TeamSize => {
             label(640., 110., 42., game.mode.label(), GOLD);
@@ -361,7 +480,7 @@ pub fn paint(game: &mut Game, ctx: &egui::Context) -> Result<()> {
                 let frame = rect(x, y, 108., 78.);
                 p.rect_filled(frame, 2., EDGE);
                 p.rect_filled(frame.shrink(2. * s), 1., INK);
-                if !super::roster::available(i, game.unlock_all) {
+                if !game.available(i) {
                     label(x, y, 26., "?", EDGE);
                     continue;
                 }

@@ -8,7 +8,84 @@ use anyhow::{ensure, Context, Result};
 use glam::Quat;
 use std::ops::RangeInclusive;
 
+// Two input predicates and a bounded jump to a second paired action.
+// The direction test and button test may appear in either order.
+#[derive(Clone, Copy)]
+struct Chain {
+    from: usize,
+    until: usize,
+    buttons: u8,
+    dirs: &'static [u8],
+    kind: usize,
+    switch: usize,
+}
+fn continuations(script: &[u8]) -> impl Iterator<Item = Chain> + '_ {
+    script.windows(75).enumerate().filter_map(|(at, w)| {
+        let be = |n: usize| u16::from_be_bytes([w[n], w[n + 1]]) as usize;
+        if w[..4] != [0x8b, 0, 8, 0x89] || w[6] != 0x89 || w[9..13] != [0xa5, 1, 3, 0x28] || w[63] != 0x8b || w[66] != 0x89 || be(67) != 0 || w[69] != 0x89 || w[72..] != [0x25, 7, 3] {
+            return None;
+        }
+        for (pos, offset) in [(13, 33), (25, 33), (31, 36), (37, 57), (49, 57), (55, 60), (61, 75)] {
+            if be(pos) != at + offset {
+                return None;
+            }
+        }
+        let test = |p: usize| {
+            (w[p] == 0x8b && w[p + 3] == 0x8b && w[p + 6..p + 10] == [0xa5, 1, 2, 0x28] && w[p + 12..p + 16] == [0x89, 0, 1, 0x2a] && w[p + 18..p + 22] == [0x89, 0, 0, 0x28])
+                .then_some((be(p + 1), be(p + 4)))
+        };
+        let (button, dir) = match (test(15)?, test(39)?) {
+            ((6, b), d) | (d, (6, b)) => (b, d),
+            _ => return None,
+        };
+        let buttons = match button {
+            1 | 2 => button as u8,
+            0x300 | 0x600 => (button >> 8) as u8,
+            _ => return None,
+        };
+        let dirs: &'static [u8] = match dir {
+            (0x24, 0x2002) => &[2],
+            (0x2c, 0x33) => &[4, 6],
+            (0x2c, 0x3b) => &[4, 1, 2, 3, 6],
+            (0x2c, 0x4c) => &[2, 3, 6],
+            (0x2c, 0x4d) => &[2, 1, 4],
+            _ => return None,
+        };
+        (be(4) <= be(7) && be(7) <= be(70) && be(70) <= 600).then_some(Chain { from: be(4), until: be(7), buttons, dirs, kind: be(64), switch: be(70) })
+    })
+}
+#[derive(Clone, Default, Hash)]
+struct Follow {
+    directions: [u8; 5],
+    age: u8,
+    buttons: u8,
+    pending: Option<(usize, usize)>,
+}
+impl Follow {
+    fn read(&mut self, pad: Pad, facing: f32, tick: usize, chain: &[Chain]) -> Option<usize> {
+        let forward = (i8::from(pad.right) - i8::from(pad.left)) * if facing < 0. { -1 } else { 1 };
+        let d = (5 + forward + 3 * (i8::from(pad.up) - i8::from(pad.down))) as u8;
+        self.age = self.age.saturating_add(1);
+        if self.age > 12 {
+            self.directions = [0; 5];
+        }
+        if d != 5 && self.directions[4] != d {
+            self.directions.rotate_left(1);
+            self.directions[4] = d;
+            self.age = 0;
+        }
+        let buttons = pad.buttons & 15;
+        if self.pending.is_none() && buttons & !self.buttons != 0 {
+            self.pending =
+                chain.iter().find(|c| (c.from..=c.until).contains(&tick) && c.buttons == buttons && self.directions.ends_with(c.dirs) && d == c.dirs[c.dirs.len() - 1]).map(|c| (c.switch, c.kind));
+        }
+        self.buttons = buttons;
+        self.pending.filter(|(at, _)| tick >= *at).map(|(_, id)| id)
+    }
+}
 pub(super) struct Throw {
+    row: usize,
+    chains: Vec<Chain>,
     pub reach: Animation,
     pub(super) start: usize,
     // Some attacks switch into a paired animation only after a clean
@@ -16,7 +93,7 @@ pub(super) struct Throw {
     capture_range: Option<u16>,
     keys: Vec<Key>,
     escape: u8,
-    mask: u32,
+    pub(super) mask: u32,
     pub active: RangeInclusive<usize>,
     pair: [Animation; 2],
     damage: Vec<(usize, i32)>,
@@ -86,7 +163,7 @@ impl Throw {
             let damage = amount_schedule(script, half(power, 2 * id)?)?;
             let reach = load(half(moves, start * 96)?)?;
             ensure!(!active.is_empty() && *active.end() < reach.ticks, "invalid grab window");
-            Ok(Self { start, reach, mask, active, pair, damage, keys, escape, capture_range: None })
+            Ok(Self { row, chains: Vec::new(), start, reach, mask, active, pair, damage, keys, escape, capture_range: None })
         };
         let mut throws = Vec::new();
         // Record numbers 2 and 6 are the front pair. The flank and back
@@ -97,7 +174,7 @@ impl Throw {
         }
         // Command reaches dispatch the paired action via a local branch.
         // Keep keys for the same reach together and reject non-pair branches.
-        for start in first + 4..actions.len() {
+        for start in first + 2..actions.len() {
             let Some(contact) = reach(start) else { continue };
             let keys: Vec<_> = selectors.iter().filter_map(|&(key, n)| (n == start).then_some(key)).collect();
             // A stance reach can also dispatch one of the regular paired
@@ -113,10 +190,11 @@ impl Throw {
                 continue;
             };
             let id = half(&actions[row], 88)?;
-            if direct.is_none() && (!matches!(id, 0x1002 | 0x1006) || half(contact, 50)? != 0x81) {
+            let chained = continuations(scripts.get(row)?).next().is_some();
+            if direct.is_none() && (!matches!(id, 0x1002 | 0x1006) && !chained || half(contact, 50)? != 0x81) {
                 continue;
             }
-            let escape = if direct.map_or(id == 0x1006, |buttons| buttons & 2 != 0) { 2 } else { 1 };
+            let escape = if direct.map_or(id == 0x1006 || id == 0x100c, |buttons| buttons & 2 != 0) { 2 } else { 1 };
             throws.push(read(start, row, keys, escape).with_context(|| format!("special {start} -> {row}"))?);
         }
         // Read only unambiguous hit-confirmed branches. A local action
@@ -152,6 +230,27 @@ impl Throw {
             paired.capture_range = Some(range);
             throws.push(paired);
         }
+        let mut n = 0;
+        while n < throws.len() {
+            let row = throws[n].row;
+            for mut c in continuations(scripts.get(row)?) {
+                let Some(action) = actions.get(c.kind) else { continue };
+                if c.kind <= row || !(0x1002..0x1100).contains(&half(action, 88)?) {
+                    continue;
+                }
+                let dest = if let Some(id) = throws.iter().position(|t| t.row == c.kind) {
+                    id
+                } else {
+                    let start = throws[n].start;
+                    let next = read(start, c.kind, Vec::new(), 0).with_context(|| format!("throw chain {row} to {}", c.kind))?;
+                    throws.push(next);
+                    throws.len() - 1
+                };
+                c.kind = dest;
+                throws[n].chains.push(c);
+            }
+            n += 1;
+        }
         Ok(throws)
     }
     pub(super) fn resolve(throws: &[Self], key: Key) -> Option<usize> {
@@ -163,7 +262,9 @@ impl Throw {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Pair {
+    follow: Follow,
     attacker: usize,
     kind: usize,
     escape: u8,
@@ -171,6 +272,11 @@ pub(super) struct Pair {
     origin: Vec3,
     tick: usize,
     total: i32,
+}
+impl Pair {
+    pub(super) fn hash_fields(&self) -> impl std::hash::Hash {
+        (self.attacker, self.kind, self.escape, self.yaw.to_bits(), self.origin.to_array().map(f32::to_bits), self.tick, self.total, self.follow.clone())
+    }
 }
 const BREAK_TICKS: usize = 7;
 impl Fight {
@@ -184,6 +290,21 @@ impl Fight {
     pub(super) fn escape_window(&self, seat: usize) -> Option<(usize, u8)> {
         let p = self.pair.as_ref()?;
         (p.attacker != seat && p.tick < BREAK_TICKS && p.escape != 0).then_some((p.tick, p.escape))
+    }
+    pub(super) fn begin_guest_grab(&mut self, kind: usize, side: usize) {
+        let escape = if side == 3 { 0 } else { self.actors[0].style.throws[kind].escape };
+        let chosen = if side == 0 { kind } else { 1 + side };
+        self.training = true;
+        self.start_pair(0, chosen, escape, 0);
+    }
+    pub(super) fn shift_pair(&mut self, delta: Vec3) {
+        if let Some(p) = &mut self.pair {
+            p.origin += delta.with_y(0.);
+        }
+        for body in &mut self.actors {
+            body.position += delta.with_y(0.);
+            body.elevation += delta.y;
+        }
     }
     pub(super) fn try_grab(&mut self, input: [Pad; 2], previous: &[Option<super::collision::Pose>; 2]) {
         let mut attempts = [None; 2];
@@ -237,7 +358,7 @@ impl Fight {
             actor.queue = None;
             actor.swing.clear();
         }
-        self.pair = Some(Pair { attacker: i, kind, escape, yaw, origin, tick: 0, total });
+        self.pair = Some(Pair { follow: Follow::default(), attacker: i, kind, escape, yaw, origin, tick: 0, total });
         self.advance_pair(Default::default());
     }
     fn break_hold(&mut self) {
@@ -259,7 +380,19 @@ impl Fight {
             self.break_hold();
             return;
         }
-        let throw = &self.actors[i].style.throws[pair.kind];
+        let throws = &self.actors[i].style.throws;
+        if self.result.is_none()
+            && let Some(next) = pair.follow.read(input[i], -pair.yaw.sin(), tick, &throws[pair.kind].chains)
+        {
+            let root = throws[next].pair[0].sample(0).pose.root.with_y(0.);
+            pair.origin = self.actors[i].position - Quat::from_rotation_y(pair.yaw) * root;
+            pair.tick = 0;
+            pair.escape = 0;
+            pair.kind = next;
+            pair.follow = Follow { buttons: input[i].buttons, ..Default::default() };
+        }
+        let tick = pair.tick;
+        let throw = &throws[pair.kind];
         if tick >= throw.pair[0].ticks && tick >= throw.pair[1].ticks {
             // Face the opponent after a side swap. Preserve the outgoing
             // orientation in the first recovery pose in the new coordinate system.
@@ -294,7 +427,8 @@ impl Fight {
             let before = pos[n];
             let mut after = before;
             let prior = self.actors[i ^ n].position;
-            if self.arena.constrain(prior, &mut after).is_none() && (self.training || n == 0) {
+            // An external arena applies its own correction to both roles.
+            if !self.arena.external() && self.arena.constrain(prior, &mut after).is_none() && (self.training || n == 0) {
                 after = prior;
             }
             pair.origin += after - before;
@@ -310,7 +444,7 @@ impl Fight {
             actor.frame = tick;
             actor.paired = Some(frame);
         }
-        if damage > 0 {
+        if damage > 0 && self.result.is_none() {
             pair.total += damage;
             let victim = &mut self.actors[1 - i];
             if self.training && i == 0 {
@@ -332,7 +466,7 @@ impl Fight {
         }
         // A lifted victim can pass over a ledge and return. Check for a
         // ring-out at landing or release, never in the middle of a lift.
-        if !self.training && self.arena.height(pos[1]).is_none() && (release || (pair.total > 0 && self.actors[1 - i].pose().pose.root.y < 0.38)) {
+        if self.result.is_none() && !self.training && self.arena.height(pos[1]).is_none() && (release || (pair.total > 0 && self.actors[1 - i].pose().pose.root.y < 0.38)) {
             self.ring_out[1 - i] = true;
             self.actors[1 - i].life = 0;
         }
@@ -499,6 +633,61 @@ mod tests {
 
     #[test]
     #[ignore = "uses an exported US disc in OK_SC2"]
+    fn quarter_circle_reaches_start_from_live_inputs() -> Result<()> {
+        let root = std::path::PathBuf::from(std::env::var_os("OK_SC2").unwrap());
+        for (slot, buttons, row) in [(7, 9, 189), (7, 10, 188), (14, 10, 177)] {
+            let mut f = Fight::on_stage(&root, [slot, 2], 20)?;
+            f.training = true;
+            f.practice_distance(0.95)?;
+            for tick in 0..48 {
+                let input = Pad { down: tick < 2, right: (1..=2).contains(&tick), buttons: if tick == 2 { buttons } else { 0 }, ..Default::default() };
+                f.step([input, Pad::default()]);
+                if f.pair.is_some() {
+                    break;
+                }
+            }
+            let list = &f.actors[0].style.throws;
+            assert_eq!(f.pair.as_ref().map(|p| list[p.kind].row), Some(row), "slot {slot} buttons {buttons}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "uses an exported US disc in OK_SC2"]
+    fn chain_windows_advance_both_clips_and_expire() -> Result<()> {
+        let root = std::path::PathBuf::from(std::env::var_os("OK_SC2").unwrap());
+        for (slot, row, expected) in [(5, 175, 176), (7, 188, 190), (7, 189, 191), (14, 177, 178)] {
+            let mut f = Fight::on_stage(&root, [slot, 2], 20)?;
+            f.training = true;
+            let list = &f.actors[0].style.throws;
+            let id = list.iter().position(|t| t.row == row).with_context(|| format!("slot {slot} missing {row}"))?;
+            let c = list[id].chains[0];
+            assert_eq!(list[c.kind].row, expected);
+            f.start_pair(0, id, 0, 0);
+            let mut missed = f.clone();
+            for tick in 1..=c.switch {
+                let mut pad = Pad::default();
+                if tick > c.from
+                    && let Some(&d) = c.dirs.get(tick - c.from - 1)
+                {
+                    pad.left = matches!(d, 1 | 4);
+                    pad.right = matches!(d, 3 | 6);
+                    pad.down = d <= 3;
+                    if tick == c.from + c.dirs.len() {
+                        pad.buttons = c.buttons;
+                    }
+                }
+                f.step([pad, Pad::default()]);
+                missed.step(Default::default());
+            }
+            assert_eq!(f.pair.as_ref().map(|p| p.kind), Some(c.kind), "slot {slot} row {row}");
+            assert!(f.actors.iter().all(|a| a.paired.is_some() && a.frame == 0));
+            assert_ne!(missed.pair.as_ref().map(|p| p.kind), Some(c.kind));
+        }
+        Ok(())
+    }
+    #[test]
+    #[ignore = "uses an exported US disc in OK_SC2"]
     fn every_registered_pair_can_play_to_completion() -> Result<()> {
         let root = std::path::PathBuf::from(std::env::var_os("OK_SC2").unwrap());
         let mut count = 0;
@@ -511,7 +700,7 @@ mod tests {
                 let throw = &f.actors[0].style.throws[kind];
                 let damage = throw.damage.iter().map(|p| p.1).sum::<i32>();
                 let duration = throw.pair[0].ticks.max(throw.pair[1].ticks);
-                f.pair = Some(Pair { attacker: 0, kind, escape: 0, yaw: 0., origin: Vec3::ZERO, tick: 0, total: 0 });
+                f.pair = Some(Pair { follow: Follow::default(), attacker: 0, kind, escape: 0, yaw: 0., origin: Vec3::ZERO, tick: 0, total: 0 });
                 for _ in 0..=duration {
                     f.advance_pair(Default::default());
                     assert!(f.actors.iter().all(|p| p.position.is_finite() && p.pose().pose.root.is_finite()));

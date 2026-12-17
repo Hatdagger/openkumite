@@ -64,10 +64,11 @@ pub enum Mode {
     Team,
     VersusTeam,
     Practice,
+    WeaponMaster,
     Watch,
 }
 impl Mode {
-    pub const ALL: [Self; 8] = [Self::Arcade, Self::Versus, Self::TimeAttack, Self::Survival, Self::Team, Self::VersusTeam, Self::Practice, Self::Watch];
+    pub const ALL: [Self; 9] = [Self::Arcade, Self::Versus, Self::TimeAttack, Self::Survival, Self::Team, Self::VersusTeam, Self::Practice, Self::WeaponMaster, Self::Watch];
     pub fn team(self) -> bool {
         matches!(self, Self::Team | Self::VersusTeam)
     }
@@ -75,7 +76,7 @@ impl Mode {
         matches!(self, Self::Versus | Self::VersusTeam)
     }
     pub fn single(self) -> bool {
-        matches!(self, Self::Arcade | Self::TimeAttack | Self::Survival | Self::Team)
+        matches!(self, Self::Arcade | Self::TimeAttack | Self::Survival | Self::Team | Self::WeaponMaster)
     }
     pub fn one_round(self) -> bool {
         self.team() || self == Self::Survival
@@ -96,6 +97,7 @@ impl Mode {
             Self::Versus => "VERSUS",
             Self::Practice => "PRACTICE",
             Self::Watch => "WATCH",
+            Self::WeaponMaster => "WEAPON MASTER",
             Self::TimeAttack => "TIME ATTACK",
             Self::Survival => "SURVIVAL",
             Self::Team => "TEAM BATTLE",

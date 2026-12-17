@@ -4,7 +4,7 @@
 use super::commands::{Key, Motion};
 use std::ops::RangeInclusive;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Hash, Debug, PartialEq, Eq, Default)]
 pub(super) enum Trigger {
     #[default]
     Press,
@@ -15,7 +15,7 @@ pub(super) enum Trigger {
     Direction,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Hash, Debug, Default)]
 pub(super) struct Link {
     pub button: u8,
     pub from: usize,
@@ -39,9 +39,9 @@ impl Link {
             Trigger::Clock => true,
             Trigger::Direction => matches_dir(self.direction, direction),
             Trigger::Press => key.is_some_and(|k| k.buttons == self.button && matches_dir(self.direction, k.direction)),
-            Trigger::ReleasedAll => held & self.button == 0,
-            Trigger::Release => held & self.button != self.button,
-            Trigger::Hold => held & self.button == self.button,
+            Trigger::ReleasedAll => held & self.button == 0 && matches_dir(self.direction, direction),
+            Trigger::Release => held & self.button != self.button && matches_dir(self.direction, direction),
+            Trigger::Hold => held & self.button == self.button && matches_dir(self.direction, direction),
         }
     }
 }
@@ -341,7 +341,10 @@ pub(super) fn links(code: &[u8], stance: bool) -> impl Iterator<Item = Link> + '
                 Some(l)
             }
             Trigger::Press if b.timed || (stance && (b.terms == 1 || l.direction != 0)) => Some(l),
-            Trigger::Hold | Trigger::Release | Trigger::ReleasedAll if b.timed && l.direction == 0 => Some(l),
+            Trigger::Hold | Trigger::Release | Trigger::ReleasedAll if b.timed => Some(l),
+            // A stance can finish at a single fixed tick and start its
+            // reach from frame zero (both of Kilik's crouch-dash throws).
+            Trigger::Clock if stance && b.timed && l.from == l.until && l.from == l.switch && l.switch > 0 && l.enter == 0 => Some(l),
             Trigger::Clock if b.timed && (l.carry || (l.enter > 0 && l.enter == l.switch && l.from == l.enter)) => Some(l),
             _ => None,
         }
@@ -351,6 +354,16 @@ pub(super) fn links(code: &[u8], stance: bool) -> impl Iterator<Item = Link> + '
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn directed_charge_checks_the_current_stick_even_without_a_new_press() {
+        let mut link = Link { from: 4, until: 10, direction: 0x1008, button: 2, trigger: Trigger::Hold, ..Default::default() };
+        assert!(!link.matches(2, None, 2, 6, 0));
+        assert!(link.matches(6, None, 2, 6, 0));
+        assert!(!link.matches(6, None, 2, 4, 0));
+        link.trigger = Trigger::Release;
+        assert!(link.matches(10, None, 0, 6, 0));
+        assert!(!link.matches(10, None, 0, 4, 0));
+    }
     #[test]
     fn nested_direction_only_selects_inside_the_chord() {
         let mut code = [0x8b, 0, 6, 0x8b, 6, 0, 0xa5, 1, 2, 0x28, 0, 38, 0x8b, 0, 0x24, 0x8b, 0x10, 8, 0xa5, 1, 2, 0x28, 0, 31, 0x8b, 0, 45, 0x25, 7, 1, 8, 0x8b, 0, 38, 0x25, 7, 1, 8];
@@ -373,6 +386,18 @@ mod tests {
             assert!(!link.matches(0, None, held, 5, 0));
         }
         assert!(link.matches(0, None, 0, 5, 0));
+    }
+
+    #[test]
+    fn a_single_tick_stance_switch_can_restart_motion() {
+        let time = [0x8b, 0, 8, 0x89, 0, 7, 0xa5, 1, 2, 0x28, 0, 25];
+        let jump = [0x8b, 1, 234, 0x89, 0, 0, 0x89, 0, 7, 0x25, 7, 3, 8];
+        let mut code = [&time[..], &jump].concat();
+        let l = links(&code, true).next().unwrap();
+        assert_eq!((l.from, l.until, l.switch, l.enter, l.row), (7, 7, 7, 0, 490));
+        assert!(links(&code, false).next().is_none());
+        code[20] = 8;
+        assert!(links(&code, true).next().is_none());
     }
 
     #[test]

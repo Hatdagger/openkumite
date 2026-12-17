@@ -2,15 +2,22 @@
 mod cinema;
 mod correctives;
 mod effects;
+mod expression;
 mod hair;
 mod hud;
 mod light;
+mod master;
+pub(super) mod network;
 mod performance;
 mod portrait;
-mod roster;
+mod practice;
+mod replay;
+pub(super) mod roster;
 mod scenery;
+#[cfg(not(target_arch = "wasm32"))]
+mod stream;
 use performance::{Cut, Shot};
-mod view;
+pub(super) mod view;
 mod voices;
 use super::native::{Host, Runtime};
 use crate::menu::Key;
@@ -35,6 +42,7 @@ enum Screen {
     Title,
     Mode,
     TeamSize,
+    Master,
     Roster,
     Arena,
     Fight,
@@ -47,6 +55,7 @@ pub(crate) struct Game {
     names: Vec<String>,
     screen: Screen,
     mode: Mode,
+    campaign: master::Campaign,
     cpu_level: usize,
     picks: [usize; 2],
     unlock_all: bool,
@@ -55,6 +64,11 @@ pub(crate) struct Game {
     ready: [bool; 2],
     stage: usize,
     fight: Option<Fight>,
+    net: Option<network::Versus>,
+    #[cfg(not(target_arch = "wasm32"))]
+    stream: Option<stream::Stream>,
+    replay: replay::Replay,
+    training: practice::Training,
     scene: Option<view::Scene>,
     cut: Option<Cut>,
     preview: Option<view::Preview>,
@@ -65,7 +79,8 @@ pub(crate) struct Game {
     team_size: usize,
     new_record: bool,
     records: crate::save::Records,
-    sounds: [Option<Arc<[f32]>>; 3],
+    announcer: voices::Announcer,
+    sounds: [Option<Arc<[f32]>>; 8],
     voices: [voices::Bank; 2],
     name: Option<Arc<[f32]>>,
     cue: Option<usize>,
@@ -75,7 +90,7 @@ pub(crate) struct Game {
 }
 // The first eight slots are full-detail costumes. The next eight contain
 // their low-detail counterparts, which do not belong in the picker.
-fn costume_count(root: &Path, fighter: usize) -> usize {
+pub(super) fn costume_count(root: &Path, fighter: usize) -> usize {
     let base = ok_soulcalibur2_converter::fighter_slot(fighter);
     (1..8).find(|i| !kumite_fs::exists(&root.join(format!("olk/4-{}.bin", base + i)))).unwrap_or(8)
 }
@@ -116,7 +131,9 @@ impl Game {
         } else {
             Screen::Title
         };
-        let mode = if flag("--vs-team") {
+        let mode = if flag("--weapon-master") {
+            Mode::WeaponMaster
+        } else if flag("--vs-team") {
             Mode::VersusTeam
         } else if flag("--team-battle") {
             Mode::Team
@@ -150,11 +167,17 @@ impl Game {
             cpu_level: cpu_level.unwrap_or_default(),
             picks,
             unlock_all,
+            campaign: master::Campaign::new(root)?,
             skip_intro: flag("--no-intro"),
             outfits,
             ready: [false; 2],
             stage,
             fight: None,
+            net: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            stream: None,
+            replay: Default::default(),
+            training: Default::default(),
             scene: None,
             cut: None,
             preview: None,
@@ -164,6 +187,7 @@ impl Game {
             team_size,
             series: Series::default(),
             new_record: false,
+            announcer: Default::default(),
             sounds: Default::default(),
             voices: Default::default(),
             name: None,
@@ -178,6 +202,30 @@ impl Game {
         }
         if game.screen == Screen::Roster {
             game.roster();
+        }
+        if mode == Mode::WeaponMaster {
+            if let Some(id) = opt("--mission") {
+                let number = id.parse::<usize>()?;
+                anyhow::ensure!(number > 0 && game.campaign.profile.open(number - 1), "mission is locked or out of range");
+                game.campaign.index = number - 1;
+            }
+            if !game.available(game.picks[0]) {
+                game.pick(0, 0);
+            }
+            if flag("--fight") {
+                game.mission_opponent();
+            } else if !flag("--select") {
+                game.screen = Screen::Master;
+            }
+        }
+        game.net = network::load(args, &game)?;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            game.stream = stream::Stream::open(args, &game)?;
+        }
+        if game.live() {
+            game.screen = Screen::Fight;
+            game.skip_intro = true;
         }
         Ok(game)
     }
@@ -198,14 +246,22 @@ impl Game {
             self.picks[seat] = pick.fighter;
             self.outfits[seat] = pick.outfit;
         }
-        let mut fight = Fight::on_stage(&self.root, self.picks, STAGES[self.stage])?;
+        let weapon = if self.mode == Mode::WeaponMaster { self.campaign.profile.weapon(self.picks[0]) } else { 0 };
+        let mut fight = Fight::equipped(&self.root, self.picks, STAGES[self.stage], [weapon, 0])?;
         fight.training = self.mode == Mode::Practice;
+        if fight.training {
+            self.training = practice::Training::new(&fight);
+        }
         fight.cpu_profile(self.cpu_level.checked_sub(1).unwrap_or(4 + self.series.cleared.min(5) as usize));
         if self.mode.one_round() {
             fight.target_wins = 1;
         }
         for (actor, life) in fight.actors.iter_mut().zip(self.series.life) {
             actor.life = life;
+        }
+        if self.mode == Mode::WeaponMaster {
+            fight.actors[0].life = self.campaign.life;
+            kumite_game::soulcalibur2::master::Challenge::start(&mut fight, self.campaign.index);
         }
         Ok(fight)
     }
@@ -216,17 +272,32 @@ impl Game {
         // Play the full entrance for fresh lineups, keeping rapid
         // replacement bouts and Survival streaks moving.
         self.cut = if self.skip_intro || self.series.current != [0, 0] || (self.mode == Mode::Survival && self.series.cleared > 0) { None } else { Cut::opening(self.mode, self.tick) };
+        self.announcer.reset();
         self.voices = self.picks.map(|slot| voices::Bank::read(&self.root, slot));
+        self.replay = Default::default();
         self.fight = Some(fight);
         self.scene = Some(scene);
         self.screen = Screen::Fight;
         self.paused = false;
         Ok(())
     }
+    fn live(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.stream.is_some() {
+            return true;
+        }
+        self.net.is_some()
+    }
     fn leave(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.stream = None;
+        }
         self.scene = None;
         self.cut = None;
         self.fight = None;
+        self.net = None;
+        self.replay = Default::default();
         self.voices = Default::default();
         self.paused = false;
         self.ready = [false; 2];
@@ -234,9 +305,12 @@ impl Game {
         self.series = Series::default();
         self.new_record = false;
     }
+    fn available(&self, id: usize) -> bool {
+        roster::available(id, self.unlock_all) || self.campaign.profile.unlocked(id)
+    }
     fn roster(&mut self) {
         for (i, default) in [0, 2].into_iter().enumerate() {
-            if !roster::available(self.picks[i], self.unlock_all) {
+            if !self.available(self.picks[i]) {
                 self.pick(i, default);
             }
         }
@@ -256,13 +330,7 @@ impl Game {
         self.ready[seat] = self.series.teams[seat].len() == self.team_size;
         if !self.ready[seat] {
             let cursor = roster::GRID.iter().position(|&id| id == pick.fighter).unwrap_or(0);
-            let next = roster::GRID
-                .iter()
-                .cycle()
-                .skip(cursor + 1)
-                .take(roster::GRID.len())
-                .copied()
-                .find(|&id| roster::available(id, self.unlock_all) && self.series.teams[seat].iter().all(|p| p.fighter != id));
+            let next = roster::GRID.iter().cycle().skip(cursor + 1).take(roster::GRID.len()).copied().find(|&id| self.available(id) && self.series.teams[seat].iter().all(|p| p.fighter != id));
             if let Some(id) = next {
                 self.pick(seat, id);
             }
@@ -305,6 +373,9 @@ impl Game {
         let Some(winner) = fight.result.filter(|&i| i < 2) else {
             return false;
         };
+        if self.mode == Mode::WeaponMaster {
+            return self.mission_result(winner == 0, fight.actors[0].life);
+        }
         let cleared = self.series.cleared;
         if !self.series.advance(winner, fight.actors[winner].life) {
             let finale = self.mode == Mode::Arcade && self.series.cleared == 8 && winner == 0;
@@ -382,6 +453,7 @@ impl Game {
                     self.screen = Screen::Title;
                 }
             }
+            Screen::Master => return self.master_menu(key),
             Screen::TeamSize => {
                 self.team_size = 2 + advance(self.team_size - 2, self.mode.max_team() - 1, 1);
                 if confirm {
@@ -415,7 +487,7 @@ impl Game {
                         self.outfits[seat] = (self.outfits[seat] + 1) % costume_count(&self.root, self.picks[seat]);
                         return false;
                     }
-                    self.pick(seat, roster::navigate(self.picks[seat], key, self.unlock_all));
+                    self.pick(seat, roster::navigate(self.picks[seat], key, |n| self.available(n)));
                     if confirm {
                         let chosen = self.picks[seat];
                         if self.mode.team() {
@@ -428,6 +500,12 @@ impl Game {
                             self.ready[seat] = true;
                         }
                         self.name = voices::name(&self.root, chosen, seat);
+                        if self.mode == Mode::WeaponMaster {
+                            self.campaign.shop = false;
+                            self.campaign.message.clear();
+                            self.screen = Screen::Master;
+                            return false;
+                        }
                         if self.mode.single() && self.ready[0] {
                             let mut opponent = (self.picks[0] + 2) % self.names.len();
                             if self.mode == Mode::Arcade {
@@ -460,10 +538,22 @@ impl Game {
                 }
             }
             Screen::Fight => {
+                if self.live() {
+                    if key == Key::Back || (confirm && self.fight.as_ref().is_some_and(|f| f.match_over() && f.finished > 55)) {
+                        self.leave();
+                    }
+                    return false;
+                }
                 if key == Key::Back {
                     self.leave()
                 } else if self.paused && key == Key::Start {
                     self.paused = false;
+                } else if self.paused && self.mode == Mode::Practice {
+                    if let Some(f) = &mut self.fight {
+                        self.training.key(key, f);
+                    }
+                } else if confirm && self.replay.skip() {
+                    return false;
                 } else if let (Some(cut), Some(fight)) = (self.cut, &self.fight) {
                     if cut.holding(fight) {
                         if confirm {
@@ -511,9 +601,18 @@ impl Game {
         }
         let size = r.size();
         let mut painted = Ok(());
-        let camera = if let (Some(fight), Some(scene)) = (&self.fight, &mut self.scene) { Some(scene.prepare(r, fight, self.cut)?) } else { None };
+        let camera = if let (Some(fight), Some(scene)) = (&self.fight, &mut self.scene) {
+            let (state, progress) = self.replay.current().map_or((fight, None), |(f, t)| (f, Some(t)));
+            let speech = self.cut.map_or(0., |c| voices::Bank::speech(&self.voices, c, state));
+            Some(scene.prepare(r, state, self.cut, progress, speech)?)
+        } else {
+            None
+        };
         let mut overlay = layer.run(win, size, |ctx| {
             painted = hud::paint(self, ctx);
+            if let Some(net) = &self.net {
+                net.draw(ctx);
+            }
             #[cfg(target_os = "android")]
             super::mobile::draw(_pads, ctx, size);
         });
@@ -530,7 +629,7 @@ impl Game {
 }
 // The stage records and S BGM banks are arranged in families. The music
 // selection within a family is provisional until the event tables are mapped.
-fn battle_music(stage: usize) -> usize {
+pub(super) fn battle_music(stage: usize) -> usize {
     match stage {
         20..=146 => 27 + (stage - 20) / 14,
         160 => 37,
@@ -542,7 +641,7 @@ fn battle_music(stage: usize) -> usize {
         _ => 55,
     }
 }
-fn music(root: &Path, id: usize, player: &mut kumite_audio::Audio) -> Result<()> {
+pub(super) fn music(root: &Path, id: usize, player: &mut kumite_audio::Audio) -> Result<()> {
     let path = root.join(format!("bgm/{id}.adx"));
     let data = kumite_fs::read(&path)?;
     let mut pcm = audio::adx(&data)?;
@@ -567,6 +666,7 @@ impl Play {
     pub fn new(root: &Path, args: &[String]) -> Result<Self> {
         let mut game = Game::new(root, args)?;
         game.sounds = voices::effects(root);
+        game.announcer = voices::Announcer::load(root);
         Ok(Host::create(game, crate::save::Records::load(&[], &[]).controls))
     }
 }
@@ -574,13 +674,13 @@ impl Runtime for Play {
     const TITLE: &'static str = "OpenKumite · Soulcalibur II";
     fn prepare(&mut self) {}
     fn blur(&mut self) {
-        if self.game.screen == Screen::Fight {
+        if self.game.screen == Screen::Fight && !self.game.live() {
             self.game.paused = true
         }
     }
     fn pressed(&mut self, c: KeyCode, _event: KeyEvent) {
         if let Some((side, key)) = self.controls.menu_key(c)
-            && (self.game.screen != Screen::Fight || matches!(key, Key::Start | Key::Back) || self.game.fight.as_ref().is_some_and(|f| f.match_over()))
+            && (self.game.screen != Screen::Fight || self.game.paused || matches!(key, Key::Start | Key::Back) || self.game.fight.as_ref().is_some_and(|f| f.match_over()))
         {
             self.command(side, key);
             return;
@@ -641,7 +741,7 @@ impl Runtime for Play {
                 } else {
                     match self.game.screen {
                         Screen::Title | Screen::Mode => 1,
-                        Screen::TeamSize | Screen::Roster | Screen::Arena => 2,
+                        Screen::Master | Screen::TeamSize | Screen::Roster | Screen::Arena => 2,
                         Screen::Fight => battle_music(STAGES[self.game.stage]),
                     }
                 };
@@ -674,6 +774,11 @@ impl Runtime for Play {
                 continue;
             }
             self.game.tick = self.game.tick.wrapping_add(1);
+            if !self.game.paused && self.game.replay.tick() {
+                self.tapped.clear();
+                continue;
+            }
+            let live = self.game.live();
             if let (Some(cut), Some(fight)) = (self.game.cut, &self.game.fight)
                 && !self.game.paused
             {
@@ -697,18 +802,51 @@ impl Runtime for Play {
                     self.game.series.elapsed = self.game.series.elapsed.saturating_add(1);
                 }
                 let before = fight.actors.each_ref().map(|p| (p.action, p.frame));
-                fight.step(input);
+                if fight.training {
+                    self.game.training.inputs(fight, &mut input);
+                }
+                if let Some(net) = &self.game.net
+                    && net.peer
+                {
+                    input[net.local()] = input[0];
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                let recorded = self.game.stream.as_mut().map(|s| s.step(&mut self.game.net, fight, input)).transpose()?;
+                #[cfg(target_arch = "wasm32")]
+                let recorded: Option<bool> = None;
+                let fresh = if let Some(advanced) = recorded {
+                    advanced
+                } else if let Some(net) = &mut self.game.net {
+                    net.step(fight, input)?
+                } else {
+                    fight.step(input);
+                    true
+                };
+                if !fresh {
+                    self.tapped.clear();
+                    continue;
+                }
+                if fight.training {
+                    self.game.training.after(fight);
+                }
+                if !live && !fight.training && !self.game.mode.timed() && !self.game.mode.team() {
+                    self.game.replay.capture(fight);
+                }
                 if let Some(a) = &mut self.audio {
+                    if let Some(pcm) = self.game.announcer.call(fight, self.game.net.as_ref().map_or(0, network::Versus::pending)) {
+                        a.pcm_voice(&pcm, Some(5));
+                    }
                     for (i, prev) in before.into_iter().enumerate() {
                         self.game.voices[i].battle(i, fight, prev, a);
                     }
                 }
                 // One sound per contact tick. A trade must not replay on every
                 // frame of the round-end hold.
-                if let Some(cue) = fight.impacts.iter().flatten().filter(|hit| hit.age == 0).map(|hit| if hit.guarded { 2 } else { 1 }).min() {
+                if let Some(cue) = fight.impacts.iter().flatten().filter(|hit| hit.age == 0).map(|hit| voices::effect_index(hit, fight.time)).max() {
                     self.game.cue = Some(cue);
                 }
-                if fight.finished == 58
+                if !live
+                    && fight.finished == 58
                     && fight.match_over()
                     && let Some(winner) = fight.result.filter(|&i| i < 2)
                     && (!self.game.mode.team() || self.game.series.remaining(1 - winner) == 1)
@@ -747,7 +885,10 @@ pub fn headless(root: &Path, args: &[String]) -> Result<()> {
     if let Some(player) = &mut game.cinema {
         player.load(false)?;
         anyhow::ensure!(!player.seek(n)?, "past end of cinematic");
-    } else if !args.iter().any(|s| matches!(s.as_str(), "--modes" | "--select" | "--title" | "--stages")) {
+    } else if !args.iter().any(|s| matches!(s.as_str(), "--modes" | "--select" | "--title" | "--stages" | "--map")) {
+        if game.mode == Mode::WeaponMaster {
+            game.mission_opponent();
+        }
         let mut f = game.start_bout()?;
         if let Some(distance) = arg("--distance") {
             f.practice_distance(distance.parse()?)?;
@@ -775,7 +916,42 @@ pub fn headless(root: &Path, args: &[String]) -> Result<()> {
         if game.cut.is_some() {
             game.voices = game.picks.map(|slot| voices::Bank::read(root, slot));
         }
-        for frame in 0..n {
+        let mut frame = 0;
+        let mut last = web_time::Instant::now();
+        while frame < n {
+            if game.live() {
+                let mut pads = [kumite_sim::input::Pad::default(); 2];
+                if args.iter().any(|a| a == "--net-demo") {
+                    pads[0].right = true;
+                    pads[1].left = true;
+                    pads[0].buttons = u8::from(frame % 26 == 0);
+                    pads[1].buttons = 2 * u8::from(frame % 41 == 0);
+                }
+                let tick = if let Some(stream) = &mut game.stream {
+                    let advanced = stream.step(&mut game.net, &mut f, pads)?;
+                    if matches!(stream,stream::Stream::Watch(r) if r.ended()) {
+                        break;
+                    }
+                    advanced
+                } else {
+                    game.net.as_mut().context("missing Versus connection")?.step(&mut f, pads)?
+                };
+                if tick {
+                    frame += 1;
+                    last = web_time::Instant::now();
+                }
+                anyhow::ensure!(last.elapsed().as_secs() < 45, "waiting for the other Soulcalibur II player timed out");
+                if !tick || game.net.as_ref().is_some_and(|net| net.peer) {
+                    std::thread::sleep(Duration::from_millis(16));
+                }
+                continue;
+            }
+            if args.iter().any(|s| s == "--instant-replay") && game.replay.tick() {
+                frame += 1;
+                continue;
+            }
+            let tick = frame;
+            frame += 1;
             if let Some(cut) = game.cut {
                 if cut.holding(&f) {
                     break;
@@ -784,13 +960,13 @@ pub fn headless(root: &Path, args: &[String]) -> Result<()> {
                 continue;
             }
             let mut input = if game.mode == Mode::Watch { [f.cpu(0), f.cpu(1)] } else { Default::default() };
-            if frame == 0 && throw != 0 {
+            if tick == 0 && throw != 0 {
                 input[0].buttons = throw;
             }
             if guard {
                 input[1].buttons = 8;
             }
-            if game.mode.timed() || game.mode.team() {
+            if game.mode.timed() || game.mode.team() || game.mode == Mode::WeaponMaster {
                 if args.iter().any(|s| s == "--cpu-demo") {
                     input = [f.cpu(0), f.cpu(1)];
                 } else if game.mode.single() {
@@ -800,10 +976,26 @@ pub fn headless(root: &Path, args: &[String]) -> Result<()> {
             if f.result.is_none() {
                 game.series.elapsed = game.series.elapsed.saturating_add(1);
             }
+            if f.training {
+                game.training.inputs(&mut f, &mut input);
+            }
             f.step(input);
+            if f.training {
+                game.training.after(&f);
+            }
+            if args.iter().any(|s| s == "--instant-replay") {
+                game.replay.capture(&f);
+            }
         }
-        eprintln!("Soulcalibur II · {n} frames · HP {} / {} · wins {:?}", f.actors[0].life, f.actors[1].life, f.wins);
+        if let Some(net) = &game.net {
+            eprintln!("{}", net.report(&f));
+        }
+        if game.stream.is_some() {
+            eprintln!("stream frame={frame} checksum={:016x}", f.checksum(network::fingerprint(&game)?));
+        }
+        eprintln!("Soulcalibur II · {frame} frames · HP {} / {} · wins {:?}", f.actors[0].life, f.actors[1].life, f.wins);
         game.screen = Screen::Fight;
+        game.paused = f.training && args.iter().any(|s| s == "--commands");
         game.fight = Some(f)
     }
     if let Some(path) = arg("--shot") {
@@ -865,6 +1057,29 @@ mod mode_tests {
         f.finished = 28;
     }
 
+    #[test]
+    #[ignore = "requires OK_SC2"]
+    fn weapon_master_roster_shop_and_retry_keep_the_fighter() -> Result<()> {
+        let mut g = game(Mode::WeaponMaster)?;
+        g.campaign.profile = Default::default();
+        g.campaign.index = 0;
+        g.choose(0, Key::Start);
+        assert!(g.screen == Screen::Master);
+        let hero = g.picks[0];
+        g.choose(0, Key::Button(0));
+        assert!(g.campaign.shop);
+        g.choose(0, Key::Down);
+        assert_eq!(g.campaign.item, 1);
+        g.choose(0, Key::Back);
+        assert!(g.choose(0, Key::Start));
+        load(&mut g)?;
+        assert_eq!(g.fight.as_ref().unwrap().mission.as_ref().unwrap().id, 0);
+        result(&mut g, 1, 40);
+        assert!(!g.next_bout());
+        assert!(g.screen == Screen::Master && !g.campaign.profile.done(0));
+        assert_eq!(g.picks[0], hero);
+        Ok(())
+    }
     #[test]
     #[ignore = "requires OK_SC2"]
     fn two_controllers_can_draft_and_replace_team_members() -> Result<()> {

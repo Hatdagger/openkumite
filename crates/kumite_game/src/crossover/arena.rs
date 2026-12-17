@@ -5,6 +5,11 @@ impl Match {
         if let Some(g) = &self.state.doa2_ground {
             return g.height(p.x, p.z);
         }
+        if let Some(ground) = &self.state.sc2_ground
+            && let Some(y) = ground.height(p)
+        {
+            return y;
+        }
         let y = self.state.spawn[seat].y;
         self.state.floor.as_ref().map_or(y, |f| f.under(p * 1000., y * 1000.) / 1000.)
     }
@@ -17,6 +22,25 @@ impl Match {
 
     pub(super) fn bound_position(&self, from: Vec3, mut to: Vec3) -> (Vec3, bool) {
         let mut contact = false;
+        if let Some(ground) = &self.state.sc2_ground {
+            let goal = to;
+            if ground.constrain(from, &mut to).is_none() {
+                // Shared matches are decided on health. Keep the root
+                // inside the walkable surface at open ring edges.
+                let mut low = from;
+                let mut high = to;
+                for _ in 0..12 {
+                    let mid = low.midpoint(high);
+                    if ground.height(mid).is_some() {
+                        low = mid;
+                    } else {
+                        high = mid;
+                    }
+                }
+                to = low;
+            }
+            contact = goal.distance_squared(to) > 1e-8;
+        }
         if self.state.enclosed || self.state.doa2_cage.is_some() {
             let corrected = if self.state.enclosed { self.vf().map_or(to, |v| v.setup.stage.crossover_wall_position(from, to, 0.35)) } else { self.cage_position(to) };
             if corrected.distance_squared(to) > 1e-8 {

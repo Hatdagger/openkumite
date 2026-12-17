@@ -131,6 +131,13 @@ pub struct NetPlay<T: 'static> {
 pub use crate::{INPUT_DELAY, MAX_PREDICTION};
 
 impl<T: 'static> NetPlay<T> {
+    /// Exclusive end of the simulated frames safe to send to a spectator.
+    pub fn committed(&self) -> i32 {
+        match &self.session {
+            Session::P2P(s) => s.confirmed_frame().saturating_add(1).clamp(0, self.frame),
+            Session::Sync(_) => self.frame,
+        }
+    }
     pub fn frame(&self) -> i32 {
         self.frame
     }
@@ -375,6 +382,18 @@ pub fn apply_with<G, T: Clone + 'static>(
     restore: impl Fn(&mut G, T) -> bool,
     step: &mut dyn FnMut(&mut G, &[Pad]),
 ) -> (usize, bool) {
+    apply_indexed(net, game, requests, save, restore, &mut |g, p, _| step(g, p))
+}
+
+/// Like apply_with, reporting the original simulation frame even when replaying a prediction.
+pub fn apply_indexed<G, T: Clone + 'static>(
+    net: &mut NetPlay<T>,
+    game: &mut G,
+    requests: Requests<T>,
+    save: impl Fn(&G) -> (T, u64),
+    restore: impl Fn(&mut G, T) -> bool,
+    step: &mut dyn FnMut(&mut G, &[Pad], i32),
+) -> (usize, bool) {
     let (mut advanced, mut fresh) = (0, false);
     for r in requests {
         match r {
@@ -390,7 +409,7 @@ pub fn apply_with<G, T: Clone + 'static>(
             GgrsRequest::AdvanceFrame { inputs } => {
                 net.input_frame.clear();
                 net.input_frame.extend(inputs.iter().map(|i| i.0.pad()));
-                step(game, &net.input_frame);
+                step(game, &net.input_frame, net.frame);
                 advanced += 1;
                 net.frame += 1;
                 fresh = net.frame > net.newest;

@@ -7,10 +7,7 @@ use kumite_catalog::Part;
 /// Only games with a Cross-fight controller are valid in the picker,
 /// in command-line lineups or in peer selections.
 pub fn titles() -> impl Iterator<Item = Title> {
-    Title::ALL.into_iter().filter(|title| match title {
-        Title::T3 | Title::Ttt | Title::T4 | Title::Vf4 | Title::Doa2 | Title::Br1 | Title::Br2 | Title::Br3 | Title::Tobal2 => true,
-        Title::Sc2 => false,
-    })
+    Title::ALL.into_iter()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,7 +39,7 @@ impl Lineup {
     }
     pub fn arena(stage: &str) -> Result<Choice> {
         let stage = Choice::parse(stage)?;
-        ensure!(matches!(stage.title, Title::Ttt | Title::T4 | Title::Vf4 | Title::Doa2 | Title::Tobal2), "unsupported crossover arena {stage:?}");
+        ensure!(matches!(stage.title, Title::Ttt | Title::T4 | Title::Vf4 | Title::Doa2 | Title::Tobal2 | Title::Sc2), "unsupported crossover arena {stage:?}");
         Ok(stage)
     }
     pub fn party(players: &[Choice], stage: &str) -> Result<Self> {
@@ -71,14 +68,11 @@ impl Lineup {
 mod tests {
     use super::*;
     #[test]
-    fn standalone_games_cannot_enter_cross_fight() -> Result<()> {
-        assert!(Title::ALL.contains(&Title::Sc2));
-        assert!(!titles().any(|game| game == Title::Sc2));
-        assert!(Choice::parse("sc2:TAKI").is_err());
-        assert!(Lineup::arena("sc2:48").is_err());
-        let guest = Choice { title: Title::Sc2, name: "TAKI".into() };
-        let players = [Choice::parse("t4:Paul")?, Choice::parse("br3:Yugo")?, guest];
-        assert!(Lineup::party(&players, "vf4:NOH").is_err());
+    fn soulcalibur_mixes_with_other_games() -> Result<()> {
+        let players = ["t4:Paul", "br3:Yugo", "sc2:TAKI", "vf4:AKI"].map(Choice::parse).into_iter().collect::<Result<Vec<_>>>()?;
+        let group = Lineup::party(&players, "sc2:48")?;
+        assert_eq!(group.packs(), [Part::T4, Part::Br3, Part::Sc2, Part::Vf4]);
+        assert_eq!(Lineup::new("sc2:TAKI", "t4:Paul", "sc2:20")?.stage.title, Title::Sc2);
         Ok(())
     }
     #[test]

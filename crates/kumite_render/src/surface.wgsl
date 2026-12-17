@@ -130,7 +130,18 @@ fn fs_layer(i: VsOut) -> @location(0) vec4<f32> {
     let cell = vec2(frame % grid.x, floor(frame / grid.x));
     let inset = 0.5 * grid / vec2<f32>(textureDimensions(tex));
     let local = select(i.uv, clamp(i.uv, inset, 1.0 - inset), grid > vec2(1.0));
-    let t = textureSample(tex, samp, (cell + local) / grid);
+    // Negative frame periods select continuous sheets. Confine displacement
+    // to the interior so that adjacent atlas cells never bleed through.
+    var uv = (cell + local) / grid;
+    if i.env.z < 0.0 {
+        let time = g.enhance.z / 60.0;
+        let a = 6.283185 * uv;
+        let ripple = vec2(sin(3.0*a.y + time*1.3) + cos(a.x - time), cos(a.x*4.0 + time*1.6));
+        let clouds = vec2(4.0*sin(0.12*time+a.y), 0.45*cos(time*0.2+a.x));
+        let boundary = smoothstep(vec2(0.0), vec2(0.05), min(fract(uv), 1.0-fract(uv)));
+        uv += select(ripple,clouds,i.env.z < -1.5)*boundary*0.005;
+    }
+    let t = textureSample(tex, samp, uv);
     let color = linear_to_srgb(t.rgb) * i.color.rgb * i.env.w;
     let alpha = t.a * clamp(i.color.a, 0.0, 1.0) * (1.0 - i.fog);
     return vec4(select(srgb_to_linear(color), color, g.gamma.x > 0.5), alpha);

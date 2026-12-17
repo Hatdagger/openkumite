@@ -31,7 +31,7 @@ pub fn complete(m: &Value, pack: &dyn Vfs) -> bool {
     let record = |group: usize, slot: usize| pack.exists(&format!("olk/{group}-{slot}.bin"));
     m["disc"] == SERIAL
         && m["format"] == 1
-        && [0, 5, 12, 20, 21].iter().all(|&i| record(2, i))
+        && [0, 1, 5, 12, 20, 21, 26, 241, 242, 399].iter().all(|&i| record(2, i))
         && record(4, 0)
         && kumite_catalog::SC2_STAGES.iter().all(|&stage| record(3, stage))
         && (0..FIGHTER_IDS.len()).all(|i| {

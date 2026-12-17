@@ -127,7 +127,9 @@ impl Doa2Body {
     }
 }
 
+use super::soulcalibur2 as sc2;
 enum Body {
+    Soul(Box<sc2::view::Player>),
     Tobal(Box<SkinnedModel>),
     Tekken(Box<SkinnedModel>),
     Virtua(Box<vf4front::SoloBody>),
@@ -139,6 +141,7 @@ enum Body {
 struct Runtime {
     net: Option<network::Network>,
     scene: Option<Scene>,
+    soul_arena: Option<Box<sc2::view::Preview>>,
     tag_sound: Option<tekken::sound::SoundData>,
     effect_sheets: HashMap<String, Option<Arc<kumite_render::Texture>>>,
     effect_root: PathBuf,
@@ -495,6 +498,13 @@ impl Runtime {
             if focus.is_some_and(|f| f != i) {
                 continue;
             }
+            if let (Fighter::Soul(guest), Body::Soul(skin)) = (actor(i), model(i))
+                && let Some(line) = skin.guest_voice(guest, g.phase)
+            {
+                audio.pcm(&line);
+                self.voice_count[i] += 1;
+                self.sound_count += 1;
+            }
             let (Fighter::Doa(x, _), Body::Doa(body)) = (actor(i), model(i)) else { continue };
             let Some(s) = &body.sounds else { continue };
             // the sounds the DOA2 side's move scripts asked for this frame (0x29CA40, at most 4)
@@ -640,6 +650,10 @@ impl Runtime {
             scene_lighting(&mut cam, scene);
         } else if let (Some(stage), Some(v)) = (&self.vf_stage, game.vf()) {
             stage.camera(&mut cam, pair, v.setup.stage.floor_y);
+        } else if let Some(stage) = &self.soul_arena {
+            stage.lighting(&mut cam, game.frame as usize);
+            cam.gamma = true;
+            cam.clip = Some((0.1, 10000.));
         }
         if let Some(shot) = &game.action_camera {
             let shot = shot.blend_from(cam.eye, cam.target, cam.fov_y);
@@ -742,6 +756,16 @@ impl Runtime {
                 framing::frame_bodies(&mut cam, r.aspect(), pair, points);
             }
         }
+        for (i, body) in self.bodies.iter_mut().chain(self.guests.iter_mut().map(|v| &mut v.0)).enumerate() {
+            if let Body::Soul(b) = body {
+                let fighter = self.party.as_ref().map_or_else(|| &game.fighters[i], |p| p.fighter(game, i));
+                if let Fighter::Soul(guest) = fighter {
+                    let paired = self.party.as_ref().and_then(|p| p.pose(game, i)).or_else(|| (i < 2).then(|| self.feet.pose(game, i)).flatten());
+                    b.prepare_guest(r, guest, paired)?;
+                }
+            }
+        }
+        let mut souls = Vec::new();
         let mut models = vec![];
         for (i, body) in self.bodies.iter().chain(self.guests.iter().map(|g| &g.0)).enumerate() {
             if self.party.as_ref().is_some_and(|p| p.out[i]) {
@@ -754,6 +778,7 @@ impl Runtime {
             let paired = self.party.as_ref().and_then(|p| p.pose(game, i)).or_else(|| self.feet.pose(game, i));
             match (body, f) {
                 (Body::Doa(b), Fighter::Doa(d, _)) => models.extend(b.draw(r, d, paired, cam.light.as_ref())),
+                (Body::Soul(b), Fighter::Soul(_)) => b.meshes(&mut souls),
                 (Body::Tobal(m), Fighter::Tobal(f)) => {
                     if let Some(matrices) = paired {
                         r.update_bones(m, matrices);
@@ -877,7 +902,9 @@ impl Runtime {
         }
         let particles =
             kumite_render::Particles { texture: &self.effect_texture, alpha: &alpha, additive: &add, flat_alpha: &[], flat_add: &[], soft_alpha: &soft, soft_add: &[], sheets: &sheets, under: &[] };
-        let (sky, statics) = if let Some(stage) = &mut self.doa_stage {
+        let (sky, mut statics) = if let Some(stage) = &self.soul_arena {
+            (vec![], stage.meshes())
+        } else if let Some(stage) = &mut self.doa_stage {
             (vec![], stage.meshes(r, &cam, self.names.each_ref().map(String::as_str), game.replay_age()))
         } else if let Some(stage) = &mut self.vf_stage {
             {
@@ -888,6 +915,7 @@ impl Runtime {
             let scene = scene.as_ref().context("crossover stage missing")?;
             (scene.sky.iter().collect::<Vec<_>>(), scene.statics.iter().collect::<Vec<_>>())
         };
+        statics.extend(souls);
         r.render_with(&cam, &sky, &statics, &models, Some(&particles), &[], Some(&mut ui))?;
         Ok(())
     }

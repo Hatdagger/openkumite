@@ -2,7 +2,7 @@
 
 Play a mixed match on desktop, Android or the web. Pick fighters from at least two games.
 All player slots accept Tekken 3, Tekken Tag Tournament, Tekken 4, Virtua Fighter 4 Evolution,
-Dead or Alive 2 Hardcore, Bloody Roar, Bloody Roar 2, Bloody Roar 3 and Tobal 2. Use a keyboard, controllers or touch controls. Either side can also be CPU controlled.
+Dead or Alive 2 Hardcore, Bloody Roar, Bloody Roar 2, Bloody Roar 3, Tobal 2 and Soulcalibur II. Use a keyboard, controllers or touch controls. Either side can also be CPU controlled.
 
 Open [Game data](../README.md#assets) in OpenKumite, or run `openkumite --game-data`.
 Convert your chosen games and arena into the same asset root. For example, a DOA2 fighter
@@ -42,6 +42,17 @@ openkumite --vf4-embu --embu-stage ttt --export-video embu --out show.mp4 --size
 The Tag sets use the enhanced look by default. Use `--look original` or an individual graphics option to override it. For a separate Tag export, add `--ttt-pack "$OK_TTT"` pointing at the pack or its `assets` directory. Omit `--embu-stage` to keep the Tekken 3 arena.
 
 Video export records one performance at 60 fps, including the music and the final fade. Use `--frames N` to record a shorter excerpt from the beginning. The example uses 4K. Without `--size` the export uses 1920×1080.
+
+## Soulcalibur II
+
+Install the [US PS2 pack](soulcalibur2.md). The picker reads the 24 roster slots, available costumes and Weapon Master unlocks. It lists 41 arena records including variants. In a mixed fight the common guard, punch, kick and fourth buttons map to G, A, K and B. The adapter uses the discipline's attack windows, animated weapon volumes and paired throw poses. The arena supplies the floor, walls, lighting and music. Cross-fight keeps its shared health rules and contains fighters at open SCII edges.
+
+Run these commands from the project root with `OPENKUMITE_ASSETS` set to the folder containing the packs. A party uses the exact roster slot and outfit identifiers from the picker.
+
+```sh
+target/release/openkumite --mode crossover --player sc2:TAKI --opponent t4:Paul:1 --stage sc2:20 --ai 2
+target/release/openkumite --mode crossover --player sc2:0:1 --opponent br3:URA:1 --player3 doa2:kasumi:00 --player4 vf4:DUR:1 --stage sc2:398 --teams --ai 2,3,4
+```
 
 ## Tobal 2
 
@@ -779,7 +790,7 @@ the coordinates of all 23 bone offsets per skeleton from the executable
 (table at 0x52ED40). Costumes, footwear and posture change the silhouette.
 The original skeleton sets each fighter's proportions.
 
-Run the full picker through the live loader with all nine converted packs
+Run the full picker through the live loader with all ten converted packs
 and a graphics device using the following command.
 
 ```
@@ -872,7 +883,7 @@ supported. Mapping the Evolution field lets forward taps select the converted
 
 ### Throws, cameras and foot placement
 
-All nine games can receive standing throws. Eight can initiate them, with Tobal 2 still pending. Once a throw connects,
+All ten games can receive standing throws. Nine can initiate them, with Tobal 2 still pending. Once a throw connects,
 one controller advances both roles on its own clock and supplies the damage
 events. The other fighter follows the partner's motion on their own skeleton.
 The adapter matches the hip sockets and limb directions while preserving bone
@@ -977,7 +988,7 @@ CPU match outcomes rather than counting only requested commands.
    [the shared loader](../app/src/games/crossover/load.rs). Load meshes and sounds before
    simulating. Add a representative fighter to the two integration matrices below.
 
-With all nine conversions and a GPU, set `OPENKUMITE_ASSETS` to the root above.
+With all ten conversions and a GPU, set `OPENKUMITE_ASSETS` to the root above.
 The mixed-match suite also reads `OK_CROSSOVER_ROOT`. Run these at the repository root.
 
 ```sh

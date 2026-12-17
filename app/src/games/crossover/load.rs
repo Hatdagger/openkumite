@@ -28,7 +28,16 @@ impl Loader<'_> {
         let dir = assets(root, title);
         let name = &choice.name;
         match title {
-            Title::Sc2 => anyhow::bail!("Soulcalibur II is available from the standalone launcher"),
+            Title::Sc2 => {
+                let names = kumite_game::soulcalibur2::data::roster(&dir)?;
+                let (name, outfit) = name.split_once(':').unwrap_or((name, "1"));
+                let id = name.parse::<usize>().ok().filter(|&i| i < names.len()).or_else(|| names.iter().position(|n| norm(n) == norm(name))).context("unknown Soulcalibur II fighter")?;
+                let outfit = outfit.parse::<usize>()?;
+                ensure!((1..=sc2::costume_count(&dir, id)).contains(&outfit), "unknown Soulcalibur II costume");
+                let guest = kumite_game::soulcalibur2::guest::Guest::load(&dir, id)?;
+                let skin = sc2::view::Player::load_guest(renderer, &dir, &guest.actor, outfit - 1)?;
+                Ok((Fighter::Soul(Box::new(guest)), Body::Soul(Box::new(skin)), names[id].clone()))
+            }
             Title::Tobal2 => {
                 use kumite_game::tobal2::fight::{catalog, guest::Guest, Pick};
                 let (who, outfit) = name.split_once(':').unwrap_or((name, "1"));
@@ -142,7 +151,7 @@ pub(super) fn assets(root: &Path, title: Title) -> PathBuf {
     if !cfg!(target_arch = "wasm32") && title == Title::T3 && !kumite_fs::exists(&p.join("assets/gamedata/roster.json")) && kumite_fs::exists(&root.join("gamedata/roster.json")) {
         return root.to_owned();
     }
-    if matches!(title, Title::Br1 | Title::Br2 | Title::Br3 | Title::Tobal2) {
+    if matches!(title, Title::Br1 | Title::Br2 | Title::Br3 | Title::Tobal2 | Title::Sc2) {
         p
     } else {
         p.join("assets")
@@ -184,6 +193,8 @@ impl Runtime {
                 "doa2:stage44".into()
             } else if kumite_fs::exists(&doa_root.join("models/stage/stage36.glb")) {
                 "doa2:stage36".into()
+            } else if picks.iter().any(|p| p.title == Title::Sc2) {
+                "sc2:20".into()
             } else if picks.iter().any(|p| p.title == Title::Tobal2) {
                 "tobal2:632".into()
             } else if installed(root, Title::Ttt) {
@@ -227,7 +238,20 @@ impl Runtime {
         let mut vf_arena = None;
         let mut spawn = None;
         let mut cage_number = None;
+        let mut soul_arena = None;
+        let mut soul_ground = None;
         let (scene, mut track, title) = match title_id {
+            Title::Sc2 => {
+                let dir = assets(root, title_id);
+                let stage = stage_name.parse::<usize>()?;
+                ensure!(kumite_game::soulcalibur2::STAGES.contains(&stage), "unknown Soulcalibur II arena");
+                let ground = kumite_game::soulcalibur2::arena::Arena::load(&dir, stage)?;
+                let x = ground.start_x();
+                spawn = Some([-x, x].map(|p| Vec3::X * p));
+                soul_ground = Some(Arc::new(ground));
+                soul_arena = Some(Box::new(sc2::view::Preview::load(&dir, &renderer, stage, true)?));
+                (None, None, format!("Soulcalibur II · {stage}"))
+            }
             Title::Tobal2 => {
                 let scene = super::super::tobal2::frame::gpu::arena(&renderer, &assets(root, title_id), stage_name.parse()?)?;
                 (Some(scene), None, format!("Tobal 2 · {stage_name}"))
@@ -314,6 +338,7 @@ impl Runtime {
         let bodies = [b0, b1];
         let mut game = Match::new([f0, f1], vf_arena, vf_code.is_some());
         game.floor = loader.floor;
+        game.sc2_ground = soul_ground;
         if title_id == Title::Tobal2 {
             game.ring_half_width = Some(kumite_game::tobal2::fight::EDGE * kumite_game::tobal2::fight::guest::UNIT);
         }
@@ -338,6 +363,9 @@ impl Runtime {
         let vf = game.vf().map(|v| &v.setup.stage);
         let mut positions = game.spawn;
         for p in &mut positions {
+            if let Some(g) = &game.sc2_ground {
+                p.y = g.height(*p).context("spawn outside Soulcalibur II arena")?;
+            }
             if let Some(g) = &game.doa2_ground {
                 p.y = g.height(p.x, p.z);
                 ensure!(p.y.is_finite(), "invalid DOA2 ground");
@@ -425,7 +453,13 @@ impl Runtime {
             audio::Audio::new()
         };
         if let Some(a) = &mut audio {
-            a.music(track.as_ref());
+            if let Some(stage) = &soul_arena {
+                if let Err(e) = sc2::music(&assets(root, Title::Sc2), sc2::battle_music(stage.id), a) {
+                    log::warn!("Soulcalibur II music unavailable: {e:#}");
+                }
+            } else {
+                a.music(track.as_ref());
+            }
         }
 
         log::info!("crossover-v1: {} vs {} on {title}; spawn {:?}", names[0], names[1], game.spawn);
@@ -439,6 +473,7 @@ impl Runtime {
         Ok(Self {
             net,
             scene,
+            soul_arena,
             tag_sound: sound,
             effect_sheets,
             effect_root,

@@ -23,6 +23,15 @@ pub(crate) fn party_progress(players: usize, online: bool) -> Option<String> {
 pub(crate) fn save_party(players: usize, online: bool, data: &str) {
     write(&format!("openkumite_tobal2_{}_{players}.json", if online { "host" } else { "local" }), data);
 }
+const WEAPON_MASTER: &str = "openkumite_weapon_master.json";
+pub(crate) fn load_weapon_master() -> kumite_game::soulcalibur2::master::Progress {
+    read(WEAPON_MASTER).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+pub(crate) fn save_weapon_master(progress: &kumite_game::soulcalibur2::master::Progress) {
+    if let Ok(s) = serde_json::to_string(progress) {
+        write(WEAPON_MASTER, &s);
+    }
+}
 const SC2: &str = "openkumite_save_sc2.json";
 const TOBAL2: &str = "openkumite_save_tobal2.json";
 pub const FILE: &str = "openkumite_save.json";

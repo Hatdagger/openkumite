@@ -10,6 +10,7 @@ mod native;
 pub(crate) mod soulcalibur2;
 pub(crate) mod tekken;
 pub(crate) mod tobal2;
+mod versus;
 pub(crate) mod virtua_fighter;
 
 use crate::gamepad::Gamepads;

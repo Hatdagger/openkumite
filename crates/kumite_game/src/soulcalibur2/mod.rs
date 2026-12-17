@@ -1,23 +1,28 @@
 //! Local Soulcalibur II simulation driven by PS2 motions and command records.
+mod checksum;
 mod collision;
 mod commands;
 mod cpu;
+mod finish;
 mod grapple;
 pub mod hands;
+pub mod master;
+pub mod practice;
 mod reaction;
 mod routes;
 use commands::{Input, GUARD};
 use data::Level;
-mod arena;
+pub mod arena;
 pub mod data;
 pub mod feet;
+pub mod guest;
 pub mod series;
 use anyhow::Result;
 use data::{Animation, Frame, Style};
 use glam::{Mat4, Quat, Vec3};
 pub use kumite_catalog::SC2_STAGES as STAGES;
 use kumite_sim::input::Pad;
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 pub const LIFE: i32 = 200;
 pub const LIMIT: usize = 60 * 50;
 
@@ -41,7 +46,7 @@ pub fn stage_direction(stage: usize, v: Vec3) -> Vec3 {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub enum Action {
     Idle,
     Advance,
@@ -62,16 +67,18 @@ pub enum Action {
     Down,
     GetUp,
 }
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Hash)]
 struct BufferedAttack {
     attack: usize,
     key: commands::Key,
     age: u8,
 }
+#[derive(Clone)]
 pub struct Actor {
+    pub fall_distance: f32,
     pub slot: usize,
-    pub style: Style,
-    other_styles: std::collections::VecDeque<Style>,
+    pub style: Arc<Style>,
+    other_styles: std::collections::VecDeque<Arc<Style>>,
     pub action: Action,
     pub frame: usize,
     pub life: i32,
@@ -90,24 +97,25 @@ pub struct Actor {
 }
 impl Actor {
     pub fn world(&self) -> Mat4 {
-        Mat4::from_rotation_translation(Quat::from_rotation_y(self.yaw), self.position + Vec3::Y * (self.elevation + self.style.rest_lift))
+        Mat4::from_rotation_translation(Quat::from_rotation_y(self.yaw), self.position + Vec3::Y * (self.elevation + self.style.rest_lift - self.fall_distance))
     }
 
-    fn new(root: &Path, slot: usize, seed: usize) -> Result<Self> {
+    fn new(root: &Path, slot: usize, seed: usize, weapon: usize) -> Result<Self> {
         // Neither mimic owns a standard attack bank. Cycle matching weapons
         // and commands together. The original random selection is unresolved.
         let mut other_styles = std::collections::VecDeque::new();
         let style = if matches!(slot, 18 | 19) {
             for advance in [7, 13] {
-                other_styles.push_back(Style::for_body(root, (seed + advance) % 18, slot)?);
+                other_styles.push_back(Arc::new(Style::for_body(root, (seed + advance) % 18, slot)?));
             }
             Style::for_body(root, seed % 18, slot)?
         } else {
-            Style::load(root, slot)?
+            Style::equipped(root, slot, slot, weapon)?
         };
         Ok(Self {
             slot,
-            style,
+            style: Arc::new(style),
+            fall_distance: 0.,
             other_styles,
             action: Action::Idle,
             frame: 0,
@@ -209,8 +217,11 @@ impl Actor {
         None
     }
     fn step(&mut self, input: Pad, direction: Vec3, distance: u16) {
-        let key = self.input.read(input, direction.x);
-        let walking = (i32::from(input.right) - i32::from(input.left)) as f32 * direction.x.signum();
+        self.step_relative(input, direction, distance, direction.x);
+    }
+    fn step_relative(&mut self, input: Pad, direction: Vec3, distance: u16, screen: f32) {
+        let key = self.input.read(input, screen);
+        let walking = (i32::from(input.right) - i32::from(input.left)) as f32 * screen.signum();
         let sidestep = (i32::from(input.down) - i32::from(input.up)) as f32;
         let guard = input.buttons & 8 != 0;
         if self.queue.is_some_and(|q| q.age > 7) {
@@ -359,7 +370,7 @@ impl Actor {
                 self.frame = 0
             }
             if !guard && !matches!(next, Action::Strike(_)) {
-                self.position += Vec3::new(-direction.z, 0., direction.x) * direction.x.signum() * sidestep * 0.035;
+                self.position += Vec3::new(-direction.z, 0., direction.x) * screen.signum() * sidestep * 0.035;
             }
         }
         let motion = self.clip().displacement(self.frame);
@@ -393,6 +404,7 @@ fn defense(action: Action, frame: usize, level: Level) -> Option<(bool, bool)> {
 
 /// Snapshot before knockback. Keep one event per defender so a trade
 /// produces two contacts, even if a renderer skips the active tick.
+#[derive(Clone)]
 pub struct Impact {
     pub contact: Option<Vec3>,
     pub pose: Frame,
@@ -408,6 +420,8 @@ impl Impact {
     pub const TICKS: u8 = 30;
 }
 
+/// Clones are rollback checkpoints. Motion banks and collision meshes are shared.
+#[derive(Clone)]
 pub struct Fight {
     pub actors: [Actor; 2],
     pub time: usize,
@@ -418,10 +432,11 @@ pub struct Fight {
     pub target_wins: u8,
     pub round: u8,
     pub training: bool,
+    pub mission: Option<master::Challenge>,
     pub last_damage: i32,
     pub combo_damage: i32,
     pub finished: usize,
-    arena: arena::Arena,
+    arena: Arc<arena::Arena>,
     pub ring_out: [bool; 2],
     shoe_contact: bool,
     opponents: cpu::Opponents,
@@ -435,9 +450,18 @@ impl Fight {
         Self::on_stage(root, picks, STAGES[0])
     }
     pub fn on_stage(root: &Path, picks: [usize; 2], stage: usize) -> Result<Self> {
+        Self::equipped(root, picks, stage, [0, 0])
+    }
+    pub fn equipped(root: &Path, picks: [usize; 2], stage: usize, weapons: [usize; 2]) -> Result<Self> {
         anyhow::ensure!(STAGES.contains(&stage), "unknown arena record");
-        let mut this = Self {
-            actors: [Actor::new(root, picks[0], stage + picks[1] % 18)?, Actor::new(root, picks[1], stage + 3 + picks[0] % 18)?],
+        let actors = [Actor::new(root, picks[0], stage + picks[1] % 18, weapons[0])?, Actor::new(root, picks[1], stage + 3 + picks[0] % 18, weapons[1])?];
+        let mut this = Self::from_actors(actors, arena::Arena::load(root, stage)?);
+        this.reset();
+        Ok(this)
+    }
+    fn from_actors(actors: [Actor; 2], arena: arena::Arena) -> Self {
+        Self {
+            actors,
             time: 0,
             freeze: 0,
             impacts: [None, None],
@@ -446,17 +470,16 @@ impl Fight {
             target_wins: 2,
             round: 1,
             training: false,
+            mission: None,
             last_damage: 0,
             combo_damage: 0,
             finished: 0,
-            arena: arena::Arena::load(root, stage)?,
+            arena: Arc::new(arena),
             ring_out: [false; 2],
             shoe_contact: false,
             pair: None,
             opponents: Default::default(),
-        };
-        this.reset();
-        Ok(this)
+        }
     }
     pub fn floor_height(&self, point: Vec3) -> Option<f32> {
         self.arena.height(point)
@@ -501,6 +524,7 @@ impl Fight {
             p.elevation = self.arena.height(p.position).unwrap_or(0.);
             p.yaw = if i == 0 { 1. } else { -1. } * std::f32::consts::FRAC_PI_2;
             p.life = LIFE;
+            p.fall_distance = 0.;
             p.action = Action::Idle;
             p.frame = 0;
             p.paired = None;
@@ -537,7 +561,8 @@ impl Fight {
             }
         }
         if self.result.is_some() {
-            self.finished += 1;
+            self.finished = self.finished.saturating_add(1);
+            self.finish_motion();
             if self.finished == 108 && !self.match_over() {
                 self.round = self.round.saturating_add(1);
                 for p in &mut self.actors {
@@ -552,11 +577,20 @@ impl Fight {
             return;
         }
         self.time += 1;
+        let mut mission = self.mission.take();
+        let mut input = input;
+        if let Some(rule) = &mut mission {
+            rule.before(self, &mut input);
+        }
         if self.pair.is_some() {
             self.advance_pair(input);
         } else {
             self.exchange(input);
         }
+        if let Some(rule) = &mut mission {
+            rule.after(self);
+        }
+        self.mission = mission;
         self.finish_tick();
     }
     fn exchange(&mut self, input: [Pad; 2]) {

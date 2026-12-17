@@ -29,7 +29,21 @@ fn roster_menu(root: &Path, all: bool) -> Menu {
             }
         };
         match title {
-            Title::Sc2 => continue,
+            Title::Sc2 => {
+                use kumite_game::soulcalibur2::{data, STAGES};
+                let Ok(names) = data::roster(&dir) else { continue };
+                let progress = crate::save::load_weapon_master();
+                for (i, name) in names.iter().enumerate() {
+                    if sc2::roster::available(i, all) || progress.unlocked(i) {
+                        add(name, (1..=sc2::costume_count(&dir, i)).map(|n| format!("{id}:{i}:{n}")).collect());
+                    }
+                }
+                for number in STAGES {
+                    if kumite_fs::exists(&dir.join(format!("olk/3-{number}.bin"))) {
+                        stages.push((format!("SOULCALIBUR II · {number}"), format!("{id}:{number}")));
+                    }
+                }
+            }
             Title::Tobal2 => {
                 let Ok(roster) = kumite_game::tobal2::fight::catalog(&dir) else { continue };
                 let progress = crate::save::Records::load_tobal2().tobal2.unwrap_or_default();
@@ -167,7 +181,7 @@ fn crossover_picker_installed_packs() {
     }
     println!("{} arenas", menu.stages.len());
     assert_eq!(menu.games.len(), kumite_game::crossover::registry::titles().count());
-    for game in [Title::T4, Title::Ttt, Title::Vf4, Title::Doa2, Title::Tobal2] {
+    for game in [Title::T4, Title::Ttt, Title::Vf4, Title::Doa2, Title::Tobal2, Title::Sc2] {
         assert!(menu.stages.iter().any(|s| Choice::parse(&s.1).unwrap().title == game), "{game:?}");
     }
 }

@@ -23,10 +23,55 @@ actual stature, inspect the standing body, footwear, hair, scale and bone
 offsets together. Preserve the original proportions and check combat reach
 before changing units. See [Fighter size](crossover.md#fighter-size).
 
-The local pack check covered 333 entries and 654 costume choices across
-nine games. Of these entries, 89 have a height from the same game, 36 have
-a reference from another game only and 208 have no verified number. A
+The local pack check covered 357 entries and 725 costume choices across
+ten games. Of these entries, 107 have a height from the same game, 36 have
+a reference from another game only and 214 have no verified number. A
 combined slot counts once even if only one character has a published figure.
+
+## Soulcalibur II
+
+The US PS2 disc stores the museum biographies in OLK 2/503, section zero.
+The source column preserves the original feet and inches. The centimetre
+column converts them at 2.54 cm per inch and rounds to one decimal place.
+The [published profiles][sc2chars] and [PS2 transcription][sc2ps] provide
+a cross-check. The localized values describe these profiles only.
+
+Yoshimitsu has no stated number and Charade changes form. The disc has
+no individual height record for Inferno, Lizardman, Assassin or Berserker.
+Use their rig measurements for regression checks. Charade and Inferno
+use the first borrowed style chosen at the start of a Cross-fight match.
+The guest adapter uses the same skeleton across a fighter’s costumes.
+
+| Pack | Picker | This game | Other game | Pose | Source checked |
+| --- | --- | ---: | ---: | ---: | --- |
+| `sc2` | MITSURUGI | 170.2 | — | 123.8 | 5'7", [PS2 profiles][sc2ps] |
+| `sc2` | SEUNG MINA | 162.6 | — | 120.7 | 5'4", [Fighter profiles][sc2chars] |
+| `sc2` | TAKI | 170.2 | — | 122.2 | 5'7", [Fighter profiles][sc2chars] |
+| `sc2` | MAXI | 172.7 | — | 126.4 | 5'8", [Fighter profiles][sc2chars] |
+| `sc2` | VOLDO | 182.9 | — | 136.3 | 6'0", [Fighter profiles][sc2chars] |
+| `sc2` | SOPHITIA | 167.6 | — | 125.6 | 5'6", [Fighter profiles][sc2chars] |
+| `sc2` | IVY | 177.8 | — | 149.0 | 5'10", [Fighter profiles][sc2chars] |
+| `sc2` | KILIK | 167.6 | — | 128.0 | 5'6", [Fighter profiles][sc2chars] |
+| `sc2` | XIANGHUA | 152.4 | — | 120.6 | 5'0", [Fighter profiles][sc2chars] |
+| `sc2` | YOSHIMITSU | — | — | 130.1 | Unknown, [Fighter profiles][sc2chars] |
+| `sc2` | NIGHTMARE | 167.6 | — | 130.3 | 5'6", [Fighter profiles][sc2chars] |
+| `sc2` | ASTAROTH | 193.0 | — | 157.3 | 6'4", [Fighter profiles][sc2chars] |
+| `sc2` | CERVANTES | 177.8 | — | 130.5 | 5'10", [Fighter profiles][sc2chars] |
+| `sc2` | RAPHAEL | 177.8 | — | 141.3 | 5'10", [Fighter profiles][sc2chars] |
+| `sc2` | TALIM | 142.2 | — | 119.6 | 4'8", [Fighter profiles][sc2chars] |
+| `sc2` | CASSANDRA | 165.1 | — | 123.6 | 5'5", [Fighter profiles][sc2chars] |
+| `sc2` | NECRID | 195.6 | — | 131.3 | 6'5", [Fighter profiles][sc2chars] |
+| `sc2` | YUNSUNG | 175.3 | — | 134.3 | 5'9", [Fighter profiles][sc2chars] |
+| `sc2` | CHARADE | — | — | 140.1 | Changes constantly, [Fighter profiles][sc2chars] |
+| `sc2` | INFERNO | — | — | 129.8 | No profile, [PS2 manual][sc2us] |
+| `sc2` | LIZARDMAN | — | — | 119.2 | No profile, [PS2 manual][sc2us] |
+| `sc2` | ASSASSIN | — | — | 131.8 | No profile, [PS2 manual][sc2us] |
+| `sc2` | BERSERKER | — | — | 144.8 | No profile, [PS2 manual][sc2us] |
+| `sc2` | HEIHACHI | 177.8 | — | 128.6 | 5'10", [Fighter profiles][sc2chars] |
+
+[sc2us]: https://www.videogamemanual.com/PS2/Soul%20Calibur%20II%20%28USA%29.pdf
+[sc2chars]: https://www.gamespot.com/articles/soul-calibur-ii-fighter-profiles/1100-6071848/
+[sc2ps]: https://gamefaqs.gamespot.com/ps2/471044-soulcalibur2/faqs/25662
 
 ## Tobal 2
 
@@ -514,7 +559,7 @@ supply a height for Christie. Kuma’s figure does not apply to Panda.
 
 1. Verify the profile and form. Add the relevant source even when it omits
    height. Record conflicting editions separately and retain the original units.
-2. Run the full picker check with all nine converted packs and a GPU.
+2. Run the full picker check with all ten converted packs and a GPU.
    It prints both profile columns next to each measured range and reports a
    missing row or a change over 1 mm at either endpoint. An asset-free test
    checks the table structure, source references and coverage of all games.
