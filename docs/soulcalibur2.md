@@ -32,16 +32,26 @@ Movement follows OpenKumite’s controller bindings. The first three buttons are
 | Input | Behavior |
 | --- | --- |
 | Direction + A, B or K | Directional strike |
-| Tap the same direction twice, then attack | Running attack |
+| Tap the same direction twice, then attack | Running attack, including directional A+B, A+K or B+K where supported |
 | Hold down + G, release G and attack while down | Crouching attack |
 | Release down + G and attack as the fighter rises | Rising attack |
-| A+B, A+K or B+K | Simultaneous attack where decoded |
+| A+B, A+K or B+K | A simultaneous attack or stance. Direction matters. |
+| Down, down-forward, forward + attack | Quarter circle forward. Reverse left and right for the opposite direction. |
+| G during startup | Cancel into the recovery animation when the move allows it |
 | Forward + G or back + G | Attempt a high/mid repel or mid/low parry |
 | A+G or B+G | Attempt a front throw. Tap the corresponding A or B to escape. |
 
-The command reader follows the US action programs for standing, running, crouching and rising attacks. It reads recognized button and frame checks for follow-ups. For example, try AA, BB or KB with Mitsurugi. Releasing the first button between repeated presses matters. Some moves branch on stances, holds, hits, or other conditions the reader cannot resolve yet. The CPU uses the same input path as the players.
+For Mitsurugi, try A twice, B twice or K followed by B. Release the button between taps. Forward + A+B followed by A and back + A+B followed by A lead to different attacks. Try down + B+K followed by A, then delay A to change the follow-up. Neutral A+B has a second active window. G can cancel a basic slash during startup.
 
-The two basic front throws use the attacker's paired animation tracks, grab timing, damage table and event percentages. Both bodies move around a shared origin. Break windows, recovery, reach, wall adjustment and the timing of Guard Impact are estimates. Side, rear and special throws and complete throw-specific camera work remain open.
+The US action programs supply the button combinations, ranges of frames, destination moves and starting frames of recognized transitions. The reader also handles some holds, releases, changes of direction, distance checks and stance loops. It skips unsupported script operations. The US pack test finds 1,940 input bindings and 2,714 damaging action records across 22 independent styles. Several records can describe different phases or variants of one move.
+
+### CPU opponents
+
+The CPU reads each style’s command directory, timed controller inputs and preference tables from OLK group 1. It chooses among recognized sequences using the recorded range and startup, mirrors left and right for the other side and plays each input through the same simulation as a player. Hit stop pauses the sequence. Being interrupted cancels it. The two controllers have independent random streams.
+
+OpenKumite starts with preference row 4 and advances one row per cleared encounter up to row 9. This interpretation, the reaction time, defense, spacing and response to a whiff are estimates. Some conditional and stance-specific CPU programs remain unsupported. Existing full exports already contain these tables.
+
+The two basic front throws use the attacker's paired animation tracks, grab timing, damage table and event percentages. Both bodies move around a shared origin. Break windows, recovery, wall adjustment and the timing of Guard Impact are estimates. Side, rear and special throws and complete throw-specific camera work remain open.
 
 ## Scope
 
@@ -79,7 +89,7 @@ Use `--look original` to turn off the extra shrine reflection and automatic anti
 
 The simulation measures the body's resting height with the selected discipline, including borrowed styles. At close range it separates grounded shoes along the line between the fighters. The renderer evaluates the actual costume's skinned shoe vertices and uses the shared two-bone solver to place each supporting leg on the visible surface. The collision floor remains authoritative at ledges. A lifted foot can still leave the surface during a kick or jump.
 
-For the basic single-leg kicks and keyed primary blades, the game sweeps a segment from the previous animation tick through the current one. The target is still an approximate vertical volume. Other attacks, including chains and combinations of limbs, retain provisional reach checks. The contact location is saved before knockback, and simultaneous hits keep separate effects. Active weapon trails use the same motion samples as the strike.
+Combat reads 17 defensive spheres from each body and the attack shapes from the equipped style. The full 32-bit attack mask can select several limbs, weapon edges, tips and secondary attachments at once. The simulation sweeps each active shape against the moving opponent’s spheres. Strikes follow the heading they start with. The skeleton already contains the turn, so rotating it by the motion heading again points some kicks backwards. Planted shoes separate according to their overlap in three dimensions. Front throws check the grabbing hand and arm shapes. The renderer takes trails and hit effects from the same poses. The sweep, guard response, optional attachments and timing still need comparison against the original. A valid shape on a move does not establish that its reach matches the PS2.
 
 Practice shows the attack level for recognized target masks and the dealt damage. Mitsurugi's opening horizontal, vertical and kick were checked against Taki in the US disc's Practice mode. They show High 13, Mid 17 and High 14 respectively. The current Practice rules apply full damage. Scaling, hit timing for the rest of the roster and the effect choreography still need verification.
 
@@ -105,7 +115,7 @@ Headless fight captures skip the opening unless you pass `--intro`. Try `--arena
 
 To inspect a contact in a desktop capture, use `--practice --distance 1.43 --attack 2 --frames 13` with the fighters and arena above. The distance is in metres. Try `--attack 0` for the horizontal slash or `--attack 1` for the vertical slash. Add `--guard` for a blocking opponent. For a front throw, use `--practice --distance 1.0 --throw a --frames 50` or `--throw b`. The close-range options apply to headless Practice.
 
-For the private tests set `OK_SC2` to an exported pack and `OK_SC2_DISC` to the source ISO. The installation test uses a temporary folder. It also checks that removing an action bank marks that copy incomplete. The private face test checks that different bones reconstruct the same mesh point along shared facial seams. The private command tests cover the 22 independent fighting styles and both front throws per style. Mitsurugi’s directional and follow-up selections were sampled in the original US game in Practice. His A+G and B+G throws deal 30 + 30 and 18 + 18 + 24 respectively. The private fighter tests sample actual costume soles over idle, guard, walking and attack clips on a 25 mm raised floor. They also check guard contacts, a simultaneous knockout and the Practice readout.
+For the private tests set `OK_SC2` to an exported pack and `OK_SC2_DISC` to the source ISO. The installation test uses a temporary folder. It also checks that removing an action bank marks that copy incomplete. The private face test checks that different bones reconstruct the same mesh point along shared facial seams. The private command tests replay every loaded binding from both sides across 22 independent fighting styles. They also check both front throws per style. They also replay one tap for each of 686 distinct damaging standing entries. The opening or its automatic follow-up has to connect at one of the sampled distances against a stationary or moving opponent. This checks that a hit is possible. The exact range and timing still need comparison with the PS2. They check every loaded damaging action for a finite active shape, test close contacts and long-distance misses for the three basic attacks per style, and replay sampled Mitsurugi commands from both sides. CPU checks cover the preference tables, the original timing of AA and deterministic play when the controller polling order is reversed. Mitsurugi’s directional and follow-up selections were sampled in the original US game in Practice. Four turns also have a wrist or ankle position check against the game’s joint matrices. The US Arcade CPU also supplied reference action sequences for Xianghua’s tapped A+B and forward + B+K. The tests play her timed input programs and distinguish a held second hit from a release. Mitsurugi’s A+G and B+G throws deal 30 + 30 and 18 + 18 + 24 respectively. The private fighter tests sample actual costume soles over idle, guard, walking and attack clips on a 25 mm raised floor. They also check guard contacts, a simultaneous knockout and the Practice readout.
 
 ```sh
 cargo test --release -p kumite_game --lib soulcalibur2 -- --ignored --nocapture

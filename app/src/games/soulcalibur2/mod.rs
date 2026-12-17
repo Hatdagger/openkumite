@@ -180,6 +180,7 @@ impl Game {
         }
         let mut fight = Fight::on_stage(&self.root, self.picks, STAGES[self.stage])?;
         fight.training = self.mode == Mode::Practice;
+        fight.cpu_profile(4 + self.series.cleared.min(5) as usize);
         if self.mode.one_round() {
             fight.target_wins = 1;
         }

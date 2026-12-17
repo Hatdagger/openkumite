@@ -7,6 +7,7 @@ use std::ops::RangeInclusive;
 
 pub(super) struct Throw {
     pub reach: Animation,
+    mask: u32,
     pub active: RangeInclusive<usize>,
     pair: [Animation; 2],
     damage: Vec<(usize, i32)>,
@@ -52,6 +53,7 @@ impl Throw {
                 (half(data, 50).ok()? == 0x81).then_some((i, data))
             })
             .context("missing throw reach")?;
+        let mask = u32::from_le_bytes(contact[..4].try_into()?);
         let active = half(contact, 54)?..=half(contact, 56)?;
         let read = |id: usize| -> Result<Self> {
             let row = actions.clone().position(|act| half(act, 88).ok() == Some(0x1000 + id)).context("missing throw")?;
@@ -62,7 +64,7 @@ impl Throw {
             let damage = amount_schedule(script, half(power, 2 * id)?)?;
             let reach = load(half(moves, reach_row * 96)?)?;
             ensure!(!active.is_empty() && *active.end() < reach.ticks, "invalid grab window");
-            Ok(Self { reach, active: active.clone(), pair, damage })
+            Ok(Self { reach, mask, active: active.clone(), pair, damage })
         };
         Ok([read(2)?, read(6)?])
     }
@@ -77,7 +79,7 @@ pub(super) struct Pair {
     total: i32,
 }
 impl Fight {
-    pub(super) fn try_grab(&mut self, input: [Pad; 2]) {
+    pub(super) fn try_grab(&mut self, input: [Pad; 2], previous: &[Option<super::collision::Pose>; 2]) {
         let mut attempts = [None; 2];
         for (i, p) in self.actors.iter().enumerate() {
             let Action::Reach(kind) = p.action else { continue };
@@ -86,7 +88,10 @@ impl Fight {
             }
             let target = &self.actors[1 - i];
             let to = target.position - p.position;
-            if target.action != Action::Crouch && to.length_squared() <= 1.26 * 1.26 && to.dot(Vec3::new(p.yaw.sin(), 0., p.yaw.cos())) > 0.4 {
+            if target.action != Action::Crouch
+                && to.dot(Vec3::new(p.yaw.sin(), 0., p.yaw.cos())) > 0.
+                && super::collision::contact(p, target, p.style.throws[kind].mask, [previous[i].as_ref(), previous[1 - i].as_ref()]).is_some()
+            {
                 attempts[i] = Some(kind);
             }
         }
@@ -167,11 +172,7 @@ impl Fight {
                 *point += after - before;
             }
         }
-        for (n, mut frame) in frames.into_iter().enumerate() {
-            // In paired clips the body is already oriented in the shared
-            // throw space. Applying the heading channel again turns the
-            // attacker's shoulders away from the target.
-            frame.pose.yaw = 0.;
+        for (n, frame) in frames.into_iter().enumerate() {
             let actor = &mut self.actors[i ^ n];
             actor.position = pos[n];
             actor.elevation = self.arena.height(pos[n]).unwrap_or(actor.elevation);

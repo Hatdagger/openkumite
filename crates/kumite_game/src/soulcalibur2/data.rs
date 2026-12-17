@@ -1,5 +1,8 @@
 //! Binding the US version's action, motion and impact tables to the playable subset.
-use super::commands::{self, Commands, Scripts};
+use super::{
+    commands::{Commands, Scripts},
+    routes::Link,
+};
 use anyhow::{ensure, Context, Result};
 use glam::{Mat4, Quat, Vec3};
 use ok_soulcalibur2_converter::{
@@ -63,7 +66,12 @@ pub struct Frame {
 }
 impl Frame {
     fn new(raw: &[i16], clip: &Clip<'_>) -> Result<Self> {
-        let pose = clip.pose(raw)?;
+        let mut pose = clip.pose(raw)?;
+        // The body joints already include the authored turn. In the US
+        // game the parent of the hip keeps the actor's world heading even
+        // when the motion heading changes. Reserve pose.yaw for a change
+        // of reference frame during blending (e.g. a throw side swap).
+        pose.yaw = 0.;
         let mask = clip.mask;
         let mut weapons = [None; 3];
         let mut p = 4 + (2..25).filter(|i| mask & (1 << i) != 0).map(|i| if matches!(i, 8 | 12 | 16 | 20) { 1 } else { 3 }).sum::<usize>();
@@ -96,10 +104,18 @@ impl Frame {
     fn root_matrix(&self, world: Mat4) -> Mat4 {
         world * Mat4::from_translation(Vec3::Y * self.pose.root.y) * Mat4::from_rotation_y(self.pose.yaw)
     }
+    // Necrid uses a third motion attachment for collision even when
+    // the visible model only has two roots. Never invent an unkeyed tip.
+    pub(super) fn extra_attachment(&self, world: Mat4, body: &[Mat4], earlier: &[Mat4]) -> Option<Mat4> {
+        self.weapons.get(earlier.len())?.as_ref()?.matrix(world, self.root_matrix(world), body, earlier)
+    }
     pub fn weapon_matrices(&self, style: &Style, model: &ok_soulcalibur2_converter::model::Model, world: Mat4, body: &[Mat4]) -> Result<Vec<Mat4>> {
+        self.weapon_joints(style, &model.joints, world, body)
+    }
+    pub(super) fn weapon_joints(&self, style: &Style, joints: &[ok_soulcalibur2_converter::model::Joint], world: Mat4, body: &[Mat4]) -> Result<Vec<Mat4>> {
         let root = self.root_matrix(world);
-        let mut out = Vec::with_capacity(model.joints.len());
-        for (i, joint) in model.joints.iter().enumerate() {
+        let mut out = Vec::with_capacity(joints.len());
+        for (i, joint) in joints.iter().enumerate() {
             let key = match i {
                 0 | 1 => self.weapons[i].or(style.scabbards[i]),
                 2 => style.scabbards[0].or(self.weapons[2]),
@@ -183,17 +199,18 @@ impl Level {
 
 pub struct Attack {
     pub row: usize,
-    pub(super) links: Vec<commands::Link>,
+    pub(super) links: Vec<Link>,
+    pub(super) next: Option<usize>,
     pub clip: Animation,
     pub start: usize,
     pub end: usize,
     pub damage: i32,
     pub duration: usize,
-    pub limb: u16,
+    pub mask: u32,
     pub level: Level,
-    pub(crate) arc: Vec<[Vec3; 2]>,
 }
 pub struct Style {
+    pub(super) collision: super::collision::Rig,
     pub(crate) rest_lift: f32,
     pub(super) rig: Vec<ok_soulcalibur2_converter::model::Joint>,
     scabbards: [Option<Attachment>; 2],
@@ -208,6 +225,7 @@ pub struct Style {
     pub victories: Vec<Animation>,
     pub strikes: Vec<Attack>,
     pub(super) commands: Commands,
+    pub(super) cpu: super::cpu::Library,
     pub(super) throws: [super::grapple::Throw; 2],
     pub(super) defense: [Animation; 4],
 }
@@ -258,6 +276,7 @@ impl Style {
         let mut strikes = Vec::new();
         let mut indices = vec![None; routable];
         let mut seen = vec![false; routable];
+        let mut cancels = vec![false; routable];
         let mut todo: std::collections::VecDeque<_> = selectors.iter().map(|k| k.1).collect();
         // Only decode reachable attacks. Stance, helper and reaction rows
         // share the table, but are not standalone player commands.
@@ -267,14 +286,19 @@ impl Style {
             }
             let action = &moves[row * 96..][..96];
             let hit = half(action, 88)?;
-            if hit >= hits.len() / 96 {
+            let (start, end, damage, mask, level) = if let Some(r) = hits.get(hit * 96..hit * 96 + 96) {
+                (half(r, 54)?, half(r, 56)?, half(r, 58)? as i32, word(r, 0)? as u32, Level::from_targets(half(r, 50)?))
+            } else if hit == 0xffff {
+                (0, 0, 0, 0, Level::Unknown)
+            } else {
+                continue;
+            };
+            let stance = damage == 0 && start == 0 && end == 0;
+            if !stance && (start == 0 || start > end || end > 240 || !(1..=120).contains(&damage)) {
                 continue;
             }
-            let r = &hits[hit * 96..][..96];
-            let start = half(r, 54)?;
-            let end = half(r, 56)?;
-            let damage = half(r, 58)? as i32;
-            if start == 0 || start > end || end > 240 || !(1..=120).contains(&damage) {
+            let (links, next) = scripts.followups(row, routable, stance)?;
+            if stance && (links.is_empty() && next.is_none() && !cancels[row] || half(action, 0)? == 0xffff) {
                 continue;
             }
             let animation = clip(row)?;
@@ -285,22 +309,30 @@ impl Style {
             if !(1..=300).contains(&duration) || start > duration {
                 continue;
             }
-            let links: Vec<_> = commands::links(scripts.get(row)?).filter(|l| l.button & commands::GUARD == 0 && l.row < routable).collect();
+            for link in &links {
+                if link.button == 8 {
+                    cancels[link.row] = true;
+                }
+            }
+            todo.extend(next);
             todo.extend(links.iter().map(|l| l.row));
             indices[row] = Some(strikes.len());
-            strikes.push(Attack { row, links, clip: animation, start, end: end.min(duration), damage, duration, limb: half(r, 2)? as u16, level: Level::from_targets(half(r, 50)?), arc: Vec::new() });
+            strikes.push(Attack { row, links, next, clip: animation, start, end: end.min(duration), damage, duration, mask, level });
         }
+        let durations: Vec<_> = strikes.iter().map(|s| s.duration).collect();
         for hit in &mut strikes {
+            hit.next = hit.next.and_then(|id| indices[id]);
             hit.links.retain_mut(|link| {
                 if let Some(id) = indices[link.row] {
                     link.row = id;
-                    return link.switch < hit.duration;
+                    return link.switch < hit.duration && link.enter < durations[id];
                 }
                 false
             });
         }
         let commands = Commands(selectors.into_iter().filter_map(|(key, row)| Some((key, (*indices.get(row)?)?))).collect());
         ensure!(commands.0.iter().take(3).map(|(k, _)| k.buttons).eq([1, 2, 4]), "missing primary strikes");
+        let cpu = super::cpu::Library::read(&record(root, 1, FIGHTER_IDS[index] as usize)?, &commands, &strikes)?;
         let defense = [clip(138)?, clip(146)?, clip(140)?, clip(147)?];
         let idle = clip(0)?;
         let mut scabbards = [None; 2];
@@ -315,95 +347,45 @@ impl Style {
                 scabbards[i] = std::iter::once(&idle).chain(strikes.iter().map(|s| &s.clip)).filter_map(|clip| clip.frames.first()?.weapons[i]).find(|track| track.parent == parent);
             }
         }
-        let mut style = Self {
+        use ok_soulcalibur2_converter::{model, texture};
+        let read = |data: &[u8]| model::read(data, &texture::textures(data)?);
+        let body_bytes = record(root, 4, fighter_slot(body_index))?;
+        let body_parts = sections(&body_bytes);
+        let body = read(body_parts.first().context("missing combat rig")?)?;
+        let rig = body.joints.get(..21).context("missing combat joints")?.to_vec();
+        let weapon_bytes = record(root, 4, fighter_slot(index) + 16)?;
+        let weapon_parts = sections(&weapon_bytes);
+        let weapon = read(weapon_parts.first().context("missing weapon rig")?)?;
+        let collision =
+            super::collision::Rig::new(body_parts.get(1).context("missing hurt volumes")?, weapon_parts.get(if index == 16 { 1 } else { 2 }).context("missing strike volumes")?, weapon.joints)?;
+        let forward = clip(42)?;
+        let idle_pose = idle.sample(0).matrices(&body, Mat4::IDENTITY)?;
+        let feet = super::feet::Feet::new(&body);
+        // A borrowed idle may begin in a deep lunge. Also measure the
+        // neutral stride so that pose cannot hold both shoes in the air.
+        let stride = forward.sample(0).matrices(&body, Mat4::IDENTITY)?;
+        let rest = feet.rest_lift(&body, &idle_pose);
+        let rest_lift = feet.rest_lift(&body, &stride).clamp(rest - 0.11, rest);
+        Ok(Self {
             commands,
+            cpu,
             defense,
             throws,
-            rig: Vec::new(),
-            rest_lift: 0.,
+            rig,
+            collision,
+            rest_lift,
             owner: index,
             scabbards,
             idle,
             guard: clip(5)?,
             crouch: clip(6)?,
-            forward: clip(42)?,
+            forward,
             back: clip(43)?,
             impact: clip(11)?,
             entrances,
             victories,
             strikes,
-        };
-        style.strike_paths(root, body_index)?;
-        Ok(style)
-    }
-
-    // Sample kicks and the primary blade once per body/style pair. Only keep two points per
-    // tick, independent of costume and draw rate. Unkeyed attachments,
-    // scabbards and auxiliary roots must not create extra hit volumes.
-    fn strike_paths(&mut self, root: &Path, body_index: usize) -> Result<()> {
-        use ok_soulcalibur2_converter::{model, texture};
-        let read = |id| -> Result<_> {
-            let bytes = record(root, 4, id)?;
-            let data = sections(&bytes).first().copied().context("missing combat rig")?;
-            model::read(data, &texture::textures(data)?)
-        };
-        let body = read(fighter_slot(body_index))?;
-        self.rig = body.joints.get(..21).context("missing leg rig")?.to_vec();
-        let idle = self.idle.sample(0).matrices(&body, Mat4::IDENTITY)?;
-        let feet = super::feet::Feet::new(&body);
-        // A borrowed idle may begin in a deep lunge. Also measure the
-        // neutral stride so that pose cannot hold both shoes in the air.
-        let stride = self.forward.sample(0).matrices(&body, Mat4::IDENTITY)?;
-        let rest = feet.rest_lift(&body, &idle);
-        self.rest_lift = feet.rest_lift(&body, &stride).clamp(rest - 0.11, rest);
-        for hit in &mut self.strikes {
-            let ankle = match hit.limb {
-                2 => 15,
-                4 => 19,
-                _ => continue,
-            };
-            for tick in hit.start.saturating_sub(5)..hit.end + 3 {
-                let bones = hit.clip.sample(tick).matrices(&body, Mat4::IDENTITY)?;
-                let a = bones.get(ankle).context("missing ankle")?.w_axis.truncate();
-                let toe = bones.get(ankle + 1).context("missing toe")?.w_axis.truncate();
-                hit.arc.push([a, toe + (toe - a).normalize_or_zero() * 0.075]);
-            }
-        }
-        if self.owner == 23 {
-            return Ok(());
-        }
-        let base = fighter_slot(self.owner);
-        let weapon = read(base + 16)?;
-        let Some(tip) = weapon
-            .weights
-            .iter()
-            .filter(|w| !w.world_space && w.joint == 0 && w.position.w > 0.5)
-            .map(|w| w.position.truncate() / w.position.w)
-            .max_by(|a, b| a.length_squared().total_cmp(&b.length_squared()))
-            .filter(|v| (0.32..=2.3).contains(&v.length()))
-        else {
-            return Ok(());
-        };
-        for i in 0..self.strikes.len() {
-            let hit = &self.strikes[i];
-            if hit.limb & 0x10 == 0 {
-                continue;
-            }
-            let mut arc = Vec::new();
-            for tick in hit.start.saturating_sub(5)..hit.end + 3 {
-                let frame = hit.clip.sample(tick);
-                if !matches!(frame.weapons[0].map(|a| a.parent), Some(9 | 13)) {
-                    arc.clear();
-                    break;
-                }
-                let matrices = frame.matrices(&body, Mat4::IDENTITY)?;
-                let roots = frame.weapon_matrices(self, &weapon, Mat4::IDENTITY, &matrices)?;
-                let Some(root) = roots.first() else { break };
-                arc.push([root.w_axis.truncate(), root.transform_point3(tip)]);
-            }
-            self.strikes[i].arc = arc;
-        }
-        Ok(())
+        })
     }
 }
 
@@ -472,6 +454,22 @@ mod tests {
 #[cfg(test)]
 mod presentation_tests {
     use super::*;
+    #[test]
+    #[ignore = "requires OK_SC2"]
+    fn mitsurugi_turns_match_us_practice_joint_positions() -> Result<()> {
+        let root = std::path::PathBuf::from(std::env::var_os("OK_SC2").context("missing OK_SC2")?);
+        let style = Style::load(&root, 0)?;
+        // Wrist and ankle locations relative to the actor transform, in
+        // metres. Match the sampled motion pose, independently of hit stop.
+        for (row, frame, joint, target) in [(196, 10, 15, [0., 0.129, 0.408]), (197, 14, 7, [0.372, 1.458, -0.344]), (246, 10, 11, [0.187, 1.049, 0.499]), (245, 11, 19, [0.660, 0.527, -0.237])] {
+            let hit = style.strikes.iter().find(|a| a.row == row).context("missing turn")?;
+            let pose = hit.clip.sample(frame).joint_matrices(&style.rig, Mat4::IDENTITY)?;
+            let point = pose[joint].w_axis.truncate();
+            assert!(point.distance(Vec3::from(target)) < 0.025, "action {row}, joint {joint} at {point:?}");
+        }
+        Ok(())
+    }
+
     #[test]
     #[ignore = "requires OK_SC2"]
     fn all_us_disciplines_supply_entrances_and_victories() -> Result<()> {

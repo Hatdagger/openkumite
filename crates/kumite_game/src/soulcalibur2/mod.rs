@@ -1,7 +1,10 @@
 //! Local Soulcalibur II simulation driven by PS2 motions and command records.
+mod collision;
 mod commands;
+mod cpu;
 mod grapple;
-use commands::{Commands, Input, GUARD};
+mod routes;
+use commands::{Input, GUARD};
 use data::Level;
 mod arena;
 pub mod data;
@@ -70,7 +73,7 @@ pub struct Actor {
     paired: Option<Frame>,
     landed: bool,
     input: Input,
-    follow: Option<(usize, usize)>,
+    follow: Option<routes::Link>,
     queue: Option<(usize, usize)>,
 }
 impl Actor {
@@ -166,12 +169,13 @@ impl Actor {
             if self.frame == 0 {
                 self.swing.clear();
             }
-            if let Some(segment) = self.frame.checked_sub(hit.start.saturating_sub(5)).and_then(|f| hit.arc.get(f)) {
+            if (hit.start.saturating_sub(5)..hit.end + 3).contains(&self.frame)
+                && let Some(segment) = collision::trail(self, hit.mask)
+            {
                 if self.swing.len() == 5 {
                     self.swing.pop_front();
                 }
-                let world = self.world();
-                self.swing.push_back(segment.map(|p| world.transform_point3(p)));
+                self.swing.push_back(segment);
                 return;
             }
         }
@@ -180,13 +184,13 @@ impl Actor {
     fn active(&self) -> Option<usize> {
         if let Action::Strike(i) = self.action {
             let hit = &self.style.strikes[i];
-            if !self.landed && (hit.start..=hit.end).contains(&self.frame) {
+            if hit.damage > 0 && !self.landed && (hit.start..=hit.end).contains(&self.frame) {
                 return Some(i);
             }
         }
         None
     }
-    fn step(&mut self, input: Pad, direction: Vec3) {
+    fn step(&mut self, input: Pad, direction: Vec3, distance: u16) {
         let key = self.input.read(input, direction.x);
         let walking = (i32::from(input.right) - i32::from(input.left)) as f32 * direction.x.signum();
         let sidestep = (i32::from(input.down) - i32::from(input.up)) as f32;
@@ -198,14 +202,21 @@ impl Actor {
             *age += 1
         }
         self.frame += 1;
-        if let Some(key) = key {
-            if let Action::Strike(i) = self.action
-                && self.follow.is_none()
-                && let Some(link) = Commands::chain(&self.style.strikes, i, self.frame, key.buttons)
-            {
-                self.follow = Some(link);
+        if let Action::Strike(i) = self.action {
+            let hit = &self.style.strikes[i];
+            if self.follow.is_none() {
+                self.follow = hit.links.iter().find(|l| l.matches(self.frame, key, input.buttons, self.input.direction, distance)).copied();
+                if self.follow.is_some() {
+                    self.queue = None;
+                }
+            }
+            if hit.damage == 0 && guard && self.follow.is_none() && (hit.next.is_some() || !hit.links.is_empty()) {
+                self.set(Action::Guard);
                 self.queue = None;
-            } else if matches!(key.buttons, 9 | 10) && matches!(self.action, Action::Idle | Action::Advance | Action::Retreat | Action::Guard | Action::Crouch) {
+            }
+        }
+        if let Some(key) = key {
+            if matches!(key.buttons, 9 | 10) && matches!(self.action, Action::Idle | Action::Advance | Action::Retreat | Action::Guard | Action::Crouch) {
                 self.set(Action::Reach(usize::from(key.buttons == 10)));
                 self.queue = None;
             } else if key.buttons == GUARD && matches!(key.direction, 4 | 6) && matches!(self.action, Action::Idle | Action::Advance | Action::Retreat | Action::Guard | Action::Crouch) {
@@ -217,14 +228,18 @@ impl Actor {
                 self.queue = Some((i, 0));
             }
         }
-        if let Some((i, at)) = self.follow
-            && self.frame >= at
+        if let Some(link) = self.follow
+            && self.frame >= link.switch
         {
-            self.set(Action::Strike(i));
-            self.follow = None;
+            let at = if link.carry { self.frame.min(self.style.strikes[link.row].duration - 1) } else { link.enter };
+            self.set(Action::Strike(link.row));
+            self.frame = at;
+        } else if let Action::Strike(i) = self.action
+            && self.frame >= self.style.strikes[i].duration
+            && let Some(next) = self.style.strikes[i].next
+        {
+            self.set(Action::Strike(next));
             self.frame = 0;
-            self.landed = false;
-            self.swing.clear();
         }
         let locked = match self.action {
             Action::Strike(i) => self.frame < self.style.strikes[i].duration,
@@ -265,6 +280,10 @@ impl Actor {
             }
         }
         let motion = self.clip().displacement(self.frame);
+        // A committed strike follows the heading used by its pose. Steering
+        // root motion at the target every tick erases off-axis passes such
+        // as Xianghua's forward+B+K and leaves the blade on the wrong side.
+        let direction = if matches!(self.action, Action::Strike(_)) { Vec3::new(self.yaw.sin(), 0., self.yaw.cos()) } else { direction };
         let side = Vec3::new(direction.z, 0., -direction.x);
         if matches!(self.action, Action::Advance | Action::Retreat | Action::Strike(_) | Action::Reach(_)) {
             self.position += direction * motion.z.clamp(-0.3, 0.3) + side * motion.x.clamp(-0.3, 0.3);
@@ -287,44 +306,6 @@ fn defense(action: Action, frame: usize, level: Level) -> Option<(bool, bool)> {
         _ => false,
     };
     Some((guard, false))
-}
-
-// Test the moving segment against a vertical body volume. Sweep through
-// intermediate orientations for fast cuts which cross in a single tick.
-// The radius and height are provisional until hurt volumes are decoded.
-fn swept_contact(swing: &std::collections::VecDeque<[Vec3; 2]>, center: Vec3, guard: bool) -> Option<Vec3> {
-    let now = *swing.back()?;
-    let prev = swing.iter().rev().nth(1).copied().unwrap_or(now);
-    let radius = if guard { 0.43 } else { 0.32 };
-    let count = ((prev[0].distance(now[0]).max(prev[1].distance(now[1])) / 0.12).ceil() as usize).clamp(1, 20);
-    for step in (1..=count).rev() {
-        let t = step as f32 / count as f32;
-        let a = prev[0].lerp(now[0], t);
-        let b = prev[1].lerp(now[1], t);
-        let axis = b - a;
-        let horizontal = axis * Vec3::new(1., 0., 1.);
-        // Clip to the vertical span first. The closest horizontal point on
-        // an overhead swing can be above the head while the edge intersects.
-        let (min, max) = if axis.y.abs() > 1e-6 {
-            let low = (center.y + 0.1 - a.y) / axis.y;
-            let high = (center.y + 1.85 - a.y) / axis.y;
-            (low.min(high).max(0.), low.max(high).min(1.))
-        } else if (0.1..=1.85).contains(&(a.y - center.y)) {
-            (0., 1.)
-        } else {
-            continue;
-        };
-        if min > max {
-            continue;
-        }
-        let u = ((center - a).dot(horizontal) / horizontal.length_squared().max(1e-6)).clamp(min, max);
-        let nearest = a + axis * u;
-        let offset = nearest - center;
-        if offset.x * offset.x + offset.z * offset.z <= radius * radius {
-            return Some(nearest);
-        }
-    }
-    None
 }
 
 /// Snapshot before knockback. Keep one event per defender so a trade
@@ -360,7 +341,7 @@ pub struct Fight {
     arena: arena::Arena,
     pub ring_out: [bool; 2],
     shoe_contact: bool,
-    seed: u32,
+    opponents: cpu::Opponents,
     pair: Option<grapple::Pair>,
 }
 impl Fight {
@@ -389,7 +370,7 @@ impl Fight {
             ring_out: [false; 2],
             shoe_contact: false,
             pair: None,
-            seed: 0x534332,
+            opponents: Default::default(),
         };
         this.reset();
         Ok(this)
@@ -398,6 +379,7 @@ impl Fight {
         self.arena.height(point)
     }
     pub fn reset(&mut self) {
+        self.reset_cpu();
         self.time = 0;
         self.last_damage = 0;
         self.combo_damage = 0;
@@ -438,89 +420,6 @@ impl Fight {
         }
         Ok(())
     }
-    pub fn cpu(&mut self, i: usize) -> Pad {
-        if self.freeze > 0 || self.result.is_some() || self.pair.is_some() {
-            return Pad::default();
-        }
-        let p = &self.actors[i];
-        let other = &self.actors[1 - i];
-        let v = other.position - p.position;
-        let forward = v.x >= 0.;
-        let distance = v.length();
-        self.seed = self.seed.wrapping_mul(1664525).wrapping_add(1013904223);
-        let coin = self.seed >> 16;
-        let mut pad = Pad::default();
-        // Use the same input windows as a player. Release between taps
-        // and never issue an action by editing the opponent's state.
-        if let Action::Strike(id) = p.action {
-            let hit = &p.style.strikes[id];
-            if p.follow.is_none() && distance < 2.4 && coin.is_multiple_of(3) {
-                let mut options = hit.links.iter().filter(|l| l.from > 0 && (l.from..=l.until).contains(&(p.frame + 1)));
-                let count = options.clone().count();
-                if count > 0
-                    && let Some(link) = options.nth((coin as usize / 3) % count)
-                {
-                    pad.buttons = link.button;
-                }
-            }
-            return pad;
-        }
-        if matches!(p.action, Action::Reach(_) | Action::Hurt | Action::Repel | Action::Parry | Action::Repelled | Action::Parried) {
-            return pad;
-        }
-        if let Action::Strike(id) = other.action {
-            let incoming = &other.style.strikes[id];
-            let response = (self.time.saturating_sub(other.frame) + i * 3) % 7;
-            if distance < 2.3 && response < 4 && other.frame >= 4 && other.frame <= incoming.end {
-                if response == 0 && other.frame + 5 >= incoming.start && other.frame + 2 <= incoming.start {
-                    pad.right = if incoming.level == Level::Low { !forward } else { forward };
-                    pad.left = !pad.right;
-                } else if response == 0 && other.frame + 5 < incoming.start {
-                    return pad;
-                } else {
-                    pad.down = incoming.level == Level::Low;
-                }
-                pad.buttons = GUARD;
-                return pad;
-            }
-        }
-        if matches!(other.action, Action::Reach(_)) && other.frame > 7 && (self.time.saturating_sub(other.frame) + i).is_multiple_of(3) {
-            pad.down = true;
-            pad.buttons = GUARD;
-        } else if distance > 1.35 && !self.shoe_contact {
-            pad.right = forward;
-            pad.left = !forward;
-            pad.up = v.x.abs() < 0.4;
-        } else if coin.is_multiple_of(5) {
-            let choice = coin / 5;
-            if distance <= 1.55 && (choice.is_multiple_of(10) || (other.action == Action::Guard && choice.is_multiple_of(3))) {
-                pad.buttons = if choice.is_multiple_of(2) { 9 } else { 10 };
-            } else {
-                pad.buttons = 1 << (choice % 3);
-                match (choice / 3) % 13 {
-                    0 | 1 => pad.down = true,
-                    2 | 3 => {
-                        pad.right = forward;
-                        pad.left = !forward;
-                    }
-                    4 => {
-                        pad.right = !forward;
-                        pad.left = forward;
-                    }
-                    5 => pad.up = true,
-                    6 => {
-                        pad.down = true;
-                        pad.right = forward;
-                        pad.left = !forward;
-                    }
-                    7 => pad.buttons = [3, 5, 6][(choice % 3) as usize],
-                    _ => {}
-                }
-            }
-        }
-        pad
-    }
-
     pub fn step(&mut self, input: [Pad; 2]) {
         // Tick through hit stop and the post-KO hold. Pause skips step entirely.
         for slot in &mut self.impacts {
@@ -556,12 +455,25 @@ impl Fight {
     }
     fn exchange(&mut self, input: [Pad; 2]) {
         let previous = self.actors.each_ref().map(|a| a.position);
+        let active_next = self.actors.each_ref().map(|a| {
+            if let Action::Reach(id) = a.action {
+                return a.style.throws[id].active.contains(&(a.frame + 1));
+            }
+            let Action::Strike(id) = a.action else { return false };
+            let hit = &a.style.strikes[id];
+            hit.damage > 0 && !a.landed && (hit.start..=hit.end).contains(&(a.frame + 1))
+        });
+        let last: [_; 2] = std::array::from_fn(|i| if active_next.contains(&true) { collision::Pose::sample(&self.actors[i], active_next[i]) } else { None });
+        let distance = (previous[0].distance(previous[1]) * 1000.) as u16;
         let direction = (self.actors[1].position - self.actors[0].position).try_normalize().unwrap_or(Vec3::X);
         for (i, p) in self.actors.iter_mut().enumerate() {
-            p.step(input[i], if i == 0 { direction } else { -direction });
+            p.step(input[i], if i == 0 { direction } else { -direction }, distance);
         }
         let delta = self.actors[1].position - self.actors[0].position;
-        let mut gap = (0.65 - delta.dot(direction)).max(0.);
+        // Use the new line of centers for separation, shoe contacts and
+        // knockback. Tangential travel creates no penetration.
+        let direction = delta.try_normalize().unwrap_or(direction);
+        let mut gap = (0.65 - delta.length()).max(0.);
         if delta.length_squared() < 1.65 * 1.65 && !self.actors.iter().any(|p| matches!(p.action, Action::Reach(_))) {
             let toes = self.actors.each_ref().map(feet::planted);
             gap = gap.max(feet::separation(&toes[0], &toes[1], direction));
@@ -575,38 +487,16 @@ impl Fight {
         for p in &mut self.actors {
             p.sample_swing();
         }
-        let delta = self.actors[1].position - self.actors[0].position;
-        let distance = delta.length();
         let mut contacts = [None, None];
         for (i, p) in self.actors.iter().enumerate() {
             if let Some(id) = p.active() {
                 let hit = &p.style.strikes[id];
-                let leg = hit.limb & 6 != 0;
-                let reach = if leg {
-                    1.48
-                } else if p.style.owner == 23 {
-                    1.30
-                } else {
-                    2.05
-                };
-                let forward = Vec3::new(p.yaw.sin(), 0., p.yaw.cos());
-                let to = if i == 0 { delta } else { -delta };
-                if forward.dot(to) <= distance * 0.50 {
-                    continue;
-                }
                 let defender = &self.actors[1 - i];
                 let Some((guard, deflected)) = defense(defender.action, defender.frame, hit.level) else { continue };
-                let contact = if matches!(hit.limb, 2 | 4 | 0x10) && !p.swing.is_empty() {
-                    let center = defender.position + Vec3::Y * defender.elevation;
-                    let Some(point) = swept_contact(&p.swing, center, guard) else { continue };
-                    Some(point)
-                } else if distance <= reach {
-                    None
-                } else {
-                    continue;
-                };
+                let prev = if active_next[i] && p.frame > 0 { [last[i].as_ref(), last[1 - i].as_ref()] } else { [None, None] };
+                let Some(point) = collision::contact(p, defender, hit.mask, prev) else { continue };
                 contacts[i] = Some(Impact {
-                    contact,
+                    contact: Some(point),
                     pose: defender.pose(),
                     world: defender.world(),
                     toward_attacker: if i == 0 { -direction } else { direction },
@@ -663,7 +553,7 @@ impl Fight {
                 p.life = LIFE;
             }
         }
-        self.try_grab(input);
+        self.try_grab(input, &last);
     }
     fn finish_tick(&mut self) {
         if self.training && self.pair.is_none() {
@@ -690,21 +580,6 @@ impl Fight {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn blade_must_cross_the_target_and_respect_elevation() {
-        let slice = |x| [Vec3::new(x, 1., -1.), Vec3::new(x, 1., 0.2)];
-        let mut swing = std::collections::VecDeque::from([slice(-0.8)]);
-        assert_eq!(swept_contact(&swing, Vec3::ZERO, false), None);
-        swing.push_back(slice(0.8));
-        assert!(swept_contact(&swing, Vec3::ZERO, false).is_some());
-        assert!(swept_contact(&swing, Vec3::Y * 2., false).is_none());
-        assert!(swept_contact(&swing, Vec3::Z, false).is_none());
-        let guard = std::collections::VecDeque::from([slice(0.39)]);
-        assert!(swept_contact(&guard, Vec3::ZERO, false).is_none());
-        assert!(swept_contact(&guard, Vec3::ZERO, true).is_some());
-        let downward = std::collections::VecDeque::from([[Vec3::Y * 2.2, Vec3::Y]]);
-        assert!(swept_contact(&downward, Vec3::ZERO, false).is_some());
-    }
     #[test]
     fn shrine_turn_preserves_height_and_other_arenas() {
         let point = Vec3::new(2., 0.5, -1.);

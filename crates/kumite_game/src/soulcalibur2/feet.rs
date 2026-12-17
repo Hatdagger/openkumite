@@ -126,7 +126,7 @@ impl Feet {
 }
 
 // Approximate the planted shoe as overlapping heel, midfoot and toe
-// circles. Keep them in world space so sidesteps can pass beside a shoe.
+// spheres. Keep them in world space so sidesteps can pass beside a shoe.
 pub(super) fn planted(actor: &super::Actor) -> Vec<Vec3> {
     let Ok(pose) = actor.pose().joint_matrices(&actor.style.rig, actor.world()) else { return Vec::new() };
     let mut points = Vec::with_capacity(6);
@@ -150,8 +150,8 @@ pub(super) fn separation(left: &[Vec3], right: &[Vec3], direction: Vec3) -> f32 
             let d = b - a;
             let along = d.dot(direction);
             let across = d.dot(side);
-            let overlap = 0.155 * 0.155 - across * across;
-            if overlap > 0. && d.y.abs() < 0.16 && along > -0.16 {
+            let overlap = 0.155 * 0.155 - across * across - d.y * d.y;
+            if overlap > 0. && along * along < overlap {
                 gap = gap.max(overlap.sqrt() - along);
             }
         }
@@ -172,6 +172,10 @@ mod tests {
         assert_eq!(push, separation(&[toe], &[heel], Vec3::NEG_X));
         assert_eq!(separation(&[heel], &[toe + Vec3::Z * 0.2], Vec3::X), 0.);
         assert_eq!(separation(&[heel], &[toe + Vec3::Y], Vec3::X), 0.);
+        let raised = separation(&[heel], &[toe + Vec3::Y * 0.1], Vec3::X);
+        assert!(raised > 0. && raised < push);
+        assert_eq!(separation(&[heel], &[toe + Vec3::Y * 0.15], Vec3::X), 0.);
+        assert_eq!(separation(&[heel], &[heel - Vec3::X * 0.13 + Vec3::Z * 0.12], Vec3::X), 0.);
     }
 
     #[test]

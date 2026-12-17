@@ -36,7 +36,7 @@ pub fn complete(m: &Value, pack: &dyn Vfs) -> bool {
         && kumite_catalog::SC2_STAGES.iter().all(|&stage| record(3, stage))
         && (0..FIGHTER_IDS.len()).all(|i| {
             let slot = fighter_slot(i);
-            record(4, slot) && (matches!(i, 18 | 19 | 23) || record(4, slot + 16)) && (matches!(i, 18 | 19) || record(4, slot + 28)) && portrait_slot(i).is_none_or(|id| record(2, id))
+            record(4, slot) && (matches!(i, 18 | 19) || (record(4, slot + 16) && record(4, slot + 28) && record(1, FIGHTER_IDS[i] as usize))) && portrait_slot(i).is_none_or(|id| record(2, id))
         })
         && (0..76).all(|i| pack.exists(&format!("bgm/{i}.adx")))
 }

@@ -435,7 +435,7 @@ impl Scene {
             }
             if fight.finished < 5
                 && let Action::Strike(id) = actor.action
-                && actor.style.strikes[id].limb & 0x10 != 0
+                && actor.style.strikes[id].mask & 0x00f0_0000 != 0
             {
                 self.effects.trail(actor, fight.finished);
             }

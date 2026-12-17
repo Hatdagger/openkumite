@@ -1,0 +1,506 @@
+//! Compile a bounded subset of the US action table's conditional branches.
+//! Only accept known comparisons with a shared failure target. Never run
+//! bytecode or follow arbitrary jumps from a data pack.
+use super::commands::{Key, Motion};
+use std::ops::RangeInclusive;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub(super) enum Trigger {
+    #[default]
+    Press,
+    Hold,
+    Release,
+    ReleasedAll,
+    Clock,
+    Direction,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Link {
+    pub button: u8,
+    pub from: usize,
+    pub until: usize,
+    pub switch: usize,
+    pub row: usize,
+    pub enter: usize,
+    pub carry: bool,
+    pub trigger: Trigger,
+    pub distance: Option<(u16, u16)>,
+    pub direction: u16,
+}
+
+impl Link {
+    pub fn matches(self, frame: usize, key: Option<Key>, held: u8, direction: u8, distance: u16) -> bool {
+        if !(self.from..=self.until).contains(&frame) || self.distance.is_some_and(|(a, b)| !(a..=b).contains(&distance)) {
+            return false;
+        }
+        match self.trigger {
+            Trigger::Clock => true,
+            Trigger::Direction => matches_dir(self.direction, direction),
+            Trigger::Press => key.is_some_and(|k| k.buttons == self.button && matches_dir(self.direction, k.direction)),
+            Trigger::ReleasedAll => held & self.button == 0,
+            Trigger::Release => held & self.button != self.button,
+            Trigger::Hold => held & self.button == self.button,
+        }
+    }
+}
+
+fn half(bytes: &[u8], i: usize) -> usize {
+    u16::from_be_bytes([bytes[i], bytes[i + 1]]) as usize
+}
+
+fn bounds(a: usize, b: usize) -> RangeInclusive<usize> {
+    (if a == 0x7fff { 0 } else { a })..=(if b == 0x7fff { u16::MAX as usize } else { b })
+}
+
+fn matches_dir(test: u16, d: u8) -> bool {
+    match test {
+        0 => true,
+        0x1000 => d == 5,
+        0x1001 => d == 7,
+        0x1002 => d == 4,
+        0x1003 => d == 1,
+        0x1004 => d == 8,
+        0x1006 => d == 2,
+        0x1007 => d == 9,
+        0x1008 => d == 6,
+        0x1009 => d == 3,
+        0x3004 => matches!(d, 1 | 4 | 7),
+        0x3008 => matches!(d, 3 | 6 | 9),
+        0x3001 => d >= 7,
+        0x3002 => d <= 3,
+        0x4004 => d <= 3,
+        0x2002 => d == 2,
+        0x4008 => d >= 7,
+        _ => false,
+    }
+}
+
+fn transition(mut a: &[u8], l: &mut Link) -> Option<()> {
+    // Certain rows clear the key buffer or set stance flags before branching.
+    while let [0x8b, 0, 6, 0x25, 3, 1, tail @ ..] | [0x89, _, _, 0x19, _, _, tail @ ..] | [0x8b, 0, 0xb, 0x89, _, _, 0x25, 3, 2, tail @ ..] = a {
+        a = tail;
+    }
+    match a {
+        [0x8b, _, _, 0x25, 7, 1, 8, ..] => {}
+        [0x8b, _, _, 0x8b, 0x78 | 0x7a, 0, 0x25, 7, 2, ..] => l.carry = true,
+        [0x8b, _, _, 0x89, _, _, 0x89, _, _, 0x25, 7, 3, ..] => {
+            l.enter = half(a, 4);
+            l.switch = half(a, 7);
+        }
+        [0x8b, _, _, 0x8b, 0x78, 0, 0x89, _, _, 0x25, 7, 3, ..] => {
+            l.carry = true;
+            l.switch = half(a, 7);
+        }
+        _ => return None,
+    }
+    l.row = half(a, 1);
+    Some(())
+}
+
+struct Branch {
+    link: Link,
+    motion: Option<Motion>,
+    timed: bool,
+    terms: u8,
+}
+
+fn parse(code: &[u8], mut at: usize) -> Option<Branch> {
+    let mut l = Link { until: usize::MAX, trigger: Trigger::Clock, ..Default::default() };
+    let mut motion = None;
+    let mut timed = false;
+    for terms in 1..=5 {
+        let tail = code.get(at..)?;
+        let [0x8b, 0, op, 0x89 | 0x8b, _, _, ..] = tail else { return None };
+        let a = half(tail, 4);
+        let (b, size) = match tail {
+            [_, _, _, _, _, _, 0xa5, 1, 2, ..] => (None, 9),
+            [_, _, _, _, _, _, 0x89 | 0x8b, _, _, 0xa5, 1, 3, ..] => (Some(half(tail, 7)), 12),
+            _ => return None,
+        };
+        let invert = tail.get(size) == Some(&0x96);
+        let jump = tail.get(size + usize::from(invert)..)?;
+        if !matches!(jump, [0x28, _, _, ..]) {
+            return None;
+        }
+        let target = half(jump, 1);
+        at += size + usize::from(invert) + 3;
+        if target <= at || target > code.len() {
+            return None;
+        }
+        match (*op, invert) {
+            (5 | 6, _) if l.button == 0 && b.is_none() => {
+                let button = match a {
+                    1 | 2 | 4 | 8 => a,
+                    0x300 | 0x500 | 0x600 | 0x700 | 0x900 | 0xa00 => a >> 8,
+                    _ => return None,
+                };
+                l.button = button as u8;
+                l.trigger = match (*op, invert) {
+                    (6, false) => Trigger::Press,
+                    (5, false) if a > 255 => Trigger::Press,
+                    (5, false) => Trigger::Hold,
+                    (5, true) => Trigger::Release,
+                    _ => return None,
+                };
+            }
+            // A released AND B released differs from releasing either
+            // half of a chord. Xianghua's second A+B window uses this.
+            (5, true) if b.is_none() && matches!(a, 1 | 2 | 4) && matches!(l.trigger, Trigger::Release | Trigger::ReleasedAll) => {
+                l.button |= a as u8;
+                l.trigger = Trigger::ReleasedAll;
+            }
+            (8, false) if !timed => {
+                let r = bounds(a, b.unwrap_or(a));
+                l.from = *r.start();
+                l.until = (*r.end()).min(300);
+                if l.from > l.until {
+                    return None;
+                }
+                timed = true;
+            }
+            (0xb, true) if a == 10 && motion.is_some() => {}
+            (0x14, false) if l.distance.is_none() => {
+                let r = bounds(a, b?);
+                l.distance = Some((*r.start() as u16, *r.end() as u16));
+            }
+            (0x24, false) if l.direction == 0 && b.is_none() => l.direction = a as u16,
+            (0x2b | 0x2c, false) if motion.is_none() && b.is_none() => {
+                motion = Some(match a {
+                    0x37 | 0x4c => Motion::QuarterForward,
+                    0x39 | 0x4d => Motion::QuarterBack,
+                    0x53 => {
+                        l.direction = 0x1008;
+                        Motion::Running
+                    }
+                    0x54 => {
+                        l.direction = 0x1002;
+                        Motion::Running
+                    }
+                    _ => return None,
+                });
+            }
+            _ => return None,
+        }
+        // An AND block emits true, skips the false literal and tests the
+        // combined result. The following comparison can form a second AND.
+        if at < target && code.get(at..at + 3) == Some(&[0x89, 0, 1]) {
+            let fold = code.get(at..at + 12)?;
+            if fold[3] != 0x2a || half(fold, 4) != target + 3 || fold[6..10] != [0x89, 0, 0, 0x28] || target != at + 6 {
+                return None;
+            }
+            let stop = half(fold, 10);
+            at += 12;
+            let action = code.get(at..stop)?;
+            if transition(action, &mut l).is_some() {
+                return Some(Branch { link: l, motion, timed, terms });
+            }
+            if !matches!(action, [0x8b, 0, 0x14 | 0xb | 8, ..]) {
+                return None;
+            }
+        } else if transition(code.get(at..target)?, &mut l).is_some() {
+            return Some(Branch { link: l, motion, timed, terms });
+        } else {
+            // A comparison is a conjunction only when both failures lead
+            // to the same label. A nested conditional has a different label.
+            let second = code.get(at..target)?;
+            let end = if second.get(6) == Some(&0xa5) { 9 } else { 12 };
+            let j = end + usize::from(second.get(end) == Some(&0x96));
+            if second.get(j) != Some(&0x28) || second.len() < j + 3 || half(second, j + 1) != target {
+                return None;
+            }
+        }
+    }
+    None
+}
+
+fn branches(code: &[u8]) -> impl Iterator<Item = Branch> + '_ {
+    code.windows(3).enumerate().filter_map(move |(i, w)| {
+        if w[..2] != [0x8b, 0] || !matches!(w[2], 5 | 6 | 8 | 0x14 | 0x24 | 0x2b | 0x2c) {
+            return None;
+        }
+        let b = parse(code, i)?;
+        // Reject a suffix of an AND (e.g. don't turn 6+A+B into A+B).
+        if i >= 3 && code[i - 3] == 0x28 {
+            let j = half(code, i - 2);
+            if code[i..].windows(3).take(14).any(|x| x[0] == 0x28 && half(x, 1) == j) {
+                return None;
+            }
+        }
+        Some(b)
+    })
+}
+
+fn run_direction(op: u8, value: usize) -> Option<u8> {
+    Some(match (op, value) {
+        (0x2b, 5) | (0x2c, 0x1b) => 9,
+        (0x2b, 2) | (0x2c, 0x18) => 3,
+        (0x2b, 7) | (0x2c, 0x19) => 7,
+        (0x2b, 4) | (0x2c, 0x16) => 1,
+        (0x2c, 6 | 0x1a) => 8,
+        (0x2c, 3 | 0x17) => 2,
+        (0x2c, 1 | 0x54) => 4,
+        (0x2c, 0 | 0x53) => 6,
+        _ => return None,
+    })
+}
+
+fn nested(code: &[u8], mut pos: usize, end: usize, dir: u8, depth: usize, motion: Motion) -> Option<usize> {
+    if depth > 2 {
+        return None;
+    }
+    for _ in 0..10 {
+        let block = code.get(pos..end)?;
+        match block {
+            [0x8b, 0, op @ (0x24 | 3 | 0x2b | 0x2c), 0x8b, _, _, 0xa5, 1, 2, 0x28, _, _, ..] => {
+                let stop = half(block, 10);
+                if stop <= pos + 12 || stop > end {
+                    return None;
+                }
+                let value = half(block, 4);
+                // 8-way run chords have a separate set of motion tests.
+                // The same block also appears in the standing program.
+                let matches = match op {
+                    3 | 0x24 => matches_dir(value as u16, dir),
+                    _ if motion == Motion::Running => run_direction(*op, value)? == dir,
+                    _ => return None,
+                };
+                if matches {
+                    return nested(code, pos + 12, stop, dir, depth + 1, motion);
+                }
+                pos = stop;
+            }
+            [0x8b, _, _, 0x25, 7, 1, 8, ..] => return Some(half(block, 1)),
+            _ => return None,
+        }
+    }
+    None
+}
+
+pub(super) fn selectors(code: &[u8], motion: Motion) -> Vec<(Key, usize)> {
+    let mut out = Vec::new();
+    // Some selectors test a chord once and then dispatch on direction
+    // inside its true block. Read each nested block up to its own end
+    // label, including the final unconditional neutral choice.
+    for (at, w) in code.windows(12).enumerate() {
+        let [0x8b, 0, 6, 0x8b, buttons @ (3 | 5 | 6), 0, 0xa5, 1, 2, 0x28, _, _] = w else { continue };
+        let end = half(w, 10);
+        let mut start = at + 12;
+        if matches!(code.get(start..end), Some([0x8b, 0, 0xb, 0x89, _, _, 0x25, 3, 2, ..])) {
+            start += 9;
+        }
+        let Some(block) = code.get(start..end) else { continue };
+        if !matches!(block, [0x8b, 0, 0x24 | 3 | 0x2b | 0x2c, ..]) {
+            continue;
+        }
+        for direction in 1..=9 {
+            let key = Key { motion, direction, buttons: *buttons };
+            if (motion == Motion::Running && direction == 5) || out.iter().any(|&(k, _)| k == key) {
+                continue;
+            }
+            if let Some(row) = nested(code, start, end, direction, 0, motion) {
+                out.push((key, row));
+            }
+        }
+    }
+    for b in branches(code) {
+        let l = b.link;
+        let mode = b.motion.unwrap_or(motion);
+        if b.timed || l.trigger != Trigger::Press || l.distance.is_some() || l.button & 8 != 0 || (l.button.count_ones() < 2 && !matches!(mode, Motion::QuarterForward | Motion::QuarterBack)) {
+            continue;
+        }
+        for direction in 1..=9 {
+            if !matches_dir(l.direction, direction) || (matches!(mode, Motion::QuarterForward | Motion::QuarterBack) && direction != if mode == Motion::QuarterForward { 6 } else { 4 }) {
+                continue;
+            }
+            if l.direction == 0 && !matches!(mode, Motion::QuarterForward | Motion::QuarterBack) && direction != 5 {
+                continue;
+            }
+            if mode == Motion::Running && direction == 5 {
+                continue;
+            }
+            let key = Key { motion: mode, direction, buttons: l.button };
+            if !out.iter().any(|&(k, _)| k == key) {
+                out.push((key, l.row));
+            }
+        }
+    }
+    out
+}
+
+pub(super) fn links(code: &[u8], stance: bool) -> impl Iterator<Item = Link> + '_ {
+    branches(code).filter_map(move |b| {
+        let mut l = b.link;
+        if b.motion.is_some() || l.button > 8 || l.enter > 300 || l.switch > 300 {
+            return None;
+        }
+        match l.trigger {
+            Trigger::Clock if b.timed && l.direction != 0 => {
+                l.trigger = Trigger::Direction;
+                Some(l)
+            }
+            Trigger::Press if b.timed || (stance && b.terms == 1) => Some(l),
+            Trigger::Hold | Trigger::Release | Trigger::ReleasedAll if b.timed && l.direction == 0 => Some(l),
+            Trigger::Clock if b.timed && (l.carry || (l.enter > 0 && l.enter == l.switch && l.from == l.enter)) => Some(l),
+            _ => None,
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn nested_direction_only_selects_inside_the_chord() {
+        let mut code = [0x8b, 0, 6, 0x8b, 6, 0, 0xa5, 1, 2, 0x28, 0, 38, 0x8b, 0, 0x24, 0x8b, 0x10, 8, 0xa5, 1, 2, 0x28, 0, 31, 0x8b, 0, 45, 0x25, 7, 1, 8, 0x8b, 0, 38, 0x25, 7, 1, 8];
+        let choices = selectors(&code, Motion::Standing);
+        assert_eq!(choices.len(), 9);
+        for (key, row) in choices {
+            assert_eq!(key.buttons, 6);
+            assert_eq!(row, if key.direction == 6 { 45 } else { 38 });
+        }
+        for end in [12, 24, 27, 39, 255] {
+            code[23] = end;
+            assert!(selectors(&code, Motion::Standing).is_empty());
+        }
+    }
+
+    #[test]
+    fn releasing_one_button_preserves_a_held_follow_up() {
+        let link = Link { trigger: Trigger::ReleasedAll, button: 3, ..Default::default() };
+        for held in [1, 2, 3] {
+            assert!(!link.matches(0, None, held, 5, 0));
+        }
+        assert!(link.matches(0, None, 0, 5, 0));
+    }
+
+    #[test]
+    fn time_first_and_button_first_have_the_same_window() {
+        let button = [0x8b, 0, 6, 0x8b, 0, 1, 0xa5, 1, 2, 0x28, 0, 40];
+        let time = [0x8b, 0, 8, 0x89, 0, 7, 0x89, 0, 24, 0xa5, 1, 3, 0x28, 0, 40];
+        let branch = [0x8b, 1, 234, 0x89, 0, 0, 0x89, 0, 25, 0x25, 7, 3, 8];
+        for mut code in [[&button[..], &time, &branch].concat(), [&time[..], &button, &branch].concat()] {
+            let all: Vec<_> = links(&code, false).collect();
+            assert_eq!(all.len(), 1);
+            let l = all[0];
+            assert_eq!((l.button, l.from, l.until, l.switch, l.row), (1, 7, 24, 25, 490));
+            for n in 0..code.len() {
+                assert!(links(&code[..n], false).next().is_none());
+            }
+            code[0] = 0;
+            assert!(links(&code, false).next().is_none());
+        }
+    }
+    #[test]
+    #[ignore = "requires a US disc export in OK_SC2"]
+    fn cancel_and_second_strike_have_separate_contact_windows() -> anyhow::Result<()> {
+        use super::super::{Action, Fight, Pad};
+        let root = std::path::PathBuf::from(std::env::var_os("OK_SC2").unwrap());
+        let mut fight = Fight::on_stage(&root, [0, 2], 20)?;
+        fight.training = true;
+        for (first, next, expected) in [(1, 8, 291), (2, 8, 292), (4, 8, 293), (3, 0, 308)] {
+            fight.reset();
+            fight.practice_distance(1.)?;
+            let mut seen = false;
+            let mut damage = Vec::new();
+            for t in 0..110 {
+                let buttons = match t {
+                    0 => first,
+                    4 => next,
+                    _ => 0,
+                };
+                fight.step([Pad { buttons, ..Default::default() }, Pad::default()]);
+                let p = &fight.actors[0];
+                if let Action::Strike(id) = p.action {
+                    seen |= p.style.strikes[id].row == expected;
+                }
+                if let Some(hit) = &fight.impacts[1]
+                    && hit.age == 0
+                {
+                    damage.push(hit.damage);
+                }
+            }
+            assert!(seen, "row {expected}");
+            if first == 3 {
+                assert_eq!(damage, [23, 42]);
+            } else {
+                assert!(damage.is_empty());
+            }
+        }
+        Ok(())
+    }
+    #[test]
+    fn release_tests_button_and_range() {
+        let l = Link { trigger: Trigger::Release, button: 1, from: 1, until: 8, distance: Some((1501, 65535)), ..Default::default() };
+        assert!(!l.matches(2, None, 1, 5, 1501));
+        assert!(!l.matches(2, None, 0, 5, 1500));
+        assert!(!l.matches(9, None, 0, 5, 1501));
+        assert!(l.matches(8, None, 0, 5, 1501));
+    }
+    #[test]
+    #[ignore = "requires the US pack in OK_SC2"]
+    fn us_practice_routes_from_both_sides() -> anyhow::Result<()> {
+        use super::super::{Action, Fight, Pad};
+        let root = std::path::PathBuf::from(std::env::var_os("OK_SC2").unwrap());
+        let mut fight = Fight::on_stage(&root, [0, 0], 20)?;
+        fight.training = true;
+        for player in [0, 1] {
+            for (dir, buttons, next, delay, expected) in [
+                (2, 3, 0, 0, 326),
+                (4, 6, 0, 0, 508),
+                (4, 5, 0, 0, 507),
+                (3, 3, 0, 0, 376),
+                (1, 3, 0, 0, 418),
+                (4, 3, 2, 12, 506),
+                (6, 3, 1, 12, 406),
+                (4, 3, 1, 48, 505),
+                (6, 3, 1, 48, 406),
+                (2, 6, 1, 10, 348),
+                (2, 6, 1, 39, 350),
+                (8, 6, 4, 14, 357),
+                (2, 6, 2, 12, 355),
+                (6, 6, 2, 17, 362),
+                (5, 3, 0, 0, 308),
+                (1, 2, 0, 0, 251),
+                (6, 1, 1, 6, 332),
+                (2, 4, 2, 7, 305),
+                (0, 1, 1, 13, 490),
+                (10, 1, 0, 0, 473),
+                (10, 2, 0, 0, 464),
+            ] {
+                fight.reset();
+                fight.practice_distance(4.)?;
+                let mut seen = Vec::new();
+                for t in 0..90 {
+                    let (d, b) = match (dir, t) {
+                        (10, 0) => (2, 0),
+                        (10, 1) => (3, 0),
+                        (10, 2) => (6, buttons),
+                        (0, 0) => (6, 0),
+                        (0, 3) => (6, buttons),
+                        (1..=9, 0) => (dir, buttons),
+                        _ if t == delay => (5, next),
+                        _ => (5, 0),
+                    };
+                    let mut pads = [Pad::default(); 2];
+                    let pad = &mut pads[player];
+                    pad.buttons = b;
+                    pad.down = d <= 3;
+                    pad.up = d >= 7;
+                    pad.right = matches!((d, player), (3 | 6 | 9, 0) | (1 | 4 | 7, 1));
+                    pad.left = matches!((d, player), (3 | 6 | 9, 1) | (1 | 4 | 7, 0));
+                    fight.step(pads);
+                    let p = &fight.actors[player];
+                    if let Action::Strike(i) = p.action {
+                        let id = p.style.strikes[i].row;
+                        if seen.last() != Some(&id) {
+                            seen.push(id);
+                        }
+                    }
+                }
+                assert!(seen.contains(&expected), "side {player}, dir {dir}, chord {buttons}, next {next}@{delay} expected {expected}, saw {seen:?}");
+            }
+        }
+        Ok(())
+    }
+}

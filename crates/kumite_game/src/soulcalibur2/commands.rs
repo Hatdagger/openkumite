@@ -1,7 +1,7 @@
 //! Resolve the US pack's command scripts once at style load. The action
 //! headers are little endian. The embedded instruction operands are big endian.
 //! Read only recognized predicates and branches, never execute pack code.
-use super::data::Attack;
+use super::routes;
 use anyhow::{ensure, Context, Result};
 use kumite_sim::input::Pad;
 
@@ -11,6 +11,8 @@ pub(super) enum Motion {
     #[default]
     Standing,
     Running,
+    QuarterForward,
+    QuarterBack,
     Crouching,
     Rising,
 }
@@ -24,12 +26,15 @@ pub(super) struct Key {
 #[derive(Default)]
 pub(super) struct Input {
     buttons: u8,
-    direction: u8,
+    pub(super) direction: u8,
     previous: u8,
     age: u8,
     held: u8,
     running: bool,
     crouch: u8,
+    arc: [u8; 2],
+    arc_age: u8,
+    special: Option<Motion>,
 }
 
 impl Input {
@@ -40,6 +45,20 @@ impl Input {
         let forward = (pad.right as i8 - pad.left as i8) * if facing < 0. { -1 } else { 1 };
         let dir = (5 + forward + 3 * (pad.up as i8 - pad.down as i8)) as u8;
         self.age = self.age.saturating_add(1);
+        self.arc_age = self.arc_age.saturating_add(1);
+        if self.arc_age > 12 {
+            self.arc = [0; 2];
+            self.special = None;
+        }
+        if dir != self.direction && dir != 5 {
+            self.special = match (self.arc, dir) {
+                ([2, 3], 6) => Some(Motion::QuarterForward),
+                ([2, 1], 4) => Some(Motion::QuarterBack),
+                _ => None,
+            };
+            self.arc = [self.arc[1], dir];
+            self.arc_age = 0;
+        }
         if dir != self.direction {
             self.held = 0;
             self.running = dir != 5 && self.previous == dir && self.age <= 12 && self.direction == 5;
@@ -59,7 +78,9 @@ impl Input {
         if pressed == 0 {
             return None;
         }
-        let motion = if low && dir <= 3 {
+        let motion = if let Some(special) = self.special.take().filter(|_| dir != 5 && self.arc_age <= 5) {
+            special
+        } else if low && (dir <= 3 || (buttons & 7).count_ones() >= 2) {
             Motion::Crouching
         } else if low && dir == 5 {
             Motion::Rising
@@ -70,15 +91,6 @@ impl Input {
         };
         Some(Key { direction: dir, buttons, motion })
     }
-}
-
-#[derive(Debug, Clone, Copy)]
-pub(super) struct Link {
-    pub button: u8,
-    pub from: usize,
-    pub until: usize,
-    pub switch: usize,
-    pub row: usize,
 }
 
 pub(super) struct Scripts<'a> {
@@ -128,6 +140,31 @@ impl<'a> Scripts<'a> {
         Ok([rows(0xe8), rows(0xe9)])
     }
 
+    pub fn followups(&self, row: usize, routable: usize, stance: bool) -> Result<(Vec<routes::Link>, Option<usize>)> {
+        let code = self.get(row)?;
+        let mut links: Vec<_> = routes::links(code, stance).collect();
+        let mut next = None;
+        if stance {
+            // Stance idle programs call a shared input selector and loop
+            // back to themselves. Entry clips end by switching to this idle.
+            for w in code.windows(6) {
+                if w[0] == 0x8b && w[1] == 0x31 && w[2] >= 0xb5 && w[3..] == [0x25, 0x0d, 1] {
+                    let id = routable + 1011 + (be(w, 1) & 0xfff);
+                    if let Ok(helper) = self.get(id) {
+                        links.extend(routes::links(helper, true).filter(|l| l.trigger == routes::Trigger::Press));
+                    }
+                }
+            }
+            if let [.., 0x8b, h, l, 0x25, 7, 1, 8, 2] = code {
+                let dest = u16::from_be_bytes([*h, *l]) as usize;
+                if (177..routable).contains(&dest) {
+                    next = Some(dest);
+                }
+            }
+        }
+        links.retain(|l| l.row < routable && l.row >= 177 && l.row != row);
+        Ok((links, next))
+    }
     // All US disciplines have the same four input programs. Their row
     // numbers and branch destinations vary, even for neutral A, B and K.
     pub fn bindings(&self) -> Result<Vec<(Key, usize)>> {
@@ -174,9 +211,33 @@ impl<'a> Scripts<'a> {
                 bind(Motion::Running, d, i, group[n]);
             }
         }
+        // US style-specific command programs follow the common routines.
+        // Preserve program priority when direction masks overlap.
+        for (offset, motion) in [(281, Motion::Standing), (282, Motion::Running), (283, Motion::Crouching)] {
+            for (key, row) in routes::selectors(self.get(base + offset)?, motion) {
+                if !result.iter().any(|&(k, _)| k == key) {
+                    result.push((key, row));
+                }
+            }
+        }
+        // Some disciplines dispatch the quarter circle to a movement
+        // program before testing A / B / K, including the crouch dash.
+        for w in self.get(base + 281)?.windows(43) {
+            if w[..10] != [0x8b, 0, 0x2c, 0x8b, 0, 0x4c, 0xa5, 1, 2, 0x28] || w[12..22] != [0x8b, 0, 0xb, 0x8b, 0, 10, 0xa5, 1, 2, 0x96] || !matches!(w[37..], [0x8b, _, _, 0x25, 7, 1]) {
+                continue;
+            }
+            let dash = self.get(be(w, 38))?;
+            for link in routes::links(dash, true) {
+                let key = Key { motion: Motion::QuarterForward, direction: 6, buttons: link.button };
+                if link.trigger == routes::Trigger::Press {
+                    result.retain(|&(k, _)| k != key);
+                    result.push((key, link.row));
+                }
+            }
+        }
         let primary = [result[0].1, result[1].1, result[2].1];
         for (i, row) in primary.into_iter().enumerate() {
-            for link in links(self.get(row)?) {
+            for link in routes::links(self.get(row)?, false) {
                 if link.button.count_ones() == 2 && link.button & (1 << i) != 0 && link.from == 0 && link.until == 1 {
                     let key = Key { motion: Motion::Standing, direction: 5, buttons: link.button };
                     if !result.iter().any(|(k, _)| *k == key) {
@@ -203,45 +264,6 @@ fn branches<const N: usize>(bytes: &[u8]) -> Result<[usize; N]> {
     Ok(out)
 }
 
-// Read "button edge AND frame in [lo,hi]" and the immediate transition
-// on its true branch. Don't mistake a branch after an unrelated test for
-// a legal combo. Unknown conditions stay unavailable.
-pub(super) fn links(script: &[u8]) -> impl Iterator<Item = Link> + '_ {
-    script.windows(39).enumerate().filter_map(move |(pos, w)| {
-        if w[..3] != [0x8b, 0, 6] && w[..3] != [0x8b, 0, 5]
-            || w[3] != 0x8b
-            || w[6..10] != [0xa5, 1, 2, 0x28]
-            || w[12..16] != [0x8b, 0, 8, 0x89]
-            || w[18] != 0x89
-            || w[21..25] != [0xa5, 1, 3, 0x28]
-            || w[10..12] != w[25..27]
-            || w[27..31] != [0x89, 0, 1, 0x2a]
-            || w[33..37] != [0x89, 0, 0, 0x28]
-        {
-            return None;
-        }
-        let button = match (w[2], w[4], w[5]) {
-            (6, 0, b @ (1 | 2 | 4 | 8)) | (5, b @ (3 | 5 | 6 | 9 | 10), 0) => b,
-            _ => return None,
-        };
-        let (from, until) = (be(w, 16), be(w, 19));
-        if from > until || until > 180 {
-            return None;
-        }
-        let mut action = script.get(pos + 39..be(w, 37))?;
-        // Bookkeeping that clears buffered input or assigns a stance flag.
-        while action.len() >= 6 && (action[..6] == [0x8b, 0, 6, 0x25, 3, 1] || (action[0] == 0x89 && action[3] == 0x19)) {
-            action = &action[6..];
-        }
-        let (row, switch) = match action {
-            [0x8b, _, _, 0x25, 7, 1, 8, ..] | [0x8b, _, _, 0x8b, 0x78 | 0x7a, 0, 0x25, 7, 2, 8, ..] => (be(action, 1), 0),
-            [0x8b, _, _, 0x89, 0, 0, 0x89, _, _, 0x25, 7, 3, 8, ..] => (be(action, 1), be(action, 7)),
-            _ => return None,
-        };
-        Some(Link { button, from, until, switch, row })
-    })
-}
-
 #[derive(Default)]
 pub(super) struct Commands(pub Vec<(Key, usize)>);
 impl Commands {
@@ -253,10 +275,6 @@ impl Commands {
             }
             lookup(Key { motion: Motion::Standing, direction: 5, ..key })
         })
-    }
-    pub fn chain(attacks: &[Attack], index: usize, frame: usize, button: u8) -> Option<(usize, usize)> {
-        let link = attacks[index].links.iter().find(|l| l.button == button && (l.from..=l.until).contains(&frame))?;
-        Some((link.row, link.switch))
     }
 }
 #[cfg(test)]
@@ -283,6 +301,39 @@ mod tests {
         }
     }
     #[test]
+    fn a_crouching_chord_can_change_direction() {
+        for (up, right) in [(false, false), (true, false), (false, true)] {
+            let mut input = Input::default();
+            input.read(Pad { down: true, buttons: GUARD, ..Default::default() }, 1.);
+            let key = input.read(Pad { buttons: 3, up, right, ..Default::default() }, 1.).unwrap();
+            assert_eq!(key.motion, Motion::Crouching);
+        }
+    }
+    fn play_command(key: Key, facing: f32) -> Option<Key> {
+        let dir = key.direction;
+        let mut pad = Pad { buttons: key.buttons, down: dir <= 3, up: dir >= 7, left: matches!(dir, 1 | 4 | 7), right: matches!(dir, 3 | 6 | 9), ..Default::default() };
+        if facing < 0. {
+            std::mem::swap(&mut pad.left, &mut pad.right);
+        }
+        let mut input = Input::default();
+        match key.motion {
+            Motion::Standing => {}
+            Motion::Running => {
+                input.read(Pad { buttons: 0, ..pad }, facing);
+                input.read(Pad::default(), facing);
+            }
+            Motion::Crouching | Motion::Rising => {
+                input.read(Pad { down: true, buttons: GUARD, ..Default::default() }, facing);
+            }
+            Motion::QuarterForward | Motion::QuarterBack => {
+                input.read(Pad { down: true, ..Default::default() }, facing);
+                input.read(Pad { down: true, buttons: 0, ..pad }, facing);
+            }
+        }
+        input.read(pad, facing)
+    }
+
+    #[test]
     fn truncated_or_ambiguous_programs_do_not_choose_an_attack() {
         assert!(Scripts::new(&[0; 96], &[]).bindings().is_err());
         let call = [0x8b, 0, 23, 0x25, 7, 1, 8];
@@ -290,7 +341,7 @@ mod tests {
         assert!(branches::<1>(&call.repeat(2)).is_err());
         assert!(branches::<2>(&call).is_err());
         for n in 0..call.len() {
-            assert!(links(&call[..n]).next().is_none());
+            assert!(routes::links(&call[..n], false).next().is_none());
         }
     }
     #[test]
@@ -328,6 +379,11 @@ mod tests {
             let index = style.commands.resolve(Key { buttons: 1, direction, motion: Motion::Running }).context("missing run")?;
             assert_eq!(style.strikes[index].row, row);
         }
+        // Double-tap then press a chord, sampled from US Practice.
+        for (direction, buttons, row) in [(6, 3, 310), (4, 3, 418), (8, 6, 344), (2, 6, 343), (9, 3, 310)] {
+            let index = style.commands.resolve(Key { buttons, direction, motion: Motion::Running }).context("missing 8-way run chord")?;
+            assert_eq!(style.strikes[index].row, row);
+        }
         for (first, next, expected) in [(1, 1, 300), (2, 2, 301), (4, 2, 317)] {
             f.reset();
             let mut observed = false;
@@ -358,6 +414,9 @@ mod tests {
             let linked: usize = style.strikes.iter().map(|h| h.links.len()).sum();
             eprintln!("style {i}: {count} commands, {linked} links, {} attacks", style.strikes.len());
             for (key, index) in &style.commands.0 {
+                for facing in [-1., 1.] {
+                    assert_eq!(play_command(*key, facing), Some(*key), "style {i}, facing {facing}");
+                }
                 assert_eq!(style.commands.resolve(*key), Some(*index));
                 assert!(*index < style.strikes.len());
             }
