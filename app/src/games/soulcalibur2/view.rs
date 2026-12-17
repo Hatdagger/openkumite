@@ -37,8 +37,8 @@ impl Finish {
         // pass uses warm ambient RGB, a broad lobe and low specular intensity.
         // Hair cards and metal reuse warm tones with much tighter highlights.
         let skin = a.x > a.y + 0.006 && a.y >= a.z && a.z > 0.01 && light.focus < 6. && specular < 0.4;
-        let strength = if skin { 0.037 + 0.14 * specular } else { 0.035 + 0.57 * specular };
-        let focus = if skin { 17. } else { (light.focus * 5.).clamp(12., 96.) };
+        let strength = if skin { 0.03 + 0.12 * specular } else { 0.025 + 0.81 * specular };
+        let focus = if skin { 13. } else { (light.focus * 4.2).clamp(10., 84.) };
         Self { strength: (strength * 255.).round() as u8, focus: focus.round() as u8, skin }
     }
     fn response(self, solid: bool) -> [f32; 4] {
@@ -89,7 +89,7 @@ impl Object {
             }
             let indices = &model.indices[draw.indices.clone()];
             let costume = group == 4 && !weapon;
-            let alpha = if costume { draw.alpha } else { None };
+            let alpha = if costume || group == 3 { draw.alpha } else { None };
             let finish = if costume { draw.lighting.map(Finish::read) } else { None };
             let batch = batches.entry((draw.texture, draw.material, alpha, finish)).or_insert_with(Vec::new);
             if background && slot == 370 {
@@ -134,20 +134,29 @@ impl Object {
             }
             // Preserve the secondary intensity channel on solid materials.
             // It controls the specular response independently of coverage.
-            let solid = surface == model::Surface::Opaque;
+            // Gloss on the castle's metal fittings and the temple's blue
+            // inlays is a secondary lighting pass. Foliage also uses this
+            // blend equation, so do not force all such draws opaque.
+            let detail = group == 3 && alpha == Some(model::AlphaUse::Gloss) && material == 3 && super::scenery::architecture(slot, image);
+            let solid = surface == model::Surface::Opaque || detail;
+            let layer = if group == 3 { super::scenery::layer(slot, image, material) } else { None };
             let response = match (group, weapon, solid) {
                 // Only the two polished tile sheets in the shrine. The
                 // grout, steps and blue inlays retain their own finish.
-                (3, _, _) if slot == 20 && matches!(image, Some(30 | 32)) => [0., 1., 0., 0.64],
+                (3, _, _) if slot == 20 && matches!(image, Some(30 | 32)) => [0., 1., 1., 0.33],
                 (3, _, true) => [0.32, 28., 1., 0.],
                 (3, _, false) => [0., 1., 0., 0.],
                 (_, true, _) => [0.72, 56., if solid { 1. } else { 0. }, 0.],
-                _ => finish.map_or(if solid { [0.29, 36., 1., 0.] } else { [0.07, 18., 0., 0.] }, |f| f.response(solid)),
+                _ => finish.map_or(if solid { [0.13, 30., 1., 0.] } else { [0.055, 24., 0., 0.] }, |f| f.response(solid)),
             };
+            let fog = group == 3 && !super::scenery::backdrop(slot, image);
             for v in &mut vertices {
-                v.cell = response;
+                if fog {
+                    v.normal[3] = 16.;
+                }
+                v.cell = layer.map_or(response, |(_, cell)| cell);
             }
-            if group == 3 && !background {
+            if group == 3 && !background && layer.is_none() {
                 floor.extend(indices.as_chunks::<3>().0.iter().filter_map(|face| {
                     let tri = face.map(|i| &vertices[i as usize]);
                     Patch::new(tri.map(|v| Vec3::from_array(v.pos)), tri.map(|v| Vec3::from_slice(&v.color)))
@@ -162,7 +171,11 @@ impl Object {
             } else {
                 r.texture(1, 1, &[255; 4])
             };
-            let mesh = if group == 3 { r.static_mesh(&vertices, &indices, tex).lit_surface(Surface::Scenery) } else { r.dynamic_mesh(&vertices, &indices, tex).lit_surface(Surface::Actor) };
+            let mesh = if group == 3 {
+                r.static_mesh(&vertices, &indices, tex).lit_surface(layer.map_or(Surface::Scenery, |(kind, _)| kind))
+            } else {
+                r.dynamic_mesh(&vertices, &indices, tex).lit_surface(Surface::Actor)
+            };
             parts.push(Part { mesh, vertices, remap });
         }
         ensure!(!parts.is_empty(), "empty model {group}/{slot}");
@@ -239,6 +252,7 @@ impl Skirt {
 }
 
 struct Player {
+    correctives: super::correctives::Correctives,
     hair: Hair,
     skirt: Skirt,
     feet: Feet,
@@ -251,9 +265,12 @@ struct Player {
 impl Player {
     fn load(r: &Renderer, root: &Path, actor: &Actor, outfit: usize) -> Result<Self> {
         let slot = fighter_slot(actor.slot) + outfit;
-        let body = Object::actor(r, root, slot, false)?;
+        let bytes = record(root, 4, slot)?;
+        let parts = sections(&bytes);
+        let body = Object::read(r, &parts, 4, slot, false, false)?;
         Ok(Self {
             hands: Hands::load(root).map_err(|e| log::warn!("Soulcalibur II hands: {e:#}")).ok(),
+            correctives: super::correctives::Correctives::new(&body.model.joints, parts[0]),
             hair: Hair::new(&body.model),
             skirt: Skirt::new(&body.model),
             feet: Feet::new(&body.model),
@@ -292,10 +309,14 @@ impl Player {
             Some(light::surface(floor, Vec3::new(p.x, y, p.z)).map_or(y, |(height, _)| height))
         });
         world.w_axis.y += lift;
+        let performance = cut.and_then(|c| c.clip(fight)).map(|(_, anim)| anim);
+        if let Some(clip) = performance {
+            clip.place_wrists(stamp.1, &self.body.model.joints, &mut matrices);
+        }
         if let Some(hands) = &self.hands {
-            let performance = cut.and_then(|c| c.clip(fight)).map(|(_, anim)| anim);
             hands.pose(&self.body.model.joints, &mut matrices, style, &frame, stamp.1, performance);
         }
+        self.correctives.pose(&mut matrices);
         self.skirt.pose(&mut matrices);
         ground.y = light::surface(floor, ground).map_or(ground.y, |(y, _)| y);
         self.hair.pose(&mut matrices, stamp, ground.y);
@@ -337,20 +358,22 @@ impl Preview {
         }
         Ok(Self { id, stage, light, polished })
     }
-    fn lighting(&self, camera: &mut Camera) {
+    fn lighting(&self, camera: &mut Camera, tick: usize) {
+        camera.surface_tick = tick as u32;
         let light = self.light.stage_light();
         camera.light = Some(light);
         camera.reflection = (self.polished && self.id == 20).then_some(SHRINE_REFLECTION_PLANE);
-        // A restrained colour wash past the fighters, tied to the ambient light.
-        let tint = (light.ambient * Vec3::new(0.83, 0.91, 1.)).to_array();
-        let distance = camera.eye.distance(camera.target);
-        camera.fog = Some((tint, [255. + distance * 4.0, -0.004, 218.]));
+        if let Some((colour, near, far)) = self.light.haze {
+            let slope = 255. / (far - near);
+            camera.background = Some(colour.to_array().map(|c| (c * 255.).round() as u8));
+            camera.fog = Some((colour.to_array(), [255. + near * slope, -0.001 * slope, 0.]));
+        }
     }
     pub fn draw(&self, r: &mut Renderer, tick: usize, layer: &mut dyn Overlay) -> Result<()> {
         let (sin, cos) = (tick as f32 * 0.003).sin_cos();
         let mut camera = Camera::new(Vec3::new(4.3 * sin, 2.1, 4.3 * cos), Vec3::Y * 0.85, 0.86);
         camera.gamma = true;
-        self.lighting(&mut camera);
+        self.lighting(&mut camera, tick);
         camera.clip = Some((0.1, 10000.));
         let mut meshes = vec![];
         self.stage.meshes(&mut meshes);
@@ -376,13 +399,12 @@ impl Scene {
             let actor = &fight.actors[i];
             let body = self.players[i].pose(r, actor, &self.arena.stage.floor, fight, Some(cut))?.context("missing presentation pose")?;
             let ground = body.ground;
-            let yaw = if actor.yaw.sin() >= 0. { 1. } else { -1. };
-            let turn = yaw * (0.49 + eased * 0.76);
-            let (eye, target, distance) = body.camera(turn, eased, r.aspect(), matches!(cut.shot, Shot::Entrance(_)));
+            let (turn, pitch) = cut.angles(fight, eased);
+            let (eye, target, distance) = body.camera(turn, pitch, eased, r.aspect(), matches!(cut.shot, Shot::Entrance(_)));
             let mut cam = Camera::new(eye, target, 0.63);
             cam.clip = Some(((distance - 2.15).max(0.1), 10000.));
             let slope = self.arena.light.slope();
-            cam.shadow = Some(Shadow { toward: Vec3::new(slope.x, 1., slope.y), floor: ground.y, colour: Vec3::ZERO, alpha: Some(0.44), around: Some([ground, body.head]) });
+            cam.shadow = Some(Shadow { toward: Vec3::new(slope.x, 1., slope.y), floor: ground.y, colour: Vec3::ZERO, alpha: Some(0.54), around: Some([ground, body.head]) });
             cam
         } else {
             let yaw = -0.98 + eased * 1.15;
@@ -395,7 +417,7 @@ impl Scene {
             cam
         };
         camera.gamma = true;
-        self.arena.lighting(&mut camera);
+        self.arena.lighting(&mut camera, cut.tick);
         Ok(camera)
     }
     pub fn prepare(&mut self, r: &Renderer, fight: &Fight, cut: Option<Cut>) -> Result<Camera> {
@@ -404,7 +426,8 @@ impl Scene {
             return self.performance(r, fight, take);
         }
         let [a, b] = fight.actors.each_ref().map(|p| p.position + Vec3::Y * p.elevation);
-        let mut target = (a + b) * 0.5 + Vec3::Y * 1.08;
+        let shrine = self.arena.id == 20;
+        let mut target = (a + b) * 0.5 + Vec3::Y * if shrine { 1.0 } else { 1.08 };
         let separation = a.distance(b);
         let distance = (3.82 + 0.78 * (separation - 1.6).max(0.)).max((separation + 2.5) / (r.aspect() * 0.72));
         // During a throw the two roots can cross or coincide. Keep the
@@ -434,17 +457,16 @@ impl Scene {
         }
         // Use a longer lens in the shrine. Preserve the vertical extent as
         // the camera backs away, and keep foreground walls out of the shot.
-        let shrine = self.arena.id == 20;
-        let (distance, elevation, fov) = if shrine { (distance * 1.52, 0.5, 0.465) } else { (distance, 0.75, 0.66) };
+        let (distance, elevation, fov) = if shrine { (distance * 1.52, 0.50, 0.435) } else { (distance, 0.75, 0.66) };
         let distance = distance.max(half_height / (0.5_f32 * fov).tan() + 0.42);
         let eye = target + side * distance + Vec3::Y * elevation;
         let mut cam = Camera::new(eye, target, fov);
         cam.gamma = true;
         cam.clip = Some(((distance - 4.0).max(0.1), 10000.));
-        self.arena.lighting(&mut cam);
+        self.arena.lighting(&mut cam, fight.time);
         let slope = self.arena.light.slope();
         let [ga, gb] = [a, b].map(|p| light::surface(&self.arena.stage.floor, p).map_or(p.y, |(y, _)| y));
-        cam.shadow = Some(Shadow { toward: Vec3::new(slope.x, 1., slope.y), floor: ga.min(gb), colour: Vec3::ZERO, alpha: Some(0.44), around: Some([a, b]) });
+        cam.shadow = Some(Shadow { toward: Vec3::new(slope.x, 1., slope.y), floor: ga.min(gb), colour: Vec3::ZERO, alpha: Some(0.54), around: Some([a, b]) });
         self.effects.begin();
         for (i, p) in self.players.iter_mut().enumerate() {
             let actor = &fight.actors[i];

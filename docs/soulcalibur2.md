@@ -73,13 +73,19 @@ A new match opens with an arena view and each fighter’s entrance. Press Start 
 
 The action programs in the existing US pack supply 60 entrance choices and 114 victory choices across 22 disciplines. Mitsurugi’s first entrance was checked against action 0x1002 in the US game. Mimics use the active discipline. The engine reads timed voice events from the presentation action’s VTB group and plays available English clips from the matching sound banks. The mimics do not borrow another fighter’s speech. The game shows an English subtitle when the recording labels match a complete entry in the fighter’s text table. Fighter selection calls, attacks and damage reactions use the original samples. Combat cue selection, the camera path and take selection are reconstructions. Some motions have no mapped dialogue. Full subtitle coverage, lip sync and special rival scenes remain open.
 
-The camera moves closer during upright entrances and pulls back for an inverted pose. The root motion follows the walkable floor and solid walls. Foot placement, hair motion, floor lighting and shadow height follow the presentation pose without moving the fighter in the simulation.
+The camera follows the torso during upright entrances and pulls back for inverted poses. Mitsurugi, Taki and Xianghua have individual camera paths for selected takes. The angles and timing are estimates from reference frames. The root motion follows the walkable floor and solid walls. Foot placement, hair motion, floor lighting and shadow height follow the presentation pose without moving the fighter in the simulation.
+
+Mitsurugi’s first sword draw uses the wrist targets in motion channels 23 and 24. The shared two-bone solver adjusts his arms while preserving wrist rotation and weapon attachment. The shoulder-relative wrist positions match the US PS2 pose at ticks 45, 84 and 123. These keys also appear on motions where the game leaves the arms alone. The correction applies only to the verified entrance.
+
+Costume joints use their named shoulder and hip interpolation weights and half-angle elbow and knee hinges. Shoulder plates bend in rows using the swing limits stored in the model. Their contact with the upper arm and response to gravity are approximations. Axial twist along the arm and thigh is estimated from the parent’s rotation. These mesh adjustments leave gameplay and collision unchanged.
 
 ## Lighting and surfaces
 
 The stage preview and fight use the shared renderer’s PS2 color mode where supported, with filtered mipmaps for tiled surfaces. The decoder now preserves both the upload rectangle and displayed dimensions of rectangular 4-bit textures. Existing packs work without another extraction.
 
 The renderer shades each visible pixel using the animated normals, the arena lights and the camera direction. A fighter crossing a painted pool of light picks up the local brightness from five samples of the floor mesh. Missing light records use a neutral fallback. Gloss maps retain their colors at a distance even on matte areas.
+
+The US castle uses different flags for its active lights. Where an arena supplies a valid haze range, the renderer takes the horizon color and distances from its lighting header. The castle metalwork, blue temple tiles, gold pillars and horse reliefs use their secondary channel for gloss. The renderer blends mist and water over the solid scenery and adds light from moving torch flames. The flames use the local 32-frame sheets. Their playback speed, glow intensity and the mapping of atmospheric layers are estimates. Some stage controllers still have no native equivalent.
 
 The skeletal reader applies the original rest orientation to facial joints before posing the head. This keeps the eyelids, cheeks and jaw aligned with the eyes and mouth. The port still lacks full PS2 facial animation.
 
@@ -105,6 +111,8 @@ Combat reads 17 defensive spheres from each body and the attack shapes from the 
 
 Practice shows the attack level for recognized target masks and the dealt damage. Mitsurugi's opening horizontal, vertical and kick were checked against Taki in the US disc's Practice mode. They show High 13, Mid 17 and High 14 respectively. The current Practice rules apply full damage. Scaling, hit timing for the rest of the roster and the effect choreography still need verification.
 
+A landed strike lights both nearby fighters. Blocks and deflections use a smaller flash. The 2.8 m strike radius and 1.28 m clash radius approximate the light falling on the costumes. The light does not change collision reach.
+
 The life bars, round markers, name sheet, timer frame and particle textures are loaded from the local pack. The positioning, timer numerals, light response and emitter timing are reconstructions. The game now checks for the two existing interface records used by these effects when validating a pack.
 
 ## Local checks
@@ -115,6 +123,9 @@ A desktop build accepts an existing pack directly.
 cargo run --release -p openkumite --bin openkumite -- --sc2 "$OK_SC2"
 target/release/openkumite --sc2 "$OK_SC2" --watch --p1 MITSURUGI --p2 TAKI --arena 48 --frames 267 --shot fight.png
 target/release/openkumite --sc2 "$OK_SC2" --practice --p1 MITSURUGI --p2 TAKI --p1-costume 1 --p2-costume 2 --arena 20 --frames 1 --shot practice.png
+target/release/openkumite --sc2 "$OK_SC2" --practice --p1 MITSURUGI --p2 TAKI --arena 20 --attack 2 --distance 1.55 --frames 11 --shot high-kick.png
+target/release/openkumite --sc2 "$OK_SC2" --p1 TAKI --p2 RAPHAEL --arena 90 --intro --take 2 --frames 290 --shot temple.png
+target/release/openkumite --sc2 "$OK_SC2" --watch --p1 RAPHAEL --p2 TAKI --arena 328 --frames 165 --shot torches.png
 ```
 
 Use `--fight` to bypass the menus in an interactive session. Use `--title`, `--modes`, `--select` or `--stages` with `--shot` to inspect a menu. The `--arena` argument takes an OLK record number. Costume numbers start at one.

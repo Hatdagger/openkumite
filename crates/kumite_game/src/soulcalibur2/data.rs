@@ -64,6 +64,9 @@ pub struct Frame {
     pub pose: Pose,
     weapons: [Option<Attachment>; 3],
 }
+pub(super) fn body_width(mask: u32) -> usize {
+    4 + (2..23).filter(|i| mask & (1 << i) != 0).map(|i| if matches!(i, 8 | 12 | 16 | 20) { 1 } else { 3 }).sum::<usize>()
+}
 impl Frame {
     fn new(raw: &[i16], clip: &Clip<'_>) -> Result<Self> {
         let mut pose = clip.pose(raw)?;
@@ -74,7 +77,7 @@ impl Frame {
         pose.yaw = 0.;
         let mask = clip.mask;
         let mut weapons = [None; 3];
-        let mut p = 4 + (2..25).filter(|i| mask & (1 << i) != 0).map(|i| if matches!(i, 8 | 12 | 16 | 20) { 1 } else { 3 }).sum::<usize>();
+        let mut p = body_width(mask) + 3 * ((mask >> 23) & 3).count_ones() as usize;
         for (id, weapon) in weapons.iter_mut().enumerate() {
             if mask & (3 << (25 + 2 * id)) != (3 << (25 + 2 * id)) {
                 continue;
@@ -161,13 +164,14 @@ pub struct Animation {
     pub step: usize,
     /// VTB sequence selected by the presentation action, if present.
     pub voice: Option<usize>,
+    pub(super) wrists: super::hands::Wrists,
     hand_events: Vec<(usize, usize, usize)>,
 }
 impl Animation {
     fn load(bank: &Bank<'_>, id: usize) -> Result<Self> {
         let clip = bank.clip(id)?;
         let frames = clip.samples()?.iter().map(|s| Frame::new(s, &clip)).collect::<Result<_>>()?;
-        Ok(Self { frames, ticks: clip.frames, step: clip.step, voice: None, hand_events: Vec::new() })
+        Ok(Self { frames, ticks: clip.frames, step: clip.step, voice: None, wrists: Default::default(), hand_events: Vec::new() })
     }
     pub fn sample(&self, tick: usize) -> Frame {
         let i = tick.min(self.ticks - 1);
@@ -291,6 +295,11 @@ impl Style {
         let presentation = |i| -> Result<Animation> {
             let mut anim = clip(i)?;
             if index == body_index {
+                // The first sword draw uses clavicle-relative wrist IK in
+                // the US executable. The idle and strike clips use FK.
+                if index == 0 && half(moves, i * 96)? == 320 {
+                    anim.wrists = super::hands::Wrists::read(&bank.clip(320)?)?;
+                }
                 let program = scripts.get(i)?;
                 // Compare the action clock with a literal tick, then call
                 // 0x28 with a hand, channel and gesture. Other calls may

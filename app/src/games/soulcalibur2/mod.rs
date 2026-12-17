@@ -1,5 +1,6 @@
 //! Soulcalibur II joins the same native shell as Tobal 2.
 mod cinema;
+mod correctives;
 mod effects;
 mod hair;
 mod hud;
@@ -7,6 +8,7 @@ mod light;
 mod performance;
 mod portrait;
 mod roster;
+mod scenery;
 use performance::{Cut, Shot};
 mod view;
 mod voices;

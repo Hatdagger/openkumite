@@ -14,12 +14,19 @@ pub enum Surface {
     Scenery,
     /// Cast and receive shadows. Shade the posed normals with the camera lights.
     Actor,
+    /// Depth-tested layer with continuous alpha. For layers, cell contains
+    /// atlas columns, rows, ticks per frame and colour multiplier.
+    Translucent,
+    /// As above, adding light to the scene without occluding other geometry.
+    Additive,
 }
 
 pub(super) struct Pipelines {
     shadow: RenderPipeline,
     actor: RenderPipeline,
     scenery: RenderPipeline,
+    translucent: RenderPipeline,
+    additive: RenderPipeline,
 }
 
 impl Pipelines {
@@ -40,10 +47,10 @@ impl Pipelines {
             step_mode: VertexStepMode::Vertex,
             attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4],
         };
-        let make = |vs: &str, fs: &str, shadow: bool| {
+        let make = |vs: &str, fs: &str, shadow: bool, blend: Option<BlendState>| {
             let max = BlendComponent { src_factor: BlendFactor::One, dst_factor: BlendFactor::One, operation: BlendOperation::Max };
             let count = if shadow { 1 } else { renderer.settings.msaa };
-            let coverage = count > 1;
+            let coverage = count > 1 && blend.is_none();
             device.create_render_pipeline(&RenderPipelineDescriptor {
                 label: Some(fs),
                 layout: Some(if shadow { &map } else { &lit }),
@@ -51,7 +58,7 @@ impl Pipelines {
                 primitive: PrimitiveState::default(),
                 depth_stencil: (!shadow).then(|| DepthStencilState {
                     format: depth_format(device),
-                    depth_write_enabled: Some(true),
+                    depth_write_enabled: Some(blend.is_none()),
                     depth_compare: Some(CompareFunction::Less),
                     stencil: Default::default(),
                     bias: Default::default(),
@@ -63,15 +70,22 @@ impl Pipelines {
                     compilation_options: PipelineCompilationOptions { constants: if coverage { &[("coverage", 1.0)] } else { &[] }, ..Default::default() },
                     targets: &[Some(ColorTargetState {
                         format: if shadow { TextureFormat::Rgba8Unorm } else { format },
-                        blend: shadow.then_some(BlendState { color: max, alpha: max }),
-                        write_mask: if coverage { ColorWrites::COLOR } else { ColorWrites::ALL },
+                        blend: shadow.then_some(BlendState { color: max, alpha: max }).or(blend),
+                        write_mask: if coverage || blend.is_some() { ColorWrites::COLOR } else { ColorWrites::ALL },
                     })],
                 }),
                 multiview_mask: None,
                 cache: None,
             })
         };
-        Self { shadow: make("vs_depth_range", "fs_depth_range", true), actor: make("vs_surface", "fs_actor", false), scenery: make("vs_surface", "fs_scenery", false) }
+        let glow = BlendState { color: BlendComponent { src_factor: BlendFactor::SrcAlpha, dst_factor: BlendFactor::One, operation: BlendOperation::Add }, alpha: BlendComponent::OVER };
+        Self {
+            shadow: make("vs_depth_range", "fs_depth_range", true, None),
+            actor: make("vs_surface", "fs_actor", false, None),
+            scenery: make("vs_surface", "fs_scenery", false, None),
+            translucent: make("vs_surface", "fs_layer", false, Some(BlendState::ALPHA_BLENDING)),
+            additive: make("vs_surface", "fs_layer", false, Some(glow)),
+        }
     }
 
     pub(super) fn project(&self, r: &Renderer, enc: &mut CommandEncoder, meshes: &[&StaticMesh], smooth: usize, stats: &mut RenderStats) {
@@ -94,7 +108,7 @@ impl Pipelines {
     }
 
     pub(super) fn draw(&self, r: &Renderer, pass: &mut RenderPass<'_>, meshes: &[&StaticMesh], smooth: usize, stats: &mut RenderStats) {
-        for (kind, pipeline) in [(Surface::Scenery, &self.scenery), (Surface::Actor, &self.actor)] {
+        for (kind, pipeline) in [(Surface::Scenery, &self.scenery), (Surface::Actor, &self.actor), (Surface::Translucent, &self.translucent), (Surface::Additive, &self.additive)] {
             pass.set_pipeline(pipeline);
             pass.set_bind_group(0, &r.globals_group, &[]);
             pass.set_bind_group(2, &r.shadow_map_group, &[]);
@@ -130,6 +144,71 @@ mod tests {
             normal: [0., 1., 0., 0.],
             cell: [0., 8., if gloss { 1. } else { 0. }, 0.],
         })
+    }
+
+    #[test]
+    fn contact_light_reaches_the_foot_only_with_a_wide_radius() {
+        let Ok(mut renderer) = Renderer::headless(64, 64) else { return };
+        let mut cam = Camera::new(Vec3::new(0., 4., 0.01), Vec3::ZERO, 0.8);
+        let indices = [0, 1, 2, 0, 2, 3];
+        let paint = renderer.texture(1, 1, &[128, 128, 128, 255]);
+        let leg = renderer.static_mesh(&quad(0., 0., 1., true), &indices, paint).lit_surface(Surface::Actor);
+        let pixel = |r: &mut Renderer, c: &Camera| {
+            r.render_with(c, &[], &[&leg], &[], None, &[], None).unwrap();
+            let i = (32 * 64 + 32) * 4;
+            let rgba = r.capture().unwrap().rgba;
+            [rgba[i], rgba[i + 1], rgba[i + 2]]
+        };
+        let neutral = pixel(&mut renderer, &cam);
+        cam.hit_light = Some(([1., 0.9, 0.], Vec3::Y * 1.4));
+        assert_eq!(pixel(&mut renderer, &cam), neutral);
+        cam.hit_radius = 2.8;
+        let wide = pixel(&mut renderer, &cam);
+        assert!(wide[0] > neutral[0] + 45 && wide[1] > neutral[1] + 45);
+        assert_eq!(wide[2], neutral[2]);
+        cam.hit_light = None;
+        assert_eq!(pixel(&mut renderer, &cam), neutral);
+    }
+
+    #[test]
+    fn stage_layers_respect_depth_and_animation_clock() {
+        let Ok(mut renderer) = Renderer::headless(64, 64) else { return };
+        let mut cam = Camera::new(Vec3::new(0., 4., 0.01), Vec3::ZERO, 0.8);
+        let indices = [0, 1, 2, 0, 2, 3];
+        let paint = renderer.texture(1, 1, &[70, 70, 70, 255]);
+        let atlas = renderer.texture(2, 1, &[220, 0, 0, 128, 0, 220, 0, 128]);
+        let base = renderer.static_mesh(&quad(0., 0., 1., true), &indices, paint).lit_surface(Surface::Scenery);
+        let sheet = |height, kind| {
+            let mut q = quad(0., height, 1., false);
+            for v in &mut q {
+                v.cell = [2., 1., 2., 1.];
+                v.color[3] = 0.5;
+            }
+            renderer.static_mesh(&q, &indices, atlas.clone()).lit_surface(kind)
+        };
+        let flame = sheet(0.3, Surface::Additive);
+        let mist = sheet(0.1, Surface::Translucent);
+        let hidden = sheet(-0.1, Surface::Additive);
+        let sample = |r: &mut Renderer, c: &Camera, extra: &crate::StaticMesh| {
+            r.render_with(c, &[], &[extra, &base], &[], None, &[], None).unwrap();
+            let i = (32 * 64 + 32) * 4;
+            let rgba = r.capture().unwrap().rgba;
+            [rgba[i], rgba[i + 1], rgba[i + 2]]
+        };
+        for samples in [1, 4] {
+            renderer.set_settings(RenderSettings { msaa: samples, ..Default::default() });
+            cam.gamma = samples == 4;
+            cam.surface_tick = 0;
+            let [r, g, b] = sample(&mut renderer, &cam, &flame);
+            assert!(r > g + 25 && r < 210 && g.abs_diff(70) < 3 && b.abs_diff(70) < 3);
+            assert!(sample(&mut renderer, &cam, &hidden).iter().all(|p| p.abs_diff(70) < 3));
+            let overlay = sample(&mut renderer, &cam, &mist);
+            assert!(overlay[0] > 80 && overlay[1] < 68 && overlay[1] > 38);
+            cam.surface_tick = 1;
+            assert_eq!(sample(&mut renderer, &cam, &flame), [r, g, b]);
+            cam.surface_tick = 2;
+            assert_eq!(sample(&mut renderer, &cam, &flame), [g, r, b]);
+        }
     }
 
     #[test]

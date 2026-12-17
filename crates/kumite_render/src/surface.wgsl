@@ -12,7 +12,7 @@ fn vs_surface(@location(0) p: vec3<f32>, @location(1) uv: vec2<f32>,
     var o: VsOut;
     o.world = p;
     o.clip = g.view_proj * vec4(p, 1.0);
-    o.fog = fog_of(vec4(0.0, 0.0, 0.0, 16.0), o.clip.w);
+    o.fog = fog_of(normal, o.clip.w);
     o.normal = normal.xyz;
     o.uv = uv;
     o.env = material;
@@ -102,9 +102,13 @@ fn fs_scenery(i: VsOut) -> @location(0) vec4<f32> {
     let view = safe_unit(g.eye.xyz - i.world);
     let gloss = i.env.x * t.a;
     let spec = pow(abs(dot(n, safe_unit(view + g.light_dir.xyz))), i.env.y);
-    let base = linear_to_srgb(t.rgb) * i.color.rgb;
+    // Preserve baked colours while carrying the stage's ambient
+    // hue onto the scenery. Shadows receive more of the skylight.
+    let ambient = g.ambient.rgb;
+    let bias = ambient - vec3(max(ambient.x,max(ambient.y,ambient.z)));
+    let base = linear_to_srgb(t.rgb) * i.color.rgb * (max(vec3(0.0), 1.0 + bias * 1.32));
     let shade = visibility(i.world, 0.006, 0.049);
-    let darkness = min(0.72, shade.x * g.shadow_map.w + shade.y * 0.21);
+    let darkness = min(0.80, shade.x * g.shadow_map.w + shade.y * 0.27);
     let bounce = vec3(1.0) - darkness * vec3(1.0, 0.97, 0.90);
     var rgb = base + g.key_color.rgb * gloss * (0.07 + 0.45 * spec);
     if (g.enhance.y > 0.5 && i.env.w > 0.0 && abs(n.y) > 0.97) {
@@ -113,6 +117,23 @@ fn fs_scenery(i: VsOut) -> @location(0) vec4<f32> {
     }
     let haze = select(linear_to_srgb(g.fog_colour.rgb), g.fog_colour.rgb, g.gamma.x > 0.5);
     return finish_surface(mix(rgb * bounce, haze, i.fog), select(t.a, 1.0, i.env.z > 0.5));
+}
+
+
+// Atmospheric sheets are drawn after the solids. They have continuous
+// alpha, including vertex fades at the edges of the geometry. For atlases
+// the UVs address one animation cell, inset by half a texel to avoid seams.
+@fragment
+fn fs_layer(i: VsOut) -> @location(0) vec4<f32> {
+    let grid = max(i.env.xy, vec2(1.0));
+    let frame = floor(g.enhance.z / max(i.env.z, 1.0)) % (grid.x * grid.y);
+    let cell = vec2(frame % grid.x, floor(frame / grid.x));
+    let inset = 0.5 * grid / vec2<f32>(textureDimensions(tex));
+    let local = select(i.uv, clamp(i.uv, inset, 1.0 - inset), grid > vec2(1.0));
+    let t = textureSample(tex, samp, (cell + local) / grid);
+    let color = linear_to_srgb(t.rgb) * i.color.rgb * i.env.w;
+    let alpha = t.a * clamp(i.color.a, 0.0, 1.0) * (1.0 - i.fog);
+    return vec4(select(srgb_to_linear(color), color, g.gamma.x > 0.5), alpha);
 }
 
 fn direct_light(n: vec3<f32>, view: vec3<f32>, l: vec3<f32>, gloss: f32, power: f32) -> vec2<f32> {
@@ -128,7 +149,10 @@ fn fs_actor(i: VsOut) -> @location(0) vec4<f32> {
     let base = linear_to_srgb(t.rgb) * i.color.rgb;
     let n = safe_unit(i.normal);
     let v = safe_unit(g.eye.xyz - i.world);
-    let gloss = i.env.x * select(1.0, t.a, i.env.z > 0.5);
+    // The solid pass stores a gloss map in alpha. Skin also has
+    // a broad highlight at low gloss, while cutouts keep their coverage.
+    let sheen = select(t.a, 0.26 + 0.74 * t.a, i.env.z > 1.5);
+    let gloss = i.env.x * select(1.0, sheen, i.env.z > 0.5);
     let key = direct_light(n, v, g.light_dir.xyz, gloss, i.env.y);
     let fill = direct_light(n, v, g.lights[0].xyz, gloss, i.env.y);
     let back = direct_light(n, v, g.lights[2].xyz, gloss, i.env.y);
@@ -145,20 +169,20 @@ fn fs_actor(i: VsOut) -> @location(0) vec4<f32> {
         // Skin. A wider red lobe softens the boundary of direct light.
         // Preserve the texture in shadow and keep the grazing sheen faint.
         let nl = dot(n, g.light_dir.xyz);
-        let scatter = max(vec3(0.0), (nl + vec3(0.34, 0.20, 0.16)) / vec3(1.34, 1.20, 1.16));
+        let scatter = max(vec3(0.0), (nl + vec3(0.31, 0.13, 0.09)) / vec3(1.31, 1.13, 1.09));
         let wrap = (scatter - vec3(key.x)) * sun;
         let indirect = hemi + g.lights[1].rgb * fill.x + g.lights[3].rgb * back.x;
-        let bounce = shade.x * vec3(0.055, 0.019, 0.011) * g.key_color.rgb;
-        rgb = base * (indirect * 0.94 + sun * key.x + wrap + bounce) + gloss_light + rim * 0.38;
+        let bounce = shade.x * vec3(0.072, 0.022, 0.012) * g.key_color.rgb;
+        rgb = base * (indirect * 0.91 + sun * key.x + wrap + bounce) + gloss_light + rim * 0.27;
     }
     // Short-lived light on nearby surfaces from a hit or a weapon clash.
     let delta = g.hit_pos.xyz - i.world;
-    let falloff = max(0.0, 1.0 - dot(delta, delta) * 1.65);
-    let wrap = 0.45 + 0.55 * max(dot(n, safe_unit(delta)), 0.0);
+    let falloff = max(0.0, 1.0 - dot(delta, delta) * g.hit_colour.w);
+    let wrap = 0.19 + 0.81 * max(dot(n, safe_unit(delta)), 0.0);
     rgb += g.hit_colour.rgb * falloff * falloff * wrap * (base + vec3(0.22));
     // Preserve colour detail in white fabric and polished metal.
     let bright = max(rgb.r, max(rgb.g, rgb.b));
-    let high = max(bright - 0.80, 0.0);
-    rgb *= (min(bright, 0.80) + high / (1.0 + high * 4.2)) / max(0.001, bright);
+    let high = max(bright - 0.85, 0.0);
+    rgb *= (min(bright, 0.85) + high / (1.0 + high * 5.1)) / max(0.001, bright);
     return finish_surface(rgb, select(t.a, 1.0, i.env.z > 0.5));
 }

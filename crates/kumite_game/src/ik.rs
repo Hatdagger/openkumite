@@ -1,11 +1,18 @@
-//! Two-bone foot placement. The caller supplies its own joint hierarchy,
+//! Two-bone limb placement. The caller supplies its own joint hierarchy,
 //! including any helper bones and the world-to-pose transform.
 use glam::{Mat3, Mat4, Quat, Vec3};
 
-pub(crate) fn solve_leg(pose: &mut [Mat4], [thigh, shin, foot]: [usize; 3], inv: Mat4, lift: f32, tilt: Quat, pole: Vec3, mut rotate: impl FnMut(&mut [Mat4], usize, Vec3, Quat)) {
+pub(crate) fn solve_leg(pose: &mut [Mat4], [thigh, shin, foot]: [usize; 3], inv: Mat4, lift: f32, tilt: Quat, pole: Vec3, rotate: impl FnMut(&mut [Mat4], usize, Vec3, Quat)) {
+    let target = pose[foot].w_axis.truncate() + inv.transform_vector3(Vec3::Y * lift);
+    let (up, n) = (inv.transform_vector3(Vec3::Y).normalize_or_zero(), inv.transform_vector3(tilt * Vec3::Y).normalize_or_zero());
+    solve_chain(pose, [thigh, shin, foot], target, Quat::from_rotation_arc(up, n), pole, rotate);
+}
+
+/// Reach a point in pose space while keeping the end joint's animated
+/// orientation, with an optional final tilt for sloped ground.
+pub(crate) fn solve_chain(pose: &mut [Mat4], [thigh, shin, foot]: [usize; 3], target: Vec3, tilt: Quat, pole: Vec3, mut rotate: impl FnMut(&mut [Mat4], usize, Vec3, Quat)) {
     let was = turn_of(pose[foot]);
     let (h, k, a) = (pose[thigh].w_axis.truncate(), pose[shin].w_axis.truncate(), pose[foot].w_axis.truncate());
-    let target = a + inv.transform_vector3(Vec3::Y * lift);
     let (ta, tb) = ((k - h).length(), (a - k).length());
     if ta.min(tb) <= 0.0002 || !ta.is_finite() || !tb.is_finite() || (target - h).length_squared() < 1e-10 {
         return;
@@ -22,10 +29,8 @@ pub(crate) fn solve_leg(pose: &mut [Mat4], [thigh, shin, foot]: [usize; 3], inv:
     }
     let a = pose[foot].w_axis.truncate();
     rotate(pose, thigh, h, Quat::from_rotation_arc((a - h).normalize_or_zero(), (target - h).normalize_or_zero()));
-    // Restore the animated foot orientation before applying the slope.
-    let (up, n) = (inv.transform_vector3(Vec3::Y).normalize_or_zero(), inv.transform_vector3(tilt * Vec3::Y).normalize_or_zero());
     let back = was * turn_of(pose[foot]).inverse();
-    rotate(pose, foot, pose[foot].w_axis.truncate(), Quat::from_rotation_arc(up, n) * back);
+    rotate(pose, foot, pose[foot].w_axis.truncate(), tilt * back);
 }
 
 /// A matrix's turn (its scale left out).

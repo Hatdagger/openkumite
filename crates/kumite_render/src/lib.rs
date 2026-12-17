@@ -198,6 +198,10 @@ pub struct Camera {
     pub floor: Mat4,
     /// The hit light on the fighters: colour × strength and its position (metres).
     pub hit_light: Option<([f32; 3], Vec3)>,
+    /// Radius of a contact flash on world-space surfaces, in scene units.
+    pub hit_radius: f32,
+    /// Simulation tick for animated world-space surfaces.
+    pub surface_tick: u32,
     /// Tekken Tag's floor cells: their levels of detail and their window.
     pub floor_levels: Option<FloorLevels>,
     /// Tekken Tag's arena fog: FOGCOL (sRGB 0..1) and the coefficient's line (255 + slope x depth in mm) and its
@@ -286,6 +290,8 @@ impl Camera {
             background: None,
             floor: Mat4::IDENTITY,
             hit_light: None,
+            hit_radius: 0.78,
+            surface_tick: 0,
             floor_clip: None,
             floor_levels: None,
             fog: None,
@@ -2229,7 +2235,7 @@ impl Renderer {
             view_proj: (proj * view).to_cols_array_2d(),
             sky_view_proj: sky_view_proj.to_cols_array_2d(),
             floor: cam.floor.to_cols_array_2d(),
-            hit_colour: cam.hit_light.map_or([0.0; 4], |(c, _)| [c[0], c[1], c[2], 0.0]),
+            hit_colour: cam.hit_light.map_or([0.0; 4], |(c, _)| [c[0], c[1], c[2], cam.hit_radius.max(0.001).powi(-2)]),
             hit_pos: cam.hit_light.map_or([0.0; 4], |(_, p)| [p.x, p.y, p.z, 1.0]),
             light_dir: cam.light.map_or(DEFAULT_LIGHT, |l| l.toward).normalize().extend(0.0).to_array(),
             floor_clip: cam.floor_clip.unwrap_or([0.0; 4]),
@@ -2286,7 +2292,7 @@ impl Renderer {
             grass_info: cam.grass.map_or([0.0; 4], |l| [l.row as f32, l.rows as f32, l.size, 1.0]),
             grass: cam.grass.map_or([[0.0; 4]; GRASS], |l| l.moves),
             fog_line: cam.fog.map_or([0.0; 4], |(_, l)| [l[0], l[1], l[2], if cam.fog_inverse.is_some() { 2.0 } else { 1.0 }]),
-            enhance: [f32::from(u8::from(self.settings.soft_shadows)), f32::from(u8::from(cam.reflection.is_some_and(f32::is_finite))), 0.0, 0.0],
+            enhance: [f32::from(u8::from(self.settings.soft_shadows)), f32::from(u8::from(cam.reflection.is_some_and(f32::is_finite))), cam.surface_tick as f32, 0.0],
             floor_grid: cam.floor_shades.map_or([0.0; 4], |f| [f.centre[0], f.centre[1], f.tile, (self.config.height as f32 * self.settings.scale).round().max(1.0) / 480.0]),
             floor_shades: std::array::from_fn(|i| std::array::from_fn(|k| cam.floor_shades.and_then(|f| f.shades.get(4 * i + k).copied()).map_or(0.0, f32::from))),
             env_turn: cam.env_turn.map_or([1.0, 0.0, 0.0, 0.0], |t| [t.cos(), t.sin(), 1.0, proj.y_axis.y / proj.x_axis.x]),

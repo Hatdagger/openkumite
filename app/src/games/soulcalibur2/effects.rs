@@ -98,11 +98,16 @@ impl Effects {
         } else if hit.guarded {
             Vec3::new(0.32, 0.66, 1.)
         } else {
-            Vec3::new(1., 0.64, 0.14)
+            Vec3::new(1., 0.83, 0.06)
         };
         let size = 0.8 + (hit.damage as f32 / 65.).min(0.6);
         if hit.age < 7 {
-            let strength = 1.25 * (1. - age / 7.) * size;
+            // A landed kick lights both figures down to the boots. Blocks
+            // and deflections have a much more local blue or green flash.
+            let clash = hit.guarded || hit.deflected;
+            cam.hit_radius = cam.hit_radius.max(if clash { 1.28 } else { 2.8 });
+            let peak = if clash { 1.15 } else { 1.75 };
+            let strength = peak * (1. - age / 7.) * size;
             let light = heat * strength;
             let (color, pos) = cam.hit_light.map_or((light, origin), |(other, q)| ((Vec3::from_array(other) + light) * 0.5, (q + origin) * 0.5));
             cam.hit_light = Some((color.to_array(), pos));

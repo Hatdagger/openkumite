@@ -13,6 +13,7 @@ struct Lamp {
 pub(super) struct Lighting {
     ambient: Vec3,
     lights: [Lamp; 3],
+    pub(super) haze: Option<(Vec3, f32, f32)>,
 }
 
 fn hsv(h: f32, s: f32, v: f32) -> Vec3 {
@@ -29,7 +30,9 @@ impl Lighting {
         for record in section.get(80..).unwrap_or_default().as_chunks::<176>().0.iter().take(32) {
             let (words, _) = record.as_chunks::<4>();
             let flags = u32::from_le_bytes(words[8]);
-            if flags & 0x8000_0001 != 0x8000_0001 {
+            // The castle uses 1 for the live set and 6 for the alternate
+            // bank. Its records lack the high bit present on other stages.
+            if !(flags & 0x8000_0001 == 0x8000_0001 || (stage == 76 && flags == 1)) {
                 continue;
             }
             let float = |i: usize| f32::from_le_bytes(words[i]);
@@ -75,10 +78,24 @@ impl Lighting {
         let total = lights.iter().map(|l| l.colour.max_element()).sum::<f32>();
         for lamp in &mut lights {
             let white = Vec3::splat(lamp.colour.max_element());
-            lamp.colour = lamp.colour.lerp(white, 0.28) * (1.55 / total.max(1.55));
+            lamp.colour = lamp.colour.lerp(white, 0.10) * (1.55 / total.max(1.55));
         }
         let ambient = ambient.unwrap_or(Vec3::splat(0.36)).min(Vec3::ONE);
-        Self { ambient, lights }
+        // US stage lighting header. Enabled sets include a hue in
+        // sixths of a circle, saturation, intensity and near/far planes.
+        let haze = section.get(0..28).and_then(|h| {
+            if h[2] != 1 {
+                return None;
+            }
+            let (fields, _) = h.as_chunks::<4>();
+            let field = |i: usize| f32::from_le_bytes(fields[i]);
+            let (h, s, v, near, far) = (field(1), field(2), field(3), field(5), field(6));
+            if !h.is_finite() || !(0.0..=1.0).contains(&s) || !(0.0..=1.0).contains(&v) || !(0.0..=10000.0).contains(&near) || !far.is_finite() || far <= near + 0.01 {
+                return None;
+            }
+            Some((hsv(h, s, v), near, far))
+        });
+        Self { ambient, lights, haze }
     }
 
     pub fn slope(&self) -> Vec2 {
@@ -89,7 +106,7 @@ impl Lighting {
     pub fn stage_light(&self) -> kumite_render::StageLight {
         let [key, fill, back] = self.lights;
         kumite_render::StageLight {
-            ambient: Vec3::splat(0.40) + self.ambient * 0.56,
+            ambient: Vec3::splat(0.31) + self.ambient * 0.72,
             key: key.colour * 1.05,
             toward: key.direction,
             material: Vec3::ONE,
@@ -198,6 +215,30 @@ mod tests {
         assert!(light.key.x > light.key.z);
         assert!(light.ambient.z > light.ambient.x);
         assert!(light.toward.x < 0.);
+    }
+
+    #[test]
+    fn castle_prefers_live_bank_and_haze_requires_valid_planes() {
+        let mut data = vec![0; 80];
+        let mut active = record(6, 4., 0.75, 0.7, 0.1, 0.);
+        active[35] = 0;
+        let mut alternate = record(2, 0., 0.8, 1.0, 0.1, 0.);
+        alternate[32..36].copy_from_slice(&6u32.to_le_bytes());
+        data.extend(active);
+        data.extend(alternate);
+        let castle = Lighting::read(76, &data);
+        assert!(castle.lights[0].colour.z > castle.lights[0].colour.x);
+        assert_eq!(Lighting::read(20, &data).lights[0].colour, Vec3::ONE);
+        data[2] = 1;
+        assert!(Lighting::read(90, &data).haze.is_none());
+        for (i, v) in [(4, 0.6f32), (8, 0.1), (12, 0.3), (20, 20.), (24, 700.)] {
+            data[i..i + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        let (colour, near, far) = Lighting::read(90, &data).haze.unwrap();
+        assert_eq!((near, far), (20., 700.));
+        assert!(colour.x > colour.y && colour.y > colour.z);
+        data[24..28].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert!(Lighting::read(90, &data).haze.is_none());
     }
 
     #[test]

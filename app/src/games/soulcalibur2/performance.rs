@@ -38,6 +38,22 @@ impl Cut {
             self.clip(fight).map_or(1, |(_, clip)| clip.ticks)
         }
     }
+    /// Estimated camera paths, expressed relative to the performing
+    /// fighter. The first sword draw is seen from behind the right arm.
+    /// Taki's third entrance ends with a high view across the floor.
+    pub fn angles(self, fight: &Fight, progress: f32) -> (f32, f32) {
+        let Some((seat, _)) = self.clip(fight) else { return (0., 0.) };
+        let actor = &fight.actors[seat];
+        let side = if actor.yaw.sin() >= 0. { 1. } else { -1. };
+        let take = self.take % actor.style.entrances.len().max(1);
+        let (turn, pitch) = match (self.shot, actor.style.owner, take) {
+            (Shot::Entrance(_), 0, 0) => (0.18 + 0.65 * progress, -0.31 + 0.62 * progress),
+            (Shot::Entrance(_), 2, 2) => (1.15 - 0.32 * progress, 0.01 + 0.26 * progress),
+            (Shot::Entrance(_), 8, 0) => (0.89 - 0.58 * progress, -0.35 + 0.06 * progress),
+            _ => (0.49 + progress * 0.76, 0.07 - 0.14 * progress),
+        };
+        (side * turn, pitch)
+    }
     pub fn holding(self, fight: &Fight) -> bool {
         matches!(self.shot, Shot::Victory(_)) && self.tick + 1 >= self.duration(fight)
     }
@@ -77,22 +93,35 @@ impl Framing {
         }
         Self { center: (low + high) * 0.5, points, head, ground }
     }
-    pub fn camera(&self, turn: f32, progress: f32, aspect: f32, entrance: bool) -> (Vec3, Vec3, f32) {
-        let toward = Vec3::new(turn.sin(), 0.07 - 0.14 * progress, turn.cos()).normalize();
+    pub fn camera(&self, turn: f32, pitch: f32, progress: f32, aspect: f32, entrance: bool) -> (Vec3, Vec3, f32) {
+        // A narrow view needs a longer camera arm. Reduce the tilt
+        // before fitting the pose to keep the lens above the stage.
+        let tilt = pitch * aspect.clamp(0.25, 1.);
+        let toward = Vec3::new(turn.sin(), tilt, turn.cos()).normalize();
         let right = Vec3::Y.cross(toward).normalize();
         let up = toward.cross(right);
         // The US Arcade entrances cut to a waist-up shot. Ease back to
         // a full silhouette as a fighter crouches or turns upside down.
         let close = if entrance { ((self.head.y - self.ground.y - 0.85) / 0.55).clamp(0., 1.) } else { 0. };
-        let target = self.center.lerp(self.head, 0.16 + 0.38 * close);
+        // Anchor close shots to the hips and head. Raised arms must
+        // not lift the whole view and make the torso drift out of frame.
+        let torso = self.points[12].lerp(self.head, 0.44);
+        let target = self.center.lerp(self.head, 0.16).lerp(torso, close);
         // Each point sets a lower bound on the lens distance. Account for
         // its actual depth, including limbs that reach towards the lens.
-        let mut distance = 3.88 - 0.57 * progress - close * (1.30 - 0.23 * progress);
+        let mut distance = 3.88 - 0.57 * progress - close * (1.35 - 0.12 * progress);
         for (i, point) in self.points.iter().enumerate() {
             let p = *point - target;
-            let margin = if i == 3 { 0.29 } else { 0.13 };
+            let margin = if i == 3 { 0.265 } else { 0.10 };
             let h = p.dot(up);
-            let height = (h.abs() + margin) / if h < 0. { 0.83 + 1.4 * close } else { 1. };
+            let height = (h.abs() + margin)
+                / if h < 0. {
+                    0.83 + 1.65 * close
+                } else if (4..12).contains(&i) {
+                    1. + 0.42 * close
+                } else {
+                    1.
+                };
             let width = (p.dot(right).abs() + margin) / aspect.max(0.1);
             distance = distance.max(p.dot(toward) + height.max(width) / 0.315_f32.tan());
         }
@@ -109,11 +138,26 @@ mod tests {
         let mut bones = [Mat4::IDENTITY; 21];
         bones[3] = Mat4::from_translation(Vec3::Y * 1.65);
         let f = Framing::new(&bones, Vec3::ZERO);
-        let (eye, goal, d) = f.camera(0.8, 0.4, 1.78, true);
-        assert!(d < f.camera(0.8, 0.4, 1.78, false).2);
+        let (eye, goal, d) = f.camera(0.8, 0.0, 0.4, 1.78, true);
+        assert!(d < f.camera(0.8, 0.0, 0.4, 1.78, false).2);
         let toward = (eye - goal).normalize();
         let up = toward.cross(Vec3::Y.cross(toward)).normalize();
         assert!((f.head - eye).dot(up) + 0.25 < (eye - f.head).dot(toward) * 0.315_f32.tan());
+    }
+
+    #[test]
+    fn the_wrist_can_rise_without_lifting_the_camera_target() {
+        let mut b = [Mat4::IDENTITY; 21];
+        b[3] = Mat4::from_translation(Vec3::Y * 1.55);
+        b[12] = Mat4::from_translation(Vec3::Y);
+        let a = Framing::new(&b, Vec3::ZERO);
+        b[7] = Mat4::from_translation(Vec3::new(0.21, 2.1, 0.13));
+        let raised = Framing::new(&b, Vec3::ZERO);
+        for aspect in [0.55, 4. / 3., 16. / 9.] {
+            let (eye, target, _) = raised.camera(0.32, -0.32, 0.26, aspect, true);
+            let (_, rest, _) = a.camera(0.32, -0.32, 0.26, aspect, true);
+            assert!(eye.y > 0. && target.abs_diff_eq(rest, 0.0001));
+        }
     }
 
     #[test]
@@ -123,7 +167,7 @@ mod tests {
         bones[19] = Mat4::from_translation(Vec3::new(1.1, 2.4, 0.4));
         let framing = Framing::new(&bones, Vec3::ZERO);
         for aspect in [0.6, 4. / 3., 16. / 9.] {
-            let (eye, goal, _) = framing.camera(-0.7, 0.9, aspect, true);
+            let (eye, goal, _) = framing.camera(-0.7, 0.1, 0.9, aspect, true);
             let look = (goal - eye).normalize();
             let side = look.cross(Vec3::Y).normalize();
             let up = side.cross(look);

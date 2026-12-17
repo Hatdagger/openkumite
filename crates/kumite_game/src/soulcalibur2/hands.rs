@@ -2,12 +2,70 @@
 //! base and two hinges. Both hands share the same right-handed data.
 use anyhow::{ensure, Context, Result};
 use glam::{Mat4, Quat, Vec3};
-use ok_soulcalibur2_converter::{archive::sections, model::Joint, motion::Bank};
+use ok_soulcalibur2_converter::{
+    archive::sections,
+    model::Joint,
+    motion::{Bank, Clip},
+};
 use std::{f32::consts::TAU, path::Path};
 
 use super::data::{record, Animation, Frame};
 
 type Fingers = [Quat; 15];
+
+/// The two translations before the weapon tracks are wrist goals,
+/// relative to the clavicles. The PS2 only applies them on selected
+/// performances. A motion can carry goals even when they are disabled.
+#[derive(Default)]
+pub(super) struct Wrists(Vec<[Vec3; 2]>);
+impl Wrists {
+    pub(super) fn read(clip: &Clip<'_>) -> Result<Self> {
+        ensure!(clip.mask & (3 << 23) == (3 << 23), "missing wrist channels");
+        let offset = super::data::body_width(clip.mask);
+        let mut keys = Vec::new();
+        for sample in clip.samples()? {
+            let coords = sample.get(offset..offset + 6).context("incomplete wrist keys")?;
+            let point = |start: usize| Vec3::new(coords[start] as f32, coords[start + 1] as f32, coords[start + 2] as f32) * clip.translation_scale;
+            keys.push([point(0), point(3)]);
+        }
+        Ok(Self(keys))
+    }
+
+    fn pose(&self, anim: &Animation, tick: usize, joints: &[Joint], bones: &mut [Mat4]) {
+        if self.0.is_empty() || bones.len() != joints.len() || bones.len() < 12 {
+            return;
+        }
+        let t = tick.min(anim.ticks - 1);
+        let (i, f) = (t / anim.step, (t % anim.step) as f32 / anim.step as f32);
+        for (side, base) in [4, 8].into_iter().enumerate() {
+            let key = self.0[i][side].lerp(self.0[(i + 1).min(self.0.len() - 1)][side], f);
+            let target = bones[base].transform_point3(key);
+            let arm = [base + 1, base + 2, base + 3];
+            let pole = -bones[base + 1].y_axis.truncate();
+            crate::ik::solve_chain(bones, arm, target, Quat::IDENTITY, pole, |pose, j, pivot, q| {
+                let turn = Mat4::from_rotation_translation(q, pivot - q * pivot);
+                // Follow the rig so sleeves and finger roots stay attached.
+                for (i, bone) in pose.iter_mut().enumerate().skip(j) {
+                    let mut parent = i;
+                    while parent > j {
+                        let Some(next) = joints[parent].parent.filter(|&p| p < parent) else { break };
+                        parent = next;
+                    }
+                    if parent == j {
+                        *bone = turn * *bone;
+                    }
+                }
+            });
+        }
+    }
+}
+
+impl Animation {
+    /// Applied only by the presentation renderer, before posing the fingers.
+    pub fn place_wrists(&self, tick: usize, joints: &[Joint], bones: &mut [Mat4]) {
+        self.wrists.pose(self, tick, joints, bones);
+    }
+}
 
 struct Motion {
     keys: Vec<Fingers>,
@@ -130,6 +188,38 @@ fn compatible(joints: &[Joint]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "requires an exported US disc in OK_SC2"]
+    fn sword_draw_matches_measured_wrists_without_twisting_weapon() -> Result<()> {
+        use super::super::data::Style;
+        let root = std::path::PathBuf::from(std::env::var_os("OK_SC2").unwrap());
+        let style = Style::load(&root, 0)?;
+        let intro = &style.entrances[0];
+        let world = Mat4::from_rotation_translation(Quat::from_rotation_y(1.1), Vec3::new(2., 0.2, -1.));
+        // Clavicle-space positions measured from the original PS2 pose.
+        for (tick, right, left) in [(45, [0.365, -0.161, 0.386], [0.109, -0.021, 0.500]), (84, [0.239, 0.242, 0.387], [-0.134, -0.305, 0.320]), (123, [0.148, 0.306, 0.409], [0.031, -0.331, 0.337])] {
+            let before = intro.sample(tick).joint_matrices(&style.rig, world)?;
+            let mut pose = before.clone();
+            intro.place_wrists(tick, &style.rig, &mut pose);
+            for (base, expected) in [(4, right), (8, left)] {
+                let palm = pose[base + 3];
+                let rel = pose[base].inverse() * palm;
+                assert!(rel.w_axis.truncate().abs_diff_eq(Vec3::from_array(expected), 0.0002), "tick {tick} joint {base} {rel:?}");
+                for (old, new) in before[base + 3].to_cols_array()[..12].iter().zip(palm.to_cols_array()) {
+                    assert!((*old - new).abs() < 1e-4);
+                }
+                for j in base + 1..=base + 2 {
+                    let length = |b: &[Mat4]| b[j + 1].w_axis.distance(b[j].w_axis);
+                    assert!((length(&before) - length(&pose)).abs() < 1e-5);
+                }
+            }
+            let after = pose.clone();
+            style.idle.place_wrists(tick, &style.rig, &mut pose);
+            assert_eq!(after, pose);
+        }
+        Ok(())
+    }
+
     #[test]
     fn mirrored_hinges_curl_into_the_opposite_palm() {
         let q = Quat::from_rotation_z(1.);
