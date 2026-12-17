@@ -4098,7 +4098,7 @@ dependencies = [
 [[package]]
 name = "ok_soulcalibur2_converter"
 version = "0.1.0"
-source = "git+https://github.com/openkumite/ok_soulcalibur2_converter?rev=e6cf937fbd2910126dafbeb06ab2d2634ce6f6c5#e6cf937fbd2910126dafbeb06ab2d2634ce6f6c5"
+source = "git+https://github.com/openkumite/ok_soulcalibur2_converter?rev=d874ce7df59f68d93817192e382c6d7b01825294#d874ce7df59f68d93817192e382c6d7b01825294"
 dependencies = [
  "anyhow",
  "glam",

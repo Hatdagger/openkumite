@@ -6,7 +6,7 @@ use wgpu::*;
 
 /// Material interpretation for [StaticMesh::lit_surface]. Positions and
 /// normals are in world space. StaticVertex.cell contains highlight strength,
-/// highlight exponent, a gloss map flag (alpha replaces coverage) and either local exposure
+/// highlight exponent, alpha role (0 coverage, 1 gloss, 2 skin gloss) and either local exposure
 /// (actors, 1 for neutral lighting) or planar reflectivity (scenery).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Surface {
@@ -140,6 +140,11 @@ mod tests {
         let paint = renderer.texture(1, 1, &[180, 180, 180, 255]);
         let clear = renderer.texture(1, 1, &[255, 255, 255, 0]);
         let mut actor = renderer.dynamic_mesh(&quad(-0.9, 0.9, 0.43, true), &indices, clear.clone()).lit_surface(Surface::Actor);
+        let mut skin = quad(-0.9, 0.9, 0.43, true);
+        for vertex in &mut skin {
+            vertex.cell = [0.07, 17., 2., 1.];
+        }
+        let skin = renderer.static_mesh(&skin, &indices, clear.clone()).lit_surface(Surface::Actor);
         let hole = renderer.static_mesh(&quad(-0.9, 0.9, 0.43, false), &indices, clear).lit_surface(Surface::Actor);
         let floor = |y| renderer.static_mesh(&quad(0., y, 2., false), &indices, paint.clone()).lit_surface(Surface::Scenery);
         let low = floor(0.);
@@ -156,6 +161,8 @@ mod tests {
             let untouched = pixel(&mut renderer, &cam, &[&low]);
             assert!(untouched.abs_diff(180) < 3);
             assert!(pixel(&mut renderer, &cam, &[&low, &actor]) < untouched - 50);
+            // Zero gloss still casts a solid shadow on exposed skin.
+            assert!(pixel(&mut renderer, &cam, &[&low, &skin]) < untouched - 50);
             assert!(pixel(&mut renderer, &cam, &[&step, &actor]) < untouched - 50);
             assert_eq!(pixel(&mut renderer, &cam, &[&high, &actor]), untouched);
             assert_eq!(pixel(&mut renderer, &cam, &[&low, &hole]), untouched);

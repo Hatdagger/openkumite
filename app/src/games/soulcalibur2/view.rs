@@ -1,9 +1,10 @@
 //! Submit the PS2 draw packets to the shared renderer. Skin on the CPU for
 //! now, since the costume rigs exceed the shader's joint palette.
 use super::effects::Effects;
+use super::hair::Hair;
 use super::light::{self, Lighting, Patch};
 use anyhow::{ensure, Context, Result};
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Quat, Vec3};
 use kumite_game::soulcalibur2::{data::record, feet::Feet, Action, Actor, Fight};
 use kumite_render::{Camera, Overlay, Renderer, Shadow, StaticMesh, StaticVertex, Surface};
 use ok_soulcalibur2_converter::{
@@ -17,6 +18,42 @@ use std::{collections::BTreeMap, path::Path};
 // Exclude the tiles themselves from the mirrored image. The top faces
 // sit at 25 mm and have small variations across the bevels.
 const SHRINE_REFLECTION_PLANE: f32 = 0.030;
+
+// Keep the material separate from the texture. Characters can reuse an
+// image on a solid panel, a masked edge, and a polished accessory.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Finish {
+    strength: u8,
+    focus: u8,
+    skin: bool,
+}
+impl Finish {
+    fn read(light: model::Lighting) -> Self {
+        let a = light.ambient;
+        let specular = light.specular.dot(Vec3::new(0.30, 0.59, 0.11)).clamp(0., 1.);
+        // The costume packets do not name their materials. The exposed skin
+        // pass uses warm ambient RGB, a broad lobe and low specular intensity.
+        // Hair cards and metal reuse warm tones with much tighter highlights.
+        let skin = a.x > a.y + 0.006 && a.y >= a.z && a.z > 0.01 && light.focus < 6. && specular < 0.4;
+        let strength = if skin { 0.037 + 0.14 * specular } else { 0.035 + 0.57 * specular };
+        let focus = if skin { 17. } else { (light.focus * 5.).clamp(12., 96.) };
+        Self { strength: (strength * 255.).round() as u8, focus: focus.round() as u8, skin }
+    }
+    fn response(self, solid: bool) -> [f32; 4] {
+        [
+            self.strength as f32 / 255.,
+            self.focus as f32,
+            if !solid {
+                0.
+            } else if self.skin {
+                2.
+            } else {
+                1.
+            },
+            0.,
+        ]
+    }
+}
 
 struct Part {
     mesh: StaticMesh,
@@ -49,7 +86,10 @@ impl Object {
                 continue;
             }
             let indices = &model.indices[draw.indices.clone()];
-            let batch = batches.entry((draw.texture, draw.material)).or_insert_with(Vec::new);
+            let costume = group == 4 && !weapon;
+            let alpha = if costume { draw.alpha } else { None };
+            let finish = if costume { draw.lighting.map(Finish::read) } else { None };
+            let batch = batches.entry((draw.texture, draw.material, alpha, finish)).or_insert_with(Vec::new);
             if background && slot == 370 {
                 // The variant's side walls stop at 12.5 m either way along
                 // the bridge. Keep only packets extending past those ends.
@@ -65,7 +105,7 @@ impl Object {
         let mut parts = Vec::new();
         let mut floor = Vec::new();
         let mut ids = vec![u32::MAX; points.len()];
-        for ((image, material), mut indices) in batches {
+        for ((image, material, alpha, finish), mut indices) in batches {
             if indices.is_empty() {
                 continue;
             }
@@ -86,7 +126,7 @@ impl Object {
             }
             let tex = image.and_then(|id| images.iter().find(|t| t.index == id));
             let pixels = tex.map(|t| t.decode());
-            let surface = model::surface(group, slot, image, material, pixels.as_deref());
+            let surface = model::packet_surface(group, slot, image, material, alpha, pixels.as_deref());
             if surface == model::Surface::Omit {
                 continue;
             }
@@ -100,8 +140,7 @@ impl Object {
                 (3, _, true) => [0.32, 28., 1., 0.],
                 (3, _, false) => [0., 1., 0., 0.],
                 (_, true, _) => [0.72, 56., if solid { 1. } else { 0. }, 0.],
-                (_, _, true) => [0.29, 36., 1., 0.],
-                _ => [0.07, 18., 0., 0.],
+                _ => finish.map_or(if solid { [0.29, 36., 1., 0.] } else { [0.07, 18., 0., 0.] }, |f| f.response(solid)),
             };
             for v in &mut vertices {
                 v.cell = response;
@@ -144,7 +183,62 @@ impl Object {
         list.extend(self.parts.iter().map(|p| &p.mesh))
     }
 }
+// The short pleated skirts are authored flat in the horizontal plane.
+// Rotate the original chains from the hips towards gravity. Let each panel
+// flare over the nearer thigh, including a lifted knee during a kick.
+struct Skirt(Vec<(usize, Vec<usize>)>);
+impl Skirt {
+    fn new(model: &Model) -> Self {
+        let mut panels = Vec::new();
+        for (i, joint) in model.joints.iter().enumerate() {
+            if joint.parent != Some(12) || !joint.name.starts_with("SK") || !joint.name.ends_with("__swing") || !joint.name.as_bytes().get(2).is_some_and(u8::is_ascii_digit) {
+                continue;
+            }
+            let mut chain = vec![i];
+            for (child, joint) in model.joints.iter().enumerate().skip(i + 1) {
+                if joint.parent.is_some_and(|j| chain.contains(&j)) {
+                    chain.push(child);
+                }
+            }
+            panels.push((i, chain));
+        }
+        Self(panels)
+    }
+    fn pose(&self, bones: &mut [Mat4]) {
+        if self.0.is_empty() || bones.len() <= 18 {
+            return;
+        }
+        let hip = bones[12].w_axis.truncate();
+        let down = (Vec3::NEG_Y + bones[12].x_axis.truncate() * 0.4).normalize_or_zero();
+        for (root, chain) in &self.0 {
+            let pivot = bones[*root].w_axis.truncate();
+            let relative = pivot - hip;
+            let radial = (relative - down * relative.dot(down)).normalize_or_zero();
+            let axis = bones[*root].x_axis.truncate().normalize_or_zero();
+            if axis.dot(radial) < 0.45 {
+                continue;
+            }
+            let mut open = 0.32f32;
+            for thigh in [13, 17] {
+                let knee = bones[thigh + 1].w_axis.truncate();
+                let leg = knee - bones[thigh].w_axis.truncate();
+                let near = (knee - hip).normalize_or_zero().dot(radial).max(0.);
+                let angle = leg.dot(radial).atan2(leg.dot(down).max(0.));
+                open = open.max(0.32 + near * angle.clamp(0., 1.35));
+            }
+            let (sin, cos) = open.sin_cos();
+            let q = Quat::from_rotation_arc(axis, (radial * sin + down * cos).normalize_or_zero());
+            let transform = Mat4::from_rotation_translation(q, pivot - q * pivot);
+            for &index in chain {
+                bones[index] = transform * bones[index];
+            }
+        }
+    }
+}
+
 struct Player {
+    hair: Hair,
+    skirt: Skirt,
     feet: Feet,
     body: Object,
     weapon: Option<Object>,
@@ -155,7 +249,7 @@ impl Player {
     fn load(r: &Renderer, root: &Path, actor: &Actor, outfit: usize) -> Result<Self> {
         let slot = fighter_slot(actor.slot) + outfit;
         let body = Object::actor(r, root, slot, false)?;
-        Ok(Self { feet: Feet::new(&body.model), body, weapon: None, weapon_style: None, root: root.to_owned() })
+        Ok(Self { hair: Hair::new(&body.model), skirt: Skirt::new(&body.model), feet: Feet::new(&body.model), body, weapon: None, weapon_style: None, root: root.to_owned() })
     }
     fn pose(&mut self, r: &Renderer, actor: &Actor, floor: &[Patch], fight: &Fight) -> Result<()> {
         let style = actor.style.owner;
@@ -173,6 +267,8 @@ impl Player {
             Some(light::surface(floor, Vec3::new(p.x, y, p.z)).map_or(y, |(height, _)| height))
         });
         world.w_axis.y += lift;
+        self.skirt.pose(&mut matrices);
+        self.hair.pose(&mut matrices, (fight.round, fight.time), actor.elevation);
         let exposure = light::exposure(floor, actor.position + Vec3::Y * actor.elevation);
         self.body.place(r, &matrices, exposure)?;
         if let Some(weapon) = &mut self.weapon {
@@ -284,6 +380,98 @@ impl Scene {
             }
         }
         r.render_with(cam, &[], &meshes, &[], self.effects.particles().as_ref(), &[], Some(layer))?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn skin_keeps_coverage_and_uses_a_softer_highlight() {
+        let light = model::Lighting { ambient: Vec3::new(0.10, 0.07, 0.06), diffuse: Vec3::ONE, specular: Vec3::new(0.25, 0.19, 0.12), focus: 5.09 };
+        let skin = Finish::read(light);
+        let steel = Finish::read(model::Lighting { ambient: Vec3::ZERO, specular: Vec3::splat(0.8), focus: 9.47, ..light });
+        assert_eq!(skin.response(true)[2], 2.);
+        assert_eq!(skin.response(false)[2], 0.);
+        assert_eq!(steel.response(true)[2], 1.);
+        assert!(skin.strength < steel.strength && skin.focus < steel.focus);
+    }
+
+    #[test]
+    fn short_skirt_stays_attached_and_moves_with_the_knee() {
+        let joint = model::Joint { name: String::new(), parent: None, translation: Vec3::ZERO, rotation: Vec3::ZERO };
+        let mut model = Model { joints: vec![joint; 24], ..Default::default() };
+        model.joints[21].parent = Some(12);
+        model.joints[21].name = "SK1L1__swing".into();
+        model.joints[22].parent = Some(21);
+        model.joints[23].parent = Some(12);
+        model.joints[23].name = "belt1__swing".into();
+        let skirt = Skirt::new(&model);
+        let mut pose = [Mat4::IDENTITY; 24];
+        pose[12] = Mat4::from_rotation_z(-std::f32::consts::FRAC_PI_2);
+        pose[14] = Mat4::from_translation(-Vec3::Y * 0.4);
+        pose[18] = pose[14];
+        pose[21] = Mat4::from_translation(Vec3::X * 0.11);
+        pose[22] = Mat4::from_translation(Vec3::X * 0.41);
+        let mut raised = pose;
+        raised[14] = Mat4::from_translation(Vec3::X * 0.4);
+        skirt.pose(&mut pose);
+        skirt.pose(&mut raised);
+        assert!(pose[22].w_axis.y < -0.25 && raised[22].w_axis.y > -0.05);
+        for bones in [pose, raised] {
+            assert!((bones[21].w_axis.x - 0.11).abs() < 1e-5);
+            assert!((bones[22].w_axis.distance(bones[21].w_axis) - 0.30).abs() < 1e-5);
+            assert_eq!(bones[23], Mat4::IDENTITY);
+        }
+    }
+
+    // A vertex shared by two bones must reconstruct the same point from
+    // either weighted local position in the neutral pose. The standard US
+    // face palette spans the brows through the tongue. Exclude rigid masks.
+    #[test]
+    #[ignore = "needs an exported US disc in OK_SC2"]
+    fn face_influences_agree_in_every_costume() -> Result<()> {
+        use ok_soulcalibur2_converter::FIGHTER_IDS;
+        let root = std::path::PathBuf::from(std::env::var_os("OK_SC2").expect("set OK_SC2"));
+        let mut checked = 0;
+        for i in 0..FIGHTER_IDS.len() {
+            for n in 0..8 {
+                let slot = fighter_slot(i) + n;
+                if !root.join(format!("olk/4-{slot}.bin")).is_file() {
+                    continue;
+                }
+                let bytes = record(&root, 4, slot)?;
+                let data = sections(&bytes)[0];
+                let model = model::read(data, &texture::textures(data)?)?;
+                if model.joints.get(79).is_none_or(|j| j.name != "AGO") {
+                    continue;
+                }
+                let world = model::world(&model.joints)?;
+                let mut count = 0;
+                let mut sum = 0.;
+                for vertex in &model.vertices {
+                    let weights = &model.weights[vertex.weights.clone()];
+                    if !weights.iter().any(|w| (60..=85).contains(&w.joint)) {
+                        continue;
+                    }
+                    let point = |w: &model::Influence| (world[w.joint as usize] * w.position).truncate() / w.position.w;
+                    for pair in weights.windows(2) {
+                        if pair[0].position.w.min(pair[1].position.w) < 0.01 {
+                            continue;
+                        }
+                        sum += point(&pair[0]).distance(point(&pair[1]));
+                        count += 1;
+                    }
+                }
+                if count > 0 {
+                    assert!(sum / (count as f32) < 0.00001, "face bind mismatch in slot {slot}");
+                    checked += 1;
+                }
+            }
+        }
+        assert_eq!(checked, 50);
         Ok(())
     }
 }

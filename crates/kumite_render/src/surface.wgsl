@@ -141,6 +141,16 @@ fn fs_actor(i: VsOut) -> @location(0) vec4<f32> {
     let edge = pow(1.0 - clamp(abs(dot(n, v)), 0.0, 1.0), 3.0);
     let rim = edge * max(n.y + 0.25, 0.0) * (g.ambient.rgb + sun) * 0.145;
     var rgb = base * diffuse + gloss_light + rim;
+    if (i.env.z > 1.5) {
+        // Skin. A wider red lobe softens the boundary of direct light.
+        // Preserve the texture in shadow and keep the grazing sheen faint.
+        let nl = dot(n, g.light_dir.xyz);
+        let scatter = max(vec3(0.0), (nl + vec3(0.34, 0.20, 0.16)) / vec3(1.34, 1.20, 1.16));
+        let wrap = (scatter - vec3(key.x)) * sun;
+        let indirect = hemi + g.lights[1].rgb * fill.x + g.lights[3].rgb * back.x;
+        let bounce = shade.x * vec3(0.055, 0.019, 0.011) * g.key_color.rgb;
+        rgb = base * (indirect * 0.94 + sun * key.x + wrap + bounce) + gloss_light + rim * 0.38;
+    }
     // Short-lived light on nearby surfaces from a hit or a weapon clash.
     let delta = g.hit_pos.xyz - i.world;
     let falloff = max(0.0, 1.0 - dot(delta, delta) * 1.65);
