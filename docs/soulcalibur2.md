@@ -45,3 +45,7 @@ cargo test --release -p openkumite --lib soulcalibur2_disc_to_playable_session -
 ```
 
 The ordinary launch tests use synthetic pack inventories and require no disc.
+
+## Weapon attachments
+
+The motion header identifies which joint drives each weapon track. The renderer follows keyed attachments when switching hands, drawing a sword or moving a linked weapon. Taki’s sheath mounts use her chest and waist keys. Unkeyed attachments can still use fallback hand placements. Existing packs already contain the motion headers.

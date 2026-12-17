@@ -158,14 +158,7 @@ impl Player {
         let matrices = frame.matrices(&self.body.model, world)?;
         self.body.place(r, &matrices, Some((&mut self.shadow, world.w_axis.truncate() + Vec3::Y * shadow_bias, shadows)))?;
         if let Some(weapon) = &mut self.weapon {
-            let mut transforms = Vec::new();
-            for (id, joint) in weapon.model.joints.iter().enumerate() {
-                let side = id % 2;
-                let palm = matrices.get([7, 11][side]).context("missing weapon attachment")?;
-                let (p, q) = frame.weapons[side].unwrap_or((Vec3::new(0.06, 0.03, 0.), Quat::from_rotation_y(-1.2)));
-                let m = if let Some(parent) = joint.parent { *transforms.get(parent).context("invalid weapon rig")? } else { *palm * Mat4::from_rotation_translation(q, p) };
-                transforms.push(m * joint.local());
-            }
+            let mut transforms = frame.weapon_matrices(&actor.style, &weapon.model, world, &matrices)?;
             if transforms.is_empty() {
                 transforms.push(world)
             }

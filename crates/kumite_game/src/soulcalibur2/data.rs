@@ -27,16 +27,44 @@ pub fn roster(root: &Path) -> Result<Vec<String>> {
         .collect()
 }
 
+#[derive(Clone, Copy)]
+struct Attachment {
+    parent: u8,
+    position: Vec3,
+    rotation: Quat,
+}
+impl Attachment {
+    fn blend(a: Option<Self>, b: Option<Self>, t: f32) -> Option<Self> {
+        // Parent changes put the two keys in different coordinate spaces.
+        match (a, b) {
+            (Some(a), Some(b)) if a.parent == b.parent => Some(Self { parent: a.parent, position: a.position.lerp(b.position, t), rotation: a.rotation.slerp(b.rotation, t) }),
+            _ if t < 0.5 => a,
+            _ => b,
+        }
+    }
+    fn matrix(self, world: Mat4, root: Mat4, body: &[Mat4], earlier: &[Mat4]) -> Option<Mat4> {
+        // In motion space the two root channels precede 21 body joints.
+        // A chain such as Ivy's can refer back to an earlier weapon link.
+        let parent = match self.parent {
+            0 => world,
+            1 => root,
+            2..=22 => *body.get(usize::from(self.parent - 2))?,
+            id => *earlier.get(usize::from(id - 23))?,
+        };
+        Some(parent * Mat4::from_rotation_translation(self.rotation, self.position))
+    }
+}
+
 #[derive(Clone)]
 pub struct Frame {
     pub pose: Pose,
-    pub weapons: [Option<(Vec3, Quat)>; 2],
+    weapons: [Option<Attachment>; 3],
 }
 impl Frame {
     fn new(raw: &[i16], clip: &Clip<'_>) -> Result<Self> {
         let pose = clip.pose(raw)?;
         let mask = clip.mask;
-        let mut weapons = [None; 2];
+        let mut weapons = [None; 3];
         let mut p = 4 + (2..25).filter(|i| mask & (1 << i) != 0).map(|i| if matches!(i, 8 | 12 | 16 | 20) { 1 } else { 3 }).sum::<usize>();
         for (id, weapon) in weapons.iter_mut().enumerate() {
             if mask & (3 << (25 + 2 * id)) != (3 << (25 + 2 * id)) {
@@ -47,7 +75,7 @@ impl Frame {
             let angles = Vec3::new(v[3] as f32, v[4] as f32, v[5] as f32) * (TAU / 65536.);
             let (s, c) = angles.y.sin_cos();
             let (y, r) = angles.z.sin_cos();
-            *weapon = Some((t, Quat::from_axis_angle(Vec3::new(c * r, y, -s * r), angles.x)));
+            *weapon = Some(Attachment { parent: clip.attachment_parents[id], position: t, rotation: Quat::from_axis_angle(Vec3::new(c * r, y, -s * r), angles.x) });
             p += 6;
         }
         Ok(Self { pose, weapons })
@@ -61,12 +89,33 @@ impl Frame {
                 *x = Some(a.slerp(b, t))
             }
         }
-        for (i, x) in out.weapons.iter_mut().enumerate() {
-            if let (Some((p, q)), Some((s, r))) = (*x, other.weapons[i]) {
-                *x = Some((p.lerp(s, t), q.slerp(r, t)))
-            }
-        }
+        out.weapons = std::array::from_fn(|i| Attachment::blend(self.weapons[i], other.weapons[i], t));
         out
+    }
+    fn root_matrix(&self, world: Mat4) -> Mat4 {
+        world * Mat4::from_translation(Vec3::Y * self.pose.root.y) * Mat4::from_rotation_y(self.pose.yaw)
+    }
+    pub fn weapon_matrices(&self, style: &Style, model: &ok_soulcalibur2_converter::model::Model, world: Mat4, body: &[Mat4]) -> Result<Vec<Mat4>> {
+        let root = self.root_matrix(world);
+        let mut out = Vec::with_capacity(model.joints.len());
+        for (i, joint) in model.joints.iter().enumerate() {
+            let key = match i {
+                0 | 1 => self.weapons[i].or(style.scabbards[i]),
+                2 => style.scabbards[0].or(self.weapons[2]),
+                3 => style.scabbards[1],
+                _ => None,
+            };
+            let base = if let Some(m) = key.and_then(|track| track.matrix(world, root, body, &out)) {
+                m
+            } else if let Some(parent) = joint.parent {
+                *out.get(parent).context("invalid weapon rig")?
+            } else {
+                let palm = body.get(if i == 0 { 7 } else { 11 }).context("missing weapon attachment")?;
+                *palm * Mat4::from_rotation_translation(Quat::from_rotation_y(-1.2), Vec3::new(0.06, 0.03, 0.))
+            };
+            out.push(base * joint.local());
+        }
+        Ok(out)
     }
     pub fn matrices(&self, model: &ok_soulcalibur2_converter::model::Model, world: Mat4) -> Result<Vec<Mat4>> {
         let mut out = Vec::with_capacity(model.joints.len());
@@ -75,7 +124,7 @@ impl Frame {
             if let Some(parent) = b.parent {
                 local = *out.get(parent).context("invalid parent")? * local
             } else {
-                local = world * Mat4::from_translation(Vec3::Y * self.pose.root.y) * Mat4::from_rotation_y(self.pose.yaw) * local;
+                local = self.root_matrix(world) * local;
             }
             out.push(local);
         }
@@ -118,6 +167,7 @@ pub struct Attack {
     pub limb: u16,
 }
 pub struct Style {
+    scabbards: [Option<Attachment>; 2],
     pub owner: usize,
     pub idle: Animation,
     pub guard: Animation,
@@ -169,6 +219,63 @@ impl Style {
             }
         }
         ensure!(strikes.len() >= 6, "missing attack clips");
-        Ok(Self { owner: index, idle: clip(0)?, guard: clip(5)?, crouch: clip(6)?, forward: clip(42)?, back: clip(43)?, impact: clip(11)?, strikes })
+        let idle = clip(0)?;
+        // Taki's four independent roots are two swords and two scabbards.
+        // Retain the torso and hip mounts when she draws a sword.
+        let mut scabbards = [None; 2];
+        if index == 2 {
+            for (i, parent) in [3, 14].into_iter().enumerate() {
+                scabbards[i] = std::iter::once(&idle).chain(strikes.iter().map(|s| &s.clip)).filter_map(|clip| clip.frames.first()?.weapons[i]).find(|track| track.parent == parent);
+            }
+        }
+        Ok(Self { owner: index, scabbards, idle, guard: clip(5)?, crouch: clip(6)?, forward: clip(42)?, back: clip(43)?, impact: clip(11)?, strikes })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(parent: u8, position: Vec3) -> Attachment {
+        Attachment { parent, position, rotation: Quat::IDENTITY }
+    }
+
+    #[test]
+    fn attachments_use_their_own_joint_space_and_only_prior_links() {
+        let world = Mat4::from_translation(Vec3::Y);
+        let root = Mat4::from_translation(Vec3::Z);
+        let body: [Mat4; 21] = std::array::from_fn(|id| Mat4::from_translation(Vec3::X * id as f32));
+        let earlier = [Mat4::from_translation(Vec3::X * 50.)];
+        for (id, parent) in [(0, world), (1, root), (3, body[1]), (9, body[7]), (13, body[11]), (14, body[12]), (23, earlier[0])] {
+            let attachment = key(id, Vec3::Z);
+            assert_eq!(attachment.matrix(world, root, &body, &earlier), Some(parent * Mat4::from_translation(Vec3::Z)));
+        }
+        for id in [24, 253, 255] {
+            assert!(key(id, Vec3::ZERO).matrix(world, root, &body, &earlier).is_none());
+        }
+    }
+
+    #[test]
+    fn a_change_of_grip_never_blends_unrelated_spaces() {
+        let right = Some(key(9, Vec3::X));
+        let hip = Some(key(14, Vec3::Y));
+        assert_eq!(Attachment::blend(right, hip, 0.4).unwrap().position, Vec3::X);
+        assert_eq!(Attachment::blend(right, hip, 0.6).unwrap().position, Vec3::Y);
+        assert!(Attachment::blend(right, None, 1.).is_none());
+        assert_eq!(Attachment::blend(right, Some(key(9, Vec3::Y)), 0.5).unwrap().position, Vec3::new(0.5, 0.5, 0.));
+    }
+
+    #[test]
+    #[ignore = "needs an exported US disc in OK_SC2"]
+    fn disc_attachments_move_between_the_hand_chest_and_hip() -> Result<()> {
+        let root = std::path::PathBuf::from(std::env::var_os("OK_SC2").expect("set OK_SC2"));
+        let mitsurugi = Style::load(&root, 0)?;
+        assert_eq!(mitsurugi.idle.sample(0).weapons.map(|k| k.map(|a| a.parent)), [Some(9), Some(14), None]);
+        let taki = Style::load(&root, 2)?;
+        assert_eq!(taki.scabbards.map(|k| k.map(|a| a.parent)), [Some(3), Some(14)]);
+        assert_eq!(taki.strikes[0].clip.sample(0).weapons[0].unwrap().parent, 9);
+        let nightmare = Style::load(&root, 10)?;
+        assert_eq!(nightmare.idle.sample(0).weapons[0].unwrap().parent, 13);
+        Ok(())
     }
 }
