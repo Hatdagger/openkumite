@@ -1,6 +1,7 @@
 //! Soulcalibur II joins the same native shell as Tobal 2.
 mod hud;
 mod portrait;
+mod shadow;
 mod view;
 use super::native::{Host, Runtime};
 use crate::menu::Key;
@@ -31,6 +32,7 @@ pub(crate) struct Game {
     screen: Screen,
     mode: usize,
     picks: [usize; 2],
+    outfits: [usize; 2],
     ready: [bool; 2],
     stage: usize,
     fight: Option<Fight>,
@@ -44,6 +46,13 @@ pub(crate) struct Game {
     cue: Option<usize>,
     track: Option<usize>,
 }
+// The first eight slots are full-detail costumes. The next eight contain
+// their low-detail counterparts, which do not belong in the picker.
+fn costume_count(root: &Path, fighter: usize) -> usize {
+    let base = ok_soulcalibur2_converter::fighter_slot(fighter);
+    (1..8).find(|i| !kumite_fs::exists(&root.join(format!("olk/4-{}.bin", base + i)))).unwrap_or(8)
+}
+
 impl Game {
     fn new(root: &Path, args: &[String]) -> Result<Self> {
         let names = data::roster(root)?;
@@ -53,6 +62,13 @@ impl Game {
             if let Some(name) = opt(key) {
                 picks[i] = names.iter().position(|s| s.eq_ignore_ascii_case(name)).context("unknown Soulcalibur II fighter")?;
             }
+        }
+        let mut outfits = [0; 2];
+        for (seat, flag) in ["--p1-costume", "--p2-costume"].iter().enumerate() {
+            let count = costume_count(root, picks[seat]);
+            let selected = opt(flag).map(str::parse::<usize>).transpose()?.unwrap_or((seat + 1).min(count));
+            anyhow::ensure!((1..=count).contains(&selected), "expected costume 1 to {count} for {}", names[picks[seat]]);
+            outfits[seat] = selected - 1;
         }
         let stage = if let Some(v) = opt("--arena") {
             let id = v.parse::<usize>()?;
@@ -85,6 +101,7 @@ impl Game {
             screen,
             mode,
             picks,
+            outfits,
             ready: [false; 2],
             stage,
             fight: None,
@@ -110,7 +127,7 @@ impl Game {
         let mut fight = Fight::on_stage(&self.root, self.picks, STAGES[self.stage])?;
         fight.training = self.mode == 2;
         self.stage_model(r)?;
-        let scene = view::Scene::load(&self.root, r, self.preview.take().context("missing stage")?, &fight)?;
+        let scene = view::Scene::load(&self.root, r, self.preview.take().context("missing stage")?, &fight, self.outfits)?;
         self.fight = Some(fight);
         self.scene = Some(scene);
         self.screen = Screen::Fight;
@@ -124,6 +141,12 @@ impl Game {
         self.ready = [false; 2];
         self.screen = Screen::Roster;
         self.ladder = 0;
+    }
+    fn pick(&mut self, seat: usize, fighter: usize) {
+        if self.picks[seat] != fighter {
+            self.picks[seat] = fighter;
+            self.outfits[seat] = seat.min(costume_count(&self.root, fighter) - 1);
+        }
     }
     fn choose(&mut self, side: usize, key: Key) -> bool {
         let confirm = matches!(key, Key::Start | Key::Button(0..=2));
@@ -164,11 +187,15 @@ impl Game {
                         self.ready = [false; 2]
                     }
                 } else if !self.ready[seat] {
-                    self.picks[seat] = advance(self.picks[seat], self.names.len(), 6);
+                    if key == Key::Button(0) {
+                        self.outfits[seat] = (self.outfits[seat] + 1) % costume_count(&self.root, self.picks[seat]);
+                        return false;
+                    }
+                    self.pick(seat, advance(self.picks[seat], self.names.len(), 6));
                     if confirm {
                         self.ready[seat] = true;
                         if self.mode == 0 {
-                            self.picks[1] = (self.picks[0] + 2) % self.names.len();
+                            self.pick(1, (self.picks[0] + 2) % self.names.len());
                             self.ready[1] = true;
                         }
                         if self.ready == [true; 2] {
@@ -196,7 +223,7 @@ impl Game {
                     if confirm && fight.finished > 20 {
                         if self.mode == 0 && fight.wins[0] == 2 && self.ladder < 7 {
                             self.ladder += 1;
-                            self.picks[1] = (self.picks[1] + 1) % self.names.len();
+                            self.pick(1, (self.picks[1] + 1) % self.names.len());
                             self.stage = (self.stage + 1) % STAGES.len();
                             return true;
                         }
@@ -405,6 +432,7 @@ pub fn headless(root: &Path, args: &[String]) -> Result<()> {
     let mut game = Game::new(root, args)?;
     if !args.iter().any(|s| matches!(s.as_str(), "--select" | "--title" | "--stages")) {
         let mut f = Fight::on_stage(root, game.picks, STAGES[game.stage])?;
+        f.training = game.mode == 2;
         if let Some(attack) = arg("--attack") {
             let i = attack.parse::<usize>()?;
             anyhow::ensure!(i < f.actors[0].style.strikes.len(), "unknown move");
@@ -421,7 +449,7 @@ pub fn headless(root: &Path, args: &[String]) -> Result<()> {
     if let Some(path) = arg("--shot") {
         let mut r = Renderer::headless(1280, 720)?;
         if let Some(f) = &game.fight {
-            game.scene = Some(view::Scene::load(root, &r, view::Preview::load(root, &r, STAGES[game.stage])?, f)?);
+            game.scene = Some(view::Scene::load(root, &r, view::Preview::load(root, &r, STAGES[game.stage])?, f, game.outfits)?);
         }
         let mut layer = crate::debug::EguiLayer::new(r.device(), r.overlay_format(), None);
         game.draw(&mut r, &mut layer, None, &crate::gamepad::Gamepads::new())?;

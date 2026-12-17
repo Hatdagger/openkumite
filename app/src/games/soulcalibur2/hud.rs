@@ -57,32 +57,46 @@ pub fn paint(game: &mut Game, ctx: &egui::Context) -> Result<()> {
     let label = |x, y, sz, m: &str, col| text(&p, at(x, y), sz * s, m, col);
     let uv = Rect::from_min_max(pos2(0., 0.), pos2(1., 1.));
     if let Some(fight) = &game.fight {
-        for (i, player) in fight.actors.iter().enumerate() {
-            let x = if i == 0 { 348. } else { 932. };
-            let edge = rect(x, 64., 476., 28.);
-            p.rect_filled(edge, 3., INK);
-            p.rect_filled(edge.shrink(2. * s), 2., EDGE);
-            let inner = edge.shrink(4. * s);
-            p.rect_filled(inner, 1., C::from_rgb(83, 19, 30));
-            let width = inner.width() * player.life as f32 / LIFE as f32;
-            let mut bar = inner;
-            if i == 0 {
-                bar.min.x = bar.max.x - width
-            } else {
-                bar.max.x = bar.min.x + width
+        if fight.training {
+            let panel = rect(295., 103., 364., 120.);
+            p.rect_filled(panel, 1., C::from_black_alpha(160));
+            p.rect_stroke(panel, 1., egui::Stroke::new(2. * s, C::from_gray(210)), egui::StrokeKind::Inside);
+            label(257., 67., 23., "ATTACK DATA", GOLD);
+            for (y, name, value) in [(104., "DAMAGE", fight.last_damage), (137., "TOTAL", fight.combo_damage)] {
+                label(213., y, 22., name, C::from_rgb(64, 229, 231));
+                label(356., y, 23., &value.to_string(), C::WHITE);
             }
-            p.rect_filled(bar, 1., C::from_rgb(56, 175, 140));
-            p.rect_filled(Rect::from_min_max(bar.min, bar.right_center()), 1., C::from_rgb(134, 236, 190));
-            label(if i == 0 { 205. } else { 1075. }, 94., 22., &game.names[player.slot], C::WHITE);
-            for j in 0..2 {
-                let pos = at(if i == 0 { 571. - j as f32 * 19. } else { 709. + j as f32 * 19. }, 92.);
-                p.circle_filled(pos, s * 8., EDGE);
-                p.circle_filled(pos, s * 6., if fight.wins[i] > j { GOLD } else { INK });
+            label(1010., 56., 26., "PRACTICE", C::WHITE);
+            label(840., 100., 21., "FREE STYLE", GOLD);
+            label(878., 134., 23., "STAND NORMAL", C::WHITE);
+        } else {
+            for (i, player) in fight.actors.iter().enumerate() {
+                let x = if i == 0 { 348. } else { 932. };
+                let edge = rect(x, 64., 476., 28.);
+                p.rect_filled(edge, 3., INK);
+                p.rect_filled(edge.shrink(2. * s), 2., EDGE);
+                let inner = edge.shrink(4. * s);
+                p.rect_filled(inner, 1., C::from_rgb(83, 19, 30));
+                let width = inner.width() * player.life as f32 / LIFE as f32;
+                let mut bar = inner;
+                if i == 0 {
+                    bar.min.x = bar.max.x - width
+                } else {
+                    bar.max.x = bar.min.x + width
+                }
+                p.rect_filled(bar, 1., C::from_rgb(56, 175, 140));
+                p.rect_filled(Rect::from_min_max(bar.min, bar.right_center()), 1., C::from_rgb(134, 236, 190));
+                label(if i == 0 { 205. } else { 1075. }, 94., 22., &game.names[player.slot], C::WHITE);
+                for j in 0..2 {
+                    let pos = at(if i == 0 { 571. - j as f32 * 19. } else { 709. + j as f32 * 19. }, 92.);
+                    p.circle_filled(pos, s * 8., EDGE);
+                    p.circle_filled(pos, s * 6., if fight.wins[i] > j { GOLD } else { INK });
+                }
             }
+            p.circle_filled(at(640., 64.), 47. * s, EDGE);
+            p.circle_filled(at(640., 64.), 44. * s, INK);
+            label(640., 64., 47., &format!("{:02}", LIMIT.saturating_sub(fight.time).div_ceil(60)), GOLD);
         }
-        p.circle_filled(at(640., 64.), 47. * s, EDGE);
-        p.circle_filled(at(640., 64.), 44. * s, INK);
-        label(640., 64., 47., &if fight.training { "∞".into() } else { format!("{:02}", LIMIT.saturating_sub(fight.time).div_ceil(60)) }, GOLD);
         if let Some((id, guard, n)) = fight.flash {
             let pos = at(if id == 0 { 525. } else { 755. }, 338.);
             let col = if guard { TEAM[0] } else { GOLD };
@@ -162,8 +176,9 @@ pub fn paint(game: &mut Game, ctx: &egui::Context) -> Result<()> {
                 }
             }
             for (i, &slot) in game.picks.iter().enumerate() {
-                label(if i == 0 { 341. } else { 939. }, 632., 27., &format!("{}   {}", game.names[slot], if game.ready[i] { "READY" } else { "" }), TEAM[i]);
+                label(if i == 0 { 341. } else { 939. }, 632., 27., &format!("{}   ·   {}   {}", game.names[slot], game.outfits[i] + 1, if game.ready[i] { "READY" } else { "" }), TEAM[i]);
             }
+            label(640., 681., 19., "Square / first attack   Change costume      ·      Start   Confirm", C::WHITE);
         }
         Screen::Arena => {
             p.rect_filled(rect(640., 57., 1280., 114.), 0., C::from_black_alpha(185));

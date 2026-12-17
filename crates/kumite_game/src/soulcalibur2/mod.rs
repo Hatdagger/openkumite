@@ -11,6 +11,25 @@ use std::path::Path;
 pub const LIFE: i32 = 200;
 pub const LIMIT: usize = 60 * 50;
 
+/// Keep the same rigid transform for rendering and collision. Start on
+/// the tiled area facing the altar, and along the length of the bridges.
+pub fn stage_position(stage: usize, point: Vec3) -> Vec3 {
+    let p = stage_direction(stage, point);
+    if stage == 20 {
+        p + Vec3::new(-0.9, 0., 1.25)
+    } else {
+        p
+    }
+}
+
+fn stage_direction(stage: usize, v: Vec3) -> Vec3 {
+    match stage {
+        20 => Vec3::new(-v.x, v.y, -v.z),
+        370 | 398 => Vec3::new(v.z, v.y, -v.x),
+        _ => v,
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Idle,
@@ -171,6 +190,8 @@ pub struct Fight {
     pub wins: [u8; 2],
     pub round: u8,
     pub training: bool,
+    pub last_damage: i32,
+    pub combo_damage: i32,
     pub finished: usize,
     arena: arena::Arena,
     pub ring_out: [bool; 2],
@@ -191,6 +212,8 @@ impl Fight {
             wins: [0; 2],
             round: 1,
             training: false,
+            last_damage: 0,
+            combo_damage: 0,
             finished: 0,
             arena: arena::Arena::load(root, stage)?,
             ring_out: [false; 2],
@@ -201,13 +224,16 @@ impl Fight {
     }
     pub fn reset(&mut self) {
         self.time = 0;
+        self.last_damage = 0;
+        self.combo_damage = 0;
         self.flash = None;
         self.result = None;
         self.freeze = 0;
         self.finished = 0;
         self.ring_out = [false; 2];
+        let spacing = self.arena.start_x();
         for (i, p) in self.actors.iter_mut().enumerate() {
-            p.position = Vec3::X * if i == 0 { -1.25 } else { 1.25 };
+            p.position = Vec3::X * if i == 0 { -spacing } else { spacing };
             p.elevation = self.arena.height(p.position).unwrap_or(0.);
             p.yaw = if i == 0 { 1. } else { -1. } * std::f32::consts::FRAC_PI_2;
             p.life = LIFE;
@@ -301,6 +327,10 @@ impl Fight {
             let defender = &mut self.actors[1 - i];
             defender.position += direction * (if i == 0 { 1. } else { -1. }) * if guard { 0.08 } else { 0.23 };
             if !guard {
+                if self.training && i == 0 {
+                    self.last_damage = damage;
+                    self.combo_damage = if defender.action == Action::Hurt { self.combo_damage.saturating_add(damage) } else { damage };
+                }
                 defender.life = (defender.life - damage).max(0);
                 defender.set(Action::Hurt);
                 defender.frame = 0;
@@ -341,6 +371,40 @@ impl Fight {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shrine_turn_preserves_height_and_other_arenas() {
+        let point = Vec3::new(2., 0.5, -1.);
+        assert_eq!(stage_position(20, point), Vec3::new(-2.9, 0.5, 2.25));
+        assert_eq!(stage_direction(20, point), Vec3::new(-2., 0.5, 1.));
+        assert_eq!(stage_position(48, point), point);
+    }
+    #[test]
+    #[ignore = "needs an exported US disc in OK_SC2"]
+    fn practice_counts_unguarded_hits_and_clears_on_reset() -> Result<()> {
+        let root = std::path::PathBuf::from(std::env::var_os("OK_SC2").expect("set OK_SC2"));
+        let mut fight = Fight::on_stage(&root, [0, 2], 20)?;
+        fight.training = true;
+        for guard in [true, false] {
+            fight.reset();
+            fight.actors[0].position = -Vec3::X * 0.5;
+            fight.actors[1].position = Vec3::X * 0.5;
+            for tick in 0..120 {
+                let mut input = [Pad::default(), Pad::default()];
+                input[0].buttons = if tick == 0 { 1 } else { 0 };
+                if guard {
+                    input[1].buttons = 8;
+                }
+                fight.step(input);
+            }
+            let expected = if guard { 0 } else { fight.actors[0].style.strikes[0].damage };
+            assert_eq!(fight.last_damage, expected);
+            assert_eq!(fight.combo_damage, expected);
+            assert_eq!(fight.actors[1].life, LIFE - expected);
+        }
+        fight.reset();
+        assert_eq!((fight.last_damage, fight.combo_damage), (0, 0));
+        Ok(())
+    }
     #[test]
     #[ignore = "needs an exported US disc in OK_SC2"]
     fn all_styles_step() -> Result<()> {
