@@ -99,6 +99,35 @@ impl<'a> Scripts<'a> {
         };
         self.code.get(offset(id)?..offset(id + 1)?).context("invalid action program")
     }
+    // After the two random-choice predicates, a branch for each take
+    // dispatches a 0x1xxx action. Ignore the default branch at the end.
+    pub(super) fn performances(&self, base: usize, count: usize) -> Result<[Vec<usize>; 2]> {
+        let program = self.get(base)?;
+        let rows = |event: u8| {
+            let marker = [0x8b, 3, event, 0xa5, 1, 1];
+            let mut out = Vec::new();
+            if let Some(at) = program.windows(6).position(|chunk| chunk == marker) {
+                for chunk in program[at + 6..].windows(6) {
+                    if matches!(chunk[..3], [0x8b, 0, 0x10 | 0x15]) {
+                        break;
+                    }
+                    if chunk[0] != 0x8b || chunk[1] != 0x10 || chunk[3..] != [0x25, 6, 1] {
+                        continue;
+                    }
+                    let index = usize::from(chunk[2]);
+                    if index < 2 || index >= count {
+                        break;
+                    }
+                    if !out.contains(&(base + index)) {
+                        out.push(base + index);
+                    }
+                }
+            }
+            out
+        };
+        Ok([rows(0xe8), rows(0xe9)])
+    }
+
     // All US disciplines have the same four input programs. Their row
     // numbers and branch destinations vary, even for neutral A, B and K.
     pub fn bindings(&self) -> Result<Vec<(Key, usize)>> {

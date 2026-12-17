@@ -48,7 +48,7 @@ The [launcher guide](#changing-launch-requirements) describes what is implemente
 | [`kumite_game::tekken`](crates/kumite_game/src/tekken) | Tekken 3, Tag Tournament and Tekken 4, including shared bouts, actors, Force and effects |
 | [`kumite_game::virtua_fighter::vf4`](crates/kumite_game/src/virtua_fighter/vf4) | Virtua Fighter 4 Evolution fight rules, rig evaluation and training |
 | [`kumite_game::tobal2`](crates/kumite_game/src/tobal2) | Tobal 2 action playback, pose targets, group fights, Quest and Cross-fight |
-| [`kumite_game::soulcalibur2`](crates/kumite_game/src/soulcalibur2) | Soulcalibur II motion playback, two-fighter combat, solo runs and elimination teams |
+| [`kumite_game::soulcalibur2`](crates/kumite_game/src/soulcalibur2) | Soulcalibur II combat, entrances and victory motions, solo runs and elimination teams |
 | [`kumite_game::dead_or_alive::doa2`](crates/kumite_game/src/dead_or_alive/doa2) | Dead or Alive 2 Hardcore fight rules, stage transitions and camera |
 | [`kumite_game::bloody_roar`](crates/kumite_game/src/bloody_roar) | Bloody Roar 1–3 fight logic, menus, deterministic sessions, replays and PS2 machine |
 | `crates/kumite_br_packs/` | Disc readers and pack writers shared by the native and browser conversion jobs |

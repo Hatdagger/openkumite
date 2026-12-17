@@ -204,6 +204,8 @@ pub struct Style {
     pub forward: Animation,
     pub back: Animation,
     pub impact: Animation,
+    pub entrances: Vec<Animation>,
+    pub victories: Vec<Animation>,
     pub strikes: Vec<Attack>,
     pub(super) commands: Commands,
     pub(super) throws: [super::grapple::Throw; 2],
@@ -245,6 +247,12 @@ impl Style {
             }
         };
         let clip = |i: usize| load(half(moves, i * 96)?);
+        let base = half(commands, 204)?;
+        let count = half(commands, 206)?;
+        ensure!(base + count <= moves.len() / 96, "invalid presentation actions");
+        let [intro, victory] = scripts.performances(base, count)?;
+        let entrances = intro.into_iter().map(clip).collect::<Result<Vec<_>>>()?;
+        let victories = victory.into_iter().map(clip).collect::<Result<Vec<_>>>()?;
         let power = commands.get(word(commands, 60)?..word(commands, 64)?).context("throw damage table")?;
         let throws = super::grapple::Throw::read(&moves[..routable * 96], hits, power, &scripts, load)?;
         let mut strikes = Vec::new();
@@ -321,6 +329,8 @@ impl Style {
             forward: clip(42)?,
             back: clip(43)?,
             impact: clip(11)?,
+            entrances,
+            victories,
             strikes,
         };
         style.strike_paths(root, body_index)?;
@@ -455,6 +465,42 @@ mod tests {
         assert_eq!(taki.strikes[0].clip.sample(0).weapons[0].unwrap().parent, 9);
         let nightmare = Style::load(&root, 10)?;
         assert_eq!(nightmare.idle.sample(0).weapons[0].unwrap().parent, 13);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod presentation_tests {
+    use super::*;
+    #[test]
+    #[ignore = "requires OK_SC2"]
+    fn all_us_disciplines_supply_entrances_and_victories() -> Result<()> {
+        let root = std::path::PathBuf::from(std::env::var_os("OK_SC2").context("missing OK_SC2")?);
+        let mut totals = [0; 2];
+        for i in 0..FIGHTER_IDS.len() {
+            if matches!(i, 18 | 19) {
+                continue;
+            }
+            let style = Style::load(&root, i)?;
+            let sizes = [style.entrances.len(), style.victories.len()];
+            eprintln!("presentation {i} {sizes:?}");
+            for j in 0..2 {
+                totals[j] += sizes[j];
+            }
+            assert!(sizes[0] >= 2 && sizes[1] >= 3, "style {i}");
+            for clip in style.entrances.iter().chain(&style.victories) {
+                assert!((30..=600).contains(&clip.ticks), "{i} {}", clip.ticks);
+                for frame in [0, clip.ticks / 2, clip.ticks - 1] {
+                    let pose = clip.sample(frame).pose;
+                    assert!(pose.root.is_finite() && pose.joints.into_iter().flatten().all(|q| q.is_finite()));
+                }
+            }
+            if i == 0 {
+                assert_eq!(style.entrances[0].ticks, 150);
+                assert_eq!(style.victories[0].ticks, 210);
+            }
+        }
+        assert_eq!(totals, [60, 114]);
         Ok(())
     }
 }

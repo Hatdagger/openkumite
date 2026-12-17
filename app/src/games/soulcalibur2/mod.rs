@@ -3,7 +3,10 @@ mod effects;
 mod hair;
 mod hud;
 mod light;
+mod performance;
 mod portrait;
+mod roster;
+use performance::{Cut, Shot};
 mod view;
 use super::native::{Host, Runtime};
 use crate::menu::Key;
@@ -41,11 +44,14 @@ pub(crate) struct Game {
     screen: Screen,
     mode: Mode,
     picks: [usize; 2],
+    unlock_all: bool,
+    skip_intro: bool,
     outfits: [usize; 2],
     ready: [bool; 2],
     stage: usize,
     fight: Option<Fight>,
     scene: Option<view::Scene>,
+    cut: Option<Cut>,
     preview: Option<view::Preview>,
     art: hud::Art,
     paused: bool,
@@ -89,6 +95,7 @@ impl Game {
             0
         };
         let flag = |k: &str| args.iter().any(|s| s == k);
+        let unlock_all = crate::save::unlock_all_characters();
         let screen = if flag("--modes") {
             Screen::Mode
         } else if flag("--select") {
@@ -121,7 +128,7 @@ impl Game {
         anyhow::ensure!((2..=mode.max_team()).contains(&team_size), "invalid team size");
         let graphics = crate::graphics::Graphics::default().with_args(|k| opt(k).map(str::to_owned), flag)?.render();
         let automatic = opt("--aa").is_none() && opt("--look").is_none();
-        Ok(Self {
+        let mut game = Self {
             root: root.to_owned(),
             graphics: Some((graphics, automatic)),
             polished: opt("--look") != Some("original"),
@@ -130,11 +137,14 @@ impl Game {
             screen,
             mode,
             picks,
+            unlock_all,
+            skip_intro: flag("--no-intro"),
             outfits,
             ready: [false; 2],
             stage,
             fight: None,
             scene: None,
+            cut: None,
             preview: None,
             art: hud::Art::default(),
             paused: false,
@@ -145,7 +155,11 @@ impl Game {
             sounds: Vec::new(),
             cue: None,
             track: None,
-        })
+        };
+        if screen == Screen::Roster {
+            game.roster();
+        }
+        Ok(game)
     }
     fn stage_model(&mut self, r: &Renderer) -> Result<()> {
         let id = STAGES[self.stage];
@@ -178,6 +192,9 @@ impl Game {
         let fight = self.start_bout()?;
         self.stage_model(r)?;
         let scene = view::Scene::load(&self.root, r, self.preview.take().context("missing stage")?, &fight, self.outfits)?;
+        // Play the full entrance for fresh lineups, keeping rapid
+        // replacement bouts and Survival streaks moving.
+        self.cut = if self.skip_intro || self.series.current != [0, 0] || (self.mode == Mode::Survival && self.series.cleared > 0) { None } else { Cut::opening(self.mode, self.tick) };
         self.fight = Some(fight);
         self.scene = Some(scene);
         self.screen = Screen::Fight;
@@ -186,12 +203,21 @@ impl Game {
     }
     fn leave(&mut self) {
         self.scene = None;
+        self.cut = None;
         self.fight = None;
         self.paused = false;
         self.ready = [false; 2];
-        self.screen = Screen::Roster;
+        self.roster();
         self.series = Series::default();
         self.new_record = false;
+    }
+    fn roster(&mut self) {
+        for (i, default) in [0, 2].into_iter().enumerate() {
+            if !roster::available(self.picks[i], self.unlock_all) {
+                self.pick(i, default);
+            }
+        }
+        self.screen = Screen::Roster;
     }
     fn pick(&mut self, seat: usize, fighter: usize) {
         if self.picks[seat] != fighter {
@@ -206,7 +232,14 @@ impl Game {
         }
         self.ready[seat] = self.series.teams[seat].len() == self.team_size;
         if !self.ready[seat] {
-            let next = (1..self.names.len()).map(|n| (pick.fighter + n) % self.names.len()).find(|id| self.series.teams[seat].iter().all(|p| p.fighter != *id));
+            let cursor = roster::GRID.iter().position(|&id| id == pick.fighter).unwrap_or(0);
+            let next = roster::GRID
+                .iter()
+                .cycle()
+                .skip(cursor + 1)
+                .take(roster::GRID.len())
+                .copied()
+                .find(|&id| roster::available(id, self.unlock_all) && self.series.teams[seat].iter().all(|p| p.fighter != id));
             if let Some(id) = next {
                 self.pick(seat, id);
             }
@@ -286,7 +319,11 @@ impl Game {
                     self.ready = [false; 2];
                     self.series = Series::default();
                     self.team_size = self.team_size.min(self.mode.max_team());
-                    self.screen = if self.mode.team() { Screen::TeamSize } else { Screen::Roster };
+                    if self.mode.team() {
+                        self.screen = Screen::TeamSize;
+                    } else {
+                        self.roster();
+                    }
                 }
                 if back {
                     self.screen = Screen::Title;
@@ -295,7 +332,7 @@ impl Game {
             Screen::TeamSize => {
                 self.team_size = 2 + advance(self.team_size - 2, self.mode.max_team() - 1, 1);
                 if confirm {
-                    self.screen = Screen::Roster;
+                    self.roster();
                 }
                 if back {
                     self.screen = Screen::Mode;
@@ -325,7 +362,7 @@ impl Game {
                         self.outfits[seat] = (self.outfits[seat] + 1) % costume_count(&self.root, self.picks[seat]);
                         return false;
                     }
-                    self.pick(seat, advance(self.picks[seat], self.names.len(), 6));
+                    self.pick(seat, roster::navigate(self.picks[seat], key, self.unlock_all));
                     if confirm {
                         if self.mode.team() {
                             self.choose_member(seat);
@@ -357,7 +394,7 @@ impl Game {
                 if back {
                     self.series = Series::default();
                     self.ready = [false; 2];
-                    self.screen = Screen::Roster
+                    self.roster()
                 }
                 if confirm {
                     return true;
@@ -366,14 +403,27 @@ impl Game {
             Screen::Fight => {
                 if key == Key::Back {
                     self.leave()
+                } else if self.paused && key == Key::Start {
+                    self.paused = false;
+                } else if let (Some(cut), Some(fight)) = (self.cut, &self.fight) {
+                    if cut.holding(fight) {
+                        if confirm {
+                            return self.next_bout();
+                        }
+                    } else if key == Key::Start {
+                        self.cut = match cut.shot {
+                            Shot::Victory(_) => Some(Cut { tick: cut.duration(fight) - 1, ..cut }),
+                            _ => None,
+                        };
+                    }
                 } else if let Some(fight) = &self.fight
                     && fight.match_over()
                 {
                     if confirm && fight.finished > 20 {
                         return self.next_bout();
                     }
-                } else if key == Key::Start && (!self.mode.timed() || self.paused) {
-                    self.paused = !self.paused
+                } else if key == Key::Start && !self.mode.timed() {
+                    self.paused = true
                 }
             }
         }
@@ -402,7 +452,7 @@ impl Game {
         }
         let size = r.size();
         let mut painted = Ok(());
-        let camera = if let (Some(fight), Some(scene)) = (&self.fight, &mut self.scene) { Some(scene.prepare(r, fight)?) } else { None };
+        let camera = if let (Some(fight), Some(scene)) = (&self.fight, &mut self.scene) { Some(scene.prepare(r, fight, self.cut)?) } else { None };
         let mut overlay = layer.run(win, size, |ctx| {
             painted = hud::paint(self, ctx);
             #[cfg(target_os = "android")]
@@ -548,7 +598,11 @@ impl Runtime for Play {
         while self.elapsed >= dt {
             self.elapsed -= dt;
             self.game.tick = self.game.tick.wrapping_add(1);
-            if let Some(fight) = &mut self.game.fight
+            if let (Some(cut), Some(fight)) = (self.game.cut, &self.game.fight)
+                && !self.game.paused
+            {
+                self.game.cut = cut.step(fight);
+            } else if let Some(fight) = &mut self.game.fight
                 && !self.game.paused
             {
                 let keys = self.controls.keyboard_pads(self.game.mode.versus(), |k| self.held.contains(&k) || self.tapped.contains(&k));
@@ -568,6 +622,14 @@ impl Runtime for Play {
                 // frame of the round-end hold.
                 if let Some(cue) = fight.impacts.iter().flatten().filter(|hit| hit.age == 0).map(|hit| if hit.guarded { 2 } else { 1 }).min() {
                     self.game.cue = Some(cue);
+                }
+                if fight.finished == 58
+                    && fight.match_over()
+                    && let Some(winner) = fight.result.filter(|&i| i < 2)
+                    && (!self.game.mode.team() || self.game.series.remaining(1 - winner) == 1)
+                    && (self.game.mode != Mode::Survival || winner != 0)
+                {
+                    self.game.cut = Some(Cut::winner(winner, self.game.tick));
                 }
                 self.game.update_record();
             }
@@ -609,7 +671,22 @@ pub fn headless(root: &Path, args: &[String]) -> Result<()> {
             None => 0,
             Some(_) => anyhow::bail!("--throw expects a or b in Practice"),
         };
+        let take = arg("--take").map(str::parse::<usize>).transpose()?.unwrap_or(0);
+        if args.iter().any(|s| s == "--intro") {
+            game.cut = Cut::opening(game.mode, take);
+        } else if let Some(side) = arg("--victory") {
+            let seat = side.parse::<usize>()?;
+            anyhow::ensure!((1..=2).contains(&seat), "--victory expects 1 or 2");
+            game.cut = Some(Cut::winner(seat - 1, take));
+        }
         for frame in 0..n {
+            if let Some(cut) = game.cut {
+                if cut.holding(&f) {
+                    break;
+                }
+                game.cut = cut.step(&f);
+                continue;
+            }
             let mut input = if game.mode == Mode::Watch { [f.cpu(0), f.cpu(1)] } else { Default::default() };
             if frame == 0 && throw != 0 {
                 input[0].buttons = throw;
@@ -653,6 +730,7 @@ mod mode_tests {
         let root = PathBuf::from(std::env::var_os("OK_SC2").context("set OK_SC2")?);
         let mut g = Game::new(&root, &[])?;
         g.mode = mode;
+        g.unlock_all = true;
         g.choose(0, Key::Start);
         assert!(g.screen == Screen::Mode);
         g.choose(0, Key::Start);
@@ -705,11 +783,62 @@ mod mode_tests {
         result(&mut g, 0, 88);
         assert!(g.choose(0, Key::Start));
         load(&mut g)?;
-        assert_eq!(g.picks, [0, 3]);
+        assert_eq!(g.picks, [0, 14]);
         assert_eq!(g.fight.as_ref().unwrap().actors[0].life, 88);
         result(&mut g, 0, 7);
         assert!(!g.choose(0, Key::Start));
         assert!(g.screen == Screen::Roster && g.fight.is_none());
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires OK_SC2"]
+    fn locked_roster_skips_hidden_team_members_after_a_cpu_fight() -> Result<()> {
+        let mut g = game(Mode::VersusTeam)?;
+        g.unlock_all = false;
+        g.team_size = 8;
+        g.picks = [19, 18];
+        g.choose(0, Key::Start);
+        assert_eq!(g.picks, [0, 2]);
+        for i in 0..8 {
+            for seat in 0..2 {
+                g.choose(seat, Key::Start);
+                assert!(roster::available(g.series.teams[seat][i].fighter, false));
+            }
+        }
+        assert!(g.screen == Screen::Arena);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires OK_SC2"]
+    fn skipping_an_entrance_or_victory_does_not_pause_or_restart() -> Result<()> {
+        assert!(Cut::opening(Mode::Practice, 0).is_none());
+        let mut g = game(Mode::TimeAttack)?;
+        g.choose(0, Key::Start);
+        load(&mut g)?;
+        let fight = g.fight.as_ref().unwrap();
+        let mut cut = Cut::opening(g.mode, 0);
+        let mut stages = Vec::new();
+        while let Some(frame) = cut {
+            if frame.tick == 0 {
+                stages.push(frame.shot);
+            }
+            cut = frame.step(fight);
+        }
+        assert_eq!(stages, [Shot::Arena, Shot::Entrance(0), Shot::Entrance(1)]);
+        g.cut = Cut::opening(g.mode, 0);
+        assert!(!g.choose(0, Key::Start));
+        assert!(g.cut.is_none() && !g.paused);
+        assert_eq!(g.fight.as_ref().unwrap().time, 0);
+        assert_eq!(g.series.elapsed, 0);
+        result(&mut g, 1, 20);
+        g.cut = Some(Cut::winner(1, 0));
+        assert!(!g.choose(0, Key::Start));
+        assert!(g.screen == Screen::Fight && g.fight.as_ref().unwrap().match_over());
+        assert!(g.cut.unwrap().holding(g.fight.as_ref().unwrap()) && !g.paused);
+        assert!(!g.choose(0, Key::Start));
+        assert!(g.screen == Screen::Roster && g.cut.is_none());
         Ok(())
     }
 

@@ -3,6 +3,8 @@
 use super::effects::Effects;
 use super::hair::Hair;
 use super::light::{self, Lighting, Patch};
+use super::performance::Framing;
+use super::{Cut, Shot};
 use anyhow::{ensure, Context, Result};
 use glam::{Mat4, Quat, Vec3};
 use kumite_game::soulcalibur2::{data::record, feet::Feet, Action, Actor, Fight};
@@ -251,24 +253,34 @@ impl Player {
         let body = Object::actor(r, root, slot, false)?;
         Ok(Self { hair: Hair::new(&body.model), skirt: Skirt::new(&body.model), feet: Feet::new(&body.model), body, weapon: None, weapon_style: None, root: root.to_owned() })
     }
-    fn pose(&mut self, r: &Renderer, actor: &Actor, floor: &[Patch], fight: &Fight) -> Result<()> {
+    fn pose(&mut self, r: &Renderer, actor: &Actor, floor: &[Patch], fight: &Fight, cut: Option<Cut>) -> Result<Option<Framing>> {
         let style = actor.style.owner;
         if self.weapon_style != Some(style) {
             self.weapon = if style == 23 { None } else { Some(Object::actor(r, &self.root, fighter_slot(style) + 16, true)?) };
             self.weapon_style = Some(style);
         }
-        let frame = actor.pose();
         let mut world = actor.world();
+        let (frame, stamp) = if let Some(take) = cut
+            && let Some((seat, clip)) = take.clip(fight)
+        {
+            let frame = clip.sample(take.tick);
+            let offset = frame.pose.root - clip.sample(0).pose.root;
+            let shift = world.transform_vector3(Vec3::new(offset.x, 0., offset.z));
+            world.w_axis += shift.extend(0.);
+            (frame, (240 + seat as u8, take.tick))
+        } else {
+            (actor.pose(), (fight.round, fight.time))
+        };
         let mut matrices = frame.matrices(&self.body.model, world)?;
         let forward = world.z_axis.truncate();
-        let resting = matches!(actor.action, Action::Idle | Action::Guard | Action::Crouch);
+        let resting = cut.is_none() && matches!(actor.action, Action::Idle | Action::Guard | Action::Crouch);
         let lift = self.feet.plant(&self.body.model, &mut matrices, actor.elevation, forward, resting, |p| {
             let y = fight.floor_height(p)?;
             Some(light::surface(floor, Vec3::new(p.x, y, p.z)).map_or(y, |(height, _)| height))
         });
         world.w_axis.y += lift;
         self.skirt.pose(&mut matrices);
-        self.hair.pose(&mut matrices, (fight.round, fight.time), actor.elevation);
+        self.hair.pose(&mut matrices, stamp, actor.elevation);
         let exposure = light::exposure(floor, actor.position + Vec3::Y * actor.elevation);
         self.body.place(r, &matrices, exposure)?;
         if let Some(weapon) = &mut self.weapon {
@@ -278,7 +290,7 @@ impl Player {
             }
             weapon.place(r, &transforms, exposure)?;
         }
-        Ok(())
+        Ok(cut.map(|_| Framing::new(&matrices)))
     }
 }
 pub struct Preview {
@@ -332,12 +344,47 @@ pub struct Scene {
     arena: Preview,
     players: [Player; 2],
     pub effects: Effects,
+    shot: Option<Shot>,
 }
 impl Scene {
     pub fn load(root: &Path, r: &Renderer, stage: Preview, fight: &Fight, outfits: [usize; 2]) -> Result<Self> {
-        Ok(Self { arena: stage, effects: Effects::load(root, r)?, players: [Player::load(r, root, &fight.actors[0], outfits[0])?, Player::load(r, root, &fight.actors[1], outfits[1])?] })
+        Ok(Self { arena: stage, shot: None, effects: Effects::load(root, r)?, players: [Player::load(r, root, &fight.actors[0], outfits[0])?, Player::load(r, root, &fight.actors[1], outfits[1])?] })
     }
-    pub fn prepare(&mut self, r: &Renderer, fight: &Fight) -> Result<Camera> {
+    fn performance(&mut self, r: &Renderer, fight: &Fight, cut: Cut) -> Result<Camera> {
+        self.effects.begin();
+        let t = cut.tick as f32 / cut.duration(fight) as f32;
+        let eased = t * t * (3. - 2. * t);
+        let mut camera = if let Some((i, _)) = cut.clip(fight) {
+            let actor = &fight.actors[i];
+            let body = self.players[i].pose(r, actor, &self.arena.stage.floor, fight, Some(cut))?.context("missing presentation pose")?;
+            let ground = actor.position + Vec3::Y * actor.elevation;
+            let yaw = if actor.yaw.sin() >= 0. { 1. } else { -1. };
+            let turn = yaw * (0.49 + eased * 0.76);
+            let (eye, target, distance) = body.camera(turn, eased, r.aspect());
+            let mut cam = Camera::new(eye, target, 0.63);
+            cam.clip = Some(((distance - 2.15).max(0.1), 10000.));
+            let slope = self.arena.light.slope();
+            cam.shadow = Some(Shadow { toward: Vec3::new(slope.x, 1., slope.y), floor: ground.y, colour: Vec3::ZERO, alpha: Some(0.44), around: Some([ground, body.head]) });
+            cam
+        } else {
+            let yaw = -0.98 + eased * 1.15;
+            let radius = 6.6 - eased * 2.2;
+            let floor = fight.floor_height(Vec3::ZERO).unwrap_or(0.);
+            let goal = Vec3::Y * (floor + 0.77);
+            let eye = goal + Vec3::new(yaw.sin() * radius, 2.7 - eased * 1.87, yaw.cos() * radius);
+            let mut cam = Camera::new(eye, goal, 0.87);
+            cam.clip = Some(((radius - 4.0).max(0.1), 10000.));
+            cam
+        };
+        camera.gamma = true;
+        self.arena.lighting(&mut camera);
+        Ok(camera)
+    }
+    pub fn prepare(&mut self, r: &Renderer, fight: &Fight, cut: Option<Cut>) -> Result<Camera> {
+        self.shot = cut.map(|c| c.shot);
+        if let Some(take) = cut {
+            return self.performance(r, fight, take);
+        }
         let [a, b] = fight.actors.each_ref().map(|p| p.position + Vec3::Y * p.elevation);
         let mut target = (a + b) * 0.5 + Vec3::Y * 1.08;
         let separation = a.distance(b);
@@ -382,7 +429,7 @@ impl Scene {
         self.effects.begin();
         for (i, p) in self.players.iter_mut().enumerate() {
             let actor = &fight.actors[i];
-            p.pose(r, actor, &self.arena.stage.floor, fight)?;
+            p.pose(r, actor, &self.arena.stage.floor, fight, None)?;
             if let Some(hit) = &fight.impacts[i] {
                 self.effects.contact(i, hit, &p.body.model, &mut cam, r.aspect())?;
             }
@@ -398,7 +445,12 @@ impl Scene {
     pub fn draw(&self, r: &mut Renderer, cam: &Camera, layer: &mut dyn Overlay) -> Result<()> {
         let mut meshes = Vec::new();
         self.arena.stage.meshes(&mut meshes);
-        for p in &self.players {
+        for (i, p) in self.players.iter().enumerate() {
+            match self.shot {
+                Some(Shot::Arena) => break,
+                Some(Shot::Entrance(n) | Shot::Victory(n)) if i != n => continue,
+                _ => {}
+            }
             p.body.meshes(&mut meshes);
             if let Some(w) = &p.weapon {
                 w.meshes(&mut meshes);

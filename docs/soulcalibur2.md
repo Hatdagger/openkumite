@@ -8,6 +8,8 @@ The [standalone converter](https://github.com/openkumite/ok_soulcalibur2_convert
 
 Press Start, choose a mode and select a fighter. On the roster, use the first attack button (Square, or F for player one) to cycle full-detail costumes. Press Start to confirm. Player two defaults to the second costume when available. In Versus, both players can select at once. In Practice and Watch, select both fighters in turn. Choose an arena with the directional controls and press Start to play.
 
+The global **Unlock All Characters** switch starts enabled and shows 24 slots. With it off, the picker follows the 15 starting positions checked on the US disc. Both cursors and team drafting skip unavailable slots. The nine extra positions are OpenKumite assignments. The port currently has no way to earn the five unlockable fighters with that setting off.
+
 | Mode | Available now |
 | --- | --- |
 | Arcade | Six preliminary opponents, a rival battle and Inferno |
@@ -47,13 +49,19 @@ The game reads 24 fighter entries, their costumes, original compressed motion re
 
 This is an early implementation. It has no verified PS2 gameplay parity. The command bindings cover a subset of moves. Complex stance transitions, charge variations, multi-hit scripts, launchers and juggling are incomplete. CPU decisions, attack reach, wall and ring-out behavior, camera, hit effects, music selection and menus are provisional. Some weapon attachments, clothing, transparency, backgrounds and dynamic stage objects render incorrectly. Charade and Inferno rotate through borrowed disciplines with a provisional sequence. Unlock progression, Weapon Master, the complete PS2 mode list, network play and Cross-fight integration remain open.
 
+## Entrances and victories
+
+A new match opens with an arena view and each fighter’s entrance. Press Start to skip to the fight. Practice opens immediately. Replacement team members and the next Survival challenger skip the sequence. The timer and CPUs stay stopped during these scenes. After a deciding round, Start during the victory motion goes to the last pose. Press Start at the result to continue.
+
+The action programs in the existing US pack supply 60 entrance choices and 114 victory choices across 22 disciplines. Mitsurugi’s first entrance was checked against action 0x1002 in the US game. Mimics use the active discipline. The take selection, camera path and transitions are provisional. The port lacks matching voice lines, captions, special rival scenes and endings.
+
 ## Lighting and surfaces
 
 The stage preview and fight use the shared renderer’s PS2 color mode where supported, with filtered mipmaps for tiled surfaces. The decoder now preserves both the upload rectangle and displayed dimensions of rectangular 4-bit textures. Existing packs work without another extraction.
 
 The renderer shades each visible pixel using the animated normals, the arena lights and the camera direction. A fighter crossing a painted pool of light picks up the local brightness from five samples of the floor mesh. Missing light records use a neutral fallback. Gloss maps retain their colors at a distance even on matte areas.
 
-The skeletal reader applies the original rest orientation to facial joints before posing the head. This keeps the eyelids, cheeks and jaw aligned with the eyes and mouth. The port still lacks the full PS2 facial animation and pre-fight cinematics.
+The skeletal reader applies the original rest orientation to facial joints before posing the head. This keeps the eyelids, cheeks and jaw aligned with the eyes and mouth. The port still lacks full PS2 facial animation.
 
 Costume rendering uses the original texture binding to distinguish gloss from coverage. This keeps low-gloss clothing and armor solid while preserving gaps between hair strands and around decals. When multiple images share the same graphics memory addresses, the page and local image number distinguish them. Extended material commands set the highlight strength and width. Skin uses softer highlights and a warmer transition into shadow. The engine estimates which materials are skin from their light coefficients because the commands do not name them.
 
@@ -92,6 +100,8 @@ Use `--fight` to bypass the menus in an interactive session. Use `--title`, `--m
 For a timed run use `--time-attack` or `--survival`. Team modes accept `--team-battle` or `--vs-team` with `--team-size N`. Launching a team match directly fills the remaining slots in roster order. For example, to draft both teams by hand, run `target/release/openkumite --sc2 "$OK_SC2" --vs-team --team-size 4 --select`. Add `--cpu-demo` to a timed or team fight capture to drive both sides with CPU inputs.
 
 The second capture reproduces the setup used for comparison with the US disc running in PCSX2 using software rendering. Check the altar direction, starting distance, framing, costumes, shadow contact and Practice counters. The PS2 reference is a quality target. Differences remain in lighting, weapon placement, materials, stage detail and the interface.
+
+Headless fight captures skip the opening unless you pass `--intro`. Try `--arena 34 --p1 MITSURUGI --p2 XIANGHUA --intro --frames 195` to inspect the first entrance. Use `--victory 1` or `--victory 2` with `--frames` for a pose. The optional `--take N` selects a clip starting at zero. The interactive desktop launcher also accepts `--no-intro`.
 
 To inspect a contact in a desktop capture, use `--practice --distance 1.43 --attack 2 --frames 13` with the fighters and arena above. The distance is in metres. Try `--attack 0` for the horizontal slash or `--attack 1` for the vertical slash. Add `--guard` for a blocking opponent. For a front throw, use `--practice --distance 1.0 --throw a --frames 50` or `--throw b`. The close-range options apply to headless Practice.
 
