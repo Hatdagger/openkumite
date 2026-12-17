@@ -10,12 +10,22 @@ Press Start, choose a mode and select a fighter. On the roster, use the first at
 
 | Mode | Available now |
 | --- | --- |
-| Arcade | A provisional eight-match ladder against the CPU |
+| Arcade | Six preliminary opponents, a rival battle and Inferno |
 | Versus | Two local players on gamepads or split keyboard |
 | Practice | A stationary opponent, replenishing health and damage counters |
 | Watch | Two CPU players |
+| Time Attack | Eight CPU matches with a cumulative clock and a best time per fighter |
+| Survival | One round per opponent with partial healing and a running win count |
+| Team Battle | Two or three fighters against eight CPU teams |
+| VS Team Battle | Two local players each draft two to eight fighters |
 
-Movement follows OpenKumite’s controller bindings. The first three buttons are horizontal attack (A), vertical attack (B) and kick (K). The fourth is guard (G). Directions are relative to the opponent. Start pauses or resumes. Back returns to character selection.
+For either team mode, choose the lineup size with the directional controls and confirm with Start. Choose fighters in fighting order. Each fighter can appear once per side. Back undoes your last pick. The first fighter on each team starts the match. The winner keeps the remaining life for the next opponent. A new CPU team restores the whole lineup. Only two fighters are active at a time.
+
+The 20 standard Arcade routes reserve fight seven for a [designated opponent](https://gamefaqs.gamespot.com/ps2/471044-soulcalibur-ii/faqs/23625) in [Ostrheinsburg Chapel](https://soulcalibur.fandom.com/wiki/Ostrheinsburg_Chapel). The other four selectable fighters use a rotating seventh opponent. The preliminary order, arena rotation, boss behavior, eight-team route and Survival recovery of one quarter of maximum life are provisional. See the [US manual](https://www.videogamemanual.com/PS2/Soul%20Calibur%20II%20%28USA%29.pdf#page=6) for the original modes.
+
+Time Attack counts live simulation frames at 60 Hz. Loading, round results and menu time are excluded. The character picker shows the selected fighter’s fastest completed run. The mode menu shows the longest Survival streak. Records use `openkumite_save_sc2.json`. Headless captures leave them alone.
+
+Movement follows OpenKumite’s controller bindings. The first three buttons are horizontal attack (A), vertical attack (B) and kick (K). The fourth is guard (G). Directions are relative to the opponent. Start pauses or resumes outside Time Attack and Survival. If the game pauses on losing focus, press Start to resume in any mode. At a match result, press Start to continue. Back returns to character selection.
 
 | Input | Behavior |
 | --- | --- |
@@ -77,7 +87,9 @@ target/release/openkumite --sc2 "$OK_SC2" --watch --p1 MITSURUGI --p2 TAKI --are
 target/release/openkumite --sc2 "$OK_SC2" --practice --p1 MITSURUGI --p2 TAKI --p1-costume 1 --p2-costume 2 --arena 20 --frames 1 --shot practice.png
 ```
 
-Use `--fight` to bypass the menus in an interactive session. Use `--title`, `--select` or `--stages` with `--shot` to inspect a menu. The `--arena` argument takes an OLK record number. Costume numbers start at one.
+Use `--fight` to bypass the menus in an interactive session. Use `--title`, `--modes`, `--select` or `--stages` with `--shot` to inspect a menu. The `--arena` argument takes an OLK record number. Costume numbers start at one.
+
+For a timed run use `--time-attack` or `--survival`. Team modes accept `--team-battle` or `--vs-team` with `--team-size N`. Launching a team match directly fills the remaining slots in roster order. For example, to draft both teams by hand, run `target/release/openkumite --sc2 "$OK_SC2" --vs-team --team-size 4 --select`. Add `--cpu-demo` to a timed or team fight capture to drive both sides with CPU inputs.
 
 The second capture reproduces the setup used for comparison with the US disc running in PCSX2 using software rendering. Check the altar direction, starting distance, framing, costumes, shadow contact and Practice counters. The PS2 reference is a quality target. Differences remain in lighting, weapon placement, materials, stage detail and the interface.
 
@@ -87,10 +99,10 @@ For the private tests set `OK_SC2` to an exported pack and `OK_SC2_DISC` to the 
 
 ```sh
 cargo test --release -p kumite_game --lib soulcalibur2 -- --ignored --nocapture
-cargo test --release -p openkumite --lib soulcalibur2 -- --ignored --nocapture
+OPENKUMITE_SAVE_DIR="$(mktemp -d)" cargo test --release -p openkumite --lib soulcalibur2 -- --ignored --nocapture
 ```
 
-The ordinary launch tests use synthetic pack inventories and require no disc.
+Use a fresh save directory for the record test. The private mode tests exercise two independent controllers, the lead fighters in arena selection, replacements, the Arcade finale and saving both records. The ordinary launch tests use synthetic pack inventories and require no disc.
 
 ## Weapon attachments
 

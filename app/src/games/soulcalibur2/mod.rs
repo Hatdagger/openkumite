@@ -8,7 +8,11 @@ mod view;
 use super::native::{Host, Runtime};
 use crate::menu::Key;
 use anyhow::{Context, Result};
-use kumite_game::soulcalibur2::{data, Fight, STAGES};
+use kumite_game::soulcalibur2::{
+    data,
+    series::{arcade_opponent, Mode, Pick, Series},
+    Fight, STAGES,
+};
 use kumite_render::{Camera, Renderer};
 use ok_soulcalibur2_converter::{archive::sections, audio};
 use std::{
@@ -23,18 +27,19 @@ pub(crate) type Play = Host<Game>;
 enum Screen {
     Title,
     Mode,
+    TeamSize,
     Roster,
     Arena,
     Fight,
 }
-const MODES: [&str; 4] = ["ARCADE", "VERSUS", "PRACTICE", "WATCH"];
+
 pub(crate) struct Game {
     graphics: Option<(kumite_render::RenderSettings, bool)>,
     polished: bool,
     root: PathBuf,
     names: Vec<String>,
     screen: Screen,
-    mode: usize,
+    mode: Mode,
     picks: [usize; 2],
     outfits: [usize; 2],
     ready: [bool; 2],
@@ -45,7 +50,10 @@ pub(crate) struct Game {
     art: hud::Art,
     paused: bool,
     tick: usize,
-    ladder: usize,
+    series: Series,
+    team_size: usize,
+    new_record: bool,
+    records: crate::save::Records,
     sounds: Vec<Arc<[f32]>>,
     cue: Option<usize>,
     track: Option<usize>,
@@ -81,7 +89,9 @@ impl Game {
             0
         };
         let flag = |k: &str| args.iter().any(|s| s == k);
-        let screen = if flag("--select") {
+        let screen = if flag("--modes") {
+            Screen::Mode
+        } else if flag("--select") {
             Screen::Roster
         } else if flag("--stages") {
             Screen::Arena
@@ -90,21 +100,32 @@ impl Game {
         } else {
             Screen::Title
         };
-        let mode = if flag("--vs") {
-            1
+        let mode = if flag("--vs-team") {
+            Mode::VersusTeam
+        } else if flag("--team-battle") {
+            Mode::Team
+        } else if flag("--time-attack") {
+            Mode::TimeAttack
+        } else if flag("--survival") {
+            Mode::Survival
+        } else if flag("--vs") {
+            Mode::Versus
         } else if flag("--practice") {
-            2
+            Mode::Practice
         } else if flag("--watch") {
-            3
+            Mode::Watch
         } else {
-            0
+            Mode::Arcade
         };
+        let team_size = opt("--team-size").map(str::parse::<usize>).transpose()?.unwrap_or(3);
+        anyhow::ensure!((2..=mode.max_team()).contains(&team_size), "invalid team size");
         let graphics = crate::graphics::Graphics::default().with_args(|k| opt(k).map(str::to_owned), flag)?.render();
         let automatic = opt("--aa").is_none() && opt("--look").is_none();
         Ok(Self {
             root: root.to_owned(),
             graphics: Some((graphics, automatic)),
             polished: opt("--look") != Some("original"),
+            records: crate::save::Records::sc2_records(names.len()),
             names,
             screen,
             mode,
@@ -118,7 +139,9 @@ impl Game {
             art: hud::Art::default(),
             paused: false,
             tick: 0,
-            ladder: 0,
+            team_size,
+            series: Series::default(),
+            new_record: false,
             sounds: Vec::new(),
             cue: None,
             track: None,
@@ -131,9 +154,28 @@ impl Game {
         }
         Ok(())
     }
-    fn start(&mut self, r: &Renderer) -> Result<()> {
+    fn start_bout(&mut self) -> Result<Fight> {
+        if self.series.teams[0].is_empty() || self.screen != Screen::Fight {
+            let picks = std::array::from_fn(|i| Pick { fighter: self.picks[i], outfit: self.outfits[i] });
+            self.series.begin(self.mode, picks, self.names.len(), self.team_size);
+            self.new_record = false;
+        }
+        for (seat, pick) in self.series.entrants().context("missing team member")?.into_iter().enumerate() {
+            self.picks[seat] = pick.fighter;
+            self.outfits[seat] = pick.outfit;
+        }
         let mut fight = Fight::on_stage(&self.root, self.picks, STAGES[self.stage])?;
-        fight.training = self.mode == 2;
+        fight.training = self.mode == Mode::Practice;
+        if self.mode.one_round() {
+            fight.target_wins = 1;
+        }
+        for (actor, life) in fight.actors.iter_mut().zip(self.series.life) {
+            actor.life = life;
+        }
+        Ok(fight)
+    }
+    fn start(&mut self, r: &Renderer) -> Result<()> {
+        let fight = self.start_bout()?;
         self.stage_model(r)?;
         let scene = view::Scene::load(&self.root, r, self.preview.take().context("missing stage")?, &fight, self.outfits)?;
         self.fight = Some(fight);
@@ -148,13 +190,78 @@ impl Game {
         self.paused = false;
         self.ready = [false; 2];
         self.screen = Screen::Roster;
-        self.ladder = 0;
+        self.series = Series::default();
+        self.new_record = false;
     }
     fn pick(&mut self, seat: usize, fighter: usize) {
         if self.picks[seat] != fighter {
             self.picks[seat] = fighter;
             self.outfits[seat] = seat.min(costume_count(&self.root, fighter) - 1);
         }
+    }
+    fn choose_member(&mut self, seat: usize) {
+        let pick = Pick { fighter: self.picks[seat], outfit: self.outfits[seat] };
+        if !self.series.push(seat, pick, self.team_size) {
+            return;
+        }
+        self.ready[seat] = self.series.teams[seat].len() == self.team_size;
+        if !self.ready[seat] {
+            let next = (1..self.names.len()).map(|n| (pick.fighter + n) % self.names.len()).find(|id| self.series.teams[seat].iter().all(|p| p.fighter != *id));
+            if let Some(id) = next {
+                self.pick(seat, id);
+            }
+        }
+    }
+    fn update_record(&mut self) {
+        let Some(fight) = &self.fight else {
+            return;
+        };
+        if !self.mode.timed() || !fight.match_over() || fight.finished != 0 {
+            return;
+        }
+        let wins = self.series.cleared.saturating_add(1);
+        if fight.result != Some(0) || (self.mode == Mode::TimeAttack && wins != 8) {
+            return;
+        }
+        let records = &mut self.records;
+        let improved = if self.mode == Mode::TimeAttack {
+            records.time_attack(self.picks[0], self.series.elapsed)
+        } else {
+            if records.survival.first().is_some_and(|v| v.1 >= wins) {
+                return;
+            }
+            // Keep one entry for this run when it beats its previous high.
+            if self.new_record && !records.survival.is_empty() {
+                records.survival.remove(0);
+                records.survival.push((0, 0, String::new()));
+            }
+            records.survival(self.picks[0], wins)
+        };
+        if improved {
+            records.save_sc2();
+            self.new_record = true;
+        }
+    }
+    fn next_bout(&mut self) -> bool {
+        let Some(fight) = &self.fight else {
+            return false;
+        };
+        let Some(winner) = fight.result.filter(|&i| i < 2) else {
+            return false;
+        };
+        let cleared = self.series.cleared;
+        if !self.series.advance(winner, fight.actors[winner].life) {
+            self.leave();
+            return false;
+        }
+        if self.series.cleared > cleared {
+            self.stage = match (self.mode, self.series.cleared) {
+                (Mode::Arcade, 6) => STAGES.iter().position(|&s| s == 62).unwrap_or_default(),
+                (Mode::Arcade, 7) => STAGES.iter().position(|&s| s == 160).unwrap_or_default(),
+                _ => (self.stage + 1) % STAGES.len(),
+            };
+        }
+        true
     }
     fn choose(&mut self, side: usize, key: Key) -> bool {
         let confirm = matches!(key, Key::Start | Key::Button(0..=2));
@@ -174,21 +281,40 @@ impl Game {
                 }
             }
             Screen::Mode => {
-                self.mode = advance(self.mode, MODES.len(), 1);
+                self.mode = Mode::ALL[advance(self.mode as usize, Mode::ALL.len(), 1)];
                 if confirm {
                     self.ready = [false; 2];
-                    self.screen = Screen::Roster
+                    self.series = Series::default();
+                    self.team_size = self.team_size.min(self.mode.max_team());
+                    self.screen = if self.mode.team() { Screen::TeamSize } else { Screen::Roster };
                 }
                 if back {
-                    self.screen = Screen::Title
+                    self.screen = Screen::Title;
+                }
+            }
+            Screen::TeamSize => {
+                self.team_size = 2 + advance(self.team_size - 2, self.mode.max_team() - 1, 1);
+                if confirm {
+                    self.screen = Screen::Roster;
+                }
+                if back {
+                    self.screen = Screen::Mode;
                 }
             }
             Screen::Roster => {
-                let seat = if self.mode == 1 { s } else { usize::from(self.ready[0]) };
+                let seat = if self.mode.versus() { s } else { usize::from(self.ready[0]) };
                 if back {
-                    if self.ready[seat] {
+                    if self.mode.team() {
+                        if let Some(last) = self.series.teams[seat].pop() {
+                            self.picks[seat] = last.fighter;
+                            self.outfits[seat] = last.outfit;
+                            self.ready[seat] = false;
+                        } else if self.series.teams[1 - seat].is_empty() {
+                            self.screen = Screen::TeamSize;
+                        }
+                    } else if self.ready[seat] {
                         self.ready[seat] = false
-                    } else if self.ready[0] && self.mode != 1 {
+                    } else if self.ready[0] && !self.mode.versus() {
                         self.ready[0] = false
                     } else {
                         self.screen = Screen::Mode;
@@ -201,12 +327,26 @@ impl Game {
                     }
                     self.pick(seat, advance(self.picks[seat], self.names.len(), 6));
                     if confirm {
-                        self.ready[seat] = true;
-                        if self.mode == 0 {
-                            self.pick(1, (self.picks[0] + 2) % self.names.len());
+                        if self.mode.team() {
+                            self.choose_member(seat);
+                        } else {
+                            self.ready[seat] = true;
+                        }
+                        if self.mode.single() && self.ready[0] {
+                            let mut opponent = (self.picks[0] + 2) % self.names.len();
+                            if self.mode == Mode::Arcade {
+                                opponent = arcade_opponent(self.picks[0], 0).unwrap_or(opponent);
+                            }
+                            self.pick(1, opponent);
                             self.ready[1] = true;
                         }
                         if self.ready == [true; 2] {
+                            for (i, team) in self.series.teams.iter().enumerate() {
+                                if let Some(lead) = team.first() {
+                                    self.picks[i] = lead.fighter;
+                                    self.outfits[i] = lead.outfit;
+                                }
+                            }
                             self.screen = Screen::Arena
                         }
                     }
@@ -215,6 +355,7 @@ impl Game {
             Screen::Arena => {
                 self.stage = advance(self.stage, STAGES.len(), 1);
                 if back {
+                    self.series = Series::default();
                     self.ready = [false; 2];
                     self.screen = Screen::Roster
                 }
@@ -226,18 +367,12 @@ impl Game {
                 if key == Key::Back {
                     self.leave()
                 } else if let Some(fight) = &self.fight
-                    && fight.wins.contains(&2)
+                    && fight.match_over()
                 {
                     if confirm && fight.finished > 20 {
-                        if self.mode == 0 && fight.wins[0] == 2 && self.ladder < 7 {
-                            self.ladder += 1;
-                            self.pick(1, (self.picks[1] + 1) % self.names.len());
-                            self.stage = (self.stage + 1) % STAGES.len();
-                            return true;
-                        }
-                        self.leave();
+                        return self.next_bout();
                     }
-                } else if key == Key::Start {
+                } else if key == Key::Start && (!self.mode.timed() || self.paused) {
                     self.paused = !self.paused
                 }
             }
@@ -356,7 +491,7 @@ impl Runtime for Play {
     }
     fn pressed(&mut self, c: KeyCode, _event: KeyEvent) {
         if let Some((side, key)) = self.controls.menu_key(c)
-            && (self.game.screen != Screen::Fight || matches!(key, Key::Start | Key::Back) || self.game.fight.as_ref().is_some_and(|f| f.wins.contains(&2)))
+            && (self.game.screen != Screen::Fight || matches!(key, Key::Start | Key::Back) || self.game.fight.as_ref().is_some_and(|f| f.match_over()))
         {
             self.command(side, key);
             return;
@@ -392,7 +527,7 @@ impl Runtime for Play {
         {
             let id = match self.game.screen {
                 Screen::Title | Screen::Mode => 1,
-                Screen::Roster | Screen::Arena => 2,
+                Screen::TeamSize | Screen::Roster | Screen::Arena => 2,
                 Screen::Fight => battle_music(STAGES[self.game.stage]),
             };
             if self.game.track != Some(id) {
@@ -416,14 +551,17 @@ impl Runtime for Play {
             if let Some(fight) = &mut self.game.fight
                 && !self.game.paused
             {
-                let keys = self.controls.keyboard_pads(self.game.mode == 1, |k| self.held.contains(&k) || self.tapped.contains(&k));
+                let keys = self.controls.keyboard_pads(self.game.mode.versus(), |k| self.held.contains(&k) || self.tapped.contains(&k));
                 let pads = self.pads.frame_pads(&self.controls);
                 let mut input = std::array::from_fn(|i| pads[i].map_or(keys[i], |p| crate::controls::merge(p, keys[i])));
-                if self.game.mode == 3 {
+                if self.game.mode == Mode::Watch {
                     input[0] = fight.cpu(0)
                 }
-                if self.game.mode == 0 || self.game.mode == 3 {
+                if self.game.mode.single() || self.game.mode == Mode::Watch {
                     input[1] = fight.cpu(1)
+                }
+                if fight.result.is_none() {
+                    self.game.series.elapsed = self.game.series.elapsed.saturating_add(1);
                 }
                 fight.step(input);
                 // One sound per contact tick. A trade must not replay on every
@@ -431,6 +569,7 @@ impl Runtime for Play {
                 if let Some(cue) = fight.impacts.iter().flatten().filter(|hit| hit.age == 0).map(|hit| if hit.guarded { 2 } else { 1 }).min() {
                     self.game.cue = Some(cue);
                 }
+                self.game.update_record();
             }
             self.tapped.clear();
             if let Some(i) = self.game.cue.take()
@@ -453,9 +592,8 @@ pub fn headless(root: &Path, args: &[String]) -> Result<()> {
     let n = arg("--frames").unwrap_or("0").parse::<usize>()?;
     anyhow::ensure!(n <= 3_600_000, "frame limit");
     let mut game = Game::new(root, args)?;
-    if !args.iter().any(|s| matches!(s.as_str(), "--select" | "--title" | "--stages")) {
-        let mut f = Fight::on_stage(root, game.picks, STAGES[game.stage])?;
-        f.training = game.mode == 2;
+    if !args.iter().any(|s| matches!(s.as_str(), "--modes" | "--select" | "--title" | "--stages")) {
+        let mut f = game.start_bout()?;
         if let Some(distance) = arg("--distance") {
             f.practice_distance(distance.parse()?)?;
         }
@@ -472,12 +610,22 @@ pub fn headless(root: &Path, args: &[String]) -> Result<()> {
             Some(_) => anyhow::bail!("--throw expects a or b in Practice"),
         };
         for frame in 0..n {
-            let mut input = if game.mode == 3 { [f.cpu(0), f.cpu(1)] } else { Default::default() };
+            let mut input = if game.mode == Mode::Watch { [f.cpu(0), f.cpu(1)] } else { Default::default() };
             if frame == 0 && throw != 0 {
                 input[0].buttons = throw;
             }
             if guard {
                 input[1].buttons = 8;
+            }
+            if game.mode.timed() || game.mode.team() {
+                if args.iter().any(|s| s == "--cpu-demo") {
+                    input = [f.cpu(0), f.cpu(1)];
+                } else if game.mode.single() {
+                    input[1] = f.cpu(1);
+                }
+            }
+            if f.result.is_none() {
+                game.series.elapsed = game.series.elapsed.saturating_add(1);
             }
             f.step(input);
         }
@@ -495,4 +643,136 @@ pub fn headless(root: &Path, args: &[String]) -> Result<()> {
         crate::write_png(Path::new(path), &r.capture()?)?;
     }
     Ok(())
+}
+#[cfg(test)]
+mod mode_tests {
+    use super::*;
+    use kumite_game::soulcalibur2::LIFE;
+
+    fn game(mode: Mode) -> Result<Game> {
+        let root = PathBuf::from(std::env::var_os("OK_SC2").context("set OK_SC2")?);
+        let mut g = Game::new(&root, &[])?;
+        g.mode = mode;
+        g.choose(0, Key::Start);
+        assert!(g.screen == Screen::Mode);
+        g.choose(0, Key::Start);
+        Ok(g)
+    }
+
+    fn load(g: &mut Game) -> Result<()> {
+        g.fight = Some(g.start_bout()?);
+        g.screen = Screen::Fight;
+        Ok(())
+    }
+
+    fn result(g: &mut Game, winner: usize, life: i32) {
+        let f = g.fight.as_mut().unwrap();
+        f.result = Some(winner);
+        f.wins[winner] = f.target_wins;
+        f.actors[winner].life = life;
+        f.actors[1 - winner].life = 0;
+        f.finished = 28;
+    }
+
+    #[test]
+    #[ignore = "requires OK_SC2"]
+    fn two_controllers_can_draft_and_replace_team_members() -> Result<()> {
+        let mut g = game(Mode::VersusTeam)?;
+        assert!(g.screen == Screen::TeamSize);
+        g.choose(0, Key::Left);
+        assert_eq!(g.team_size, 2);
+        g.choose(0, Key::Start);
+        g.choose(0, Key::Button(0));
+        g.choose(0, Key::Start);
+        g.choose(1, Key::Start);
+        g.choose(0, Key::Left);
+        g.choose(0, Key::Start);
+        assert_eq!(g.series.teams[0].len(), 1);
+        g.choose(1, Key::Back);
+        assert!(g.series.teams[1].is_empty());
+        g.choose(1, Key::Start);
+        g.choose(0, Key::Right);
+        g.choose(0, Key::Start);
+        assert!(g.ready[0] && !g.ready[1]);
+        g.choose(1, Key::Start);
+        assert!(g.screen == Screen::Arena && g.choose(0, Key::Start));
+        assert_eq!(g.picks, [0, 2]);
+        assert_eq!(g.outfits, [1, 1]);
+        load(&mut g)?;
+        assert_eq!(g.picks, [0, 2]);
+        assert_eq!(g.outfits, [1, 1]);
+        assert_eq!(g.fight.as_ref().unwrap().target_wins, 1);
+        result(&mut g, 0, 88);
+        assert!(g.choose(0, Key::Start));
+        load(&mut g)?;
+        assert_eq!(g.picks, [0, 3]);
+        assert_eq!(g.fight.as_ref().unwrap().actors[0].life, 88);
+        result(&mut g, 0, 7);
+        assert!(!g.choose(0, Key::Start));
+        assert!(g.screen == Screen::Roster && g.fight.is_none());
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires OK_SC2"]
+    fn arcade_ends_with_the_rival_then_inferno() -> Result<()> {
+        let mut g = game(Mode::Arcade)?;
+        g.choose(0, Key::Start);
+        for n in 0..8 {
+            load(&mut g)?;
+            if n == 6 {
+                assert_eq!((g.names[g.picks[1]].as_str(), STAGES[g.stage]), ("TAKI", 62));
+            }
+            if n == 7 {
+                assert_eq!((g.names[g.picks[1]].as_str(), STAGES[g.stage]), ("INFERNO", 160));
+            }
+            result(&mut g, 0, 10);
+            assert_eq!(g.choose(0, Key::Start), n < 7);
+        }
+        assert!(g.screen == Screen::Roster);
+        Ok(())
+    }
+    #[test]
+    #[ignore = "requires OK_SC2 and an empty test save directory"]
+    fn time_attack_and_survival_records_persist_separately() -> Result<()> {
+        let _lock = crate::save::GAME_LOCK.lock().unwrap();
+        let dir = PathBuf::from(std::env::var_os("OPENKUMITE_SAVE_DIR").context("set a disposable save directory")?);
+        anyhow::ensure!(!dir.join("openkumite_save_sc2.json").exists(), "use an empty test folder");
+        let mut g = game(Mode::TimeAttack)?;
+        g.choose(0, Key::Start);
+        load(&mut g)?;
+        for stage in 0..8 {
+            assert_eq!(g.series.cleared, stage);
+            g.series.elapsed += 77;
+            result(&mut g, 0, 100);
+            g.fight.as_mut().unwrap().finished = 0;
+            g.update_record();
+            assert_eq!(g.new_record, stage == 7);
+            g.fight.as_mut().unwrap().finished = 31;
+            if stage < 7 {
+                assert!(g.choose(0, Key::Start));
+                load(&mut g)?;
+            }
+        }
+        let mut g = game(Mode::Survival)?;
+        g.choose(0, Key::Start);
+        load(&mut g)?;
+        for n in 1..=4 {
+            result(&mut g, 0, 33);
+            g.fight.as_mut().unwrap().finished = 0;
+            g.update_record();
+            assert_eq!(g.records.survival[0].1, n);
+            g.fight.as_mut().unwrap().finished = 31;
+            assert!(g.choose(0, Key::Start));
+            load(&mut g)?;
+            assert_eq!(g.fight.as_ref().unwrap().actors[0].life, 33 + LIFE / 4);
+        }
+        result(&mut g, 1, LIFE);
+        assert!(!g.choose(0, Key::Start));
+        let records = crate::save::Records::sc2_records(24);
+        assert_eq!(records.time_attack[0].0, 616);
+        assert_eq!(records.survival[0].1, 4);
+        assert_eq!(records.survival[1].1, 0);
+        Ok(())
+    }
 }

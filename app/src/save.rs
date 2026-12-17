@@ -23,6 +23,7 @@ pub(crate) fn party_progress(players: usize, online: bool) -> Option<String> {
 pub(crate) fn save_party(players: usize, online: bool, data: &str) {
     write(&format!("openkumite_tobal2_{}_{players}.json", if online { "host" } else { "local" }), data);
 }
+const SC2: &str = "openkumite_save_sc2.json";
 const TOBAL2: &str = "openkumite_save_tobal2.json";
 pub const FILE: &str = "openkumite_save.json";
 /// The main game (the Game data screen's MAIN GAME), an item beside the save: its pack's kind, "ttt" for Tekken Tag
@@ -66,6 +67,15 @@ impl Records {
         let stage = load_named("openkumite_save_ttt.json").map_or(0, |s| s.ttt.stage);
         let earned = load_named("openkumite_save_t4.json").and_then(|s| s.t4).map_or(0, |p| p.earned);
         (stage, earned)
+    }
+    // Direct launches can use a different game as the launcher default.
+    pub fn sc2_records(fighters: usize) -> Self {
+        load_named(SC2).unwrap_or_default().completed(&vec![(u32::MAX, String::new()); fighters], &vec![(0, 0, String::new()); 10])
+    }
+    pub fn save_sc2(&self) {
+        if let Ok(text) = serde_json::to_string(self) {
+            write(SC2, &text);
+        }
     }
     // A direct --tobal2 launch can have a different default game.
     pub fn load_tobal2() -> Self {

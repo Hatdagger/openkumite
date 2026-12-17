@@ -24,7 +24,7 @@ storage and enough space for the converted files. Each device keeps its own copy
 | Bloody Roar 2 | **alpha** | PlayStation, USA (SCUS-94424) |
 | Bloody Roar 3 | **alpha** | PlayStation 2, USA (SLUS-20212) or Europe (SLES-50203) |
 | [Tobal 2](docs/tobal2.md) | **playable prototype**, Tournament, VS, Training, local and online 2v2, free-for-all and co-op Quest | PlayStation, Japan (SLPM-86033, tested with English v1.01b) |
-| [Soulcalibur II](docs/soulcalibur2.md) | **native prototype**, local Arcade, Versus, Practice and Watch | PlayStation 2, USA (SLUS-20643) |
+| [Soulcalibur II](docs/soulcalibur2.md) | **native prototype**, local Arcade, Versus, Practice, Watch, Time Attack, Survival, Team Battle and VS Team Battle | PlayStation 2, USA (SLUS-20643) |
 
 You can also [play Kasumi vs. Jenny or Bakuryu vs. Yoshimitsu](#experimental-crossover). [Two-player netplay](docs/crossover.md#two-player-netplay) is experimental.
 
@@ -48,7 +48,7 @@ The [launcher guide](#changing-launch-requirements) describes what is implemente
 | [`kumite_game::tekken`](crates/kumite_game/src/tekken) | Tekken 3, Tag Tournament and Tekken 4, including shared bouts, actors, Force and effects |
 | [`kumite_game::virtua_fighter::vf4`](crates/kumite_game/src/virtua_fighter/vf4) | Virtua Fighter 4 Evolution fight rules, rig evaluation and training |
 | [`kumite_game::tobal2`](crates/kumite_game/src/tobal2) | Tobal 2 action playback, pose targets, group fights, Quest and Cross-fight |
-| [`kumite_game::soulcalibur2`](crates/kumite_game/src/soulcalibur2) | Soulcalibur II motion playback and standalone two-fighter simulation |
+| [`kumite_game::soulcalibur2`](crates/kumite_game/src/soulcalibur2) | Soulcalibur II motion playback, two-fighter combat, solo runs and elimination teams |
 | [`kumite_game::dead_or_alive::doa2`](crates/kumite_game/src/dead_or_alive/doa2) | Dead or Alive 2 Hardcore fight rules, stage transitions and camera |
 | [`kumite_game::bloody_roar`](crates/kumite_game/src/bloody_roar) | Bloody Roar 1–3 fight logic, menus, deterministic sessions, replays and PS2 machine |
 | `crates/kumite_br_packs/` | Disc readers and pack writers shared by the native and browser conversion jobs |

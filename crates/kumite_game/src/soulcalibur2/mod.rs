@@ -6,6 +6,7 @@ use data::Level;
 mod arena;
 pub mod data;
 pub mod feet;
+pub mod series;
 use anyhow::Result;
 use data::{Animation, Frame, Style};
 use glam::{Mat4, Quat, Vec3};
@@ -350,6 +351,7 @@ pub struct Fight {
     pub impacts: [Option<Impact>; 2],
     pub result: Option<usize>,
     pub wins: [u8; 2],
+    pub target_wins: u8,
     pub round: u8,
     pub training: bool,
     pub last_damage: i32,
@@ -362,6 +364,9 @@ pub struct Fight {
     pair: Option<grapple::Pair>,
 }
 impl Fight {
+    pub fn match_over(&self) -> bool {
+        self.wins.contains(&self.target_wins)
+    }
     pub fn load(root: &Path, picks: [usize; 2]) -> Result<Self> {
         Self::on_stage(root, picks, STAGES[0])
     }
@@ -374,6 +379,7 @@ impl Fight {
             impacts: [None, None],
             result: None,
             wins: [0; 2],
+            target_wins: 2,
             round: 1,
             training: false,
             last_damage: 0,
@@ -527,7 +533,7 @@ impl Fight {
         }
         if self.result.is_some() {
             self.finished += 1;
-            if self.finished == 108 && !self.wins.contains(&2) {
+            if self.finished == 108 && !self.match_over() {
                 self.round = self.round.saturating_add(1);
                 for p in &mut self.actors {
                     p.advance_style();
