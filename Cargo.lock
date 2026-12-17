@@ -2931,6 +2931,7 @@ dependencies = [
  "anyhow",
  "async-compat",
  "bincode",
+ "getrandom 0.2.17",
  "ggrs",
  "kumite_assets",
  "kumite_sim",

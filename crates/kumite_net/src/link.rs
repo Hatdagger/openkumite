@@ -135,12 +135,37 @@ const RESEND: Duration = Duration::from_millis(150);
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 const KEEPALIVE: Duration = Duration::from_millis(1000);
 
-/// A token nobody else will have.
+/// Different processes start at random offsets. Links created in one process
+/// must stay distinct even when the clock and stack address are identical.
 pub fn new_token() -> Token {
-    let t = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64);
-    // (two computers started in the same nanosecond still differ in the address of this stack)
-    let here = &t as *const u64 as u64;
-    (t ^ here.rotate_left(17)).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1
+    use std::sync::{
+        atomic::{AtomicU64, Ordering},
+        LazyLock,
+    };
+
+    static NEXT: LazyLock<AtomicU64> = LazyLock::new(|| {
+        let mut bytes = [0; 8];
+        let seed = if getrandom::getrandom(&mut bytes).is_ok() {
+            u64::from_le_bytes(bytes)
+        } else {
+            // Keep offline and local rooms usable if platform entropy is unavailable.
+            let t = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64);
+            t ^ (&t as *const u64 as u64).rotate_left(17)
+        };
+        AtomicU64::new(seed | 1)
+    });
+    // Odd IDs only. No other state is published through this counter.
+    NEXT.fetch_add(2, Ordering::Relaxed)
+}
+
+#[test]
+fn rapid_peer_creation_keeps_distinct_odd_tokens() {
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..4096 {
+        let token = new_token();
+        assert_eq!(token % 2, 1);
+        assert!(seen.insert(token), "two links shared a peer token");
+    }
 }
 
 impl Link {
