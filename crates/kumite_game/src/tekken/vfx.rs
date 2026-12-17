@@ -148,6 +148,20 @@ pub struct EffectsData {
 }
 
 impl EffectsData {
+    /// Mixed matches mount the two packs independently. The Tag atlas has
+    /// no cells for PS1 breath, sparks or mist unless extras were installed.
+    pub fn add_t3_objects(&mut self, t3: Self, file: &str) {
+        self.sheets.push((file.to_owned(), t3.cols, t3.rows));
+        self.objects_sheet = self.sheets.len();
+        self.fire = t3.fire;
+        self.fire_end = t3.fire_end;
+        self.gas = t3.gas;
+        self.mist = t3.mist;
+        self.ember = t3.ember;
+        self.ember_end = t3.ember_end;
+        self.floor_flame_end = t3.floor_flame_end;
+    }
+
     pub fn load(assets: &kumite_assets::Assets) -> Option<Self> {
         let v: serde_json::Value = serde_json::from_slice(&kumite_fs::read(&assets.root.join("pictures/effects/effects.json")).ok()?).ok()?;
         let cells = |c: &serde_json::Value| Arc::new(c.as_array().into_iter().flatten().filter_map(|x| x.as_u64()).map(|x| x as u32).collect::<Vec<_>>());
@@ -953,9 +967,24 @@ impl Vfx {
     /// hits' particles and limb glows with their trails on their palette steps; the sparks and the floor flames.
     /// shortcut: a glow's light (0x80039F0C) is not drawn; upgrade if a ki charge looks darker than the PS1's
     pub fn objects(&mut self, objects: &kumite_sim::objects::Objects, models: &[usize]) {
+        self.objects.clear();
+        self.append_objects(objects, models);
+    }
+
+    /// Each Cross-fight participant owns its own slot-zero object pool.
+    /// Collect them together so a later actor cannot erase an earlier flame.
+    pub fn crossover_objects<'a>(&mut self, actors: impl Iterator<Item = (&'a kumite_sim::objects::Objects, usize)>) {
+        self.objects.clear();
+        for (objects, model) in actors {
+            if !objects.list.is_empty() || objects.lit.is_some() || objects.glows.iter().any(|g| g.1) {
+                self.append_objects(objects, &[model]);
+            }
+        }
+    }
+
+    fn append_objects(&mut self, objects: &kumite_sim::objects::Objects, models: &[usize]) {
         use kumite_sim::objects::Kind;
         let list = &objects.list;
-        self.objects.clear();
         let Some(d) = self.data.clone() else { return };
         let dust = self.dust;
         let sprite = |strip: &Strip, k: i32, pos: Vec3, size: f32, blend: Blend, mirror: bool| {
@@ -1217,13 +1246,9 @@ impl Vfx {
 mod tests {
     use super::*;
 
-    /// A burst: a particle on each path from where it starts, its size and fade the path's; gone after its paths.
-    #[test]
-    fn a_burst_follows_its_paths() {
-        let set = BurstSet { cell: 2, size: 0.1, level: 0.25, paths: Arc::new(vec![vec![[0.0, 0.0, 0.0, 0.0, 1.0, 2.0], [0.1, 0.2, 0.3, 0.5, 0.2, 2.0]], vec![[0.0; 6]]]), ..Default::default() };
-        let data = EffectsData { bursts: [("block".to_string(), set)].into_iter().collect(), ..Default::default() };
-        let mut v = Vfx {
-            data: Some(data.clone()),
+    fn effects(data: EffectsData) -> Vfx {
+        Vfx {
+            data: Some(data),
             slots: [None, None, None],
             next: 0,
             grounds: [None, None, None],
@@ -1247,7 +1272,36 @@ mod tests {
             log: VecDeque::new(),
             logged: 0,
             replaying: false,
-        };
+        }
+    }
+
+    #[test]
+    fn crossover_keeps_both_actors_fire_and_clears_it_next_frame() {
+        use kumite_sim::objects::{Objects, FIRE};
+        let mut tag = EffectsData { sheets: vec![("tag.png".into(), 1, 1)], ..Default::default() };
+        let fire = Strip { cells: Arc::new(vec![7; 8]), life: 8 };
+        tag.add_t3_objects(EffectsData { cols: 4, rows: 2, fire, ..Default::default() }, "t3.png");
+        let mut v = effects(tag);
+        let mut actors = [Objects::default(), Objects::default()];
+        for (i, objects) in actors.iter_mut().enumerate() {
+            let head = glam::Mat4::from_translation(Vec3::new(2000. * i as f32, 1200., 0.));
+            objects.start(0, FIRE, true, &[head, glam::Mat4::IDENTITY], None);
+            objects.step(&[Some(FIRE)], &[false], true);
+        }
+        v.crossover_objects(actors.iter().map(|objects| (objects, 0)));
+        assert_eq!(v.objects.len(), 2);
+        assert!(v.objects.iter().all(|s| s.sheet == 2 && s.cell == 7));
+        assert!((v.objects[1].pos.x - v.objects[0].pos.x - 2.).abs() < 0.001);
+        v.crossover_objects(std::iter::empty());
+        assert!(v.objects.is_empty());
+    }
+
+    /// A burst: a particle on each path from where it starts, its size and fade the path's; gone after its paths.
+    #[test]
+    fn a_burst_follows_its_paths() {
+        let set = BurstSet { cell: 2, size: 0.1, level: 0.25, paths: Arc::new(vec![vec![[0.0, 0.0, 0.0, 0.0, 1.0, 2.0], [0.1, 0.2, 0.3, 0.5, 0.2, 2.0]], vec![[0.0; 6]]]), ..Default::default() };
+        let data = EffectsData { bursts: [("block".to_string(), set)].into_iter().collect(), ..Default::default() };
+        let mut v = effects(data.clone());
         v.effect("block", &data.block, Vec3::new(1.0, 1.0, 0.0), None, Blend::Add, Vec3::ZERO);
         assert!(v.sprites().is_empty() && v.slots.iter().all(Option::is_none));
         v.advance();

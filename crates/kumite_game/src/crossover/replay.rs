@@ -14,7 +14,7 @@ fn doa2_show(f: &mut doa2::commands::Fight, s: Doa2Shown) {
 
 #[derive(Clone)]
 pub(super) enum Presentation {
-    Tekken(Box<[tekken::Snapshot; 2]>),
+    Tekken(Box<[tekken::Snapshot; 2]>, Vec<kumite_sim::objects::Object>),
     Tekken4(Box<tekken::t4::CrossoverSnapshot>),
     Virtua(Box<vf4::fight::Fighter>),
     Doa(Box<Doa2Shown>),
@@ -26,7 +26,7 @@ pub(super) enum Presentation {
 impl Presentation {
     pub(super) fn capture(f: &Fighter) -> Self {
         match f {
-            Fighter::Tekken(_, g) => Self::Tekken(Box::new([g.snapshot(0), g.snapshot(1)])),
+            Fighter::Tekken(_, g) => Self::Tekken(Box::new([g.snapshot(0), g.snapshot(1)]), g.fight.objects.list.clone()),
             Fighter::Tekken4(t) => Self::Tekken4(Box::new(t.crossover_snapshot())),
             Fighter::Virtua(v) => Self::Virtua(Box::new(v.fight.f[0].clone())),
             Fighter::Doa(d, _) => Self::Doa(Box::new(doa2_shown(&d.f))),
@@ -37,8 +37,9 @@ impl Presentation {
     }
     fn show(&self, f: &mut Fighter, next: Option<&Self>, position: Vec3) {
         match (self, f) {
-            (Self::Tekken(a), Fighter::Tekken(_, g)) => {
-                g.display = Some(if let Some(Self::Tekken(b)) = next { std::array::from_fn(|i| tekken::Snapshot { root: (a[i].root + b[i].root) * 0.5, ..a[i] }) } else { **a })
+            (Self::Tekken(a, objects), Fighter::Tekken(_, g)) => {
+                g.fight.objects.list.clone_from(objects);
+                g.display = Some(if let Some(Self::Tekken(b, _)) = next { std::array::from_fn(|i| tekken::Snapshot { root: (a[i].root + b[i].root) * 0.5, ..a[i] }) } else { **a })
             }
             (Self::Tekken4(a), Fighter::Tekken4(t)) => t.crossover_restore(a),
             (Self::Virtua(a), Fighter::Virtua(v)) => {
@@ -119,6 +120,9 @@ impl Match {
         if let Some(last) = self.state.after_replay.take() {
             for (f, s) in self.fighters.iter_mut().zip(last) {
                 if let Fighter::Tekken(_, g) = f {
+                    if let Presentation::Tekken(_, objects) = s {
+                        g.fight.objects.list = objects;
+                    }
                     g.display = None;
                 } else {
                     let position = match &s {

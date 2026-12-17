@@ -369,8 +369,23 @@ impl Runtime {
             track = announcer.as_ref().and_then(|a| a.music(16)).cloned();
             ensure!(track.is_some(), "T3 Jin Arena music missing from HUD asset pack");
         }
-        let vfx = tekken::vfx::Vfx::new(&kumite_assets::Assets { root: ttt_root.clone() });
-        let effect_texture = effect_atlas(&renderer, &ttt_root.join("pictures/effects/atlas.png"), true).unwrap_or_else(|| renderer.texture(1, 1, &[0; 4]));
+        let t3 = kumite_assets::Assets { root: assets(root, Title::T3) };
+        let mut vfx = tekken::vfx::Vfx::new(&tag);
+        let mut effect_root = ttt_root;
+        let mut effect_sheets = HashMap::new();
+        if has(Title::T3) {
+            if vfx.data.is_none() {
+                vfx = tekken::vfx::Vfx::new(&t3);
+                effect_root = t3.root;
+            } else if let Some(tag) = vfx.data.as_mut().filter(|data| data.objects_sheet == 0)
+                && let Some(data) = tekken::vfx::EffectsData::load(&t3)
+            {
+                let file = "t3_atlas.png";
+                tag.add_t3_objects(data, file);
+                effect_sheets.insert(file.to_owned(), effect_atlas(&renderer, &t3.root.join("pictures/effects/atlas.png"), true));
+            }
+        }
+        let effect_texture = effect_atlas(&renderer, &effect_root.join("pictures/effects/atlas.png"), true).unwrap_or_else(|| renderer.texture(1, 1, &[0; 4]));
         let mut sparring = kumite_game::crossover::sparring::Sparring::default();
         if let Some(i) = game.seat(Title::Ttt)
             && ai[i]
@@ -425,8 +440,8 @@ impl Runtime {
             net,
             scene,
             tag_sound: sound,
-            effect_sheets: HashMap::new(),
-            effect_root: ttt_root,
+            effect_sheets,
+            effect_root,
             game,
             bodies,
             party,
@@ -506,6 +521,65 @@ fn yoshimitsu_skin_follows_both_bakuryu_drives_and_replay() -> Result<()> {
     }
     assert!(drives.contains(&399) && drives.contains(&391), "observed motions {drives:?}");
     assert!(replay_frames > 0);
+    Ok(())
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+#[ignore = "needs T3, Tag, BR1, BR2, BR3 and VF4 in OPENKUMITE_ASSETS and a GPU"]
+fn true_ogre_strikes_and_breath_against_other_games() -> Result<()> {
+    let root = PathBuf::from(std::env::var_os("OPENKUMITE_ASSETS").context("OPENKUMITE_ASSETS")?);
+    let renderer = Renderer::headless(320, 180)?;
+    for (ogre, chop, fire) in [("t3:True Ogre", 2153, 2307), ("ttt:True Ogre", 1666, 1785)] {
+        for opponent in ["br1:fox", "br2:yugo", "br3:jenny", "br3:bakuryu", "vf4:JDK"] {
+            let br3 = opponent.starts_with("br3");
+            let loader = Loader { root: &root, renderer: &renderer, vf_stage: None, floor: None, floor_y: 0., br3, cage: false, audio: false };
+            let load = |id| -> Result<_> { Ok(loader.player(&Choice::parse(id)?, false)?.0) };
+            let mut m = Match::new([load(ogre)?, load(opponent)?], None, false);
+            let mut play = |distance: f32, breath: bool, release: bool| -> Result<()> {
+                let at = Vec3::X * (distance * 0.5);
+                m.spawn = [-at, at];
+                m.rematch();
+                m.phase = CrossPhase::Fight;
+                let mut contacts = vec![];
+                let mut checkpoint = None;
+                for t in 0..112 {
+                    let mut pads = [Pad::default(); 2];
+                    if t == 0 {
+                        pads[0] = Pad { right: !breath, buttons: if breath { 3 } else { 2 }, ..Pad::default() };
+                    }
+                    if release {
+                        pads[1] = Pad { left: t >= 5, buttons: u8::from(t < 5), ..Pad::default() };
+                    }
+                    m.step_pads(pads);
+                    if t == 61 && breath {
+                        let Fighter::Tekken(_, g) = &m.fighters[0] else { unreachable!() };
+                        ensure!(!g.fight.objects.list.is_empty(), "{ogre} no fire");
+                        checkpoint = Some(m.checkpoint());
+                    }
+                    contacts.extend(m.hits.iter().filter(|h| h.attacker == 0).map(|h| (h.blocked, h.attack.damage)));
+                }
+                let blocked = br3 && !breath && !release;
+                let miss = distance > 7.;
+                let expected = if miss { vec![] } else { vec![(blocked, if breath { fire } else { chop })] };
+                assert_eq!(contacts, expected, "{ogre} vs {opponent}, distance {distance}, release {release}");
+                let health = m.views[1].health;
+                assert_eq!(health == 10000, blocked || miss);
+                if let Some(snapshot) = checkpoint {
+                    m.rewind(&snapshot);
+                    for _ in 62..112 {
+                        m.step_pads([Pad::default(); 2]);
+                    }
+                    assert_eq!(m.views[1].health, health, "{ogre} vs {opponent} after rollback");
+                }
+                Ok(())
+            };
+            play(0.78, false, false)?;
+            play(0.78, false, true)?;
+            play(2.3, true, false)?;
+            play(7.2, true, false)?;
+        }
+    }
     Ok(())
 }
 

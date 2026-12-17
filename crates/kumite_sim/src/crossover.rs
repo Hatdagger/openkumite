@@ -300,7 +300,8 @@ impl Fight {
         // Several views can be requested within a tick (walls, grabs, hit
         // reactions). Only advancing the controller may change the start
         // of a Tag pair whose first bone is the previous-frame endpoint.
-        f.last_bones = anim.volumes(f, &gd).map(|body| body.bones).unwrap_or_default();
+        let mut body = anim.volumes(f, &gd).unwrap_or_default();
+        f.last_bones = std::mem::take(&mut body.bones);
         f.opponent = Opponent {
             root: other.position * 1000.0,
             position: other.position * 1000.0,
@@ -327,6 +328,14 @@ impl Fight {
         }
         f.struck_last = false;
         (f.struck, f.whiffed, f.pushed, f.grabbed) = (false, false, false, None);
+
+        // The other seat belongs to a different controller. Run just this
+        // fighter's native object pool, once per tick, even when the referee
+        // resamples a pose after separation, a wall correction or a hit.
+        let struck = std::mem::take(&mut self.fighters[1].struck);
+        self.objects.field = self.frame & 1 == 0;
+        step_objects(&mut self.objects, &gd, &self.fighters[..1], &[&body], &[anim], &[struck], !gd.tag_moves);
+        self.step_pending_objects();
     }
 
     /// A Tekken 4 arena (TTT fighters in Tekken 4, OpenKumite's own): seat zero's root kept off the walk grid's cells it
@@ -359,8 +368,7 @@ impl Fight {
         let gd = &self.data;
         let f = &self.fighters[side];
         let m = f.current_move(gd).clone();
-        let mut segments = f.attack_segments(gd);
-        segments.extend(f.pair_segments(gd, &body.bones));
+        let segments = self.strike_segments(side, body);
         let p = f.posture(gd);
         let crouched = usize::from(f.opponent.posture & posture::CROUCHING != 0);
         let reaction = |slot| gd.reactions.entries.get(m.reaction.index).and_then(|e| e.victims.get(slot)).and_then(|a| f.resolve(*a)).and_then(|c| f.moves(gd, c.bank).moves.get(c.index));
@@ -419,6 +427,9 @@ impl Fight {
         f.connected = true;
         f.landed = Some(!blocked);
         f.landed_counter = counter;
+        // The native object runner consumes the opponent's hit flag on the
+        // next tick. A foreign victim has no Tekken controller to set it.
+        self.fighters[1].struck = !blocked;
     }
 
     /// Map an external strike to the closest native reaction family. This is an

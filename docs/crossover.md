@@ -631,8 +631,23 @@ a native reaction family. Tekken reactions use their native pushback curves, tur
 by the attacking Tekken move's own direction (TTT's reaction-entry angle, T4's reaction record +0x1C.. by
 class), not by the stand-in move's; VF4
 uses its reaction launch overrides, character weight, gravity and landing/get-up
-controller. Counter-hit knockdowns and recovery read the source attack data. This is not a claim
-that the two original games have equivalent balance or physics. Standing throws use native grab windows, paired motions, damage frames and escape commands. The authored victim pose is retargeted onto the opposing fighter while preserving its proportions; it returns to its own knockdown/get-up controller on release. VF4 P/K map to Tekken 1/2 for throw escapes; Tekken 1+3 or 2+3 map to VF4 P+G. The exhibition AI also attempts native throws. Ground/crouching grabs, reversals, tag partners, projectiles and original CPU AI remain outside this experiment.
+controller. Counter-hit knockdowns and recovery read the source attack data.
+Balance and physics still differ between the original games.
+
+Tekken 3 and Tag fighters use the native strike paths for limbs and moving
+attack objects. True Ogre’s `1+2` fire breath travels from his head and can hit
+once per attack. A moving opponent can pass under it. In close combat,
+`f+2` is a mid that a standing BR3 opponent can auto-guard. Walking forward
+opens that guard, and `d+3` attacks low.
+
+Standing throws use native grab windows, paired motions, damage frames and
+escape commands. The opposing fighter adopts the authored victim pose while
+keeping its proportions. It returns to its own knockdown and get-up controller
+on release. VF4 P/K map to Tekken 1/2 for throw escapes. Tekken 1+3 or 2+3
+map to VF4 P+G. The exhibition AI also attempts native throws. Ground and
+crouching grabs, reversals, tag partners and original CPU AI remain outside
+this experiment.
+
 The finish uses T3's result call policy and announcer, 90 live KO frames and a
 half-speed replay, including the T4 costume attachment state captured on each
 frame. Round resets also reset those attachments. The winner then plays its own TTT/T4/VF4 victory motion and

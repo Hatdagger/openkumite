@@ -602,6 +602,10 @@ impl Runtime {
             &|i, name| if let Fighter::Tekken(_, g) = (*fighters.get(i)?)? { g.bodies[0].character.nodes.iter().position(|n| n.name == name) } else { None },
             false,
         );
+        self.vfx.crossover_objects(fighters.iter().flatten().filter_map(|f| match f {
+            Fighter::Tekken(_, t) if matches!(g.phase, CrossPhase::Fight | CrossPhase::Ko | CrossPhase::Replay) => Some((&t.fight.objects, t.bodies[0].model_record)),
+            _ => None,
+        }));
         if vf_landed && let Some(i) = g.seat(Title::Vf4) {
             self.vfx.burst_at(3, g.views[i].position, None, false, 0.0);
         }

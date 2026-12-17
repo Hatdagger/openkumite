@@ -3739,7 +3739,12 @@ impl Fight {
     /// One 60 Hz step. `bodies[i]` = fighter i's collision volumes for the pose shown last frame.
     pub fn step(&mut self, pads: [Pad; 2], bodies: &[BodyVolumes; 2], anims: [&dyn Animations; 2]) {
         self.step_with(pads, bodies, anims, None);
-        // (Tekken Tag's task runner, which the game runs after its sounds and the fighters' draw)
+        self.step_pending_objects();
+    }
+
+    /// Tag's task runner advances the pool after strike registration.
+    /// Tekken 3 already ran the objects before the hit pass.
+    fn step_pending_objects(&mut self) {
         if let Some((striking, struck)) = self.objects.pending.take() {
             self.objects.step(&striking, &struck, false);
         }
@@ -4758,6 +4763,17 @@ impl Fight {
         }
     }
 
+    /// Native fights and Cross-fight read the same limb paths, Tag pairs and live objects.
+    fn strike_segments(&self, side: usize, body: &BodyVolumes) -> Vec<(Vec3, Vec3)> {
+        let f = &self.fighters[side];
+        let mut segments = f.attack_segments(&self.data);
+        segments.extend(f.pair_segments(&self.data, &body.bones));
+        if !f.connected {
+            segments.extend(self.objects.strikes(side));
+        }
+        segments
+    }
+
     /// Both directions are tested before any reaction is applied, so trades hit both fighters.
     fn resolve_hits(&mut self, gd: &GameData, bodies: [&BodyVolumes; 2]) {
         let mut hits = Vec::new();
@@ -4766,11 +4782,7 @@ impl Fight {
         // postures before any reaction of this frame is applied (a trade checks both against the same state)
         let postures = [self.fighters[0].posture(gd), self.fighters[1].posture(gd)];
         for a in 0..2 {
-            let mut segs = self.fighters[a].attack_segments(gd);
-            segs.extend(self.fighters[a].pair_segments(gd, &bodies[a].bones));
-            if !self.fighters[a].connected {
-                segs.extend(self.objects.strikes(a));
-            }
+            let segs = self.strike_segments(a, bodies[a]);
             self.fighters[a].last_bones.clone_from(&bodies[a].bones);
             strike_down[a] = segs.first().map_or(0.0, |(p, q)| p.y - q.y);
             if log::log_enabled!(log::Level::Debug) {

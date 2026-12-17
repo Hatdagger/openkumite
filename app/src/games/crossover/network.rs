@@ -142,9 +142,11 @@ fn fingerprint(root: &Path, lineup: &Lineup, game: &Match) -> Result<u64> {
         game.round_frames,
         game.phase
     );
+    // Refuse older guests whose hit pass ignores moving Tekken attack objects.
     // A size mismatch also changes attack volumes, displacement and throw contacts.
     for f in &game.fighters {
         match f {
+            Fighter::Tekken(_, _) => key.push_str("|tekken-objects=1"),
             Fighter::Tekken4(t) => key.push_str(&format!("|t4-scale={}", t.crossover_scale().to_bits())),
             Fighter::Psx(_) => key.push_str(&format!("|psx-scale={}", kumite_game::crossover::psx::SCENE_SCALE.to_bits())),
             _ => {}
