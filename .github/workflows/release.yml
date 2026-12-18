@@ -35,6 +35,9 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # the repository whose releases UPDATE on the Game data screen follows (app/src/update.rs): this one, so a fork's
+  # builds update from the fork's releases
+  OPENKUMITE_UPDATE_REPO: ${{ github.repository }}
 
 jobs:
   # the build's name (TAG): a tag's, equal to Cargo.toml's version; by hand, that version with -dev.<commit>
@@ -64,6 +67,7 @@ jobs:
     needs: version
     env:
       TAG: ${{ needs.version.outputs.tag }}
+      OPENKUMITE_TAG: ${{ needs.version.outputs.tag }}
     strategy:
       matrix:
         include:
@@ -130,6 +134,7 @@ jobs:
     needs: version
     env:
       TAG: ${{ needs.version.outputs.tag }}
+      OPENKUMITE_TAG: ${{ needs.version.outputs.tag }}
     strategy:
       matrix:
         include:
@@ -160,6 +165,7 @@ jobs:
     needs: version
     env:
       TAG: ${{ needs.version.outputs.tag }}
+      OPENKUMITE_TAG: ${{ needs.version.outputs.tag }}
     strategy:
       matrix:
         include:
@@ -208,6 +214,7 @@ jobs:
     runs-on: macos-15-intel
     env:
       TAG: ${{ needs.version.outputs.tag }}
+      OPENKUMITE_TAG: ${{ needs.version.outputs.tag }}
       MACOSX_DEPLOYMENT_TARGET: "11.0"
     steps:
       - uses: actions/checkout@v7
@@ -240,6 +247,7 @@ jobs:
     needs: version
     env:
       TAG: ${{ needs.version.outputs.tag }}
+      OPENKUMITE_TAG: ${{ needs.version.outputs.tag }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -269,6 +277,7 @@ jobs:
     needs: version
     env:
       TAG: ${{ needs.version.outputs.tag }}
+      OPENKUMITE_TAG: ${{ needs.version.outputs.tag }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -311,6 +320,7 @@ jobs:
     needs: [version, tests, linux, alpine, windows, macos, wasm, android]
     env:
       TAG: ${{ needs.version.outputs.tag }}
+      OPENKUMITE_TAG: ${{ needs.version.outputs.tag }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
