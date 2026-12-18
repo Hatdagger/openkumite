@@ -731,7 +731,11 @@ impl Fight {
                     continue;
                 }
                 let Some((guard, deflected)) = defense(defender.action, defender.frame, hit.level) else { continue };
-                let prev = if active_next[i] && p.frame > 0 { [last[i].as_ref(), last[1 - i].as_ref()] } else { [None, None] };
+                // At the first active frame a falling target may already
+                // have passed the weapon. The preceding windup cannot hit.
+                // Continue to sweep between consecutive active samples.
+                let first_air_sample = p.frame == hit.start && defender.airborne();
+                let prev = if active_next[i] && p.frame > 0 && !first_air_sample { [last[i].as_ref(), last[1 - i].as_ref()] } else { [None, None] };
                 let Some(point) = collision::contact(p, defender, hit.mask, prev) else { continue };
                 contacts[i] = Some((
                     hit.blow,

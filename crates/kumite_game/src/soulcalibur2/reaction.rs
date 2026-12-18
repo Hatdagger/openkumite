@@ -141,6 +141,16 @@ pub(super) struct ResponseState {
     pub chain: u8,
 }
 impl ResponseState {
+    fn rising_arc(&self) -> bool {
+        matches!(self.row, Some(269 | 271 | 273 | 275 | JUGGLE)) && !self.spike
+    }
+    fn step_height(&mut self) {
+        // Three frames between hip samples give a second difference
+        // of -54 mm. Keep the authored spike and recoil timing separate.
+        self.velocity -= if self.rising_arc() { 0.006 } else { 0.0056 };
+        self.height += self.velocity;
+    }
+
     pub(super) fn wind(&mut self) {
         if self.height > 0. {
             self.velocity += 0.0018;
@@ -251,21 +261,35 @@ impl Actor {
         if flying {
             // The floating clips contain a local tumble around the hip.
             // Integrate the vertical component separately until touchdown.
-            state.height = height.max(0.22);
-            // US Practice 3B and A+B have very similar vertical speeds
-            // despite different recorded impulses. On the second hit the
-            // horizontal speed increases by the new impulse.
-            // A second air hit has less lift. In the US 3B, B, B
-            // recording the second B reaches a peak of 2.97 m.
-            let lift = if relaunched {
-                0.90
-            } else if airborne {
-                1.09
+            let impulse = -launch.pitch.sin() * launch.speed;
+            state.spike = airborne && impulse < 0.;
+            if impulse > 0. && state.rising_arc() {
+                // US Practice, Taki hit by Mitsurugi 3B, Kilik rising B
+                // and Talim 3B. Heights follow the same parabola even
+                // though the launch speeds differ. The tumble starts
+                // below the previous hip position.
+                state.height = (height - 0.056).max(0.22);
+                // Fit the first and subsequent lifts to Mitsurugi A+B
+                // and 3B,B,B. Neither scales the horizontal impulse.
+                let scale = if relaunched {
+                    0.776
+                } else if airborne {
+                    0.89
+                } else {
+                    1.
+                };
+                state.velocity = (0.027 + impulse * scale).min(0.25);
             } else {
-                1.2
-            };
-            state.spike = airborne && launch.speed * launch.pitch.sin() > 0.;
-            state.velocity = (-launch.pitch.sin() * launch.speed * lift).clamp(-0.18, 0.25);
+                state.height = height.max(0.22);
+                let lift = if relaunched {
+                    0.90
+                } else if airborne {
+                    1.09
+                } else {
+                    1.2
+                };
+                state.velocity = (impulse * lift).clamp(-0.18, 0.25);
+            }
             state.drift = (momentum + launch.horizontal(away)).clamp_length_max(0.35);
         } else if row == STAFF_STAGGER {
             // Kilik and Seung Mina's repeating staff hits have zero
@@ -303,8 +327,7 @@ impl Actor {
         }
         if self.response.height > 0. {
             self.position += self.response.drift;
-            self.response.velocity -= 0.0056;
-            self.response.height += self.response.velocity;
+            self.response.step_height();
             // A downward air hit (Talim 3B,6B) hands over to a
             // recorded fall and rebound while the hips are still high.
             // Upward juggles continue their trajectory to the floor.
@@ -318,7 +341,10 @@ impl Actor {
                     LAND
                 };
                 self.prev = Some(self.pose());
-                self.response = ResponseState { row: Some(landing), fall: true, drift: self.response.drift, chain: self.response.chain, ..Default::default() };
+                // These clips start prone. Without the floor flag the
+                // first five frames accepted standing attacks.
+                let floor = matches!(landing, 270 | 272 | 274 | 276);
+                self.response = ResponseState { row: Some(landing), fall: true, floor, drift: self.response.drift, chain: self.response.chain, ..Default::default() };
                 self.frame = 0;
             }
             return true;
@@ -424,6 +450,64 @@ mod tests {
                 assert_eq!(direction(yaw, Quat::from_rotation_y(yaw) * -dir), at);
             }
         }
+    }
+
+    #[test]
+    fn launch_height_matches_us_rising_b_on_the_way_down() {
+        let mut flight = ResponseState { row: Some(269), height: 0.950 - 0.056, velocity: 0.027 + 0.1 * 85_f32.to_radians().sin(), ..Default::default() };
+        let mut tick = 0;
+        for (sample, height) in [(8, 1.69), (20, 2.1654), (32, 1.7768), (41, 0.9184), (44, 0.5243), (46, 0.2325)] {
+            while tick < sample {
+                flight.step_height();
+                tick += 1;
+            }
+            assert!((flight.height - height).abs() < 0.002, "frame {tick} height {}", flight.height);
+        }
+        flight.step_height();
+        assert!(flight.height < 0.18);
+    }
+
+    #[test]
+    #[ignore = "requires a US disc export in OK_SC2"]
+    fn kilik_phoenix_roar_does_not_extend_rising_b_through_landing() -> Result<()> {
+        let root = std::path::PathBuf::from(std::env::var_os("OK_SC2").unwrap());
+        for seat in 0..2 {
+            let mut fighters = [2; 2];
+            fighters[seat] = 7;
+            let mut fight = Fight::on_stage(&root, fighters, 20)?;
+            fight.training = true;
+            fight.practice_distance(1.281)?;
+            let mut seen = [false; 3];
+            let mut damage = vec![];
+            for tick in 1..=105 {
+                let mut pads = [Pad::default(); 2];
+                pads[seat] = match tick {
+                    1 => Pad { buttons: 8, down: true, ..Default::default() },
+                    2 => Pad { buttons: 2, ..Default::default() },
+                    47 => Pad { buttons: 3, ..Default::default() },
+                    _ => Pad::default(),
+                };
+                fight.step(pads);
+                let target = &fight.actors[1 - seat];
+                if let Some(hit) = fight.impacts[1 - seat].as_ref().filter(|h| h.age == 0) {
+                    damage.push(hit.damage);
+                }
+                if let Some(row @ 355..=357) = fight.actors[seat].motion_rows()[0] {
+                    seen[row - 355] = true;
+                }
+                if tick == 72 {
+                    assert_eq!(target.motion_rows()[1], Some(269));
+                    assert!((target.pose().pose.root.y - 0.233).abs() < 0.005);
+                }
+                if tick == 73 {
+                    assert_eq!(target.motion_rows()[1], Some(270));
+                    assert!(target.downed() && !target.airborne());
+                }
+            }
+            assert_eq!(seen, [true; 3]);
+            assert_eq!(damage, [32]);
+        }
+        Ok(())
     }
 
     #[test]
