@@ -14,6 +14,7 @@ pub(crate) use selector::menu;
 mod overlay;
 mod party;
 mod squad;
+mod survival;
 use crate::*;
 use anyhow::{bail, ensure};
 use glam::Vec3;
@@ -153,6 +154,8 @@ struct Runtime {
     party: Option<Box<Party>>,
     /// A tag or team battle: the benched fighters' skins and names.
     squad: Option<Box<squad::Seats>>,
+    /// A Survival run: its count, carried health and score.
+    survival: Option<survival::Survival>,
     guests: Vec<(Body, String)>,
     doa_stage: Option<cage::Arena>,
     vf_stage: Option<vf4front::Arena>,
@@ -221,6 +224,9 @@ impl Runtime {
         if self.paused {
             return Ok(false);
         }
+        if let Some(s) = &mut self.survival {
+            s.carry(&mut self.game);
+        }
         let frame = self.input_frame;
         let active = self.game.phase == CrossPhase::Fight;
 
@@ -283,6 +289,9 @@ impl Runtime {
             }
         } else {
             self.game.step_pads([pads[0], pads[1]]);
+        }
+        if let Some(s) = &mut self.survival {
+            s.carry(&mut self.game);
         }
         self.input_frame += usize::from(active);
         self.preparation_frames += u64::from(phase == CrossPhase::Ready);
@@ -877,6 +886,9 @@ impl Runtime {
             if let Some(s) = &self.squad {
                 squad::hud(ctx, game, s);
             }
+            if let Some(s) = &self.survival {
+                survival::hud(ctx, game, s);
+            }
             #[cfg(target_os = "android")]
             if let Some(pads) = controls {
                 crate::games::mobile::draw(pads, ctx, size);
@@ -1108,9 +1120,7 @@ pub fn run(root: PathBuf, args: Vec<String>) -> Result<()> {
 pub(crate) struct Play {
     embedded: bool,
     back: bool,
-    #[cfg(not(target_arch = "wasm32"))]
     root: PathBuf,
-    #[cfg(not(target_arch = "wasm32"))]
     args: Vec<String>,
     #[cfg(not(target_arch = "wasm32"))]
     size: (u32, u32),
@@ -1136,9 +1146,7 @@ impl Play {
         Ok(Self {
             embedded: true,
             back: false,
-            #[cfg(not(target_arch = "wasm32"))]
             root,
-            #[cfg(not(target_arch = "wasm32"))]
             args,
             #[cfg(not(target_arch = "wasm32"))]
             size,
@@ -1170,6 +1178,28 @@ impl Play {
             w.set_title("OpenKumite · Game data");
         }
         (self.window.take(), self.run.take().map(|r| r.renderer), self.error.take().map(|e| format!("{e:#}")))
+    }
+
+    /// Follow a finished Survival fight: load the next one in place, or count down the final score. True once the
+    /// run is over and its score has been shown.
+    fn survive(&mut self, ticks: u32, start: bool) -> Result<bool> {
+        let Some(run) = self.run.as_mut() else { return Ok(false) };
+        let Some(s) = run.survival.as_mut() else { return Ok(false) };
+        if s.ended.is_some() {
+            return Ok((0..ticks).any(|_| s.step_score(start)));
+        }
+        let pool = survival::pool(&self.root);
+        let survival::Next::Fight(args) = s.finish(&run.game, &self.args, &pool) else { return Ok(false) };
+        // (the old fight's sound stops with it, before the next one loads)
+        let old = self.run.take().context("no fight")?;
+        let renderer = old.renderer;
+        let next = Runtime::load(&self.root, &args, renderer, self.window.as_deref())?;
+        if let Some(w) = &self.window {
+            w.set_title(&format!("OpenKumite · Survival {} · {} vs {} · {}", next.survival.as_ref().map_or(0, |s| s.beaten), next.names[0], next.names[1], next.stage_name));
+        }
+        self.args = args;
+        self.run = Some(next);
+        Ok(false)
     }
 
     fn fail(&mut self, el: &ActiveEventLoop, e: anyhow::Error) {
@@ -1317,6 +1347,7 @@ impl ApplicationHandler for Play {
                         ..Default::default()
                     }
                 });
+                let (mut survival_ticks, mut survival_start) = (0, false);
                 while self.lag >= 1.0 / 60.0 {
                     let controllers = self.pads.frame_pads(&self.controls);
                     let first = if run.party.is_some() || run.squad.is_some() {
@@ -1345,6 +1376,13 @@ impl ApplicationHandler for Play {
                         return;
                     }
                     self.lag -= 1.0 / 60.0;
+                    // A Survival win loads the next fight; a loss shows the score, then leaves.
+                    if run.game.phase == CrossPhase::Over && run.survival.is_some() {
+                        survival_ticks += 1;
+                        survival_start |= pads.iter().any(|p| p.start || p.buttons != 0);
+                        self.lag -= 1.0 / 60.0;
+                        continue;
+                    }
                     // Over follows the final KO, replay and result. Hand the
                     // next frame to the picker before drawing a rematch prompt.
                     if self.embedded && run.game.phase == CrossPhase::Over {
@@ -1352,6 +1390,20 @@ impl ApplicationHandler for Play {
                         return;
                     }
                 }
+                if survival_ticks > 0 {
+                    match self.survive(survival_ticks, survival_start) {
+                        Ok(true) if self.embedded => self.back = true,
+                        Ok(true) => el.exit(),
+                        Ok(false) => {}
+                        Err(e) => self.fail(el, e),
+                    }
+                    if self.back || self.error.is_some() {
+                        return;
+                    }
+                }
+                let Some(run) = &mut self.run else {
+                    return;
+                };
                 if let Err(e) = run.draw(
                     self.window.as_deref(),
                     #[cfg(target_os = "android")]
