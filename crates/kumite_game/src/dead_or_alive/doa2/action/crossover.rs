@@ -437,7 +437,11 @@ impl Cross {
         let mut a = Ac { f: &mut f, d: [&self.d[0], &self.d[1]], c: &self.c };
         let g = &self.tiers[0];
         a.hits(g);
-        (a.f.sides[1].b32 == 1).then(|| Grab { name: format!("doa2_{:03x}", self.f.sides[0].action), volumes: other.hurt.iter().map(|h| Sweep { radius: h.radius + 0.01, ..*h }).collect() })
+        (a.f.sides[1].b32 == 1).then(|| Grab {
+            low: false,
+            name: format!("doa2_{:03x}", self.f.sides[0].action),
+            volumes: other.hurt.iter().map(|h| Sweep { radius: h.radius + 0.01, ..*h }).collect(),
+        })
     }
 
     /// The throw lands in the next frame, on the stand-in at the partner's place with its health.

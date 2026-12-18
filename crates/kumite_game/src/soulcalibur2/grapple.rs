@@ -117,10 +117,75 @@ pub(super) struct Throw {
     capture: Option<Capture>,
     keys: Vec<Key>,
     escape: u8,
+    pub(super) low: bool,
+    pub(super) release: Option<super::routes::Link>,
     pub(super) mask: u32,
     pub active: RangeInclusive<usize>,
     pair: [Animation; 2],
     damage: Vec<(usize, i32)>,
+}
+
+// Common A+G and B+G programs test the victim's facing (query 0x2a)
+// before starting the pair. The two catch windows must agree on each
+// destination. Power indices are independent of the choice of throw.
+fn catch_rows(script: &[u8]) -> Result<[usize; 4]> {
+    let mut rows = [None; 4];
+    for (at, w) in script.windows(19).enumerate() {
+        if w[..5] != [0x8b, 0, 0x2a, 0x8b, 0] || w[6..10] != [0xa5, 1, 2, 0x28] || w[12] != 0x8b || w[15..] != [0x25, 7, 1, 8] {
+            continue;
+        }
+        ensure!(usize::from(u16::from_be_bytes([w[10], w[11]])) == at + w.len(), "invalid catch branch");
+        let dest = usize::from(u16::from_be_bytes([w[13], w[14]]));
+        let entry = rows.get_mut(usize::from(w[5])).context("invalid catch side")?;
+        ensure!(entry.replace(dest).is_none_or(|old| old == dest), "conflicting catch destinations");
+    }
+    let [Some(front), Some(right), Some(rear), Some(left)] = rows else { anyhow::bail!("incomplete catch directions") };
+    Ok([front, left, right, rear])
+}
+
+// A low reach branches to the rear throw only for a back catch.
+// The fallthrough is the crouching catch, including from either flank.
+fn low_catch(script: &[u8], rear: usize) -> Option<usize> {
+    script.windows(29).enumerate().find_map(|(at, w)| {
+        let be = |i: usize| usize::from(u16::from_be_bytes([w[i], w[i + 1]]));
+        (w[..10] == [0x8b, 0, 0x2a, 0x8b, 0, 2, 0xa5, 1, 2, 0x28]
+            && be(10) == at + 22
+            && w[12] == 0x8b
+            && be(13) == rear
+            && w[15..20] == [0x25, 7, 1, 8, 0x2a]
+            && be(20) == at + w.len()
+            && w[22] == 0x8b
+            && w[25..] == [0x25, 7, 1, 8])
+        .then(|| be(23))
+    })
+}
+
+// The optional K+G selector checks that neither A nor B is held,
+// and that G has a fresh edge. Its destination is a local reach.
+fn kick_guard(code: &[u8]) -> Option<usize> {
+    code.windows(105).enumerate().find_map(|(i, w)| {
+        let be = |p: usize| usize::from(u16::from_be_bytes([w[p], w[p + 1]]));
+        (w[..10] == [0x8b, 0, 6, 0x8b, 12, 0, 0xa5, 1, 2, 0x28]
+            && w[24..35] == [0x8b, 0, 5, 0x8b, 0, 1, 0xa5, 1, 2, 0x96, 0x28]
+            && w[49..60] == [0x8b, 0, 5, 0x8b, 0, 2, 0xa5, 1, 2, 0x96, 0x28]
+            && w[74..84] == [0x8b, 0, 6, 0x8b, 0, 8, 0xa5, 1, 2, 0x28]
+            && w[98] == 0x8b
+            && w[101..] == [0x25, 7, 1, 8]
+            && [(10, 18), (16, 21), (22, 43), (35, 43), (41, 46), (47, 68), (60, 68), (66, 71), (72, 92), (84, 92), (90, 95), (96, 105)].iter().all(|&(pos, target)| be(pos) == i + target))
+        .then(|| be(99))
+    })
+}
+
+// A stance catch also writes the selected angle to the paired controller.
+// Use the last front branch, after any conditional variant.
+fn stance_pair(code: &[u8]) -> Option<usize> {
+    code.windows(28).enumerate().rev().find_map(|(at, w)| {
+        (w[..10] == [0x8b, 0, 0x2a, 0x8b, 0, 0, 0xa5, 1, 2, 0x28]
+            && usize::from(u16::from_be_bytes([w[10], w[11]])) == at + w.len()
+            && w[12] == 0x8b
+            && w[15..] == [0x25, 7, 1, 0x8b, 0, 14, 0x8b, 0, 1, 0x25, 20, 2, 8])
+        .then(|| usize::from(u16::from_be_bytes([w[13], w[14]])))
+    })
 }
 
 fn amount_schedule(script: &[u8], power: usize) -> Result<Vec<(usize, i32)>> {
@@ -187,38 +252,71 @@ impl Throw {
             let damage = amount_schedule(script, half(power, 2 * id)?)?;
             let reach = load(half(moves, start * 96)?)?;
             ensure!(!active.is_empty() && *active.end() < reach.ticks, "invalid grab window");
-            Ok(Self { row, chains: Vec::new(), start, reach, mask, active, pair, damage, keys, escape, capture: None })
+            Ok(Self { release: None, low: half(contact, 50)? == 0x82, row, chains: Vec::new(), start, reach, mask, active, pair, damage, keys, escape, capture: None })
         };
         let mut throws = Vec::new();
-        // Record numbers 2 and 6 are the front pair. The flank and back
-        // pairs are shared by both arms, selected on contact.
-        for (id, hand) in [(2, 0), (6, 1), (3, 0), (4, 0), (5, 0)] {
-            let row = actions.iter().position(|act| half(act, 88).ok() == Some(0x1000 + id)).context("missing throw")?;
+        // Order the shared pairs like reaction::direction (+X, -X, rear)
+        // in the victim's local space. Necrid has another pair before A+G.
+        let [a, left, right, rear] = catch_rows(scripts.get(actions.len() + 1245)?)?;
+        let [b, l, r, back] = catch_rows(scripts.get(actions.len() + 1246)?)?;
+        ensure!([left, right, rear] == [l, r, back], "inconsistent side throws");
+        for (row, hand) in [(a, 0), (b, 1), (left, 0), (right, 0), (rear, 0)] {
+            ensure!(row < actions.len(), "invalid throw destination");
             throws.push(read(first + hand, row, Vec::new(), 1 << hand).with_context(|| format!("catch {row}"))?);
         }
         // Command reaches dispatch the paired action via a local branch.
         // Keep keys for the same reach together and reject non-pair branches.
+        let kick = kick_guard(scripts.get(actions.len() + 1043)?);
         for start in first + 2..actions.len() {
             let Some(contact) = reach(start) else { continue };
-            let keys: Vec<_> = selectors.iter().filter_map(|&(key, n)| (n == start).then_some(key)).collect();
+            let mut keys: Vec<_> = selectors.iter().filter_map(|&(key, n)| (n == start).then_some(key)).collect();
             // A stance reach can also dispatch one of the regular paired
             // throws. The reach still has its own animation and active ticks.
+            if kick == Some(start) {
+                keys.push(Key { direction: 5, buttons: 12, motion: super::commands::Motion::Standing });
+            }
             let direct = keys.first().map(|k| k.buttons);
-            let Some(row) = scripts.get(start)?.windows(6).find_map(|w| {
-                if w[0] != 0x8b || w[3..] != [0x25, 7, 1] {
-                    return None;
-                }
-                let n = usize::from(u16::from_be_bytes([w[1], w[2]]));
-                (0x1002..0x1100).contains(&half(actions.get(n)?, 88).ok()?).then_some(n)
-            }) else {
-                continue;
+            let code = scripts.get(start)?;
+            let stance = stance_pair(code).filter(|&row| actions.get(row).is_some_and(|a| half(a, 88).is_ok_and(|id| (0x1002..0x1100).contains(&id))));
+            let row = if let Some(row) = stance {
+                row
+            } else if half(contact, 50)? == 0x82 {
+                let row = low_catch(code, rear).context("missing low catch branch")?;
+                ensure!(row < actions.len(), "invalid low catch");
+                row
+            } else {
+                let Some(row) = code.windows(6).find_map(|w| {
+                    if w[0] != 0x8b || w[3..] != [0x25, 7, 1] {
+                        return None;
+                    }
+                    let n = usize::from(u16::from_be_bytes([w[1], w[2]]));
+                    (0x1002..0x1100).contains(&half(actions.get(n)?, 88).ok()?).then_some(n)
+                }) else {
+                    continue;
+                };
+                row
             };
             let id = half(&actions[row], 88)?;
             let chained = continuations(scripts.get(row)?).next().is_some();
-            if direct.is_none() && (!matches!(id, 0x1002 | 0x1006) && !chained || half(contact, 50)? != 0x81) {
+            if direct.is_none() && stance.is_none() && (!matches!(id, 0x1002 | 0x1006) && !chained || half(contact, 50)? != 0x81) {
                 continue;
             }
-            let escape = if direct.map_or(id == 0x1006 || id == 0x100c, |buttons| buttons & 2 != 0) { 2 } else { 1 };
+            let b_grab = direct.map_or_else(
+                || {
+                    if stance.is_some() {
+                        code.windows(9)
+                            .find_map(|w| match w {
+                                [0x8b, 0, 15, 0x8b, 0, hand @ (1 | 2), 0x25, 20, 2] => Some(*hand == 2),
+                                _ => None,
+                            })
+                            .unwrap_or(id == 0x1006)
+                    } else {
+                        id == 0x1006 || id == 0x100c
+                    }
+                },
+                |buttons| buttons & 2 != 0,
+            );
+            let escape = if b_grab { 2 } else { 1 };
             let mut throw = read(start, row, keys, escape).with_context(|| format!("special {start} -> {row}"))?;
             // Ivy's rising weapon strike has a normal damage window
             // plus a paired contact. In US Practice it strikes a standing
@@ -228,6 +326,19 @@ impl Throw {
                 throw.capture = Some(Capture { air: true, range: u16::MAX, direction: 0 });
             }
             throws.push(throw);
+        }
+        // Voldo shortens the rush by releasing both buttons in the
+        // opening frames. The shorter reach keeps the motion clock.
+        for id in 5..throws.len() {
+            let code = scripts.get(throws[id].start)?;
+            let release = super::routes::action_links(code, true, false).find_map(|mut link| {
+                if link.trigger != super::routes::Trigger::ReleasedAll || !link.carry || !matches!(link.button, 9 | 10) {
+                    return None;
+                }
+                link.row = throws.iter().position(|other| other.reach_for(link.row) && other.row == throws[id].row)?;
+                Some(link)
+            });
+            throws[id].release = release;
         }
         // A clean hit may lead to one throw or to a directional throw
         // followed by its default. Leave other multi-way selectors alone.
@@ -287,6 +398,13 @@ impl Throw {
             n += 1;
         }
         Ok(throws)
+    }
+    fn catch(&self, kind: usize, side: usize) -> (usize, u8) {
+        match side {
+            3 => (4, 0),
+            1 | 2 if !self.low => (1 + side, self.escape),
+            _ => (kind, self.escape),
+        }
     }
     pub(super) fn reach_for(&self, row: usize) -> bool {
         self.start == row && self.capture.is_none()
@@ -355,8 +473,7 @@ impl Fight {
         (p.attacker != seat && p.tick < BREAK_TICKS && p.escape != 0).then_some((p.tick, p.escape))
     }
     pub(super) fn begin_guest_grab(&mut self, kind: usize, side: usize) {
-        let escape = if side == 3 { 0 } else { self.actors[0].style.throws[kind].escape };
-        let chosen = if side == 0 { kind } else { 1 + side };
+        let (chosen, escape) = self.actors[0].style.throws[kind].catch(kind, side);
         self.training = true;
         self.start_pair(0, chosen, escape, 0);
     }
@@ -382,14 +499,12 @@ impl Fight {
                 && p.life > 0
                 && !target.airborne()
                 && !target.downed()
-                && target.action != Action::Crouch
+                && (target.action == Action::Crouch) == p.style.throws[kind].low
                 && to.dot(Vec3::new(p.yaw.sin(), 0., p.yaw.cos())) > 0.
                 && super::collision::contact(p, target, p.style.throws[kind].mask, [previous[i].as_ref(), previous[1 - i].as_ref()]).is_some()
             {
                 let side = super::reaction::direction(target.yaw + target.pose().pose.yaw, to);
-                let catch = if side == 0 { kind } else { 1 + side };
-                let escape = if side == 3 { 0 } else { p.style.throws[kind].escape };
-                attempts[i] = Some((catch, escape));
+                attempts[i] = Some(p.style.throws[kind].catch(kind, side));
             }
         }
         if attempts == [None; 2] {
@@ -416,8 +531,18 @@ impl Fight {
         })
     }
     pub(super) fn start_pair(&mut self, i: usize, kind: usize, escape: u8, total: i32) {
-        let yaw = self.actors[i].yaw + std::f32::consts::PI;
-        let root = self.actors[i].style.throws[kind].pair[0].sample(0).pose.root;
+        let pair = &self.actors[i].style.throws[kind].pair;
+        let root = pair[0].sample(0).pose.root;
+        let yaw = if matches!(kind, 2..=4) {
+            // Side and rear pairs start in the victim's reference frame.
+            // Preserve the line of contact instead of moving the victim
+            // around or through the attacker when the catch connects.
+            let local = pair[1].sample(0).pose.root - root;
+            let world = self.actors[1 - i].position - self.actors[i].position;
+            world.x.atan2(world.z) - local.x.atan2(local.z)
+        } else {
+            self.actors[i].yaw + std::f32::consts::PI
+        };
         let origin = self.actors[i].position - Quat::from_rotation_y(yaw) * Vec3::new(root.x, 0., root.z);
         self.actors[i].set(Action::Throwing);
         self.actors[1 - i].set(Action::Thrown);
@@ -545,6 +670,161 @@ impl Fight {
 mod tests {
     use super::super::LIFE;
     use super::*;
+    #[test]
+    #[ignore = "requires an exported US disc in OK_SC2"]
+    fn practice_chords_hold_release_and_chain_into_their_pairs() -> Result<()> {
+        let root = std::path::PathBuf::from(std::env::var_os("OK_SC2").unwrap());
+        for (slot, index, reaches, pairs) in [
+            (2, 6, &[172][..], &[180][..]),
+            (4, 5, &[457], &[183]),
+            (4, 8, &[453, 454], &[185]),
+            (4, 9, &[453], &[185]),
+            (4, 10, &[455, 456], &[186]),
+            (4, 11, &[455], &[186]),
+            (7, 5, &[183], &[189, 191, 192]),
+            (7, 6, &[184], &[188, 190]),
+        ] {
+            let mut f = Fight::on_stage(&root, [slot, 2], 20)?;
+            f.training = true;
+            let style = f.actors[0].style.clone();
+            let entry = &style.guide[3][index];
+            for reverse in [false, true] {
+                f.reset();
+                entry.position(&mut f)?;
+                if reverse {
+                    for actor in &mut f.actors {
+                        actor.position.x *= -1.;
+                        actor.yaw += std::f32::consts::PI;
+                    }
+                }
+                let mut observed = vec![];
+                let mut caught = vec![];
+                for mut pad in entry.inputs.iter().copied().chain(std::iter::repeat_n(Pad::default(), 240)) {
+                    if reverse {
+                        std::mem::swap(&mut pad.left, &mut pad.right);
+                    }
+                    f.step([pad, Pad::default()]);
+                    if let Action::Reach(i) = f.actors[0].action {
+                        observed.push(style.throws[i].start);
+                    }
+                    if let Some(p) = &f.pair {
+                        caught.push(style.throws[p.kind].row);
+                    }
+                }
+                observed.dedup();
+                caught.dedup();
+                assert_eq!(observed, reaches, "{} reverse={reverse}", entry.name);
+                assert_eq!(caught, pairs, "{} reverse={reverse}", entry.name);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires an exported US disc in OK_SC2"]
+    fn low_grabs_take_the_crouching_branch_only() -> Result<()> {
+        let root = std::path::PathBuf::from(std::env::var_os("OK_SC2").unwrap());
+        for (slot, forward, tick, first) in [(11, false, 14, 184), (11, true, 37, 184), (22, true, 14, 181)] {
+            let mut f = Fight::on_stage(&root, [slot, slot], 20)?;
+            f.training = true;
+            for attacker in 0..2 {
+                for hand in 0..2 {
+                    for crouch in [false, true] {
+                        f.reset();
+                        f.practice_distance(0.8)?;
+                        let mut caught = None;
+                        for t in 0..54 {
+                            let mut pads = [Pad::default(); 2];
+                            if t < 3 {
+                                pads[attacker] = Pad { buttons: 9 + hand, down: true, right: forward && attacker == 0, left: forward && attacker == 1, ..Default::default() };
+                            }
+                            if crouch {
+                                pads[1 - attacker] = Pad { down: true, buttons: 8, ..Default::default() };
+                            }
+                            f.step(pads);
+                            if let Some(pair) = &f.pair {
+                                assert_eq!(pair.attacker, attacker);
+                                caught = Some((t, f.actors[attacker].style.throws[pair.kind].row));
+                                break;
+                            }
+                        }
+                        assert_eq!(caught, crouch.then_some((tick, first + hand as usize)), "{slot} {forward} {hand} {attacker}");
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn reject_partial_ambiguous_and_misdirected_catch_tables() {
+        let mut code = vec![];
+        for side in [0, 2, 3, 1, 0] {
+            let end = code.len() as u8 + 19;
+            code.extend_from_slice(&[0x8b, 0, 0x2a, 0x8b, 0, side, 0xa5, 1, 2, 0x28, 0, end, 0x8b, 0, 61 + side, 0x25, 7, 1, 8]);
+        }
+        assert_eq!(catch_rows(&code).unwrap(), [61, 64, 62, 63]);
+        assert!(catch_rows(&code[..75]).is_err());
+        code[14] += 1;
+        assert!(catch_rows(&code).is_err());
+        code[14] -= 1;
+        code[10] = 1;
+        assert!(catch_rows(&code).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires an exported US disc in OK_SC2"]
+    fn practice_grabs_play_the_selected_pair_on_either_side() -> Result<()> {
+        let root = std::path::PathBuf::from(std::env::var_os("OK_SC2").unwrap());
+        let mut trials = 0;
+        for slot in (0..24).filter(|n| !matches!(n, 18 | 19)) {
+            let mut f = Fight::on_stage(&root, [slot, 2], 20)?;
+            f.training = true;
+            let style = f.actors[0].style.clone();
+            if slot == 16 {
+                // US Necrid in Practice. 167 -> 172 (A+G), 168 -> 176 (B+G).
+                assert_eq!([style.throws[0].row, style.throws[1].row], [172, 176]);
+            }
+            for entry in style.guide.iter().flatten() {
+                let kind = match entry.command.as_str() {
+                    "Approach enemy [A+G]" => 0,
+                    "Approach enemy [B+G]" => 1,
+                    s if s.starts_with("Approach enemy from the left") => 2,
+                    s if s.starts_with("Approach enemy from the right") => 3,
+                    s if s.starts_with("Approach enemy from behind") => 4,
+                    _ => continue,
+                };
+                for reverse in [false, true] {
+                    f.reset();
+                    entry.position(&mut f)?;
+                    if reverse {
+                        for actor in &mut f.actors {
+                            actor.position.x *= -1.;
+                            actor.yaw += std::f32::consts::PI;
+                        }
+                    }
+                    for p in entry.inputs.iter().copied().chain(std::iter::repeat_n(Pad::default(), 40)) {
+                        let before = f.actors[1].position - f.actors[0].position;
+                        f.step([p, Pad::default()]);
+                        if let Some(pair) = &f.pair {
+                            let victim = &f.actors[1];
+                            let after = victim.position - f.actors[0].position;
+                            assert_eq!(pair.kind, kind, "slot {slot} {}", entry.command);
+                            assert!(after.normalize().dot(before.normalize()) > 0.95, "slot {slot} {kind} {before} -> {after}");
+                            let actual = super::super::reaction::direction(victim.yaw + victim.pose().pose.yaw, after);
+                            assert_eq!(actual, kind.saturating_sub(1), "slot {slot} {kind}");
+                            break;
+                        }
+                    }
+                    assert!(f.pair.is_some(), "missed {slot} {}", entry.command);
+                    trials += 1;
+                }
+            }
+        }
+        assert_eq!(trials, 202);
+        Ok(())
+    }
+
     #[test]
     #[ignore = "uses a US pack in OK_SC2"]
     fn two_front_throws_use_matching_motion_and_damage() -> Result<()> {

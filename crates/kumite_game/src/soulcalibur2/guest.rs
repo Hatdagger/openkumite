@@ -67,7 +67,7 @@ impl Guest {
             return None;
         }
         let volumes = Pose::sample(p, true)?.volumes(p, self.previous.as_ref(), Some(action.mask));
-        Some(kumite_sim::crossover::Grab { name: format!("sc2_grab_{}_{}", p.style.owner, action.start), volumes })
+        Some(kumite_sim::crossover::Grab { low: action.low, name: format!("sc2_grab_{}_{}", p.style.owner, action.start), volumes })
     }
     pub fn begin_grab(&mut self, v: &View) {
         let Action::Reach(id) = self.actor.action else {
@@ -230,6 +230,47 @@ impl Guest {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "requires a US export in OK_SC2"]
+    fn crossover_low_throws_require_a_crouching_target() -> Result<()> {
+        let root = std::path::PathBuf::from(std::env::var_os("OK_SC2").unwrap());
+        let mut target = Guest::load(&root, 2)?;
+        for slot in [11, 22] {
+            let mut fighter = Guest::load(&root, slot)?;
+            for axis in [Vec3::X, Vec3::NEG_X] {
+                fighter.reset(-axis * 0.4, axis * 0.4);
+                target.reset(axis * 0.4, -axis * 0.4);
+                let standing = target.view();
+                let mut connected = false;
+                for tick in 0..45 {
+                    target.step(Pad { buttons: 1, down: true, ..Default::default() }, &fighter.view(), Vec3::X, Phase::Fight);
+                    let crouched = target.view();
+                    let input = Pad { buttons: if tick == 0 { 3 } else { 0 }, down: tick == 0, left: tick == 0 && axis.x < 0., right: tick == 0 && axis.x > 0., ..Default::default() };
+                    fighter.step(input, &crouched, Vec3::X, Phase::Fight);
+                    // This two-guest fixture has no arena. Give the lunge
+                    // the same minimum spacing as a Cross-fight match.
+                    let gap = (target.position() - fighter.position()).dot(axis);
+                    if gap < 0.72 {
+                        let offset = axis * ((0.72 - gap) * 0.5);
+                        fighter.shift(-offset);
+                        target.shift(offset);
+                    }
+                    let crouched = target.view();
+                    if let Some(grab) = fighter.grab(&crouched) {
+                        assert!(grab.low && !grab.touches(&standing));
+                        if grab.touches(&crouched) {
+                            fighter.begin_grab(&crouched);
+                            connected = true;
+                            break;
+                        }
+                    }
+                }
+                assert!(connected, "slot {slot} facing {axis}");
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     #[ignore = "requires a US export in OK_SC2"]
     fn crossover_throw_uses_paired_motion_damage_and_escape() -> Result<()> {

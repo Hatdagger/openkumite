@@ -20,6 +20,36 @@ pub struct Technique {
     pub name: String,
     pub command: String,
     pub inputs: Vec<Pad>,
+    start: Start,
+}
+
+#[derive(Clone, Copy)]
+enum Start {
+    Normal,
+    Close,
+    Right,
+    Left,
+    Behind,
+    Crouching,
+}
+impl Technique {
+    pub fn needs_crouching_dummy(&self) -> bool {
+        matches!(self.start, Start::Crouching)
+    }
+
+    /// Apply the menu's spacing and facing to a fresh Practice round.
+    /// The dummy is free to move or defend as soon as playback starts.
+    pub fn position(&self, fight: &mut super::Fight) -> anyhow::Result<()> {
+        use std::f32::consts::{FRAC_PI_2, PI};
+        fight.practice_distance(if matches!(self.start, Start::Normal) { 1.16 } else { 0.8 })?;
+        fight.actors[1].yaw += match self.start {
+            Start::Right => FRAC_PI_2,
+            Start::Left => -FRAC_PI_2,
+            Start::Behind => PI,
+            Start::Normal | Start::Close | Start::Crouching => 0.,
+        };
+        Ok(())
+    }
 }
 
 pub const CATEGORIES: [&str; 8] = ["A", "B", "K", "Throws", "Misc.", "Signature", "Quick", "Power"];
@@ -44,7 +74,7 @@ pub(super) fn guide(bytes: &[u8]) -> Option<Guide> {
     let programs = super::cpu::Programs::read(&sections1).ok()?;
     let strings = sections(sections1.get(5)?);
     let menus = sections(sections1.get(6)?);
-    let (pool, commands, names) = (strings.get(7)?, strings.get(8)?, strings.get(9)?);
+    let (positions, pool, commands, names) = (strings.get(6)?, strings.get(7)?, strings.get(8)?, strings.get(9)?);
     let mut guide = Guide::default();
     for (category, entries) in guide.iter_mut().enumerate() {
         let menu = menus.get(category)?;
@@ -70,7 +100,19 @@ pub(super) fn guide(bytes: &[u8]) -> Option<Guide> {
                 Some(pads)
             })()
             .unwrap_or_default();
-            entries.push(Technique { name, command, inputs });
+            // The position table follows the command ID even for
+            // repeated entries in the curated lists.
+            let start = match half(positions, id)? {
+                0 => Start::Normal,
+                1 => Start::Close,
+                2 => Start::Right,
+                3 => Start::Left,
+                4 => Start::Behind,
+                5 if category == 3 => Start::Crouching,
+                _ if category == 3 => Start::Close,
+                _ => Start::Normal,
+            };
+            entries.push(Technique { name, command, inputs, start });
         }
     }
     Some(guide)
@@ -199,10 +241,12 @@ mod tests {
                     };
                     for side in [1., -1.] {
                         fight.reset();
-                        fight.practice_distance(if tab == 3 { 0.8 } else { 1.16 })?;
+                        row.position(&mut fight)?;
                         for a in &mut fight.actors {
                             a.position.x *= side;
-                            a.yaw *= side;
+                            if side < 0. {
+                                a.yaw += std::f32::consts::PI;
+                            }
                         }
                         let mut rows = vec![];
                         for mut p in row.inputs.iter().copied().chain(std::iter::repeat_n(Pad::default(), 105)) {

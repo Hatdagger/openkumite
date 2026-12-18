@@ -45,7 +45,7 @@ Video export records one performance at 60 fps, including the music and the fina
 
 ## Soulcalibur II
 
-Install the [US PS2 pack](soulcalibur2.md). The picker reads the 24 roster slots, available costumes and Weapon Master unlocks. It lists 41 arena records including variants. In a mixed fight the common guard, punch, kick and fourth buttons map to G, A, K and B. The adapter uses the discipline's attack windows, animated weapon volumes and paired throw poses. The arena supplies the floor, walls, lighting and music. Cross-fight keeps its shared health rules and contains fighters at open SCII edges.
+Install the [US PS2 pack](soulcalibur2.md). The picker reads the 24 roster slots, available costumes and Weapon Master unlocks. It lists 41 arena records including variants. In a mixed fight the common guard, punch, kick and fourth buttons map to G, A, K and B. The adapter uses the discipline's attack windows, animated weapon volumes and paired throw poses. Astaroth and Berserker can grab crouching opponents with [low throws](soulcalibur2.md). Standing throws still miss a crouching fighter. The arena supplies the floor, walls, lighting and music. Cross-fight keeps its shared health rules and contains fighters at open SCII edges.
 
 Run these commands from the project root with `OPENKUMITE_ASSETS` set to the folder containing the packs. A party uses the exact roster slot and outfit identifiers from the picker.
 

@@ -20,6 +20,7 @@ pub(super) enum Trigger {
 #[derive(Clone, Copy, Hash, Debug, Default)]
 pub(super) struct Link {
     pub button: u8,
+    pub motion: Option<Motion>,
     pub from: usize,
     pub until: usize,
     pub switch: usize,
@@ -45,7 +46,7 @@ impl Link {
             Trigger::Charge(ticks) => input.charged(self.button, ticks) && matches_dir(self.direction, direction),
             Trigger::Direction => matches_dir(self.direction, direction),
             Trigger::DirectionChange => input.direction_changed() && matches_dir(self.direction, direction),
-            Trigger::Press => key.is_some_and(|k| k.buttons == self.button && matches_dir(self.direction, k.direction)),
+            Trigger::Press => key.is_some_and(|k| k.buttons == self.button && self.motion.is_none_or(|m| m == k.motion) && matches_dir(self.direction, k.direction)),
             Trigger::ReleasedAll => held & self.button == 0 && matches_dir(self.direction, direction),
             Trigger::Release => held & self.button != self.button && matches_dir(self.direction, direction),
             Trigger::Hold => held & self.button == self.button && matches_dir(self.direction, direction),
@@ -278,7 +279,7 @@ fn parse(code: &[u8], mut at: usize, preparation: bool) -> Option<Branch> {
             (5, true) if l.trigger == Trigger::Press && b.is_none() && matches!(a, 1 | 2 | 4) && a & usize::from(l.button) == 0 => {}
             // A released AND B released differs from releasing either
             // half of a chord. Xianghua's second A+B window uses this.
-            (5, true) if b.is_none() && matches!(a, 1 | 2 | 4) && matches!(l.trigger, Trigger::Release | Trigger::ReleasedAll) => {
+            (5, true) if b.is_none() && matches!(a, 1 | 2 | 4 | 8) && matches!(l.trigger, Trigger::Release | Trigger::ReleasedAll) => {
                 l.button |= a as u8;
                 l.trigger = Trigger::ReleasedAll;
             }
@@ -834,8 +835,16 @@ pub(super) fn action_links(code: &[u8], stance: bool, preparation: bool) -> impl
     branches(code, preparation)
         .filter_map(move |b| {
             let mut l = b.link;
-            if b.motion.is_some() || (l.button > 8 && !stance) || l.enter > 300 || l.switch > 300 {
+            if (l.button > 8 && !stance) || l.enter > 300 || l.switch > 300 {
                 return None;
+            }
+            // The motion can begin the dash one tick before the chord.
+            // Kilik still needs the quarter circle for the throw.
+            if let Some(motion) = b.motion {
+                if !stance || !b.timed || !matches!(l.button, 9 | 10) || l.trigger != Trigger::Press || motion != Motion::QuarterForward {
+                    return None;
+                }
+                l.motion = Some(motion);
             }
             match l.trigger {
                 Trigger::DirectionChange if preparation && b.timed => Some(l),

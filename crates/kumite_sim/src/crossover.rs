@@ -117,16 +117,18 @@ pub struct Contact {
 }
 
 /// A native grab window. The source game's paired controller owns the throw
-/// after contact; a guarding opponent can be grabbed, a crouching one cannot.
+/// after contact. Guard alone does not prevent a grab.
 #[derive(Clone, Debug)]
 pub struct Grab {
     pub name: String,
+    /// Low grabs require a crouched opponent.
+    pub low: bool,
     pub volumes: Vec<Sweep>,
 }
 
 impl Grab {
     pub fn touches(&self, victim: &View) -> bool {
-        victim.health > 0 && !victim.invulnerable && !victim.down && !victim.air && !victim.crouch && self.volumes.iter().any(|s| victim.hurt.iter().any(|h| impact(*s, *h).is_some()))
+        victim.health > 0 && !victim.invulnerable && !victim.down && !victim.air && victim.crouch == self.low && self.volumes.iter().any(|s| victim.hurt.iter().any(|h| impact(*s, *h).is_some()))
     }
 }
 
@@ -250,7 +252,7 @@ impl Fight {
         }
         let mut segments = f.attack_segments(&self.data);
         segments.extend(f.pair_segments(&self.data, &body.bones));
-        (!segments.is_empty()).then(|| Grab { name: m.anim.clone(), volumes: segments.into_iter().map(|(from, to)| Sweep { from: from / 1000.0, to: to / 1000.0, radius: 0.0 }).collect() })
+        (!segments.is_empty()).then(|| Grab { low: false, name: m.anim.clone(), volumes: segments.into_iter().map(|(from, to)| Sweep { from: from / 1000.0, to: to / 1000.0, radius: 0.0 }).collect() })
     }
 
     pub fn crossover_begin_throw(&mut self, other: &View) {
@@ -563,9 +565,13 @@ mod tests {
 
     #[test]
     fn standing_grabs_bypass_guard_but_miss_crouch_air_and_invulnerability() {
-        let grab = Grab { name: "grab".into(), volumes: vec![Sweep { from: Vec3::new(-1.0, 1.0, 0.0), to: Vec3::new(1.0, 1.0, 0.0), radius: 0.0 }] };
+        let grab = Grab { low: false, name: "grab".into(), volumes: vec![Sweep { from: Vec3::new(-1.0, 1.0, 0.0), to: Vec3::new(1.0, 1.0, 0.0), radius: 0.0 }] };
         let standing = View { health: 10000, guard: true, hurt: vec![Sweep { from: Vec3::Y, to: Vec3::Y, radius: 0.2 }], ..Default::default() };
         assert!(grab.touches(&standing));
+        let low = Grab { low: true, ..grab.clone() };
+        assert!(!low.touches(&standing));
+        assert!(low.touches(&View { crouch: true, ..standing.clone() }));
+        assert!(!low.touches(&View { crouch: true, air: true, ..standing.clone() }));
         for victim in [
             View { crouch: true, ..standing.clone() },
             View { air: true, ..standing.clone() },

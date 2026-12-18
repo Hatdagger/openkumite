@@ -20,6 +20,7 @@ struct Plan {
     range: u16,
     startup: u8,
     first: Option<usize>,
+    low_grab: bool,
     stance: Option<usize>,
 }
 
@@ -135,7 +136,7 @@ impl<'a> Programs<'a> {
     }
 }
 impl Library {
-    pub fn read(bytes: &[u8], commands: &super::commands::Commands, strikes: &[Attack]) -> Result<Self> {
+    pub fn read(bytes: &[u8], commands: &super::commands::Commands, strikes: &[Attack], throws: &[super::grapple::Throw]) -> Result<Self> {
         let parts = sections(bytes);
         let programs = Programs::read(&parts)?;
         let weights = parts.get(4).filter(|p| p.len() == 14 * WIDTH * 2).context("missing CPU profiles")?;
@@ -175,7 +176,7 @@ impl Library {
                         }
                         let mut timed = vec![Pad::default(); delay];
                         timed.extend_from_slice(&inputs);
-                        plans.push(Plan { inputs: timed, weights, chance, range, startup: entry[47], first: Some(link.row), stance: Some(id) });
+                        plans.push(Plan { inputs: timed, weights, chance, range, startup: entry[47], first: Some(link.row), low_grab: false, stance: Some(id) });
                     }
                     continue;
                 }
@@ -193,7 +194,8 @@ impl Library {
                     }
                     Some(id)
                 };
-                plans.push(Plan { inputs, weights, chance, range, startup: entry[47], first, stance: None });
+                let low_grab = first.is_none() && super::grapple::Throw::resolve(throws, key).is_some_and(|id| throws[id].low);
+                plans.push(Plan { inputs, weights, chance, range, startup: entry[47], first, low_grab, stance: None });
             }
         }
         ensure!(plans.iter().any(|p| p.stance.is_none()), "no compatible CPU commands");
@@ -265,7 +267,11 @@ impl Brain {
                 return 0;
             }
             let Some(i) = plan.first else {
-                return if distance <= 1320 && target.action != Action::Crouch && !target.airborne() && !target.downed() { base * if target.action == Action::Guard { 5 } else { 1 } } else { 0 };
+                return if distance <= 1320 && (target.action == Action::Crouch) == plan.low_grab && !target.airborne() && !target.downed() {
+                    base * if target.action == Action::Guard { 5 } else { 1 }
+                } else {
+                    0
+                };
             };
             let h = &actor.style.strikes[i];
             if (target.action == Action::Crouch && h.level == Level::High) || !h.blow.accepts(target) {

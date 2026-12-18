@@ -267,6 +267,14 @@ impl Actor {
                 self.queue = None;
             }
         }
+        if let Action::Reach(i) = self.action
+            && let Some(link) = self.style.throws[i].release
+            && link.matches(self.frame, key, &self.input, distance)
+        {
+            let at = self.frame;
+            self.set(Action::Reach(link.row));
+            self.frame = at.min(self.clip().ticks - 1);
+        }
         if let Action::Jump(i) = self.action {
             if self.frame <= 23
                 && let Some(k) = key

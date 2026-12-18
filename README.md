@@ -570,7 +570,7 @@ profiles with measured poses across all nine Cross-fight games and marks gaps in
 Use [Game data](#assets) to convert the fighters’ games and the arena pack into one asset folder.
 **Game data → Unlock All Characters** defaults to **On** for every game.
 Turn it off to use each game's existing progression rules where available.
-[Soulcalibur II](docs/crossover.md#soulcalibur-ii) adds 24 roster slots and 41 arena records.
+[Soulcalibur II](docs/crossover.md#soulcalibur-ii) adds 24 roster slots and 41 arena records. Astaroth and Berserker can use low throws against a crouching opponent.
 Tobal 2 adds up to 200 fighters and 15 battle arenas to [Cross-fight](docs/crossover.md#tobal-2).
 Choose **Cross-fight** on the Game data screen. Two to four local players can browse fighters
 and outfits at the same time. Press **Start** on an extra controller during fighter select to join.

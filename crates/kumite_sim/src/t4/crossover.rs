@@ -244,6 +244,7 @@ impl Fighter {
         }
         let world = |p: [i32; 3]| Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32) / 1000.0 + Vec3::Y * floor;
         Some(crate::crossover::Grab {
+            low: false,
             name: format!("t4_{:04x}", l.motion_of(self.mv)),
             volumes: self.attack.iter().take(self.live.min(2)).map(|s| Sweep { from: world([s[0], s[1], s[2]]), to: world([s[3], s[4], s[5]]), radius: 0.0 }).collect(),
         })

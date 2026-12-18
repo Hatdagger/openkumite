@@ -475,7 +475,7 @@ impl Style {
         );
         ensure!(commands.0.iter().take(3).map(|(k, _)| k.buttons).eq([1, 2, 4]), "missing primary strikes");
         let book = record(root, 1, FIGHTER_IDS[index] as usize)?;
-        let cpu = super::cpu::Library::read(&book, &commands, &strikes)?;
+        let cpu = super::cpu::Library::read(&book, &commands, &strikes, &throws)?;
         let guide = super::practice::guide(&book).unwrap_or_default();
         let defense = [clip(138)?, clip(146)?, clip(140)?, clip(147)?];
         let idle = clip(0)?;

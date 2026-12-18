@@ -45,7 +45,11 @@ impl Fight {
         {
             return None;
         }
-        Some(kumite_sim::crossover::Grab { name: f.mot.name.clone(), volumes: (0..26).filter(|i| f.atk & (1 << i) != 0).map(|i| Sweep { from: f.cur[i], to: f.acur[i], radius: f.r[i] }).collect() })
+        Some(kumite_sim::crossover::Grab {
+            low: false,
+            name: f.mot.name.clone(),
+            volumes: (0..26).filter(|i| f.atk & (1 << i) != 0).map(|i| Sweep { from: f.cur[i], to: f.acur[i], radius: f.r[i] }).collect(),
+        })
     }
 
     /// Slot one is the authored partner of the throw, not a separately running
