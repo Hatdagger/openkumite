@@ -201,7 +201,10 @@ enum Act {
     Import,
     ImportFolder,
     Update,
+    // (the desktops' rows)
+    #[cfg_attr(any(target_arch = "wasm32", target_os = "android"), allow(dead_code))]
     Portable,
+    #[cfg_attr(any(target_arch = "wasm32", target_os = "android"), allow(dead_code))]
     Export,
     Cancel,
     Details,
