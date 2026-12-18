@@ -30,6 +30,9 @@ import java.util.zip.ZipInputStream;
  * the system bars hidden (immersive full screen).
  */
 public class OpenKumiteActivity extends NativeActivity {
+    /** NativeActivity waits for the native event loop to finish inside super.onDestroy(). */
+    public volatile boolean destroying;
+
     /** The copy, read by android.rs: 0 none, 1 copying, 2 done, 3 failed (importError says why). */
     public volatile int importState;
     /** Bytes copied of all (a .zip: of the .zip read). */
@@ -48,6 +51,12 @@ public class OpenKumiteActivity extends NativeActivity {
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         immersive();
+    }
+
+    @Override
+    protected void onDestroy() {
+        destroying = true;
+        super.onDestroy();
     }
 
     @Override

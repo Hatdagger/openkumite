@@ -21,7 +21,15 @@ mkdir -p "$tmp/res/mipmap" "$tmp/apk/lib/arm64-v8a" "$target/android"
 cp packaging/web/icon-192.png "$tmp/res/mipmap/icon.png"
 cp "$target/aarch64-linux-android/release/libopenkumite.so" "$tmp/apk/lib/arm64-v8a/"
 "$tools/aapt2" compile --dir "$tmp/res" -o "$tmp/res.zip"
-"$tools/aapt2" link -o "$tmp/base.apk" --manifest packaging/android/AndroidManifest.xml -I "$platform" -R "$tmp/res.zip"
+manifest=packaging/android/AndroidManifest.xml
+# aapt2 before 36 cannot parse allKnown. Name the flags those tools support.
+case "${tools##*/}" in
+    3[0-5].*|[12]*)
+        sed 's/"allKnown"/"orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection|touchscreen|mcc|mnc|colorMode"/' "$manifest" > "$tmp/AndroidManifest.xml"
+        manifest="$tmp/AndroidManifest.xml"
+        ;;
+esac
+"$tools/aapt2" link -o "$tmp/base.apk" --manifest "$manifest" -I "$platform" -R "$tmp/res.zip"
 javac -nowarn --release 17 -classpath "$platform" -d "$tmp/classes" packaging/android/OpenKumiteActivity.java
 "$tools/d8" --min-api 26 --lib "$platform" --output "$tmp/apk" $(find "$tmp/classes" -name '*.class')
 (cd "$tmp/apk" && zip -q -r ../base.apk lib classes.dex)

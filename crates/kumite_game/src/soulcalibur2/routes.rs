@@ -448,7 +448,7 @@ mod tests {
             }
             assert!(seen, "row {expected}");
             if first == 3 {
-                assert_eq!(damage, [23, 42]);
+                assert_eq!(damage, [23, 29]);
             } else {
                 assert!(damage.is_empty());
             }

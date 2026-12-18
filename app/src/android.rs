@@ -40,7 +40,7 @@ fn android_main(android: AndroidApp) {
     // (a copy cut off when the process ended: nothing copies it now)
     let _ = std::fs::remove_dir_all(files.join("assets.part"));
     let _ = std::fs::remove_dir_all(files.join("import.part"));
-    let mut root = Root { now: Now::Data(Box::new(Data::new(&files, None, None))), android: android.clone(), files };
+    let mut root = Root { now: Now::Data(Box::new(Data::new(&files, None, None))), android: android.clone(), suspended: true, files };
     let data = root.files.join("assets");
     let state = crate::packs::activate(&data);
     if state.ready() {
@@ -147,6 +147,7 @@ pub fn top_buttons(ctx: &egui::Context, with_data: bool) -> Option<TopButton> {
 
 struct Root {
     android: AndroidApp,
+    suspended: bool,
     /// The app's external files folder: assets/ (and assets.part/ while a copy goes).
     files: PathBuf,
     now: Now,
@@ -220,6 +221,7 @@ impl Root {
 
 impl ApplicationHandler for Root {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        self.suspended = false;
         match &mut self.now {
             Now::Game(app) => app.resumed(event_loop),
             Now::Cross(app, _) => app.resumed(event_loop),
@@ -228,6 +230,7 @@ impl ApplicationHandler for Root {
     }
 
     fn suspended(&mut self, event_loop: &ActiveEventLoop) {
+        self.suspended = true;
         match &mut self.now {
             Now::Game(app) => app.suspended(event_loop),
             Now::Cross(app, _) => app.suspended(event_loop),
@@ -254,6 +257,14 @@ impl ApplicationHandler for Root {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        // winit 0.30 wakes for Destroy but leaves the event loop running. NativeActivity
+        // waits for android_main to return, so do not sleep again after onDestroy starts.
+        // A temporary loss of the surface (Home, file picker) must remain resumable.
+        if self.suspended && java(&self.android, |env, a| env.get_field(a, jni_str!("destroying"), jni_sig!("Z"))?.z()) == Some(true) {
+            log::info!("Android activity destroyed, leaving native event loop");
+            event_loop.exit();
+            return;
+        }
         match &mut self.now {
             Now::Game(app) => app.about_to_wait(event_loop),
             Now::Cross(app, _) => app.about_to_wait(event_loop),

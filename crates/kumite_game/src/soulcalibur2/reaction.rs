@@ -380,7 +380,7 @@ mod tests {
             (4, 2, 245, 286, 23),
             (1, 3, 246, 213, 21),
             (2, 3, 247, 269, 33),
-            (3, 5, 307, 269, 65),
+            (3, 5, 307, 269, 52),
             (1, 1, 330, 286, 42),
         ] {
             f.reset();
@@ -416,6 +416,7 @@ mod tests {
                 }
                 307 => {
                     assert_eq!(events, [(307, 269), (308, JUGGLE)]);
+                    assert_eq!((f.last_damage, f.last_percent), (29, 70));
                     assert!((peak - 3.145).abs() < 0.05);
                     assert!((touchdown.unwrap() - 1.043).abs() < 0.06);
                 }

@@ -231,6 +231,8 @@ pub struct Attack {
     pub end: usize,
     pub damage: i32,
     pub duration: usize,
+    pub(super) recover_at: usize,
+    pub(super) jump_kick: bool,
     pub mask: u32,
     pub level: Level,
 }
@@ -381,7 +383,10 @@ impl Style {
             todo.extend(links.iter().map(|l| l.row));
             indices[row] = Some(strikes.len());
             let blow = hits.get(hit * 96..hit * 96 + 96).map(super::reaction::Blow::read).unwrap_or_default();
-            strikes.push(Attack { blow, row, links, next: next.map(Action::Strike), clip: animation, start, end: end.min(duration), damage, duration, mask, level });
+            let recover_at = duration.saturating_sub(scripts.recovery(row)?).max(end + 1);
+            let jump_kick =
+                selectors.iter().any(|(k, target)| *target == row && k.buttons == 4 && k.direction >= 7 && matches!(k.motion, super::commands::Motion::Standing | super::commands::Motion::LateJump));
+            strikes.push(Attack { blow, row, recover_at, jump_kick, links, next: next.map(Action::Strike), clip: animation, start, end: end.min(duration), damage, duration, mask, level });
         }
         let durations: Vec<_> = strikes.iter().map(|s| s.duration).collect();
         for hit in &mut strikes {

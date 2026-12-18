@@ -325,7 +325,11 @@ impl Actor {
             self.frame = 0;
         }
         let locked = match self.action {
-            Action::Strike(i) => self.frame < self.style.strikes[i].duration,
+            Action::Strike(i) => {
+                let hit = &self.style.strikes[i];
+                let can_interrupt = self.landed && self.queue.is_some() && self.follow.is_none() && hit.next.is_none();
+                self.frame < if can_interrupt { hit.recover_at } else { hit.duration }
+            }
             Action::Hurt | Action::Jump(_) | Action::Reach(_) => self.frame < self.clip().ticks,
             Action::Repel | Action::Parry => self.frame < self.clip().ticks.clamp(14, 36),
             Action::Recover => self.frame < 14,
@@ -434,6 +438,7 @@ pub struct Fight {
     pub training: bool,
     pub mission: Option<master::Challenge>,
     pub last_damage: i32,
+    pub last_percent: u8,
     pub combo_damage: i32,
     pub finished: usize,
     arena: Arc<arena::Arena>,
@@ -472,6 +477,7 @@ impl Fight {
             training: false,
             mission: None,
             last_damage: 0,
+            last_percent: 100,
             combo_damage: 0,
             finished: 0,
             arena: Arc::new(arena),
@@ -510,6 +516,7 @@ impl Fight {
         self.reset_cpu();
         self.time = 0;
         self.last_damage = 0;
+        self.last_percent = 100;
         self.combo_damage = 0;
         self.impacts = [None, None];
         self.result = None;
@@ -549,6 +556,9 @@ impl Fight {
             actor.elevation = elevation;
         }
         Ok(())
+    }
+    pub fn time_limit(&self) -> usize {
+        self.mission.as_ref().map_or(LIMIT, |rule| rule.limit)
     }
     pub fn step(&mut self, input: [Pad; 2]) {
         // Tick through hit stop and the post-KO hold. Pause skips step entirely.
@@ -677,7 +687,12 @@ impl Fight {
         let mut capture = None;
         let trade = contacts.iter().all(Option::is_some);
         for (i, contact) in contacts.into_iter().enumerate() {
-            let Some((blow, counter, hit)) = contact else { continue };
+            let Some((blow, counter, mut hit)) = contact else { continue };
+            // The Practice HUD reports 70% for a strike that catches a
+            // launched opponent. Round once before scoring and applying HP.
+            let target = &self.actors[1 - i];
+            let percent = if !hit.guarded && !hit.deflected && target.action == Action::Hurt && target.airborne() { 70 } else { 100 };
+            hit.damage = (hit.damage * i32::from(percent) + 50) / 100;
             let (damage, guard) = (hit.damage, hit.guarded);
             self.actors[i].landed = true;
             if hit.deflected {
@@ -702,6 +717,7 @@ impl Fight {
             if !guard {
                 if self.training && i == 0 {
                     self.last_damage = damage;
+                    self.last_percent = percent;
                     self.combo_damage = if defender.action == Action::Hurt { self.combo_damage.saturating_add(damage) } else { damage };
                 }
                 defender.life = (defender.life - damage).max(0);
@@ -744,7 +760,7 @@ impl Fight {
                 }
             }
         }
-        if !self.training && (self.time >= LIMIT || self.actors.iter().any(|p| p.life == 0)) {
+        if !self.training && (self.time >= self.time_limit() || self.actors.iter().any(|p| p.life == 0)) {
             let winner = match self.actors[0].life.cmp(&self.actors[1].life) {
                 std::cmp::Ordering::Greater => 0,
                 std::cmp::Ordering::Less => 1,

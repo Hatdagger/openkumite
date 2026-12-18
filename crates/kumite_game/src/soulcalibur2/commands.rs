@@ -150,6 +150,18 @@ impl<'a> Scripts<'a> {
         Ok([rows(0xe8), rows(0xe9)])
     }
 
+    // The entry block writes the interruptible tail to local 5. In
+    // Practice, row 247 runs for 58 frames unchallenged, but accepts the
+    // next attack at frame 45 (58 - 13) when an input is buffered.
+    pub fn recovery(&self, row: usize) -> Result<usize> {
+        let code = self.get(row)?;
+        if code.len() < 12 || code[3..10] != [0x8b, 0, 0x10, 0xa5, 1, 1, 0x28] {
+            return Ok(0);
+        }
+        let Some(entry) = code.get(12..be(code, 10)) else { return Ok(0) };
+        Ok(entry.windows(6).find(|v| v[0] == 0x89 && v[3..] == [0x19, 0, 5]).map_or(0, |v| be(v, 1)))
+    }
+
     pub fn followups(&self, row: usize, routable: usize, stance: bool) -> Result<(Vec<routes::Link>, Option<usize>)> {
         let code = self.get(row)?;
         let mut links: Vec<_> = routes::links(code, stance).collect();

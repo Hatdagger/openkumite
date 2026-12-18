@@ -12,9 +12,11 @@
     <application android:label="OpenKumite" android:icon="@mipmap/icon"
         android:extractNativeLibs="true" android:isGame="true" android:appCategory="game"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen">
+        <!-- The native renderer handles resizing. Recreating the activity for Android
+             resource overlays would discard a running match. -->
         <activity android:name=".OpenKumiteActivity" android:exported="true" android:launchMode="singleTask"
             android:screenOrientation="sensorLandscape"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density">
+            android:configChanges="allKnown">
             <meta-data android:name="android.app.lib_name" android:value="openkumite" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

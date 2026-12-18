@@ -80,6 +80,7 @@ struct Volume {
 
 #[derive(Clone)]
 pub(super) struct Pose {
+    boot: Vec3,
     body: Vec<Mat4>,
     weapon: Vec<Mat4>,
 }
@@ -96,7 +97,11 @@ impl Pose {
                 weapon.push(m);
             }
         }
-        Some(Self { body, weapon })
+        // In US Practice the early jumping kick reaches at 1.785 m
+        // but whiffs at 1.862 m. For that discipline extend the foot
+        // sphere to the toe along the committed heading, never sideways.
+        let boot = if armed && actor.style.owner == 0 && matches!(actor.action,super::Action::Strike(i) if actor.style.strikes[i].jump_kick) { world.transform_vector3(Vec3::Z) } else { Vec3::ZERO };
+        Some(Self { body, weapon, boot })
     }
     fn place(&self, shape: Shape) -> Option<Volume> {
         let point = |p: Point| {
@@ -106,7 +111,11 @@ impl Pose {
         // Sword segments in the disc table are centre lines. Include the
         // edge in both native and mixed bouts (Mitsurugi 2A needs 26 mm).
         let radius = if shape.radius == 0. && shape.ends.iter().any(|p| p.bone >= 23) { 0.03 } else { shape.radius };
-        Some(Volume { ends: [point(shape.ends[0])?, point(shape.ends[1])?], radius })
+        let mut ends = [point(shape.ends[0])?, point(shape.ends[1])?];
+        if matches!(shape.ends[0].bone, 17 | 21) && shape.radius > 0. {
+            ends[1] += self.boot * radius;
+        }
+        Some(Volume { ends, radius })
     }
 }
 

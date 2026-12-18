@@ -288,7 +288,8 @@ impl Brain {
         let mut count = 0;
         for l in &strike.links {
             if !matches!(l.trigger, Trigger::Press | Trigger::Hold)
-                || l.button >= 8
+                || l.button > 15
+                || (l.button & 8 != 0 && !l.grab)
                 || l.button == 0
                 || !(l.from..=l.until).contains(&(actor.frame + 1))
                 || l.distance.is_some_and(|(a, b)| !(a..=b).contains(&distance))
@@ -376,8 +377,11 @@ impl Fight {
         if self.result.is_some() || self.freeze > 0 {
             return idle;
         }
-        if self.pair.is_some() {
+        if let Some(pair) = &self.pair {
             brain.playing = None;
+            if let Some(pad) = pair.continuation(i, me, brain.seed, profile) {
+                return pad;
+            }
             // A single delayed attempt, never an input on every frame.
             if let Some((tick, button)) = escape
                 && tick == 6 - profile / 2

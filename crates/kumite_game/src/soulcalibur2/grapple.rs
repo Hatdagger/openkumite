@@ -274,6 +274,31 @@ pub(super) struct Pair {
     total: i32,
 }
 impl Pair {
+    // Pick a route from the attacker's existing RNG state, which is stable
+    // during capture. Feed its relative directions through Follow::read, so
+    // the CPU has exactly the same timing and break windows as a controller.
+    pub(super) fn continuation(&self, seat: usize, actor: &super::Actor, seed: u32, profile: usize) -> Option<Pad> {
+        if self.attacker != seat || self.follow.pending.is_some() || seed % 100 >= 10 + 10 * profile as u32 {
+            return None;
+        }
+        let chains = &actor.style.throws[self.kind].chains;
+        if chains.is_empty() {
+            return None;
+        }
+        let chain = &chains[(seed as usize / 100) % chains.len()];
+        let end = chain.from.max(chain.dirs.len());
+        if end > chain.until {
+            return None;
+        }
+        let index = self.tick.checked_sub(end + 1 - chain.dirs.len())?;
+        let &dir = chain.dirs.get(index)?;
+        let mut pad =
+            Pad { left: matches!(dir, 1 | 4 | 7), right: matches!(dir, 3 | 6 | 9), down: dir <= 3, up: dir >= 7, buttons: if self.tick == end { chain.buttons } else { 0 }, ..Default::default() };
+        if -self.yaw.sin() < 0. {
+            std::mem::swap(&mut pad.left, &mut pad.right);
+        }
+        Some(pad)
+    }
     pub(super) fn hash_fields(&self) -> impl std::hash::Hash {
         (self.attacker, self.kind, self.escape, self.yaw.to_bits(), self.origin.to_array().map(f32::to_bits), self.tick, self.total, self.follow.clone())
     }
@@ -449,6 +474,7 @@ impl Fight {
             let victim = &mut self.actors[1 - i];
             if self.training && i == 0 {
                 self.last_damage = damage;
+                self.last_percent = 100;
                 self.combo_damage = pair.total;
             }
             victim.life = (victim.life - damage).max(0);
@@ -665,6 +691,9 @@ mod tests {
             assert_eq!(list[c.kind].row, expected);
             f.start_pair(0, id, 0, 0);
             let mut missed = f.clone();
+            let mut cpu = f.clone();
+            cpu.cpu_profile(9);
+            let mut replay = cpu.clone();
             for tick in 1..=c.switch {
                 let mut pad = Pad::default();
                 if tick > c.from
@@ -679,10 +708,17 @@ mod tests {
                 }
                 f.step([pad, Pad::default()]);
                 missed.step(Default::default());
+                let p = cpu.cpu(0);
+                let q = replay.cpu(0);
+                cpu.step([p, Pad::default()]);
+                replay.step([q, Pad::default()]);
             }
             assert_eq!(f.pair.as_ref().map(|p| p.kind), Some(c.kind), "slot {slot} row {row}");
             assert!(f.actors.iter().all(|a| a.paired.is_some() && a.frame == 0));
             assert_ne!(missed.pair.as_ref().map(|p| p.kind), Some(c.kind));
+            let next = cpu.pair.as_ref().unwrap().kind;
+            assert_ne!(next, id, "CPU failed to chain slot {slot} row {row}");
+            assert_eq!(replay.pair.as_ref().unwrap().kind, next);
         }
         Ok(())
     }

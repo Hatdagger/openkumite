@@ -17,6 +17,7 @@ struct Suite {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Case {
+    fighters: Option<[usize; 2]>,
     name: String,
     distance: f32,
     // Duration, physical keypad direction and bitmask for each player.
@@ -91,14 +92,25 @@ fn compare(mut f: Fight, frames: usize, c: Case) -> Result<bool> {
 }
 fn main() -> Result<()> {
     let file = std::env::args_os().nth(1).map(std::fs::read).transpose()?;
-    let suite: Suite = serde_json::from_slice(file.as_deref().unwrap_or(include_bytes!("sc2_us.json")))?;
-    ensure!((1..=36000).contains(&suite.frames) && !suite.cases.is_empty(), "invalid comparison suite");
     let root = PathBuf::from(std::env::var_os("OK_SC2").context("set OK_SC2 to the private US export")?);
-    let fight = Fight::on_stage(&root, suite.fighters, suite.arena)?;
+    let defaults = [include_bytes!("sc2_us.json").as_slice(), include_bytes!("sc2_starters.json").as_slice()];
     let mut failed = 0;
-    for c in suite.cases {
-        failed += usize::from(!compare(fight.clone(), suite.frames, c)?);
+    let mut total = 0;
+    for bytes in file.as_deref().map_or_else(|| defaults.to_vec(), |b| vec![b]) {
+        let suite: Suite = serde_json::from_slice(bytes)?;
+        ensure!((1..=36000).contains(&suite.frames) && !suite.cases.is_empty(), "invalid comparison suite");
+        let mut previous = None;
+        for c in suite.cases {
+            let pair = c.fighters.unwrap_or(suite.fighters);
+            if !matches!(&previous,Some((old,_)) if *old == pair) {
+                previous = Some((pair, Fight::on_stage(&root, pair, suite.arena)?));
+            }
+            let (_, fight) = previous.as_ref().context("missing comparison pair")?;
+            total += 1;
+            failed += usize::from(!compare(fight.clone(), suite.frames, c)?);
+        }
     }
+    println!("{} of {total} measurements matched", total - failed);
     ensure!(failed == 0, "{failed} comparisons failed");
     Ok(())
 }

@@ -48,6 +48,9 @@ impl Cut {
         let take = self.take % actor.style.entrances.len().max(1);
         let (turn, pitch) = match (self.shot, actor.style.owner, take) {
             (Shot::Entrance(_), 0, 0) => (0.18 + 0.65 * progress, -0.31 + 0.62 * progress),
+            // Taki lands facing across the stage before turning away.
+            // Travel around the outside of her sword arm on the first take.
+            (Shot::Entrance(_), 2, 0) => (1.42 + 1.04 * progress, -0.22 + 0.27 * progress),
             (Shot::Entrance(_), 2, 2) => (1.15 - 0.32 * progress, 0.01 + 0.26 * progress),
             (Shot::Entrance(_), 8, 0) => (0.89 - 0.58 * progress, -0.35 + 0.06 * progress),
             _ => (0.49 + progress * 0.76, 0.07 - 0.14 * progress),

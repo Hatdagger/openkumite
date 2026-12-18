@@ -1,7 +1,7 @@
 use super::{data, portrait, Game, Mode, Screen, Series, STAGES};
 use anyhow::{Context, Result};
 use egui::{pos2, vec2, Align2, Color32 as C, ColorImage, FontId, Painter, Rect, TextureHandle, TextureOptions};
-use kumite_game::soulcalibur2::{data::Level, Fight, Impact, LIFE, LIMIT};
+use kumite_game::soulcalibur2::{data::Level, Fight, Impact, LIFE};
 use ok_soulcalibur2_converter::{archive::sections, portrait_slot, texture};
 use std::{collections::BTreeMap, path::Path};
 
@@ -115,7 +115,7 @@ fn battle(p: &Painter, screen: Rect, fight: &Fight, art: &[TextureHandle], run: 
         image(0, [0., 0., 100., 42.], side(outside - 100., outside, 27., 69.), right);
         image(0, [100., 0., 220., 42.], side(98., outside - 100., 27., 69.), right);
         image(0, [220., 0., 264., 42.], side(54., 98., 27., 69.), right);
-        let ratio = (actor.life as f32 / LIFE as f32).clamp(0., 1.);
+        let ratio = (actor.life as f32 / fight.mission.as_ref().map_or(LIFE, |m| m.max_life[id]) as f32).clamp(0., 1.);
         if ratio > 0. {
             image(if ratio <= 0.25 { 3 } else { 2 }, [1., 0., 14., 16.], side(57., 57. + (outside - 68.) * ratio, 30., 47.), right);
         }
@@ -131,7 +131,7 @@ fn battle(p: &Painter, screen: Rect, fight: &Fight, art: &[TextureHandle], run: 
         }
     }
     image(1, [0., 0., 136., 62.], [-68., 9., 68., 71.], false);
-    text(p, at(0., 39.), 39. * s, &format!("{:02}", LIMIT.saturating_sub(fight.time).div_ceil(60)), C::from_rgb(215, 230, 255));
+    text(p, at(0., 39.), 39. * s, &format!("{:02}", fight.time_limit().saturating_sub(fight.time).div_ceil(60)), C::from_rgb(215, 230, 255));
     let inset = if crate::hud::touch_controls() { (half * 0.46).min(201.) } else { 140. };
     text(p, at(half - inset, 14.), 17. * s, mode.label(), C::WHITE);
     let desc = match mode {
@@ -163,7 +163,7 @@ fn practice(p: &Painter, screen: Rect, fight: &Fight, training: &super::practice
     label(left + 6., 37., 17., "ATTACK DATA", C::YELLOW);
     // Practice currently applies the full damage in the attack table.
     label(left + 6., 56., 16., "DAMAGE :", cyan);
-    label(left + 96., 56., 16., &format!("{}   (100%)", fight.last_damage), C::WHITE);
+    label(left + 96., 56., 16., &format!("{}   ({}%)", fight.last_damage, fight.last_percent), C::WHITE);
     label(left + 6., 74., 16., "TOTAL :", cyan);
     label(left + 96., 74., 16., &fight.combo_damage.to_string(), C::WHITE);
     label(half - 193., 14., 18., "P R A C T I C E", C::WHITE);
@@ -304,10 +304,12 @@ pub fn paint(game: &mut Game, ctx: &egui::Context) -> Result<()> {
                     format!("{} COMBO HITS    {}", if m.wall_goal() { "WALL" } else { "AIR" }, m.goal_hits)
                 } else if m.id % 58 == 3 {
                     format!("{} / 20 HITS", m.hits)
-                } else if m.id % 58 == 10 || m.id == 91 {
+                } else if m.id == 91 {
+                    "STAY ON YOUR FEET".into()
+                } else if m.id % 58 == 10 {
                     format!("BOMB    P{}", m.bomb + 1)
                 } else {
-                    format!("BATTLE  {} / {}", game.campaign.wave + 1, kumite_game::soulcalibur2::master::waves(m.id))
+                    format!("BATTLE  {} / {}", game.campaign.wave + 1, game.campaign.encounter().battles.len())
                 };
                 label(640., 131., 22., &hint, GOLD);
             }
@@ -340,7 +342,7 @@ pub fn paint(game: &mut Game, ctx: &egui::Context) -> Result<()> {
                 "DRAW"
             } else if fight.ring_out[1 - winner] {
                 "RING OUT"
-            } else if fight.time >= LIMIT {
+            } else if fight.time >= fight.time_limit() {
                 "TIME UP"
             } else {
                 "K.O."
@@ -415,7 +417,7 @@ pub fn paint(game: &mut Game, ctx: &egui::Context) -> Result<()> {
             }
         }
         Screen::Master => {
-            use kumite_game::soulcalibur2::master::{chapter, number, price, PLACES};
+            use kumite_game::soulcalibur2::master::{chapter, number, offer, PLACES};
             let c = &game.campaign;
             let hero = game.picks[0];
             let profile = &c.profile;
@@ -434,8 +436,10 @@ pub fn paint(game: &mut Game, ctx: &egui::Context) -> Result<()> {
                         "EQUIPPED".into()
                     } else if profile.owned(hero, i) {
                         "OWNED".into()
+                    } else if let Some(price) = offer(id, hero, i) {
+                        format!("{price} G")
                     } else {
-                        format!("{} G", price(i))
+                        "NOT SOLD HERE".into()
                     };
                     let selected = c.item == i;
                     p.rect_filled(rect(x, y, 458., 53.), 2., if selected { C::from_rgb(38, 75, 132) } else { EDGE });
@@ -443,6 +447,55 @@ pub fn paint(game: &mut Game, ctx: &egui::Context) -> Result<()> {
                     label(x, y + 11., 15., &status, GOLD);
                 }
                 label(640., 636., 20., "START    BUY / EQUIP           BACK    RETURN", C::WHITE);
+            } else if let (Some(run), Some(dungeon)) = (&c.run, &c.book.missions[id].dungeon) {
+                use kumite_game::soulcalibur2::master::WIDTH;
+                let point = |i: usize| (308. + (i % WIDTH) as f32 * 47., 193. + (i / WIDTH) as f32 * 38.);
+                for (i, room) in dungeon.rooms.iter().enumerate() {
+                    if room.is_none() {
+                        continue;
+                    }
+                    let (x, y) = point(i);
+                    if dungeon.neighbor(i, 1, 0).is_some() {
+                        p.rect_filled(rect(x + 23.5, y, 47., 4.), 0., EDGE);
+                    }
+                    if dungeon.neighbor(i, 0, 1).is_some() {
+                        p.rect_filled(rect(x, y + 19., 4., 38.), 0., EDGE);
+                    }
+                }
+                for (i, room) in dungeon.rooms.iter().enumerate() {
+                    if room.is_none() {
+                        continue;
+                    }
+                    let (x, y) = point(i);
+                    let cleared = run.visited & (1 << i) != 0;
+                    let (color, mark) = if run.position == i {
+                        (TEAM[0], "P1")
+                    } else if dungeon.boss == i {
+                        (TEAM[1], "B")
+                    } else if cleared {
+                        (C::from_rgb(33, 107, 89), "·")
+                    } else {
+                        (EDGE, "?")
+                    };
+                    if run.cursor == i {
+                        p.rect_filled(rect(x, y, 41., 35.), 3., GOLD);
+                    }
+                    p.rect_filled(rect(x, y, 35., 29.), 2., color);
+                    label(x, y, 16., mark, C::WHITE);
+                }
+                label(851., 214., 26., &c.book.map[16 + id % PLACES], GOLD);
+                label(851., 266., 21., &format!("LIFE  {}%       ROOMS  {}", 100 * c.life / LIFE, run.visited.count_ones() - 1), C::WHITE);
+                label(851., 301., 20., &format!("{} EXP      {} GOLD", run.xp, run.gold), C::WHITE);
+                label(851., 377., 20., "B   BOSS        ?   UNEXPLORED", GOLD);
+                if run.position != run.cursor {
+                    let b = c.encounter().battles[0];
+                    let slot = b.opponent(hero, id * 7 + run.cursor);
+                    label(851., 452., 28., &game.names[slot], C::WHITE);
+                    label(851., 488., 19., &format!("{} BATTLES", c.encounter().battles.len()), GOLD);
+                } else {
+                    label(851., 452., 19., "CHOOSE AN ADJACENT ROOM", C::WHITE);
+                }
+                label(640., 636., 20., "D-PAD    MOVE         START    FIGHT         BACK    LEAVE DUNGEON", C::WHITE);
             } else {
                 let prefix = if id >= PLACES { "EXTRA MISSION" } else { "MISSION" };
                 label(640., 199., 26., &format!("{}    ·    {}", c.book.map[n], c.book.titles[n]), GOLD);
@@ -455,7 +508,9 @@ pub fn paint(game: &mut Game, ctx: &egui::Context) -> Result<()> {
                 }
                 let completed = (0..2 * PLACES).filter(|&i| profile.done(i)).count();
                 label(640., 528., 20., &format!("{completed} / {}   MISSIONS COMPLETE", 2 * PLACES), C::WHITE);
-                label(640., 636., 20., "START    FIGHT         A    SHOP         BACK    FIGHTER", C::WHITE);
+                let hint =
+                    if c.book.missions[id].dungeon.is_some() { "START    ENTER DUNGEON         A    SHOP         BACK    FIGHTER" } else { "START    FIGHT         A    SHOP         BACK    FIGHTER" };
+                label(640., 636., 20., hint, C::WHITE);
             }
             label(640., 580., 20., &c.message, GOLD);
         }
