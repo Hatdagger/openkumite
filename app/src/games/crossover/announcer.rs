@@ -14,7 +14,10 @@ const KEY: u8 = 0xA0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Call {
     /// A round is about to start (`round` from 1, `last` the deciding round).
-    Ready { round: u32, last: bool },
+    Ready {
+        round: u32,
+        last: bool,
+    },
     Fight,
     /// The round's end as the shared rules read it.
     End(Announcement),
