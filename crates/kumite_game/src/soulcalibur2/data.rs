@@ -264,6 +264,7 @@ pub struct Style {
     pub(super) throws: Vec<super::grapple::Throw>,
     pub(super) turned: [usize; 12],
     pub(super) ground: Vec<super::ground::GroundMove>,
+    pub(super) floor_entries: Vec<super::ground::FloorEntry>,
     pub(super) jump: [Animation; 3],
     pub(super) defense: [Animation; 4],
 }
@@ -351,6 +352,8 @@ impl Style {
         let turned = scripts.turned(routable)?;
         todo.extend(turned);
         let mut ground = super::ground::GroundMove::read(&scripts, routable)?;
+        let mut floor_entries = super::ground::FloorEntry::read(&scripts, routable, &selectors)?;
+        todo.extend(floor_entries.iter().map(|m| m.attack));
         todo.extend(ground.iter().map(|m| m.attack));
         // Only decode reachable attacks. Stance, helper and reaction rows
         // share the table, but are not standalone player commands.
@@ -477,6 +480,9 @@ impl Style {
                 false
             }
         });
+        for m in &mut floor_entries {
+            m.attack = indices[m.attack].context("missing floor strike")?;
+        }
         let turned = turned.map(|row| indices.get(row).copied().flatten());
         ensure!(turned.iter().all(Option::is_some), "missing turning attack");
         let turned = turned.map(Option::unwrap);
@@ -536,6 +542,7 @@ impl Style {
             cpu,
             guide,
             ground,
+            floor_entries,
             turned,
             jump: [clip(35)?, clip(36)?, clip(37)?],
             defense,

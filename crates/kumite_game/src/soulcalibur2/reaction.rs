@@ -139,6 +139,8 @@ pub(super) struct ResponseState {
     floor: bool,
     pub(super) wall: bool,
     pub chain: u8,
+    // Practice can delay automatic recovery. An explicit input still wins.
+    pub(super) wait: u8,
 }
 impl ResponseState {
     fn rising_arc(&self) -> bool {
@@ -165,7 +167,7 @@ impl ResponseState {
         }
     }
     pub(super) fn hash_fields(&self) -> impl std::hash::Hash {
-        (self.row, self.guard, self.drift.to_array().map(f32::to_bits), self.fall, self.height.to_bits(), self.velocity.to_bits(), self.spike, self.floor, self.wall, self.chain)
+        (self.row, self.guard, self.drift.to_array().map(f32::to_bits), self.fall, self.height.to_bits(), self.velocity.to_bits(), self.spike, self.floor, self.wall, self.chain, self.wait)
     }
 }
 pub(super) fn direction(facing: f32, away: Vec3) -> usize {
@@ -321,7 +323,7 @@ impl Actor {
         let Some(row) = self.response.row else { return false };
         if self.action == Action::Down {
             let roll = input.left != input.right;
-            if self.frame >= 18 || roll || input.buttons & 8 != 0 || input.up {
+            if self.frame >= 18.max(usize::from(self.response.wait)) || roll || input.buttons & 8 != 0 || input.up {
                 let back = if roll { (input.left && toward.x > 0.) || (input.right && toward.x < 0.) } else { false };
                 let side = super::ground::side(row);
                 let next = if roll { ROLL + side + usize::from(back) * 2 } else { RISE + side };

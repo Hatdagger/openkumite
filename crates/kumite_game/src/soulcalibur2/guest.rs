@@ -136,7 +136,7 @@ impl Guest {
         let pad = controller(pad);
         let d = other.position.with_y(0.) - p.position;
         let direction = d.try_normalize().unwrap_or(Vec3::X);
-        p.step_relative(pad, direction, (d.length() * 1000.) as u16, direction.dot(axis));
+        p.step_relative(pad, direction, (d.length() * 1000.) as u16, direction.dot(axis), other.down);
         p.sample_swing();
     }
     pub fn body(&self) -> Vec<Sweep> {

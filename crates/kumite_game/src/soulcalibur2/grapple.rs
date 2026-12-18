@@ -115,6 +115,7 @@ pub(super) struct Throw {
     // Some attacks switch into a paired animation only after a clean
     // short-range hit. They cannot be selected as a normal reach.
     capture: Option<Capture>,
+    floor: Option<super::ground::FloorCatch>,
     keys: Vec<Key>,
     escape: u8,
     pub(super) low: bool,
@@ -240,19 +241,37 @@ impl Throw {
         };
         let reach = |row| contact(row).filter(|r| half(r, 50).is_ok_and(|m| m & 0x80 != 0));
         let first = (0..actions.len()).find(|&j| reach(j).is_some()).context("missing throw reach")?;
-        let read = |start: usize, row: usize, keys: Vec<Key>, escape: u8| -> Result<Self> {
+        let read = |start: usize, row: usize, keys: Vec<Key>, escape: u8, floor: Option<super::ground::FloorCatch>| -> Result<Self> {
             let contact = contact(start).context("missing grab hit record")?;
             let mask = u32::from_le_bytes(contact[..4].try_into()?);
             let active = half(contact, 54)?..=half(contact, 56)?;
-            let id = half(&actions[row], 88)?.checked_sub(0x1000).context("throw power index")?;
+            let id = half(actions.get(row).context("invalid throw row")?, 88)?;
             let script = scripts.get(row)?;
-            let args = script.windows(12).find(|a| a[..4] == [0x8b, 0, 0x1a, 0x8b] && a[6] == 0x8b && a[9..] == [0x25, 3, 3]).context("missing paired animation")?;
+            let mut clips = script.windows(12).filter(|a| a[..4] == [0x8b, 0, 0x1a, 0x8b] && a[6] == 0x8b && a[9..] == [0x25, 3, 3]);
+            // Ground captures can branch on the victim's lying pose.
+            let args = if floor.is_some_and(|f| f.prone_side == 0) { clips.next_back() } else { clips.next() }.context("missing paired animation")?;
             let victim = u16::from_be_bytes([args[7], args[8]]) as usize;
             let pair = [load(half(moves, row * 96)?)?, load(victim)?];
-            let damage = amount_schedule(script, half(power, 2 * id)?)?;
+            let damage = if id == 0xffff && floor.is_some() {
+                // These pairs have no throw-power record. The initial
+                // strike already did damage. A later fixed event is optional.
+                script
+                    .windows(21)
+                    .filter_map(|w| {
+                        if w[..4] == [0x8b, 0, 8, 0x89] && w[6..10] == [0xa5, 1, 2, 0x28] && w[12..16] == [0x8b, 0, 0x25, 0x89] && w[18..] == [0x25, 3, 2] {
+                            let frame = usize::from(u16::from_be_bytes([w[4], w[5]]));
+                            let value = i32::from(u16::from_be_bytes([w[16], w[17]]));
+                            return (frame < pair[0].ticks && (1..=200).contains(&value)).then_some((frame, value));
+                        }
+                        None
+                    })
+                    .collect()
+            } else {
+                amount_schedule(script, half(power, 2 * id.checked_sub(0x1000).context("throw power index")?)?)?
+            };
             let reach = load(half(moves, start * 96)?)?;
             ensure!(!active.is_empty() && *active.end() < reach.ticks, "invalid grab window");
-            Ok(Self { release: None, low: half(contact, 50)? == 0x82, row, chains: Vec::new(), start, reach, mask, active, pair, damage, keys, escape, capture: None })
+            Ok(Self { release: None, low: half(contact, 50)? == 0x82, row, chains: Vec::new(), start, reach, mask, active, pair, damage, keys, escape, floor, capture: None })
         };
         let mut throws = Vec::new();
         // Order the shared pairs like reaction::direction (+X, -X, rear)
@@ -262,7 +281,7 @@ impl Throw {
         ensure!([left, right, rear] == [l, r, back], "inconsistent side throws");
         for (row, hand) in [(a, 0), (b, 1), (left, 0), (right, 0), (rear, 0)] {
             ensure!(row < actions.len(), "invalid throw destination");
-            throws.push(read(first + hand, row, Vec::new(), 1 << hand).with_context(|| format!("catch {row}"))?);
+            throws.push(read(first + hand, row, Vec::new(), 1 << hand, None).with_context(|| format!("catch {row}"))?);
         }
         // Command reaches dispatch the paired action via a local branch.
         // Keep keys for the same reach together and reject non-pair branches.
@@ -317,7 +336,7 @@ impl Throw {
                 |buttons| buttons & 2 != 0,
             );
             let escape = if b_grab { 2 } else { 1 };
-            let mut throw = read(start, row, keys, escape).with_context(|| format!("special {start} -> {row}"))?;
+            let mut throw = read(start, row, keys, escape, None).with_context(|| format!("special {start} -> {row}"))?;
             // Ivy's rising weapon strike has a normal damage window
             // plus a paired contact. In US Practice it strikes a standing
             // target (296 -> 157). Only catch an airborne defender.
@@ -344,10 +363,18 @@ impl Throw {
         // followed by its default. Leave other multi-way selectors alone.
         for start in 0..actions.len() {
             let Some(hit) = contact(start) else { continue };
-            if half(hit, 58)? == 0 || half(hit, 50)? & 0x80 != 0 {
+            if half(hit, 58)? == 0 {
                 continue;
             }
             let code = scripts.get(start)?;
+            if half(hit, 50)? & 0x20 != 0 {
+                for floor in super::ground::FloorCatch::read(code) {
+                    throws.push(read(start, floor.row, Vec::new(), 0, Some(floor)).with_context(|| format!("floor throw {start} -> {}", floor.row))?);
+                }
+            }
+            if half(hit, 50)? & 0x80 != 0 {
+                continue;
+            }
             let mut calls = code.windows(6).enumerate().filter_map(|(at, w)| {
                 if w[0] != 0x8b || w[3..] != [0x25, 7, 1] {
                     return None;
@@ -371,7 +398,7 @@ impl Throw {
             };
             for (target, condition) in std::iter::once((row, first)).chain(fallback) {
                 ensure!((1..=10000).contains(&condition.range), "invalid hit throw range");
-                let mut paired = read(start, target, Vec::new(), 0).with_context(|| format!("hit throw {start} -> {target}"))?;
+                let mut paired = read(start, target, Vec::new(), 0, None).with_context(|| format!("hit throw {start} -> {target}"))?;
                 paired.capture = Some(condition);
                 throws.push(paired);
             }
@@ -388,7 +415,7 @@ impl Throw {
                     id
                 } else {
                     let start = throws[n].start;
-                    let next = read(start, c.kind, Vec::new(), 0).with_context(|| format!("throw chain {row} to {}", c.kind))?;
+                    let next = read(start, c.kind, Vec::new(), 0, None).with_context(|| format!("throw chain {row} to {}", c.kind))?;
                     throws.push(next);
                     throws.len() - 1
                 };
@@ -407,7 +434,7 @@ impl Throw {
         }
     }
     pub(super) fn reach_for(&self, row: usize) -> bool {
-        self.start == row && self.capture.is_none()
+        self.start == row && self.capture.is_none() && self.floor.is_none()
     }
     pub(super) fn resolve(throws: &[Self], key: Key) -> Option<usize> {
         throws.iter().position(|t| t.keys.contains(&key)).or(match key.buttons {
@@ -521,7 +548,11 @@ impl Fight {
     pub(super) fn hit_throw(&self, i: usize, row: usize) -> Option<usize> {
         let target = &self.actors[1 - i];
         let to = target.position - self.actors[i].position;
-        if target.downed() || super::reaction::direction(target.yaw, to) != 0 {
+        if target.downed() {
+            let actor = &self.actors[i];
+            return actor.style.throws.iter().position(|t| t.start == row && t.floor.is_some_and(|c| c.matches(actor, target)));
+        }
+        if super::reaction::direction(target.yaw, to) != 0 {
             return None;
         }
         let actor = &self.actors[i];
@@ -670,6 +701,120 @@ impl Fight {
 mod tests {
     use super::super::LIFE;
     use super::*;
+    #[test]
+    #[ignore = "requires a US disc export in OK_SC2"]
+    fn burial_continues_the_knockdown_total() -> Result<()> {
+        let root = std::path::PathBuf::from(std::env::var_os("OK_SC2").unwrap());
+        let mut f = Fight::on_stage(&root, [11, 2], 20)?;
+        f.training = true;
+        for reverse in [false, true] {
+            f.reset();
+            f.practice_distance(1.35)?;
+            if reverse {
+                for a in &mut f.actors {
+                    a.position.x *= -1.;
+                    a.yaw += std::f32::consts::PI;
+                }
+            }
+            let mut hits = vec![];
+            for tick in 0..330 {
+                let pad = match tick {
+                    0 => Pad { buttons: 1, down: true, left: !reverse, right: reverse, ..Default::default() },
+                    91 => {
+                        assert!(f.actors[1].downed() && f.actors[1].action == Action::Hurt);
+                        Pad { buttons: 3, down: true, ..Default::default() }
+                    }
+                    _ => Pad::default(),
+                };
+                f.step([pad, Pad::default()]);
+                if let Some(hit) = &f.impacts[1]
+                    && hit.age == 0
+                {
+                    hits.push((hit.damage, f.combo_damage));
+                }
+            }
+            assert_eq!(hits, [(34, 34), (18, 52), (30, 82)]);
+            assert!(f.pair.is_none());
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires a US disc export in OK_SC2"]
+    fn downed_target_programs_use_the_strike_then_the_pair() -> Result<()> {
+        let root = std::path::PathBuf::from(std::env::var_os("OK_SC2").unwrap());
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        enum Trial {
+            Connect,
+            Miss,
+            Standing,
+            Roll,
+            Release,
+        }
+        use Trial::*;
+        for (slot, number, buttons, path, pair, damage) in [(4, 8, 2, &[251][..], 187, 46), (11, 11, 1, &[275, 422], 423, 22), (11, 12, 3, &[399], 190, 48), (11, 12, 6, &[400], 190, 48)] {
+            let mut f = Fight::on_stage(&root, [slot, 2], 20)?;
+            f.training = true;
+            let st = f.actors[0].style.clone();
+            let t = &st.guide[3][number - 1];
+            for reverse in [false, true] {
+                for trial in [Connect, Miss, Standing, Roll, Release] {
+                    f.reset();
+                    t.position(&mut f)?;
+                    assert!(f.actors[1].downed());
+                    match trial {
+                        Miss => f.practice_distance(3.5)?,
+                        Standing => {
+                            f.reset();
+                            f.practice_distance(1.31)?;
+                        }
+                        Release if slot != 4 => continue,
+                        Connect | Release | Roll => {}
+                    }
+                    if reverse {
+                        for a in &mut f.actors {
+                            a.position.x *= -1.;
+                            a.yaw += std::f32::consts::PI;
+                        }
+                    }
+                    let mut rows = vec![];
+                    let mut paired = None;
+                    for (j, mut p) in t.inputs.iter().copied().chain(std::iter::repeat_n(Pad::default(), 240)).enumerate() {
+                        if p.buttons != 0 {
+                            p.buttons = buttons;
+                        }
+                        if trial == Release && j > 0 {
+                            p = Pad::default();
+                        }
+                        if reverse {
+                            std::mem::swap(&mut p.left, &mut p.right);
+                        }
+                        let roll = trial == Roll && j == 0;
+                        f.step([p, Pad { left: roll && reverse, right: roll && !reverse, ..Default::default() }]);
+                        if let Some(row) = f.actors[0].motion_rows()[0]
+                            && rows.last() != Some(&row)
+                        {
+                            rows.push(row);
+                        }
+                        if let Some(active) = &f.pair {
+                            assert_eq!(active.attacker, 0);
+                            paired = Some(st.throws[active.kind].row);
+                        }
+                    }
+                    assert!(f.pair.is_none());
+                    assert_eq!(paired, (trial == Connect).then_some(pair), "{slot} {number} trial {trial:?}");
+                    if trial == Connect {
+                        assert_eq!(rows, path);
+                        assert_eq!(f.combo_damage, damage);
+                    } else if trial == Miss {
+                        assert_eq!(f.combo_damage, 0);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     #[ignore = "requires an exported US disc in OK_SC2"]
     fn practice_chords_hold_release_and_chain_into_their_pairs() -> Result<()> {

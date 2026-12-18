@@ -1,5 +1,5 @@
-//! Commands entered while lying on the ground. The two get-up
-//! programs belong to the equipped style, including on a mimic.
+//! Wake-up commands and attacks against downed opponents. Both use the
+//! equipped style, including when a mimic borrows it.
 use super::{
     commands::{Key, Scripts},
     Action, Actor,
@@ -89,10 +89,151 @@ impl Actor {
     }
 }
 
+// The downed-target predicate (query 0x1c, value 3) appears both in
+// the chord dispatcher and at the start of a normal low strike.
+pub(super) struct FloorEntry {
+    pub from: Option<usize>,
+    pub buttons: u8,
+    pub attack: usize,
+}
+impl FloorEntry {
+    pub fn read(scripts: &Scripts<'_>, local: usize, selectors: &[(Key, usize)]) -> Result<Vec<Self>> {
+        let mut out = Vec::new();
+        for (at, w) in scripts.get(local + 1448)?.windows(67).enumerate() {
+            let word = |i: usize| usize::from(u16::from_be_bytes([w[i], w[i + 1]]));
+            if w[..10] == [0x8b, 0, 0, 0x8b, 0x20, 2, 0xa5, 1, 2, 0x28]
+                && w[12..16] == [0x8b, 0, 6, 0x8b]
+                && matches!(w[16], 3 | 6)
+                && w[17..22] == [0, 0xa5, 1, 2, 0x28]
+                && w[36..46] == [0x8b, 0, 0x1c, 0x8b, 0, 3, 0xa5, 1, 2, 0x28]
+                && w[60] == 0x8b
+                && w[63..] == [0x25, 7, 1, 8]
+                && [(10, 30), (22, 30), (28, 33), (34, 54), (46, 54), (52, 57), (58, 67)].into_iter().all(|(p, d)| word(p) == at + d)
+                && word(61) < local
+            {
+                out.push(Self { from: None, buttons: w[16], attack: word(61) });
+            }
+        }
+        for &(key, from) in selectors {
+            if key.buttons != 1 || key.direction != 2 || key.motion != super::commands::Motion::Standing || from >= local {
+                continue;
+            }
+            for (at, w) in scripts.get(from)?.windows(40).enumerate() {
+                let word = |i: usize| usize::from(u16::from_be_bytes([w[i], w[i + 1]]));
+                if w[..13] == [0x8b, 0, 8, 0x89, 0, 0, 0x89, 0, 2, 0xa5, 1, 3, 0x28]
+                    && word(13) == at + 40
+                    && w[15..25] == [0x8b, 0, 0x1c, 0x8b, 0, 3, 0xa5, 1, 2, 0x28]
+                    && word(25) == at + 40
+                    && w[27] == 0x8b
+                    && w[30..] == [0x89, 0, 1, 0x89, 0, 1, 0x25, 7, 3, 8]
+                    && word(28) < local
+                {
+                    out.push(Self { from: Some(from), buttons: 1, attack: word(28) });
+                }
+            }
+        }
+        Ok(out)
+    }
+}
+
+// The strike must hit a downed victim before either angle branch.
+// The attacker can only catch within 60 degrees of the front or rear.
+#[derive(Clone, Copy)]
+pub(super) struct FloorCatch {
+    pub row: usize,
+    rear: bool,
+    pub prone_side: usize,
+    held: u8,
+    start: usize,
+    end: usize,
+}
+impl FloorCatch {
+    pub fn read(code: &[u8]) -> Vec<Self> {
+        let Some(at) = code.windows(15).position(|w| w[..13] == [0x8b, 0, 0x5d, 0x89, 0xff, 0xc4, 0x89, 0, 0x3c, 0xa5, 1, 3, 0x28]) else { return vec![] };
+        let word = |i: usize| usize::from(u16::from_be_bytes([code[i], code[i + 1]]));
+        let mut out = Vec::new();
+        if at < 63 || code[at - 24..at - 14] != [0x8b, 0, 0x1c, 0x8b, 0, 3, 0xa5, 1, 2, 0x28] || code[at - 48..at - 38] != [0x8b, 0, 11, 0x8b, 0, 0x22, 0xa5, 1, 2, 0x28] {
+            return out;
+        }
+        let held = if code[at - 63..at - 59] == [0x8b, 0, 8, 0x89] {
+            0
+        } else if at >= 87 && code[at - 72..at - 62] == [0x8b, 0, 5, 0x8b, 0, 2, 0xa5, 1, 2, 0x28] {
+            2
+        } else {
+            return out;
+        };
+        let test = at - if held == 0 { 63 } else { 87 };
+        if code[test..test + 4] != [0x8b, 0, 8, 0x89] || code[test + 6] != 0x89 || code[test + 9..test + 13] != [0xa5, 1, 3, 0x28] {
+            return out;
+        }
+        let (start, end) = (word(test + 4), word(test + 7));
+        let finish = word(at - 2);
+        let back = word(at + 13);
+        if start > end
+            || end > 240
+            || finish > code.len()
+            || back <= at + 15
+            || back + 15 >= finish
+            || code[back..back + 13] != [0x8b, 0, 0x5d, 0x89, 0, 0x78, 0x89, 0xff, 0x88, 0xa5, 1, 3, 0x28]
+            || word(back + 13) != finish
+        {
+            return out;
+        }
+        for (rear, branch) in [(false, &code[at + 15..back]), (true, &code[back + 15..finish])] {
+            if held == 0 {
+                let [0x8b, hi, lo, 0x89, 0, 0, 0x89, _, _, 0x25, 7, 3, 8] = branch else { return vec![] };
+                for prone_side in 0..2 {
+                    out.push(Self { row: usize::from(u16::from_be_bytes([*hi, *lo])), rear, prone_side, held, start, end });
+                }
+            } else {
+                // Grave Robber chooses a separate pair for each lying pose.
+                if branch.len() != 47 || !matches!(branch[..10], [0x8b, 0, 0x1c | 0x1d, 0x8b, 0, 7, 0xa5, 1, 2, 0x28]) {
+                    return vec![];
+                }
+                for pos in [12, 31] {
+                    let [0x8b, hi, lo, 0x25, 7, 1, 0x8b, 0, 14, 0x8b, 0, 1 | 2, 0x25, 20, 2, 8] = branch[pos..pos + 16] else { return vec![] };
+                    out.push(Self { row: usize::from(u16::from_be_bytes([hi, lo])), rear, prone_side: usize::from((pos == 12) != rear), held, start, end });
+                }
+            }
+        }
+        out
+    }
+    pub fn matches(self, attacker: &Actor, defender: &Actor) -> bool {
+        let angle = (attacker.yaw - defender.yaw).cos();
+        let tick = attacker.clip().clock.position(attacker.frame) / 100;
+        (if self.rear { angle >= 0.5 } else { angle <= -0.5 })
+            && (self.start..=self.end).contains(&tick)
+            && attacker.input.buttons() & self.held == self.held
+            && defender.response.row.is_some_and(|r| side(r) == self.prone_side)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::soulcalibur2::{Fight, Pad};
+
+    #[test]
+    fn truncated_floor_branches_cannot_select_a_pair() {
+        let mut program = vec![0; 63];
+        program[..13].copy_from_slice(&[0x8b, 0, 8, 0x89, 0, 16, 0x89, 0, 21, 0xa5, 1, 3, 0x28]);
+        program[15..25].copy_from_slice(&[0x8b, 0, 11, 0x8b, 0, 0x22, 0xa5, 1, 2, 0x28]);
+        program[39..49].copy_from_slice(&[0x8b, 0, 0x1c, 0x8b, 0, 3, 0xa5, 1, 2, 0x28]);
+        program[62] = 119;
+        for (lo, hi, exit, row) in [(0xffc4u16, 60u16, 91, 10), (120, 0xff88, 119, 11)] {
+            program.extend([0x8b, 0, 0x5d, 0x89]);
+            program.extend(lo.to_be_bytes());
+            program.push(0x89);
+            program.extend(hi.to_be_bytes());
+            program.extend([0xa5, 1, 3, 0x28, 0, exit, 0x8b, 0, row, 0x89, 0, 0, 0x89, 0, 20, 0x25, 7, 3, 8]);
+        }
+        for len in 0..program.len() {
+            assert!(FloorCatch::read(&program[..len]).is_empty());
+        }
+        assert_eq!(FloorCatch::read(&program).len(), 4);
+        program[77] = u8::MAX;
+        assert!(FloorCatch::read(&program).is_empty());
+    }
 
     #[test]
     fn an_incomplete_roll_cannot_switch_actions() {

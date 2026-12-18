@@ -32,6 +32,7 @@ enum Start {
     Behind,
     Crouching,
     Down(usize),
+    DownedTarget,
 }
 impl Technique {
     pub fn needs_crouching_dummy(&self) -> bool {
@@ -44,18 +45,24 @@ impl Technique {
         use std::f32::consts::{FRAC_PI_2, PI};
         fight.practice_distance(match self.start {
             Start::Normal => 1.16,
-            Start::Down(0) => 1.72,
+            // US Practice places Voldo closer for Grave Robber.
+            Start::DownedTarget if fight.actors[0].style.owner == 4 => 1.31,
+            Start::Down(0) | Start::DownedTarget => 1.72,
             Start::Down(_) => 1.08,
             _ => 0.8,
         })?;
         if let Start::Down(side) = self.start {
             fight.actors[0].start_prone(side);
         }
+        if matches!(self.start, Start::DownedTarget) {
+            fight.actors[1].start_prone(0);
+            fight.actors[1].response.wait = 32;
+        }
         fight.actors[1].yaw += match self.start {
             Start::Right => FRAC_PI_2,
             Start::Left => -FRAC_PI_2,
             Start::Behind => PI,
-            Start::Normal | Start::Close | Start::Crouching | Start::Down(_) => 0.,
+            Start::Normal | Start::Close | Start::Crouching | Start::Down(_) | Start::DownedTarget => 0.,
         };
         Ok(())
     }
@@ -118,13 +125,14 @@ pub(super) fn guide(bytes: &[u8]) -> Option<Guide> {
                 3 => Start::Left,
                 4 => Start::Behind,
                 5 if category == 3 => Start::Crouching,
+                9 if category == 3 => Start::DownedTarget,
                 side @ (11 | 12) => Start::Down(side - 11),
                 _ if category == 3 => Start::Close,
                 _ => Start::Normal,
             };
             // These programs wait for a knockdown before the first
             // direction or chord. Positioning already starts on the floor.
-            if matches!(start, Start::Down(_))
+            if matches!(start, Start::Down(_) | Start::DownedTarget)
                 && let Some(first) = inputs.iter().position(|p| *p != Pad::default())
             {
                 inputs.drain(..first);

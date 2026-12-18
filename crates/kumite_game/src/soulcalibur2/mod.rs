@@ -227,8 +227,9 @@ impl Actor {
         }
         None
     }
+    #[cfg(test)]
     fn step(&mut self, input: Pad, direction: Vec3, distance: u16) {
-        self.step_relative(input, direction, distance, direction.x);
+        self.step_relative(input, direction, distance, direction.x, false);
     }
     fn face(&mut self, direction: Vec3) {
         let yaw = direction.x.atan2(direction.z);
@@ -237,7 +238,7 @@ impl Actor {
         }
         self.yaw = yaw;
     }
-    fn step_relative(&mut self, input: Pad, direction: Vec3, distance: u16, screen: f32) {
+    fn step_relative(&mut self, input: Pad, direction: Vec3, distance: u16, screen: f32, target_down: bool) {
         let key = self.input.read(input, screen).or_else(|| {
             let k = self.input.motion_entry()?;
             self.style.commands.resolve(k).map(|_| k)
@@ -257,6 +258,14 @@ impl Actor {
         }
         if self.step_response(input, direction) {
             return;
+        }
+        if target_down
+            && self.frame == 1
+            && let Action::Strike(i) = self.action
+            && let Some(entry) = self.style.floor_entries.iter().find(|m| m.from == Some(self.style.strikes[i].row))
+        {
+            self.set(Action::Strike(entry.attack));
+            self.frame = 1;
         }
         if let Action::Strike(i) = self.action {
             let hit = &self.style.strikes[i];
@@ -402,7 +411,8 @@ impl Actor {
                     Action::Guard
                 }
             } else if let Some(q) = self.queue.take() {
-                Action::Strike(q.attack)
+                let floor = self.style.floor_entries.iter().find(|m| target_down && m.from.is_none() && q.key.direction == 2 && q.key.buttons == m.buttons);
+                Action::Strike(floor.map_or(q.attack, |m| m.attack))
             } else if walking > 0. {
                 Action::Advance
             } else if walking < 0. {
@@ -673,8 +683,10 @@ impl Fight {
         let last: [_; 2] = std::array::from_fn(|i| if active_next.contains(&true) { collision::Pose::sample(&self.actors[i], active_next[i]) } else { None });
         let distance = (previous[0].distance(previous[1]) * 1000.) as u16;
         let direction = (self.actors[1].position - self.actors[0].position).try_normalize().unwrap_or(Vec3::X);
+        let prone = self.actors.each_ref().map(Actor::downed);
         for (i, p) in self.actors.iter_mut().enumerate() {
-            p.step(input[i], if i == 0 { direction } else { -direction }, distance);
+            let axis = if i == 0 { direction } else { -direction };
+            p.step_relative(input[i], axis, distance, axis.x, prone[1 - i]);
             // Resolve motion before sampling weapon, hurt and throw positions.
             let goal = p.position;
             self.arena.block_walls(previous[i], &mut p.position);
@@ -838,7 +850,10 @@ impl Fight {
         if let Some((i, kind, damage)) = capture
             && self.actors.iter().all(|p| p.life > 0)
         {
-            self.start_pair(i, kind, 0, damage);
+            // A capture can follow a launch or a grounded hit. Keep the
+            // opening damage in the Practice total through the paired hits.
+            let total = if self.training && i == 0 { self.combo_damage } else { damage };
+            self.start_pair(i, kind, 0, total);
         } else {
             self.try_grab(input, &last);
         }
