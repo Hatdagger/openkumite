@@ -8,6 +8,7 @@ mod grapple;
 mod ground;
 pub mod hands;
 pub mod master;
+mod maxi;
 pub mod practice;
 mod reaction;
 mod routes;
@@ -94,6 +95,7 @@ pub struct Actor {
     response: reaction::ResponseState,
     input: Input,
     follow: Option<routes::Link>,
+    stance_follow: Option<routes::Link>,
     queue: Option<BufferedAttack>,
 }
 impl Actor {
@@ -131,6 +133,7 @@ impl Actor {
             response: Default::default(),
             input: Input::default(),
             follow: None,
+            stance_follow: None,
             queue: None,
         })
     }
@@ -194,6 +197,7 @@ impl Actor {
         self.frame = 0;
         self.action = action;
         self.follow = None;
+        self.stance_follow = None;
         if action == Action::Hurt {
             self.queue = None;
         }
@@ -268,6 +272,9 @@ impl Actor {
             self.frame = 1;
         }
         if let Action::Strike(i) = self.action {
+            if self.style.owner == maxi::STYLE {
+                self.buffer_loop_input(i, key, distance);
+            }
             let hit = &self.style.strikes[i];
             if self.follow.is_none() {
                 self.follow = hit.links.iter().find(|l| l.contact.is_none_or(|needed| needed == self.landed) && l.matches(self.frame, key, &self.input, distance)).copied();
@@ -353,11 +360,14 @@ impl Actor {
                 self.frame = at.min(self.clip().ticks - 1);
             } else {
                 let track = self.landed && !link.carry && matches!(self.action, Action::Strike(i) if self.style.strikes[i].motion != self.style.strikes[link.row].motion);
-                self.set(Action::Strike(link.row));
+                let pending = self.stance_follow.take();
+                let dest = self.release_on_entry(link.row, distance);
+                self.set(Action::Strike(dest));
+                self.follow = pending;
                 if track {
                     self.face(direction);
                 }
-                self.frame = self.clip().clock.elapsed(at).min(self.style.strikes[link.row].duration - 1);
+                self.frame = self.clip().clock.elapsed(at).min(self.style.strikes[dest].duration - 1);
             }
         } else if let Action::Strike(i) = self.action
             && self.frame >= self.style.strikes[i].duration
@@ -425,6 +435,11 @@ impl Actor {
                 self.landed = false;
             }
             self.set(next);
+            // A direction pressed with the opening chord is already
+            // released on the next tick in a one-frame Practice input.
+            if let Action::Strike(i) = next {
+                self.follow = self.style.strikes[i].links.iter().find(|l| l.matches_opening(&self.input, distance)).copied();
+            }
             if !matches!(next, Action::Strike(_)) && self.frame >= self.clip().ticks {
                 self.frame = 0
             }
@@ -601,6 +616,7 @@ impl Fight {
             p.swing.clear();
             p.input = Input::default();
             p.follow = None;
+            p.stance_follow = None;
             p.queue = None;
             p.landed = false;
         }

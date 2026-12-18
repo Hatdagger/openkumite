@@ -26,6 +26,7 @@ pub(super) struct Link {
     pub switch: usize,
     pub row: usize,
     pub grab: bool,
+    pub stance: bool,
     pub enter: usize,
     pub carry: bool,
     pub contact: Option<bool>,
@@ -35,6 +36,9 @@ pub(super) struct Link {
 }
 
 impl Link {
+    pub(super) fn matches_opening(self, input: &Input, distance: u16) -> bool {
+        self.trigger == Trigger::Direction && self.direction == 0x100a && self.contact.is_none() && self.matches(0, None, input, distance)
+    }
     pub fn matches(self, frame: usize, key: Option<Key>, input: &Input, distance: u16) -> bool {
         let held = input.buttons();
         let direction = input.direction;
@@ -180,6 +184,9 @@ pub(super) fn matches_dir(test: u16, d: u8) -> bool {
         0x1007 => d == 9,
         0x1008 => d == 6,
         0x1009 => d == 3,
+        // Maxi’s Serpent’s Pleasure branches on any non-neutral
+        // direction. The command list shows Down as one example.
+        0x100a => matches!(d, 1..=4 | 6..=9),
         0x3004 => matches!(d, 1 | 4 | 7),
         0x3008 => matches!(d, 3 | 6 | 9),
         0x3001 => d >= 7,
@@ -274,9 +281,9 @@ fn parse(code: &[u8], mut at: usize, preparation: bool) -> Option<Branch> {
                     _ => return None,
                 };
             }
-            // A press of K with A released is already enforced by
-            // exact chord matching. It must not become a release of K.
-            (5, true) if l.trigger == Trigger::Press && b.is_none() && matches!(a, 1 | 2 | 4) && a & usize::from(l.button) == 0 => {}
+            // K without A can test either held buttons or press edges.
+            // The exact chord already excludes A in both cases.
+            (5 | 6, true) if l.trigger == Trigger::Press && b.is_none() && matches!(a, 1 | 2 | 4) && a & usize::from(l.button) == 0 => {}
             // A released AND B released differs from releasing either
             // half of a chord. Xianghua's second A+B window uses this.
             (5, true) if b.is_none() && matches!(a, 1 | 2 | 4 | 8) && matches!(l.trigger, Trigger::Release | Trigger::ReleasedAll) => {
@@ -947,6 +954,18 @@ mod tests {
         input.read(kumite_sim::input::Pad { buttons, ..Default::default() }, 1.);
         input.direction = direction;
         input
+    }
+
+    #[test]
+    fn any_direction_cancel_excludes_neutral_and_respects_the_window() {
+        let link = Link { direction: 0x100a, trigger: Trigger::Direction, until: 19, switch: 19, ..Default::default() };
+        for direction in 1..=9 {
+            let input = pad(0, direction);
+            assert_eq!(link.matches(19, None, &input, 0), direction != 5);
+            assert!(!link.matches(20, None, &input, 0));
+        }
+        assert!(!matches_dir(0x100a, 0));
+        assert!(!matches_dir(0x100a, 10));
     }
 
     #[test]

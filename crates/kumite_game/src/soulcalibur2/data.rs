@@ -364,7 +364,9 @@ impl Style {
             let action = &moves[row * 96..][..96];
             let hit = half(action, 88)?;
             let roll = if ground.iter().any(|m| m.attack == row) { super::ground::GroundMove::roll(scripts.get(row)?, routable) } else { None };
-            let (start, end, damage, mask, level) = if roll.is_some() {
+            let (start, end, damage, mask, level) = if roll.is_some() || (index == super::maxi::STYLE && row == 397 && half(action, 0)? == 242) {
+                // Canyon Carve's windup ends on tick 18, before the listed
+                // hit on tick 40. Its release and hold clips own the hit.
                 (0, 0, 0, 0, Level::Unknown)
             } else if let Some(r) = hits.get(hit * 96..hit * 96 + 96) {
                 (half(r, 54)?, half(r, 56)?, half(r, 58)? as i32, word(r, 0)? as u32, Level::from_targets(half(r, 50)?))
@@ -380,7 +382,15 @@ impl Style {
             // The directional branches below are verified for Raphael’s
             // Preparation and its two lateral transitions in the US bank.
             let preparation = index == 13 && stance && matches!(row, 180 | 181 | 388 | 396);
-            let (mut links, next) = if let Some((_, target)) = roll { (vec![], Some(target)) } else { scripts.followups(row, routable, stance, preparation)? };
+            let (mut links, mut next) = if let Some((_, target)) = roll { (vec![], Some(target)) } else { scripts.followups(row, routable, stance, preparation)? };
+            if index == super::maxi::STYLE {
+                let code = scripts.get(row)?;
+                super::maxi::calls(&scripts, row, code, routable, &mut links);
+                // The trailing loop entry omits the explicit return.
+                if row == 364 && code.ends_with(&[0x8b, 1, 0x6d, 0x25, 7, 1, 2]) && routable > 365 {
+                    next = Some(365);
+                }
+            }
             // Xianghua ends Guei and the held Reverse Shui Shian cancel
             // in the second lying posture. Keep the non-damaging cancel.
             let ends_down = index == 8 && scripts.get(row)?.ends_with(&[0x8b, 0x30, 0xd0, 0x25, 0x0d, 1, 2]);

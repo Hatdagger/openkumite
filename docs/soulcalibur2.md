@@ -50,9 +50,9 @@ Movement follows OpenKumite’s controller bindings. The first three buttons are
 
 For Mitsurugi, try A twice, B twice or K followed by B. Release the button between taps. Forward + A+B followed by A and back + A+B followed by A lead to different attacks. Try down + B+K followed by A, then delay A to change the follow-up. Neutral A+B has a second active window. G can cancel a basic slash during startup.
 
-The US action programs supply the button combinations, ranges of frames, destination moves and starting frames of recognized transitions. The reader also handles some holds, releases, changes of direction, distance checks and stance loops. Of the registered transitions, 119 require a button or chord to stay held for a minimum time. Releasing one button resets its counter. Player inputs and CPU programs use the same checks. It skips unsupported script operations. The US pack test finds 2,417 input bindings, 5,137 transitions and 3,992 action records across 22 independent styles. Several records can describe different phases or variants of one move.
+The US action programs supply the button combinations, ranges of frames, destination moves and starting frames of recognized transitions. The reader also handles some holds, releases, changes of direction, distance checks and stance loops. Of the registered transitions, 119 require a button or chord to stay held for a minimum time. Releasing one button resets its counter. Player inputs and CPU programs use the same checks. It skips unsupported script operations. The US pack test finds 2,417 input bindings, 5,434 transitions and 4,039 action records across 22 independent styles. Several records can describe different phases or variants of one move.
 
-To audit remaining gaps, set `OK_SC2` to the converted US pack and run `cargo test --release -p kumite_game --lib us_move_coverage -- --ignored --nocapture`. It lists local action rows with damage outside the loaded strike graph for each style. Of 1,119 such rows, 483 reuse a known motion. Rows may include alternate hit properties, scripted events and unused variants. The audit counts records, not distinct missing moves.
+To audit remaining gaps, set `OK_SC2` to the converted US pack and run `cargo test --release -p kumite_game --lib us_move_coverage -- --ignored --nocapture`. It lists local action rows with damage outside the loaded strike graph for each style. Of 1,090 such rows, 476 reuse a known motion. Rows may include alternate hit properties, scripted events and unused variants. Several records can belong to one move.
 
 Try these strings in Practice. Directions are relative to the fighter. A comma separates presses, a plus sign means press together, and brackets mean hold. Damage is from the US Practice tests against Taki at the recorded starting distances. A sequence landing against a stationary opponent does not establish that it is inescapable.
 
@@ -115,7 +115,15 @@ The Throws tab includes three attacks against a downed opponent. With Astaroth, 
 
 Playback uses the command’s recorded setup to position the dummy for close, side and rear attacks. With the default P2 setting, the dummy crouches during the two low throw demonstrations. A live P2 input or another dummy setting overrides this behavior. A moving or guarding opponent can turn before the catch. Some moves still require a manual setup, including knockdowns and incoming hits.
 
-The US pack test plays 2,530 named entries from 19 styles on both sides, including repeated category entries. Each entry must begin an action, including a stance or throw attempt. The tests compare the opening actions of 29 entries and six wake-up attacks with PS2 observations. The three downed-target entries also follow the observed strike and paired action sequences. Other lying poses, side angles and damage totals still need comparison. Timing and follow-ups for other inputs also need individual verification.
+The US pack test plays 2,530 named entries from 19 styles on both sides, including repeated category entries. Each entry must begin an action, including a stance or throw attempt. The tests compare the opening actions of 29 entries and six wake-up attacks with PS2 observations. They also compare the full action sequences of 21 Maxi entries against US Practice, including 18 from the Misc. tab. The three downed-target entries also follow the observed strike and paired action sequences. Other lying poses, side angles and damage totals still need comparison. Timing and follow-ups for other inputs also need individual verification.
+
+### Maxi’s loop stances
+
+In Practice, open **A → 20** for the Serpent’s Pleasure cancel. Tap A+B without moving to keep the second attack. Tap a direction with A+B or during the first swing to cancel into Right Cross. All eight directions worked in the US recordings. From Right Cross try A for Tiger Pounce, B for Mark of the Beast or K for Water Slice. The neutral A,A string also enters Right Cross.
+
+Use **Misc. → 1** for Dragon Bite, **5** for Dragon Pounce, **19** for Water Slice and **28** for Canyon Carve. The engine reads the stance attack destinations and input windows from the local pack. It keeps the pending input with the fighter, including during rollback. A sufficiently early button can replace the selected attack. A late button can start the next move in the string.
+
+The comparison checks action order on both sides. The ten-tick buffer, the two-tick adjustment to the early B branch of Nunchaku Slap, hit stops and damage still need frame-by-frame comparisons. Other stance exits and held variations remain provisional.
 
 ### Attacks from the ground
 

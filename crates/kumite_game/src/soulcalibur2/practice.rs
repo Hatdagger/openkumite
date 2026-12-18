@@ -246,6 +246,27 @@ mod tests {
                         (2, 4, 12) => &[442, 456],
                         (2, 4, 14) => &[388],
                         (2, 4, 19) => &[445],
+                        (3, 0, 0) => &[176, 269, 335],
+                        (3, 0, 17) => &[273, 274],
+                        (3, 0, 19) => &[273, 275, 335],
+                        (3, 4, 0) => &[179, 368, 369, 370],
+                        (3, 4, 2) => &[179, 371, 372, 390, 391, 392],
+                        (3, 4, 4) => &[179, 373, 298, 299],
+                        (3, 4, 6) => &[179, 373, 441],
+                        (3, 4, 7) => &[183, 383],
+                        (3, 4, 8) => &[183, 384, 442, 364, 365],
+                        (3, 4, 10) => &[183, 385, 313],
+                        (3, 4, 11) => &[176, 269, 375, 376],
+                        (3, 4, 12) => &[176, 269, 375, 433],
+                        (3, 4, 15) => &[176, 269, 377, 378, 379, 380],
+                        (3, 4, 18) => &[176, 269, 381, 374],
+                        (3, 4, 19) => &[184, 386, 388, 389],
+                        (3, 4, 20) => &[184, 390, 391, 367],
+                        (3, 4, 22) => &[184, 390, 391, 392],
+                        (3, 4, 24) => &[184, 393],
+                        (3, 4, 25) => &[350, 395],
+                        (3, 4, 27) => &[350, 397, 443, 398, 337],
+                        (3, 4, 29) => &[350, 400, 405],
                         (4, 4, 41) => &[437],
                         (6, 1, 31) => &[296],
                         (6, 1, 20) => &[389],
@@ -275,7 +296,10 @@ mod tests {
                         }
                         let mut rows = vec![];
                         let mut started = false;
-                        for mut p in row.inputs.iter().copied().chain(std::iter::repeat_n(Pad::default(), 105)) {
+                        // Play through the final stance as well as the attack.
+                        let full_route = slot == 3 && !expected.is_empty();
+                        let tail = if full_route { 240 } else { 105 };
+                        for mut p in row.inputs.iter().copied().chain(std::iter::repeat_n(Pad::default(), tail)) {
                             if side < 0. {
                                 std::mem::swap(&mut p.left, &mut p.right);
                             }
@@ -289,7 +313,11 @@ mod tests {
                             assert!(fight.actors.iter().all(|a| a.position.is_finite() && a.yaw.is_finite()));
                         }
                         assert!(started, "no action for slot {slot} tab {tab} index {index} side {side}");
-                        assert!(rows.starts_with(expected), "slot {slot} tab {tab} index {index} side {side} observed {rows:?} expected {expected:?}");
+                        if full_route {
+                            assert_eq!(rows, expected, "Maxi tab {tab} index {index} side {side}");
+                        } else {
+                            assert!(rows.starts_with(expected), "slot {slot} tab {tab} index {index} side {side} observed {rows:?} expected {expected:?}");
+                        }
                     }
                 }
             }
