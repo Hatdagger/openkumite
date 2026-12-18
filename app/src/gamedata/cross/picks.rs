@@ -33,6 +33,9 @@ pub(super) enum Op {
     Filter(usize),
     Setup(usize),
     Toggle(feedback::Toggle),
+    /// Match options: cycle rounds to win, cycle the round time.
+    Rounds,
+    Time,
 }
 struct Press {
     start: Pos2,
@@ -308,6 +311,9 @@ impl Menu {
             }
             return;
         }
+        if matches!(op, Move(..) | Page(_) | Pick(_) | Game(_) | Title(_)) {
+            self.rolled[i] = false
+        }
         let s = self.seats[i];
         let len = self.games[s.game].fighters.len();
         // A single-column name list: left and right switch games, like LB / RB.
@@ -328,6 +334,7 @@ impl Menu {
                 return;
             }
             Random => {
+                self.rolled[i] = true;
                 let mut g = self.picker.random(self.games.len());
                 if self.taken(i, g) {
                     g = shift(g, 1, self.games.len())
@@ -352,6 +359,18 @@ impl Menu {
         if at != self.seats[i].fighter {
             self.seats[i].fighter = at;
             self.seats[i].costume = 0
+        }
+    }
+    /// A random fighter for seat `i`; two players keep two different games.
+    pub(super) fn reroll(&mut self, i: usize) {
+        for _ in 0..16 {
+            let g = self.picker.random(self.games.len());
+            if self.count() == 2 && self.seats[1 - i].game == g && self.games.len() > 1 {
+                continue;
+            }
+            let fighter = self.picker.random(self.games[g].fighters.len());
+            self.seats[i] = Seat { game: g, fighter, costume: 0, cpu: self.seats[i].cpu };
+            return;
         }
     }
     fn lock(&mut self, requests: [bool; MAX]) {
@@ -428,6 +447,12 @@ impl Menu {
         if self.picker.phase == Phase::Arena && self.count() == 2 {
             rows.push(("ONLINE".into(), Op::Online))
         }
+        if self.picker.phase == Phase::Fighters {
+            let rounds = if self.rules.rounds == 0 { "ENDLESS".into() } else { self.rules.rounds.to_string() };
+            rows.push((format!("ROUNDS TO WIN    {rounds}"), Op::Rounds));
+            let time = if self.rules.seconds == 0 { "NO LIMIT".into() } else { format!("{} SEC", self.rules.seconds) };
+            rows.push((format!("ROUND TIME    {time}"), Op::Time));
+        }
         rows.extend(self.picker.fx.settings());
         rows.push(("GAME DATA".into(), Op::Exit));
         rows
@@ -460,9 +485,20 @@ impl Menu {
                 }
                 _ => return None,
             }
-            if let Toggle(t) = op {
-                self.picker.fx.toggle(t, self.picker.root.as_deref());
-                return None;
+            match op {
+                Toggle(t) => {
+                    self.picker.fx.toggle(t, self.picker.root.as_deref());
+                    return None;
+                }
+                Rounds => {
+                    self.rules.rounds = ROUNDS[(ROUNDS.iter().position(|&r| r == self.rules.rounds).unwrap_or(0) + 1) % ROUNDS.len()];
+                    return None;
+                }
+                Time => {
+                    self.rules.seconds = TIMES[(TIMES.iter().position(|&t| t == self.rules.seconds).unwrap_or(0) + 1) % TIMES.len()];
+                    return None;
+                }
+                _ => {}
             }
             self.picker.settings = None;
             match op {
@@ -576,6 +612,10 @@ impl Screen {
         self.hits.clear();
         self.drops.clear();
         self.pressed = None;
+        if std::mem::take(&mut self.cross.again) && self.visual_cross() {
+            self.select_cross(Action::Start, status);
+            return;
+        }
         let layout = paint::Layout::new(ctx.content_rect(), self.cross.count());
         let before = (self.cross.picker.phase, self.cross.count(), self.cross.picker.settings);
         if let Some(action) = self.cross.interact(&layout) {
@@ -736,6 +776,41 @@ mod tests {
         assert!(!m.args(Some(true)).iter().any(|s| matches!(s.as_str(), "--player3" | "--player4" | "--ai" | "--teams")));
     }
     #[test]
+    fn options_set_rounds_and_time_and_endless_rolls_random_seats_again() {
+        use Op::*;
+        let mut m = menu();
+        frame(&mut m, &[(0, Settings)]);
+        let at = |m: &Menu, op| m.options().iter().position(|o| o.1 == op).unwrap();
+        let (rounds, time) = (at(&m, Rounds), at(&m, Time));
+        frame(&mut m, &[(0, Setup(rounds))]);
+        frame(&mut m, &[(0, Setup(time))]);
+        assert_eq!(m.rules, Rules { rounds: 3, seconds: 99 });
+        assert!(m.picker.settings.is_some());
+        let args = m.args(None).join(" ");
+        assert!(args.contains("--rounds 3 --round-time 99"), "{args}");
+        for _ in 0..3 {
+            frame(&mut m, &[(0, Setup(rounds))]);
+        }
+        frame(&mut m, &[(0, Setup(time))]);
+        assert_eq!(m.rules, Rules { rounds: 0, seconds: 0 });
+        assert!(m.args(None).join(" ").contains("--rounds 1 --round-time 0"));
+        frame(&mut m, &[(0, Back)]);
+        frame(&mut m, &[(1, Random)]);
+        assert!(m.rolled[1] && !m.rolled[0]);
+        m.finish(Some(Some(1)));
+        m.finish(Some(Some(1)));
+        assert_eq!(m.streak[..2], [0, 2]);
+        assert!(m.again);
+        assert!(m.args(None).join(" ").contains("--streak 0,2"));
+        assert_ne!(m.seats[0].game, m.seats[1].game);
+        m.finish(Some(Some(0)));
+        assert_eq!(m.streak[..2], [1, 0]);
+        m.finish(None);
+        assert!(!m.again);
+        frame(&mut m, &[(1, Move(0, 1))]);
+        assert!(!m.rolled[1]);
+    }
+    #[test]
     #[ignore = "requires all local converted game packs"]
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     fn roster_art() {
@@ -864,7 +939,9 @@ mod mock_shots {
         screen.cross.picker.fx.still = true;
         let mut r = kumite_render::Renderer::headless(1440, 900)?;
         let mut egui = crate::debug::EguiLayer::new(r.device(), r.overlay_format(), None);
-        for (name, w, h, n) in [("duo", 1440, 900, 2), ("triple", 1280, 720, 3), ("quad", 1920, 1080, 4), ("phone", 390, 844, 2), ("phone4", 390, 844, 4), ("wide", 844, 390, 2)] {
+        for (name, w, h, n) in
+            [("duo", 1440, 900, 2), ("triple", 1280, 720, 3), ("quad", 1920, 1080, 4), ("phone", 390, 844, 2), ("phone4", 390, 844, 4), ("wide", 844, 390, 2), ("options", 1440, 900, 2)]
+        {
             if r.size() != [w, h] {
                 r = kumite_render::Renderer::headless(w, h)?;
                 egui = crate::debug::EguiLayer::new(r.device(), r.overlay_format(), None);
@@ -873,6 +950,7 @@ mod mock_shots {
             m.picker.phase = Phase::Fighters;
             m.set_count(n);
             m.picker.pads.fill(true);
+            m.picker.settings = (name == "options").then_some(5);
             m.seats[0] = Seat { game: 2, fighter: 4, ..Default::default() };
             m.seats[1] = Seat { game: 3, fighter: 7, costume: 1, ..Default::default() };
             m.seats[2] = Seat { game: 8, fighter: 130, ..Default::default() };

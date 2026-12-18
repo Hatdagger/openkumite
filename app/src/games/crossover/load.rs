@@ -353,7 +353,11 @@ impl Runtime {
         } else {
             None
         };
-        game.round_frames = number(args, "--round-time", 60)?.clamp(1, 600) * 60;
+        // (0: no time limit, the clock the other modes use for infinity)
+        game.round_frames = match number(args, "--round-time", 60)? {
+            0 => u32::MAX / 2,
+            n => n.clamp(1, 600) * 60,
+        };
         game.rounds = number(args, "--rounds", 2)?.clamp(1, 9);
         if let Some(s) = arg(args, "--positions") {
             let p = s.split(',').map(str::parse::<f32>).collect::<std::result::Result<Vec<_>, _>>()?;
@@ -487,6 +491,13 @@ impl Runtime {
             renderer,
             ui,
             names,
+            streak: {
+                let mut streak = [0; MAX];
+                for (n, s) in streak.iter_mut().zip(arg(args, "--streak").unwrap_or_default().split(',')) {
+                    *n = s.parse().unwrap_or(0)
+                }
+                streak
+            },
             stage_name: title,
             ai,
             sparring,
