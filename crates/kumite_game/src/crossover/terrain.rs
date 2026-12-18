@@ -44,6 +44,10 @@ pub struct FootPlacement {
 }
 
 impl FootPlacement {
+    /// Drop a seat's cached leg joints: another fighter, with another skeleton, now plays it.
+    pub fn forget(&mut self, seat: usize) {
+        self.legs[seat] = Default::default();
+    }
     pub fn update(&mut self, game: &Match, ground: Option<&Arc<Vec<Vec3>>>) {
         self.update_all(game, None, ground)
     }

@@ -9,6 +9,70 @@ pub(super) enum Phase {
     Fighters,
     Arena,
 }
+/// How three or four players fight: everyone for themselves, two pairs at once (four only), or two sides taking
+/// turns, P1 and P3 against P2 and P4 (with three, one side fights alone). Tag battles go by Tekken Tag's rule (a
+/// knockout of either member loses the round) or Dead or Alive's (the partner comes in and the round goes on).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Format {
+    #[default]
+    Free,
+    Teams,
+    Tag,
+    Relay,
+    Team,
+}
+impl Format {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Free => "FREE FOR ALL",
+            Self::Teams => "2 VS 2",
+            Self::Tag => "TAG · TEKKEN RULE",
+            Self::Relay => "TAG · DOA RULE",
+            Self::Team => "TEAM BATTLE",
+        }
+    }
+    /// The next format a count of players can use.
+    fn next(self, count: usize) -> Self {
+        let next = match self {
+            Self::Free => Self::Teams,
+            Self::Teams => Self::Tag,
+            Self::Tag => Self::Relay,
+            Self::Relay => Self::Team,
+            Self::Team => Self::Free,
+        };
+        if next.fits(count) {
+            next
+        } else {
+            next.next(count)
+        }
+    }
+    /// Two pairs at once need four players; the turn-taking formats three or four.
+    pub fn fits(self, count: usize) -> bool {
+        match self {
+            Self::Free => true,
+            Self::Teams => count == MAX,
+            _ => count >= 3,
+        }
+    }
+    /// The sides are pairs.
+    pub fn paired(self) -> bool {
+        self != Self::Free
+    }
+    /// One fighter of each side at a time.
+    pub fn squad(self) -> bool {
+        matches!(self, Self::Tag | Self::Relay | Self::Team)
+    }
+    /// The launch flags.
+    pub fn args(self) -> &'static [&'static str] {
+        match self {
+            Self::Free => &[],
+            Self::Teams => &["--teams"],
+            Self::Tag => &["--tag"],
+            Self::Relay => &["--tag", "--tag-rule", "doa"],
+            Self::Team => &["--team-battle"],
+        }
+    }
+}
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Op {
     Move(isize, isize),
@@ -24,6 +88,8 @@ pub(super) enum Op {
     Count(usize),
     Cpu,
     Teams,
+    /// Three players' tag or team battle: P3 partners P1 or P2.
+    Partner,
     Swap,
     Settings,
     Join,
@@ -47,7 +113,9 @@ pub(super) struct Picker {
     pub phase: Phase,
     pub ready: [bool; MAX],
     pub pads: [bool; MAX],
-    pub teams: bool,
+    pub format: Format,
+    /// Three players' tag or team battle: P3 partners P2 and P1 fights alone.
+    pub solo_left: bool,
     pub list: bool,
     pub titles: [Option<usize>; MAX],
     pub settings: Option<usize>,
@@ -407,14 +475,37 @@ impl Menu {
             _ => self.stage,
         }
     }
+    /// The format the current count of players plays.
+    pub(super) fn format(&self) -> Format {
+        let f = self.picker.format;
+        if f.fits(self.count()) {
+            f
+        } else {
+            Format::Free
+        }
+    }
+    /// A seat's side in a paired format (0: P1's, 1: P2's).
+    pub(super) fn team_of(&self, seat: usize) -> Option<usize> {
+        let f = self.format();
+        if !f.paired() || self.count() < 3 {
+            None
+        } else if seat == 2 && self.count() == 3 && self.picker.solo_left {
+            Some(1)
+        } else {
+            Some(seat % 2)
+        }
+    }
     pub(super) fn options(&self) -> Vec<(String, Op)> {
         let mut rows = vec![("RESUME".into(), Op::Settings)];
         if self.picker.phase == Phase::Fighters {
             for n in 2..=MAX {
                 rows.push((format!("{n} PLAYERS"), Op::Count(n)))
             }
-            if self.count() == 4 {
-                rows.push((if self.picker.teams { "2 VS 2" } else { "FREE FOR ALL" }.into(), Op::Teams))
+            if self.count() >= 3 {
+                rows.push((self.format().label().into(), Op::Teams))
+            }
+            if self.count() == 3 && self.format().squad() {
+                rows.push((if self.picker.solo_left { "P3 PARTNERS P2" } else { "P3 PARTNERS P1" }.into(), Op::Partner))
             }
             if self.count() == 2 {
                 rows.push(("TEXT MENU".into(), Op::List))
@@ -510,7 +601,11 @@ impl Menu {
                     continue;
                 }
                 Teams => {
-                    self.picker.teams ^= true;
+                    self.picker.format = self.format().next(self.count());
+                    continue;
+                }
+                Partner => {
+                    self.picker.solo_left ^= true;
                     continue;
                 }
                 List if self.count() == 2 => {
@@ -719,6 +814,28 @@ mod tests {
         let mut m = menu();
         m.set_count(4);
         frame(&mut m, &[(0, Teams), (2, Cpu), (2, Confirm), (3, Confirm)]);
+        assert!(m.args(None).contains(&"--teams".to_owned()));
+        frame(&mut m, &[(0, Teams)]);
+        assert!(m.args(None).contains(&"--tag".to_owned()));
+        assert!(!m.args(None).contains(&"--tag-rule".to_owned()));
+        frame(&mut m, &[(0, Teams)]);
+        assert!(m.args(None).windows(3).any(|w| w == ["--tag", "--tag-rule", "doa"]));
+        frame(&mut m, &[(0, Teams)]);
+        assert!(m.args(None).contains(&"--team-battle".to_owned()));
+        assert!(!m.args(None).contains(&"--teams".to_owned()));
+        // Three players: no 2 vs 2, and P3 can partner either side.
+        m.set_count(3);
+        assert_eq!(m.format(), Format::Team);
+        assert!(!m.args(None).iter().any(|a| a == "--solo"));
+        frame(&mut m, &[(0, Partner)]);
+        assert!(m.args(None).windows(2).any(|w| w == ["--solo", "1"]));
+        assert_eq!(m.team_of(2), Some(1));
+        frame(&mut m, &[(0, Teams)]);
+        assert_eq!(m.format(), Format::Free);
+        frame(&mut m, &[(0, Teams)]);
+        assert_eq!(m.format(), Format::Tag);
+        m.set_count(4);
+        frame(&mut m, &[(0, Teams), (0, Teams), (0, Teams), (0, Teams)]);
         assert!(m.args(None).contains(&"--teams".to_owned()));
         m.set_count(2);
         assert_eq!(m.picker.ready, [false; MAX]);

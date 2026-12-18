@@ -166,7 +166,7 @@ impl Menu {
             return None;
         }
         let before = self.seats;
-        let (phase, stage, count, teams) = (self.picker.phase, self.stage, self.count(), self.picker.teams);
+        let (phase, stage, count, teams) = (self.picker.phase, self.stage, self.count(), (self.picker.format, self.picker.solo_left));
         let (ready, titles, settings, filter) = (self.picker.ready, self.picker.titles, self.picker.settings, self.picker.filter);
         let action = self.dispatch(layout.cols, layout.per(), layout.stage_cols);
         let n = self.count();
@@ -185,7 +185,7 @@ impl Menu {
         if phase != p.phase {
             fx.transition = Some(now);
             fx.play(if p.phase == Phase::Fighters { Cue::Back } else { Cue::Next }, 0);
-        } else if settings != p.settings || count != n || teams != p.teams {
+        } else if settings != p.settings || count != n || teams != (p.format, p.solo_left) {
             fx.play(if settings.is_some() && p.settings.is_some() { Cue::Move } else { Cue::Change }, 0);
         } else if stage != self.stage || filter != p.filter {
             fx.transition = Some(now);

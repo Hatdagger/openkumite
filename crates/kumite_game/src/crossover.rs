@@ -33,6 +33,7 @@ mod result;
 mod result_contact;
 pub(crate) mod retarget;
 pub mod sparring;
+pub mod squad;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {

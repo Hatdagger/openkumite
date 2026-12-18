@@ -214,6 +214,10 @@ impl Guest {
         }
     }
 
+    /// Remaining health in basis points (a tag or team battle's carried health).
+    pub(super) fn set_health(&mut self, health: i32) {
+        self.place.health = health;
+    }
     pub(super) fn release(&mut self, v: &View) {
         self.partner(v);
         let state = if v.down { 0x67 } else { 1 };

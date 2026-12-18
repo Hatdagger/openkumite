@@ -1,5 +1,6 @@
 //! Resolve assets for a fighter or stage once. No hidden Tag or VF controller.
 use super::*;
+use kumite_game::crossover::squad::{Format, Squad};
 
 pub(super) fn load_scene(renderer: &Renderer, base: &Path, id: usize) -> Scene {
     let gd = base.join("gamedata");
@@ -180,6 +181,25 @@ impl Runtime {
         let group = picks.len() > 2;
         let teams = args.iter().any(|s| s == "--teams");
         ensure!(!teams || picks.len() == 4, "--teams needs four players");
+        let format = match (args.iter().any(|s| s == "--tag"), args.iter().any(|s| s == "--team-battle")) {
+            (true, true) => bail!("choose --tag or --team-battle"),
+            (true, false) => match arg(args, "--tag-rule").as_deref() {
+                None | Some("tekken") => Some(Format::Tag),
+                Some("doa") => Some(Format::Relay),
+                Some(other) => bail!("--tag-rule is tekken or doa, not {other}"),
+            },
+            (false, true) => Some(Format::Team),
+            (false, false) => None,
+        };
+        ensure!(format.is_none() || picks.len() >= 3, "--tag and --team-battle need three or four players (P1 and P3 against P2 and P4)");
+        // With three players, P3 partners P1 and P2 fights alone, unless --solo 1 leaves P1 alone.
+        let solo_left = match arg(args, "--solo").as_deref() {
+            None | Some("2") => false,
+            Some("1") => true,
+            Some(other) => bail!("--solo is 1 or 2, not {other}"),
+        };
+        ensure!(!solo_left || (format.is_some() && picks.len() == 3), "--solo 1 needs a tag or team battle with three players");
+        ensure!(format.is_none() || !teams, "--teams is a free 2 vs 2; leave it off for a tag or team battle");
         ensure!(!group || !args.iter().any(|s| s.starts_with("--net-") || matches!(s.as_str(), "--online" | "--signal" | "--host-room")), "online Cross-fight requires two fighters");
         let br3 = picks.iter().any(|p| p.title == Title::Br3);
         let doa_root = assets(root, Title::Doa2);
@@ -380,7 +400,15 @@ impl Runtime {
         }
         game.spawn = positions;
         ensure!(game.spawn.iter().all(|&p| p.distance_squared(game.cage_position(p)) < 1e-8), "spawn lies outside the DOA2 boundary");
-        let party = if group {
+        let mut squad = None;
+        let party = if let Some(format) = format {
+            let mut extra = extra_fighters.into_iter();
+            let (a, b) = (extra.next(), extra.next());
+            let partners = if solo_left { [None, a] } else { [a, b] };
+            let s = Squad::new(&mut game, partners, format, !args.iter().any(|a| a == "--no-intros"))?;
+            squad = Some(Box::new(squad::Seats::new(s, std::mem::take(&mut guests), &names, solo_left)));
+            None
+        } else if group {
             Some(Box::new(Party::new(&mut game, extra_fighters, if teams { Rules::Teams } else { Rules::Free })?))
         } else {
             game.reset_round();
@@ -480,6 +508,7 @@ impl Runtime {
             game,
             bodies,
             party,
+            squad,
             guests,
             doa_stage,
             vf_stage,

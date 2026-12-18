@@ -13,6 +13,7 @@ pub(crate) use preview::Preview;
 pub(crate) use selector::menu;
 mod overlay;
 mod party;
+mod squad;
 use crate::*;
 use anyhow::{bail, ensure};
 use glam::Vec3;
@@ -150,6 +151,8 @@ struct Runtime {
     sway: [tekken::Cloth; MAX],
     bodies: [Body; 2],
     party: Option<Box<Party>>,
+    /// A tag or team battle: the benched fighters' skins and names.
+    squad: Option<Box<squad::Seats>>,
     guests: Vec<(Body, String)>,
     doa_stage: Option<cage::Arena>,
     vf_stage: Option<vf4front::Arena>,
@@ -187,6 +190,9 @@ impl Runtime {
         self.sway = Default::default();
         if let Some(p) = self.party.as_mut() {
             p.restart(&mut self.game)
+        } else if let Some(s) = self.squad.as_mut() {
+            let swaps = s.squad.restart(&mut self.game);
+            self.apply_swaps(swaps);
         } else {
             self.game.rematch();
             self.game.start_intros()
@@ -218,18 +224,28 @@ impl Runtime {
         let frame = self.input_frame;
         let active = self.game.phase == CrossPhase::Fight;
 
-        let auto: [bool; MAX] = std::array::from_fn(|i| self.ai[i] && self.scripts[i].get(frame).is_none());
+        // A squad's two match seats take the controls, CPU and script of the member that plays each side.
+        let (ai, script) = if let Some(s) = &self.squad {
+            let c = squad::controls(&s.squad, &s.player.map(|p| self.ai[p]));
+            let player = c.map(|(seat, _)| s.player[seat]);
+            pads = std::array::from_fn(|i| if i < 2 { pads[player[i]] } else { Pad::default() });
+            ([c[0].1, c[1].1, false, false], [player[0], player[1], 2, 3])
+        } else {
+            (self.ai, [0, 1, 2, 3])
+        };
+        let auto: [bool; MAX] = std::array::from_fn(|i| ai[i] && self.scripts[script[i]].get(frame).is_none());
         if self.party.is_none() {
             let assisted = std::array::from_fn(|i| self.game.fighters[i].set_cpu(auto[i], active));
             let automated = self.sparring.pads(&self.game, assisted);
             for i in 0..2 {
-                if self.ai[i] {
+                if ai[i] {
                     pads[i] = automated[i]
                 }
             }
         }
         for (i, pad) in pads.iter_mut().enumerate() {
-            if let Some(p) = self.scripts[i].get(frame).or_else(|| if self.ai[i] { None } else { self.scripts[i].last() }) {
+            let script = &self.scripts[script[i]];
+            if let Some(p) = script.get(frame).or_else(|| if ai[i] { None } else { script.last() }) {
                 *pad = *p;
             }
         }
@@ -258,6 +274,9 @@ impl Runtime {
         });
         if let Some(p) = &mut self.party {
             p.step(&mut self.game, pads, auto);
+        } else if let Some(s) = &mut self.squad {
+            let swaps = s.squad.step(&mut self.game, [pads[0], pads[1]], [ai[0], ai[1]]);
+            self.apply_swaps(swaps);
         } else if let Some(net) = &mut self.net {
             if !net.step(&mut self.game, [pads[0], pads[1]])? {
                 return Ok(false);
@@ -855,6 +874,9 @@ impl Runtime {
             } else {
                 self.overlay.draw(ctx, game, &self.names, self.paused);
             }
+            if let Some(s) = &self.squad {
+                squad::hud(ctx, game, s);
+            }
             #[cfg(target_os = "android")]
             if let Some(pads) = controls {
                 crate::games::mobile::draw(pads, ctx, size);
@@ -974,6 +996,16 @@ impl Runtime {
                     .map(|i| serde_json::json!({"game":p.fighter(g,i).title().part().kind(),"hp":p.health(g,i),"position":p.view(g,i).position.to_array(),"target":p.targets[i]+1,"out":p.out[i]}))
                     .collect(),
             );
+        }
+        if let Some(s) = &self.squad {
+            let q = &s.squad;
+            report["squad"] = serde_json::json!({
+                "format": format!("{:?}", q.format),
+                "active": q.active.map(|k| k + 1),
+                "bouts": q.bouts.iter().map(|w| w + 1).collect::<Vec<_>>(),
+                "champion": q.champion.map(|w| w + 1),
+                "players": (0..q.count()).filter(|&k| q.fighter(g, k).is_some()).map(|k| serde_json::json!({"player": s.player[k] + 1, "name": s.names[k], "game": q.fighter(g, k).map(|f| f.title().part().kind()), "hp": q.health(g, k), "out": q.out[k]})).collect::<Vec<_>>(),
+            });
         }
         if let Some(p) = arg(args, "--report") {
             std::fs::write(p, serde_json::to_vec_pretty(&report)?)?;
@@ -1276,20 +1308,34 @@ impl ApplicationHandler for Play {
                         down: on(down),
                         left: on(left),
                         right: on(right),
-                        buttons: u8::from(on(b1)) | u8::from(on(b2)) << 1 | u8::from(on(b3)) << 2 | if on(b4) { fourth } else { 0 },
+                        // Y and semicolon tag in a tag battle.
+                        buttons: u8::from(on(b1))
+                            | u8::from(on(b2)) << 1
+                            | u8::from(on(b3)) << 2
+                            | if on(b4) { fourth } else { 0 }
+                            | if on(if i == 0 { KeyY } else { Semicolon }) { kumite_sim::input::TAG } else { 0 },
                         ..Default::default()
                     }
                 });
                 while self.lag >= 1.0 / 60.0 {
                     let controllers = self.pads.frame_pads(&self.controls);
-                    let first =
-                        if run.party.is_some() { 0 } else { run.net.as_ref().filter(|net| net.peer).map_or(usize::from(run.ai[0] && !run.ai[1] && controllers[1].is_none()), network::Network::local) };
+                    let first = if run.party.is_some() || run.squad.is_some() {
+                        0
+                    } else {
+                        run.net.as_ref().filter(|net| net.peer).map_or(usize::from(run.ai[0] && !run.ai[1] && controllers[1].is_none()), network::Network::local)
+                    };
                     let pads = std::array::from_fn(|i| {
-                        if i >= 2 + run.guests.len() {
+                        if i >= 2 + run.guests.len() + run.squad.as_ref().map_or(0, |s| s.squad.count() - 2) {
                             return Pad::default();
                         }
                         let mut pad = controllers[i ^ first].unwrap_or_default();
-                        if run.party.as_ref().map_or_else(|| run.game.fighters[i].title(), |p| p.fighter(&run.game, i).title()) == Title::Br3 && pad.buttons & 8 != 0 {
+                        // (a squad seat's controls drive its side's fighter in the match)
+                        let title = if let Some(s) = &run.squad {
+                            run.game.fighters[s.side_of_player(i)].title()
+                        } else {
+                            run.party.as_ref().map_or_else(|| run.game.fighters[i].title(), |p| p.fighter(&run.game, i).title())
+                        };
+                        if title == Title::Br3 && pad.buttons & 8 != 0 {
                             pad.buttons = pad.buttons & !8 | 6;
                         }
                         crate::controls::merge(keys[i], pad)

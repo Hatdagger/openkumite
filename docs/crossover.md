@@ -131,6 +131,44 @@ Tied leaders draw. Group matches use a shared camera, individual life and Beast 
 and a group result screen. The two-player mode retains cinematic intros, replays and victory poses.
 For multiplayer gameplay, bring a gamepad for each player beyond the two keyboard controls.
 
+### Tag battle and team battle
+
+With three or four players, the mode button cycles **Free for all**, **2 vs 2** (four players only),
+**Tag · Tekken rule**, **Tag · DOA rule** and **Team battle**. These pair P1 with P3 against P2 with P4,
+but only one fighter per side is on the stage at a time. The partners wait under their side's life bar.
+
+Press the tag button to swap in your partner: **R1** on a controller, **Y** for P1 and **;** (semicolon)
+for P2 on the keyboard. You can tag only while your fighter is free to act, not while attacking, airborne,
+down, in a throw or within 20 frames of being hit, and not again for 45 frames. The partner comes in where
+you stood with the health it left with. A fighter on the bench slowly gets back half the damage it took in
+its last turn. A CPU side tags out when its fighter drops below 40% and the partner has at least 30% more.
+
+- **Tekken rule** (Tekken Tag Tournament): a knockout of either fighter loses the round.
+- **DOA rule** (Dead or Alive 2's tag battle): when a fighter is knocked out, the partner comes straight in
+  and the round goes on. A side loses the round once both of its fighters are down. A ring-out still ends it.
+
+With either rule, time up compares each side's health summed over both fighters. Every round starts again
+from P1 and P2 at full health.
+
+In a **team battle**, each bout is one round. The loser's fighter is out and its partner comes in. The
+winner stays in with the health it had left plus 10%. The side with the last fighter standing wins. A drawn
+bout is fought again.
+
+**One against two.** With three players, one side fights alone. P3 partners P1 by default; choose
+**P3 partners P2** in the menu to leave P1 alone instead. The lone fighter takes two thirds of the damage of
+each hit, close to Tekken Tag Tournament's lone final boss, who gets 1.5 times a tag fighter's life.
+
+A human member plays their own fighter. If the other member of a side is a CPU seat, the human plays
+both fighters, as in Tekken Tag's single player. Only a side with no human is played by the CPU. These modes
+are local only. On the command line, add `--tag` (with `--tag-rule doa` for the DOA rule) or
+`--team-battle`. With three players, `--solo 1` leaves P1 alone.
+
+```sh
+openkumite --assets ROOT --mode crossover \
+  --player t4:Yoshimitsu:1 --opponent br3:BAK:1 \
+  --player3 ttt:7:1 --player4 vf4:AKI:1 --tag --tag-rule doa --ai 2,3,4 --stage vf4:NOH
+```
+
 The local command line accepts the exact fighter and outfit identifiers from the picker.
 Add `--player3` for three fighters and `--player4` for four. Add `--teams` for 2 vs 2.
 For example, this starts a match with two CPU players.

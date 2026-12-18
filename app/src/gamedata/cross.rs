@@ -131,8 +131,9 @@ impl Menu {
         for i in 2..self.count() {
             args.extend([format!("--player{}", i + 1), self.pick(i).to_owned()]);
         }
-        if self.count() == MAX && self.picker.teams {
-            args.push("--teams".into())
+        args.extend(self.format().args().iter().map(|&a| a.to_owned()));
+        if self.count() == 3 && self.format().squad() && self.picker.solo_left {
+            args.extend(["--solo".into(), "1".into()]);
         }
         let ai: Vec<_> = self.seats[..self.count()].iter().enumerate().filter(|(_, s)| s.cpu).map(|(i, _)| (i + 1).to_string()).collect();
         if !ai.is_empty() {
