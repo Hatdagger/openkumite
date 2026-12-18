@@ -85,6 +85,9 @@ pub struct Squad {
     /// Team battle: the side that won the match, once a side has no one left.
     pub champion: Option<usize>,
     intros: bool,
+    /// Team battle: a bout winner's carried health, set once the next bout reaches Ready (an entrance's end resets
+    /// the round, and with it every fighter's health).
+    carried: [Option<i32>; 2],
 }
 
 impl Squad {
@@ -117,6 +120,7 @@ impl Squad {
             bouts: vec![],
             champion: None,
             intros,
+            carried: [None; 2],
         };
         s.restart(game);
         Ok(s)
@@ -175,6 +179,7 @@ impl Squad {
         self.hit_lock = [0; 2];
         self.bouts.clear();
         self.champion = None;
+        self.carried = [None; 2];
         game.rematch();
         if self.intros {
             game.start_intros();
@@ -283,6 +288,13 @@ impl Squad {
             Format::Team if before != Phase::Over && game.phase == Phase::Over => self.end_bout(game, &mut swaps),
             Format::Team => {}
         }
+        if game.phase == Phase::Ready {
+            for side in 0..2 {
+                if let Some(health) = self.carried[side].take() {
+                    game.set_health(side, health);
+                }
+            }
+        }
         swaps
     }
 
@@ -375,7 +387,7 @@ impl Squad {
             game.reset_round();
         }
         if self.health[stays] < 10000 {
-            game.set_health(w, self.health[stays]);
+            self.carried[w] = Some(self.health[stays]);
         }
         log::info!("crossover team battle bout {}: side {} wins, next P{} vs P{}", self.bouts.len(), w + 1, a + 1, b + 1);
     }
