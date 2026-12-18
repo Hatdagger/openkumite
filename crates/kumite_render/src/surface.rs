@@ -171,6 +171,28 @@ mod tests {
     }
 
     #[test]
+    fn warm_fill_lights_the_actor_and_floor_even_with_extra_lamps() {
+        let Ok(mut renderer) = Renderer::headless(64, 64) else { return };
+        let mut cam = Camera::new(Vec3::new(0., 4., 0.01), Vec3::ZERO, 0.8);
+        let light = crate::StageLight { ambient: Vec3::splat(0.40), key: Vec3::ZERO, toward: Vec3::Y, material: Vec3::ONE, fill: Vec3::ZERO, pulse: None, more: Some([(Vec3::ZERO, Vec3::Y); 2]) };
+        for surface in [Surface::Actor, Surface::Scenery] {
+            let tex = renderer.texture(1, 1, &[128, 128, 128, 255]);
+            let mesh = renderer.static_mesh(&quad(0., 0., 1., true), &[0, 1, 2, 0, 2, 3], tex).lit_surface(surface);
+            let mut sample = |fill| {
+                cam.light = Some(crate::StageLight { fill, ..light });
+                renderer.render_with(&cam, &[], &[&mesh], &[], None, &[], None).unwrap();
+                let i = (32 * 64 + 32) * 4;
+                let data = renderer.capture().unwrap().rgba;
+                [data[i], data[i + 1], data[i + 2]]
+            };
+            let before = sample(Vec3::ZERO);
+            let warm = sample(Vec3::new(0.2, 0.1, 0.));
+            assert!(warm[0] > before[0] + 12 && warm[1] > before[1] + 5, "{before:?} => {warm:?}");
+            assert_eq!(before[2], warm[2]);
+        }
+    }
+
+    #[test]
     fn stage_layers_respect_depth_and_animation_clock() {
         let Ok(mut renderer) = Renderer::headless(64, 64) else { return };
         let mut cam = Camera::new(Vec3::new(0., 4., 0.01), Vec3::ZERO, 0.8);

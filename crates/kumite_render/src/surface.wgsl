@@ -110,7 +110,10 @@ fn fs_scenery(i: VsOut) -> @location(0) vec4<f32> {
     let shade = visibility(i.world, 0.006, 0.049);
     let darkness = min(0.80, shade.x * g.shadow_map.w + shade.y * 0.27);
     let bounce = vec3(1.0) - darkness * vec3(1.0, 0.97, 0.90);
-    var rgb = base + g.key_color.rgb * gloss * (0.07 + 0.45 * spec);
+    // Firelight is a separate fill. The scenery normal is derived from
+    // screen derivatives, so winding must not flip the response.
+    let fire = g.fill.rgb * abs(n.y);
+    var rgb = base * (1.0 + fire) + g.key_color.rgb * gloss * (0.07 + 0.45 * spec);
     if (g.enhance.y > 0.5 && i.env.w > 0.0 && abs(n.y) > 0.97) {
         let reflected = polished(i.world, abs(dot(n, view)));
         rgb = mix(rgb, reflected.rgb, reflected.a * i.env.w);
@@ -170,7 +173,7 @@ fn fs_actor(i: VsOut) -> @location(0) vec4<f32> {
     let bias = 0.024 + 0.035 * (1.0 - abs(dot(n, g.light_dir.xyz)));
     let shade = visibility(i.world, bias, 0.018);
     let sun = g.key_color.rgb * (1.0 - 0.82 * shade.x) * i.env.w;
-    let hemi = g.ambient.rgb * (0.62 + 0.38 * i.env.w) + vec3(0.118 * n.y);
+    let hemi = g.ambient.rgb * (0.62 + 0.38 * i.env.w) + vec3(0.118 * n.y) + g.fill.rgb * max(n.y, 0.0);
     let diffuse = hemi + sun * key.x + g.lights[1].rgb * fill.x + g.lights[3].rgb * back.x;
     let gloss_light = sun * key.y + g.lights[1].rgb * fill.y + g.lights[3].rgb * back.y;
     let edge = pow(1.0 - clamp(abs(dot(n, v)), 0.0, 1.0), 3.0);

@@ -260,6 +260,7 @@ pub(in crate::games) struct Player {
     speech: f32,
     correctives: super::correctives::Correctives,
     hair: Hair,
+    cloth: super::cloth::Cloth,
     skirt: Skirt,
     feet: Feet,
     hands: Option<Hands>,
@@ -280,6 +281,7 @@ impl Player {
             hands: Hands::load(root).map_err(|e| log::warn!("Soulcalibur II hands: {e:#}")).ok(),
             correctives: super::correctives::Correctives::new(&body.model.joints, parts[0]),
             hair: Hair::new(&body.model),
+            cloth: super::cloth::Cloth::new(&body.model.joints, parts[0]),
             skirt: Skirt::new(&body.model),
             feet: Feet::new(&body.model),
             body,
@@ -367,6 +369,7 @@ impl Player {
         self.skirt.pose(&mut matrices);
         ground.y = light::surface(floor, ground).map_or(ground.y, |(y, _)| y);
         self.hair.pose(&mut matrices, stamp, ground.y);
+        self.cloth.pose(&mut matrices, stamp, ground.y);
         let exposure = light::exposure(floor, ground);
         self.body.place(r, &matrices, exposure)?;
         if let Some(weapon) = &mut self.weapon {

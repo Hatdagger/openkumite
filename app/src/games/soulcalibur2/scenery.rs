@@ -43,11 +43,13 @@ pub(super) fn backdrop(stage: usize, texture: Option<usize>) -> bool {
 }
 
 pub(super) fn flame_light(id: usize, tick: usize) -> f32 {
+    // The alternate platform uses the torch packets in the surrounding hall.
+    let id = if id == 316 { 302 } else { id };
     if !TORCHES.iter().any(|x| x.0 == id) {
         return 0.;
     }
     let time = tick as f32;
-    time.mul_add(0.14, id as f32).sin() * 0.025 + (time * 0.37).sin() * 0.018
+    0.045 + time.mul_add(0.14, id as f32).sin() * 0.025 + (time * 0.37).sin() * 0.018
 }
 
 pub(super) fn layer(stage: usize, texture: Option<usize>, material: u8) -> Option<(Surface, [f32; 4])> {
@@ -108,6 +110,17 @@ mod tests {
         assert!(matches!(layer(181, Some(69), 1), Some((Surface::Additive, _))));
         assert!(layer(174, Some(69), 1).is_none());
         assert!(backdrop(62, Some(43)) && !backdrop(62, Some(42)));
+    }
+    #[test]
+    fn torch_fill_is_continuous_and_follows_the_shared_hall() {
+        for tick in 0..240 {
+            assert_eq!(flame_light(20, tick), 0.);
+            let hall = flame_light(302, tick);
+            assert!((0.0..0.09).contains(&hall));
+            assert_eq!(flame_light(316, tick), hall);
+            assert!((flame_light(302, tick + 1) - hall).abs() < 0.012);
+        }
+        assert_ne!(flame_light(76, 0), flame_light(76, 9));
     }
     #[test]
     fn flames_and_glow_use_distinct_draws_even_when_slots_swap() {
