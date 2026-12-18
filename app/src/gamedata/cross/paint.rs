@@ -1,31 +1,61 @@
 use super::*;
+/// The select screen's geometry, shared by painting and input so paging matches what is on screen.
+/// Each player's fighters are a list of names on their own outer edge (P1 and P3 left, P2 and P4 right);
+/// the large portraits fill the middle, or the top on a tall screen.
 pub(super) struct Layout {
     pub cols: usize,
-    pub rows: usize,
+    /// Rows of faces each seat's strip shows.
+    pub rows: [usize; MAX],
     pub stage_cols: usize,
-    pub split: bool,
+    pub strips: [Rect; MAX],
+    pub heroes: [Rect; MAX],
+}
+/// The seats on each side: left P1 (P3), right P2 (P4).
+pub(super) fn sides(n: usize) -> [Vec<usize>; 2] {
+    [(0..n).filter(|i| i % 2 == 0).collect(), (0..n).filter(|i| i % 2 == 1).collect()]
+}
+pub(super) fn strip_parts(r: Rect, unit: f32) -> [Rect; 4] {
+    let pad = (7. * unit).max(4.);
+    let inner = r.shrink(pad);
+    let head = (inner.height() * 0.085).clamp(26., 50. * unit.max(0.8));
+    let pages = head * 0.62;
+    let top = Rect::from_min_size(inner.min, vec2(inner.width(), head));
+    let line = Rect::from_min_size(pos2(inner.left(), top.bottom()), vec2(inner.width(), pages));
+    let foot = Rect::from_min_max(pos2(inner.left(), inner.bottom() - head), inner.max);
+    let grid = Rect::from_min_max(pos2(inner.left(), line.bottom() + pad * 0.5), pos2(inner.right(), foot.top() - pad));
+    [top, line, grid, foot]
 }
 impl Layout {
-    pub fn new(rect: Rect, n: usize) -> Self {
-        let portrait = rect.height() > rect.width() * 1.08;
-        let split = n > 2 && portrait;
-        let cols = if n > 2 {
-            if n == 3 && !split {
-                4
-            } else {
-                3
-            }
-        } else if portrait {
-            3
-        } else if rect.aspect_ratio() < 1.4 {
-            4
+    pub fn new(screen: Rect, n: usize) -> Self {
+        let r = screen;
+        let portrait = r.height() > r.width() * 1.08;
+        let unit = (r.width() / 1400.).min(r.height() / 810.).max(0.60);
+        let bar = if portrait { 0.065 } else { 0.087 };
+        let body = rect(r, 0., bar, 1., 1. - 2. * bar);
+        let (heroes, left, right) = if portrait {
+            let h = if n > 2 { 0.44 } else { 0.40 };
+            (rect(body, 0., 0., 1., h), rect(body, 0., h, 0.5, 1. - h), rect(body, 0.5, h, 0.5, 1. - h))
         } else {
-            5
+            let w = if n == 2 { 0.2 } else { 0.18 };
+            (rect(body, w, 0., 1. - 2. * w, 1.), rect(body, 0., 0., w, 1.), rect(body, 1. - w, 0., w, 1.))
         };
-        Self { cols, rows: if portrait && n == 2 { 3 } else { 2 }, stage_cols: if portrait { 3 } else { 5 }, split }
+        let mut strips = [Rect::NOTHING; MAX];
+        let mut cards = [Rect::NOTHING; MAX];
+        let mut rows = [1; MAX];
+        for (k, (side, seats)) in [left, right].into_iter().zip(sides(n)).enumerate() {
+            let column = rect(heroes, 0.5 * k as f32, 0., 0.5, 1.);
+            for (j, &i) in seats.iter().enumerate() {
+                let share = 1. / seats.len() as f32;
+                strips[i] = rect(side, 0., j as f32 * share, 1., share);
+                cards[i] = rect(column, 0., j as f32 * share, 1., share);
+                let grid = strip_parts(strips[i], unit)[2];
+                rows[i] = ((grid.height() / (36. * unit).max(26.)).floor() as usize).max(1);
+            }
+        }
+        Self { cols: 1, rows, stage_cols: if portrait { 3 } else { 5 }, strips, heroes: cards }
     }
-    pub fn per(&self) -> usize {
-        self.cols * self.rows
+    pub fn per(&self) -> [usize; MAX] {
+        self.rows.map(|r| r * self.cols)
     }
 }
 
@@ -180,7 +210,7 @@ impl Menu {
             Game::Ttt => [1, 4, 5, 6, 7, 9, 10, 12, 14, 17].contains(&s.fighter),
             Game::Br3 => [1, 4, 6, 7, 8, 9].contains(&s.fighter),
             _ => false,
-        } ^ (if duo { right } else { i >= count.div_ceil(2) });
+        } ^ (i % 2 == 1);
         if let Some(tex) = self.portrait(c, s.game, s.fighter, s.costume > 0) {
             let image = if wide { rect(r, if right { 0. } else { 0.38 }, 0., 0.62, 1.) } else { r };
             c.image(&tex, image, flip, wide || title == Game::Doa2);
@@ -191,7 +221,7 @@ impl Menu {
         }
         let panel = if wide { rect(r, if right { 0.48 } else { 0.064 }, 0.17, 0.456, 0.66) } else { rect(r, 0.052, 0.045, 0.896, 0.91) };
         let a = if right { Align2::RIGHT_CENTER } else { Align2::LEFT_CENTER };
-        let strip = rect(panel, 0., 0., 1., if wide { 0.13 } else { 0.105 });
+        let strip = rect(panel, 0., 0., 1., (if wide { 0.13 } else { 0.105 } as f32).min(44. * c.unit / panel.height()));
         let badge = strip.width().min(strip.height() * 8.);
         let badge = Rect::from_min_size(pos2(if right { strip.right() - badge } else { strip.left() }, strip.top()), vec2(badge, strip.height()));
         let id = rect(badge, if right { 0.74 } else { 0. }, 0., 0.26, 1.);
@@ -243,102 +273,103 @@ impl Menu {
             }
         }
     }
-    fn lane(&mut self, c: &mut Canvas, r: Rect, i: usize) {
+    /// A seat's fighters: two columns of faces on its outer edge, scrolling a row at a time.
+    fn lane(&mut self, c: &mut Canvas, r: Rect, i: usize, rows: usize) {
         let s = self.seats[i];
         let accent = color(i);
         let n = self.count();
-        let dual = n == 2;
-        let wide = dual && r.aspect_ratio() > 1.45;
         let ready = self.picker.ready[i];
         let list = self.picker.titles[i];
-        let per = c.layout.per();
+        let right = i % 2 == 1;
         c.fill(r, INK);
-        c.shade(r, accent.gamma_multiply(0.08), Color32::TRANSPARENT);
-        c.fill(rect(r, 0., 0., 1., 0.006), accent);
-        let inside = rect(r, if dual { 0.05 } else { 0.042 }, 0.03, if dual { 0.90 } else { 0.916 }, 0.93);
-        let controls = rect(inside, 0., 0., 1., 0.155);
-        let cards = rect(inside, 0., 0.19, 1., if wide { 0.81 } else { 0.60 });
-        let commit = if wide { rect(controls, 0.74, 0., 0.26, 1.) } else { rect(inside, 0., 0.83, 1., 0.17) };
-        let cols = if list.is_some() { 4 } else { c.layout.cols };
+        c.shade(r, accent.gamma_multiply(0.10), Color32::TRANSPARENT);
+        c.fill(if right { rect(r, 0.985, 0., 0.015, 1.) } else { rect(r, 0., 0., 0.015, 1.) }, accent);
+        let [top, line, cards, commit] = strip_parts(r, c.unit);
+        let cols = c.layout.cols;
+        let per = cols * rows;
         let (which, total) = if let Some(g) = list { (g, self.games.len()) } else { (s.fighter, self.games[s.game].fighters.len()) };
-        let pages = if list.is_some() { 1 } else { total.div_ceil(per) };
-        let pg = if list.is_some() { 0 } else { which / per };
+        let pages = total.div_ceil(per);
+        let pg = which / per;
         if let Some(g) = list {
-            c.text(rect(controls, 0., 0., if wide { 0.7 } else { 1. }, 1.), &self.games[g].game.part().name().to_uppercase(), LIGHT, controls.height() * 0.7, Align2::LEFT_CENTER);
+            c.text(top, &short(self.games[g].game).to_string(), LIGHT, top.height() * 0.7, Align2::CENTER_CENTER);
+            c.text(line, "CHOOSE A GAME", DIM, -line.height() * 0.62, Align2::CENTER_CENTER);
         } else {
             let title = self.games[s.game].game;
-            let name = if wide { title.part().name().to_uppercase() } else { short(title).into() };
-            let games = rect(controls, 0., 0., if wide { 0.435 } else { 0.53 }, 1.);
-            for (x, w, label, op) in [(0., 0.18, "<", Op::Game(-1)), (0.19, 0.62, &*name, Op::Games), (0.82, 0.18, ">", Op::Game(1))] {
-                let b = rect(games, x, 0., w, 1.);
-                c.text(b, label, LIGHT, games.height() * 0.72, Align2::CENTER_CENTER);
+            for (x, w, label, op) in [(0., 0.2, "<", Op::Game(-1)), (0.2, 0.6, short(title), Op::Games), (0.8, 0.2, ">", Op::Game(1))] {
+                let b = rect(top, x, 0., w, 1.);
+                c.text(b, label, LIGHT, top.height() * 0.72, Align2::CENTER_CENTER);
                 if !ready {
                     c.hit(b, i, op)
                 }
             }
-            if pages > 1 {
-                let b = rect(controls, if wide { 0.46 } else { 0.56 }, 0., if wide { 0.234 } else { 0.44 }, 1.);
-                c.text(b, &format!("<   {:02} / {:02}   >", pg + 1, pages), DIM, -b.height() * 0.4, Align2::CENTER_CENTER);
+            c.text(rect(line, 0.25, 0., 0.5, 1.), &format!("{} FIGHTERS", total), DIM, -line.height() * 0.62, Align2::CENTER_CENTER);
+        }
+        if pages > 1 {
+            for (x, l, d) in [(0., "^", -1), (0.8, "v", 1)] {
+                let b = rect(line, x, 0., 0.2, 1.);
+                c.text(b, &format!("{l} {:02}", if d < 0 { pg + 1 } else { pages }), DIM, -line.height() * 0.6, Align2::CENTER_CENTER);
                 if !ready {
-                    c.hit(rect(b, 0., 0., 0.5, 1.), i, Op::Page(-1));
-                    c.hit(rect(b, 0.5, 0., 0.5, 1.), i, Op::Page(1))
+                    c.hit(b, i, Op::Page(d))
                 }
             }
         }
-        let rows = if list.is_some() { 2 } else { c.layout.rows };
-        for (slot, k) in (pg * per..total.min(pg * per + rows * cols)).enumerate() {
-            let cell = grid(cards, slot, cols, rows);
+        let a = if right { Align2::RIGHT_CENTER } else { Align2::LEFT_CENTER };
+        for (slot, k) in (pg * per..total.min(pg * per + per)).enumerate() {
+            let h = 1. / rows as f32;
+            let row = rect(cards, 0., slot as f32 * h, 1., h).shrink2(vec2(0., 1.5));
             let (g, f, op) = if list.is_some() { (k, 0, Op::Title(k)) } else { (s.game, k, Op::Pick(k)) };
             let sel = k == which;
-            c.fill(cell, PANEL);
-            c.shade(cell, if sel { accent.gamma_multiply(0.5) } else { EDGE }, Color32::TRANSPARENT);
-            if let Some(tex) = self.portrait(c, g, f, false) {
-                c.image(&tex, cell, false, false)
-            }
-            c.shade(rect(cell, 0., 0.42, 1., 0.58), Color32::TRANSPARENT, Color32::from_black_alpha(239));
-            let name = if list.is_some() {
-                short(self.games[g].game).into()
-            } else {
-                let name = label(&self.games[g].fighters[f].label);
-                name.trim_start_matches("LING ").split(' ').next().unwrap_or(&name).to_string()
-            };
+            let name = if list.is_some() { self.games[g].game.part().name().to_uppercase() } else { label(&self.games[g].fighters[f].label) };
             let unavailable = if list.is_some() { self.taken(i, g) } else { self.games[g].fighters[f].choices.iter().all(|key| (0..n).any(|j| j != i && self.picker.ready[j] && self.pick(j) == key)) };
+            if sel {
+                c.p.rect_filled(row, 3., accent);
+            } else {
+                c.p.rect_filled(row, 3., if slot % 2 == 0 { PANEL } else { INK });
+            }
+            let text = row.shrink2(vec2(row.width() * 0.05, row.height() * 0.12));
+            let ink = if sel {
+                INK
+            } else if unavailable {
+                EDGE
+            } else {
+                LIGHT
+            };
             if unavailable {
-                c.fill(cell, Color32::from_black_alpha(130))
+                c.text(text, "FULL", GOLD, -text.height() * 0.6, if right { Align2::LEFT_CENTER } else { Align2::RIGHT_CENTER });
             }
-            c.title(rect(cell, 0.02, 0.66, 0.96, 0.32), &name, LIGHT);
-            if sel || unavailable {
-                let chip = rect(cell, 0., 0., if unavailable { 0.55 } else { 0.28 }, 0.24);
-                c.fill(chip, if unavailable { GOLD } else { accent });
-                let tag = format!("P{}", i + 1);
-                c.title(chip, if unavailable { "FULL" } else { &tag }, INK);
+            let shown = rect(text, if right { 0.18 } else { 0. }, 0., 0.82, 1.);
+            c.text(shown, &name, ink, text.height() * 0.92, a);
+            if sel && !self.picker.fx.still {
+                let glow = 0.5 + 0.5 * (c.p.ctx().input(|i| i.time % 120.) as f32 * 4.).sin();
+                c.border(row, LIGHT.gamma_multiply(0.25 + 0.35 * glow), 1.5 * c.unit);
             }
-            let glow = if sel && !self.picker.fx.still { 0.9 + 0.9 * (c.p.ctx().input(|i| i.time % 120.) as f32 * 4.).sin() } else { 0. };
-            c.border(cell, if sel { accent } else { EDGE }, if sel { (2.6 + glow) * c.unit } else { 1. });
             if !ready {
-                c.hit(cell, i, op)
+                c.hit(row, i, op)
             }
         }
         if ready {
             c.fill(cards, Color32::from_black_alpha(204));
             c.border(cards, accent, 1.);
-            c.title(rect(cards, 0.1, 0.24, 0.8, 0.35), "READY", accent);
+            c.title(rect(cards, 0.1, 0.3, 0.8, 0.14), "READY", accent);
             let waiting = (0..n).filter(|&j| !self.picker.ready[j]).map(|j| format!("P{}", j + 1)).collect::<Vec<_>>().join("  ");
-            c.text(rect(cards, 0.05, 0.61, 0.9, 0.17), &format!("WAITING FOR  {waiting}"), LIGHT, -cards.height() * 0.09, Align2::CENTER_CENTER);
+            if !waiting.is_empty() {
+                c.text(rect(cards, 0.05, 0.48, 0.9, 0.06), &format!("WAITING FOR  {waiting}"), LIGHT, -cards.width() * 0.06, Align2::CENTER_CENTER);
+            }
             c.hit(cards, i, Op::Back);
         }
         if !ready {
             let title = list.is_some();
-            c.button(rect(commit, 0., 0., 0.22, 1.), if title { "B" } else { "Y" }, i, if title { Op::Back } else { Op::Random }, PANEL);
+            c.button(rect(commit, 0., 0., 0.24, 1.), if title { "B" } else { "Y" }, i, if title { Op::Back } else { Op::Random }, PANEL);
         }
         let label = if ready {
-            "B    UNLOCK"
+            "B   UNLOCK"
         } else if list.is_some() {
-            "A    SELECT"
+            "A   SELECT"
         } else {
-            "A    READY"
+            "A   READY"
         };
-        c.button(rect(commit, 0.26, 0., 0.74, 1.), label, i, if ready { Op::Back } else { Op::Confirm }, if ready { PANEL } else { accent });
+        let b = if ready { commit } else { rect(commit, 0.28, 0., 0.72, 1.) };
+        c.button(b, label, i, if ready { Op::Back } else { Op::Confirm }, if ready { PANEL } else { accent });
     }
 }
 impl Menu {
@@ -486,40 +517,23 @@ impl Menu {
             self.venue(&mut c, rect(body, 0., 0., 1., h));
             self.stages(&mut c, rect(body, 0., h, 1., 1. - h))
         } else {
-            let area = body;
-            let split = c.layout.split;
-            let height = if n == 2 {
-                if portrait {
-                    0.51
-                } else {
-                    0.525
-                }
-            } else if split {
-                0.49
-            } else {
-                0.54
-            };
-            let per = if split { 2 } else { n };
-            for i in 0..if split { 4 } else { n } {
-                let w = 1. / per as f32;
-                let h = if split { 0.5 } else { 1. };
-                let slot = rect(area, (i % per) as f32 * w, (i / per) as f32 * h, w, h);
-                if i >= n {
-                    c.fill(slot, INK);
-                    c.button(rect(slot, 0.14, 0.395, 0.72, 0.19), "+   JOIN AS P4", 0, Op::Count(4), PANEL);
-                    continue;
-                }
+            let layout = Layout::new(r, n);
+            for i in 0..n {
                 if !self.picker.ready[i] {
-                    self.picker.lanes.push((slot, i));
+                    self.picker.lanes.push((layout.strips[i], i));
                 }
-                self.hero(&mut c, rect(slot, 0., 0., 1., height), i);
-                self.lane(&mut c, rect(slot, 0., height, 1., 1. - height), i);
-                c.border(slot, EDGE, 1.);
+                let card = layout.heroes[i].shrink(2. * c.unit);
+                self.hero(&mut c, card, i);
+                self.lane(&mut c, layout.strips[i], i, layout.rows[i]);
+                c.border(layout.strips[i], EDGE, 1.);
             }
             if n == 2 {
-                c.title(rect(area, 0.434, 0.27 * height, 0.132, 0.24 * height), "VS", GOLD);
+                let mid = layout.heroes[0].right_center();
+                let vs = Rect::from_center_size(mid + vec2(0., -layout.heroes[0].height() * 0.12), vec2(layout.heroes[0].width() * 0.3, layout.heroes[0].height() * 0.1));
+                c.title(vs, "VS", GOLD);
                 if !self.picker.ready.contains(&true) {
-                    c.button(rect(area, 0.458, 0.57 * height, 0.084, 0.115 * height), "SWAP", 0, Op::Swap, INK)
+                    let b = Rect::from_center_size(vs.center_bottom() + vec2(0., vs.height() * 0.5), vec2(vs.width() * 0.6, vs.height() * 0.45));
+                    c.button(b, "SWAP", 0, Op::Swap, INK)
                 }
             }
         }
