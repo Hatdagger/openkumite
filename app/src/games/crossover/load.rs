@@ -397,6 +397,7 @@ impl Runtime {
             track = announcer.as_ref().and_then(|a| a.music(16)).cloned();
             ensure!(track.is_some(), "T3 Jin Arena music missing from HUD asset pack");
         }
+        let calls = super::announcer::Announcers::load(root, args, [lineup.players[0].title, lineup.players[1].title], title_id)?;
         let t3 = kumite_assets::Assets { root: assets(root, Title::T3) };
         let mut vfx = tekken::vfx::Vfx::new(&tag);
         let mut effect_root = ttt_root;
@@ -498,6 +499,7 @@ impl Runtime {
             skip: false,
             sound_state: Default::default(),
             announcer,
+            calls,
             vf_root: vf4_root,
             se,
             sound_ids,

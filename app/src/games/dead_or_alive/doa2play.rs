@@ -142,7 +142,7 @@ impl Sounds {
     }
 
     /// A streamed sound by its ROM_00.BIN file index (0x2B23A8 / 0x2B2410).
-    fn file(&self, index: u32) -> Option<Sound> {
+    pub(crate) fn file(&self, index: u32) -> Option<Sound> {
         self.sound(&self.j["files"][index.to_string()], 1.0, 1.0)
     }
 

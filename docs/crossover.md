@@ -73,6 +73,19 @@ sound events and exact PS1 lighting are still missing. Local party matches
 and two-player rollback use the shared Cross-fight rules. For online
 four-player Tobal games, use [Multiplayer](tobal2.md#multiplayer).
 
+## Each game's HUD and announcer
+
+In a duel, each side's life bar, name and round marks come from its fighter's game when that game's HUD art is installed. Tekken 3 and Tekken Tag fighters use Tekken 3's bars and name pictures, and Bloody Roar 3 fighters use BR3's. The timer follows the arena's game. Other games keep the shared bars for now.
+
+One announcer speaks for the whole match. It comes from the game of the player leading the set: the higher win streak, or on a tie the last winner, or else player one. If that game has no announcer here, the other fighter's game, the arena's game and then Tekken 3 or Tag are tried. Tekken 3, Tekken Tag, Dead or Alive 2 and Soulcalibur II announcers are supported. Each call cuts off the previous one, so two announcers never overlap.
+
+```sh
+openkumite --mode crossover --player sc2:TAKI --opponent doa2:kasumi --streak 0,2 --last-winner 2
+openkumite --mode crossover --player t3:paul --opponent br3:BAK --announcer-calls doa2 --announcer-results t3
+```
+
+`--streak a,b` and `--last-winner 1|2` describe the set so far. `--announcer-calls` locks the game for the round and FIGHT calls and `--announcer-results` for the K.O., time and draw calls. `auto` follows the set.
+
 ## Local play
 
 Choose **Cross-fight** on the Game data screen or launch the picker directly on desktop

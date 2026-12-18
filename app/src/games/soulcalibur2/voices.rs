@@ -33,7 +33,7 @@ fn sample(bank: &[u8], set: usize, index: usize) -> Option<Clip> {
 /// The last set of the common bank is the US match announcer. Keep the
 /// playback cursor out of rollback snapshots and fire only on display ticks.
 #[derive(Default)]
-pub(super) struct Announcer {
+pub(crate) struct Announcer {
     samples: std::collections::BTreeMap<usize, Clip>,
     round: u8,
     result: bool,
@@ -90,6 +90,14 @@ impl Announcer {
         for id in ids {
             let pcm = self.samples.get(&id)?;
             line.extend_from_slice(pcm);
+        }
+        Some(line.into())
+    }
+    /// The announcer's samples `ids` joined into one line.
+    pub fn line(&self, ids: &[usize]) -> Option<Clip> {
+        let mut line = Vec::new();
+        for id in ids {
+            line.extend_from_slice(self.samples.get(id)?);
         }
         Some(line.into())
     }

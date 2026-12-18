@@ -1,6 +1,7 @@
 //! Mixed matches share the launcher window and leave the main game and records unchanged.
 use kumite_game::dead_or_alive::doa2;
 use kumite_game::tekken;
+mod announcer;
 mod br3;
 mod cage;
 mod framing;
@@ -168,6 +169,8 @@ struct Runtime {
     skip: bool,
     sound_state: tekken::sound::SoundState,
     announcer: Option<tekken::sound::SoundData>,
+    /// The set's announcer for pre-round and result calls.
+    calls: announcer::Announcers,
     vf_root: PathBuf,
     se: serde_json::Value,
     sound_ids: serde_json::Value,
@@ -463,38 +466,28 @@ impl Runtime {
             }
         }
         let mut wanted = vec![];
-        // Tag has its own announcer table at the root of its pack.
-        // Reuse it for calls only, never for a Tekken 3 music override.
-        let calls = self.announcer.as_ref().or(self.tag_sound.as_ref());
-        if phase != CrossPhase::Result
-            && g.phase == CrossPhase::Result
-            && g.winner.is_none()
-            && let Some(announcer) = calls
-            && let Some(sound) = announcer.announce(tekken::bout::Announcement::Draw, [true; 2])
-        {
-            audio.sound(&sound);
-            self.sound_count += 1;
+        use announcer::Call;
+        let mut say = |call| {
+            if self.calls.say(audio, call) {
+                self.sound_count += 1;
+            }
+        };
+        if phase != CrossPhase::Result && g.phase == CrossPhase::Result && g.winner.is_none() {
+            say(Call::Draw);
         }
-
-        if phase == CrossPhase::Ready
-            && g.phase == CrossPhase::Fight
-            && let Some(announcer) = calls
-            && let Some(sound) = announcer.announce(tekken::bout::Announcement::Fight, [true; 2])
-        {
-            audio.sound(&sound);
-            self.sound_count += 1;
+        if phase != CrossPhase::Ready && g.phase == CrossPhase::Ready {
+            let round = g.wins.iter().sum::<u32>() + 1;
+            say(Call::Ready { round, last: g.wins.iter().all(|&w| w + 1 >= g.rounds) });
+        }
+        if phase == CrossPhase::Ready && g.phase == CrossPhase::Fight {
+            say(Call::Fight);
         }
         if phase == CrossPhase::Fight && g.phase == CrossPhase::Ko && g.ring_out.is_some() {
             wanted.push(("SE_SYSTEM", 1, 17));
+            say(Call::RingOut);
         }
-        if phase == CrossPhase::Fight
-            && g.phase == CrossPhase::Ko
-            && g.ring_out.is_none()
-            && let Some(announcer) = calls
-            && let Some(sound) = announcer.announce(if self.party.is_some() && g.clock > 0 { tekken::bout::Announcement::Ko } else { g.announcement() }, [true; 2])
-        {
-            audio.sound(&sound);
-            self.sound_count += 1;
+        if phase == CrossPhase::Fight && g.phase == CrossPhase::Ko && g.ring_out.is_none() {
+            say(Call::End(if self.party.is_some() && g.clock > 0 { tekken::bout::Announcement::Ko } else { g.announcement() }));
         }
         let focus = g.intro_focus().or_else(|| g.result_focus());
         for i in 0..n {
@@ -942,7 +935,7 @@ impl Runtime {
             "walls":g.wall_contacts,"sounds":self.sound_count,"voice_events":&self.voice_count[..2+self.guests.len()],
             "ring_outs":g.ring_outs,"throws":g.throws,"effect_frames":self.effect_frames,
             "grapple_camera_frames":self.grapple_camera_frames,"preparation_frames":self.preparation_frames,
-            "hud":self.overlay.name(),"camera_eye":self.eye.to_array(),
+            "hud":self.overlay.name(),"announcer":[self.calls.pre_title.map(|t| t.part().kind()),self.calls.post_title.map(|t| t.part().kind())],"camera_eye":self.eye.to_array(),
             "positions":g.views.each_ref().map(|v|v.position.to_array()),
             "motions":g.fighters.each_ref().map(Fighter::motion)
         });
