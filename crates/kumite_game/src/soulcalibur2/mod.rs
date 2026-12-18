@@ -170,7 +170,7 @@ impl Actor {
         if let Action::Strike(i) = self.action
             && let Some(turn) = &self.style.strikes[i].turn
         {
-            f.pose.yaw += turn.yaw(tick);
+            f.pose.yaw += turn.yaw(self.clip().clock.position(tick) / 100);
         }
         if self.response.height > 0. {
             f.pose.root.y = self.response.height;
@@ -228,6 +228,13 @@ impl Actor {
     }
     fn step(&mut self, input: Pad, direction: Vec3, distance: u16) {
         self.step_relative(input, direction, distance, direction.x);
+    }
+    fn face(&mut self, direction: Vec3) {
+        let yaw = direction.x.atan2(direction.z);
+        if let Some(last) = &mut self.prev {
+            last.pose.yaw += self.yaw - yaw;
+        }
+        self.yaw = yaw;
     }
     fn step_relative(&mut self, input: Pad, direction: Vec3, distance: u16, screen: f32) {
         let key = self.input.read(input, screen);
@@ -312,13 +319,19 @@ impl Actor {
         if let Some(link) = self.follow
             && self.frame >= link.switch
         {
-            let at = if link.carry { self.frame } else { link.enter };
+            // Carry the motion frame across a release, not the time spent
+            // holding the slower version of the move.
+            let at = if link.carry { self.clip().clock.position(self.frame) / 100 } else { link.enter };
             if link.grab {
                 self.set(Action::Reach(link.row));
                 self.frame = at.min(self.clip().ticks - 1);
             } else {
+                let track = self.landed && !link.carry && matches!(self.action, Action::Strike(i) if self.style.strikes[i].motion != self.style.strikes[link.row].motion);
                 self.set(Action::Strike(link.row));
-                self.frame = at.min(self.style.strikes[link.row].duration - 1);
+                if track {
+                    self.face(direction);
+                }
+                self.frame = self.clip().clock.elapsed(at).min(self.style.strikes[link.row].duration - 1);
             }
         } else if let Action::Strike(i) = self.action
             && self.frame >= self.style.strikes[i].duration
@@ -326,11 +339,7 @@ impl Actor {
         {
             self.set(next);
             if matches!(next, Action::Reach(_)) {
-                let yaw = direction.x.atan2(direction.z);
-                if let Some(last) = &mut self.prev {
-                    last.pose.yaw += self.yaw - yaw;
-                }
-                self.yaw = yaw;
+                self.face(direction);
             }
             self.frame = 0;
         }
@@ -357,6 +366,11 @@ impl Actor {
             {
                 let index = usize::from(facing.x < 0.) * 6 + q.key.buttons.trailing_zeros() as usize * 2 + usize::from(q.key.direction > 3);
                 q.attack = self.style.turned[index];
+            } else if self.action == Action::Idle && self.queue.is_none() && !guard && walking == 0. && sidestep == 0. {
+                // An idle target cannot spin instantly through a sidestep.
+                // Nightmare's low stance launcher can reach the flank.
+                let turn = 1.5_f32.to_radians();
+                self.yaw += facing.x.atan2(facing.z).clamp(-turn, turn);
             } else {
                 self.yaw = direction.x.atan2(direction.z);
             }
@@ -386,6 +400,12 @@ impl Actor {
             if !guard && !matches!(next, Action::Strike(_)) {
                 self.position += Vec3::new(-direction.z, 0., direction.x) * screen.signum() * sidestep * 0.035;
             }
+        }
+        if let Action::Strike(id) = self.action
+            && let Some(orbit) = &self.style.strikes[id].orbit
+            && orbit.contains(&(self.clip().clock.position(self.frame) / 100))
+        {
+            self.yaw = direction.x.atan2(direction.z);
         }
         let motion = self.clip().displacement(self.frame);
         // A committed strike follows the heading used by its pose. Steering
@@ -721,8 +741,23 @@ impl Fight {
         let trade = contacts.iter().all(Option::is_some);
         for (i, contact) in contacts.into_iter().enumerate() {
             let Some((blow, counter, mut hit)) = contact else { continue };
+            let attacker = &self.actors[i];
+            let defender = &self.actors[1 - i];
+            let heading = Vec3::new(attacker.yaw.sin(), 0., attacker.yaw.cos());
+            // A circling strike changes sides after it commits to a heading.
+            // Its impact comes from the final line between the two fighters.
+            let orbit = matches!(attacker.action, Action::Strike(id) if attacker.style.strikes[id].orbit.is_some());
+            let alignment = heading.dot(-hit.toward_attacker);
+            let frontal = reaction::direction(defender.yaw, heading) == 0;
+            let away = if !orbit && (alignment > 0.75 || (frontal && alignment > 0.5)) { heading } else { -hit.toward_attacker };
             // Round once before scoring and applying HP.
-            let percent = if hit.guarded || hit.deflected { 100 } else { self.actors[1 - i].juggle_percent() };
+            let percent = if hit.guarded || hit.deflected {
+                100
+            } else if !defender.airborne() && !defender.downed() && matches!(reaction::direction(defender.yaw, away), 1 | 2) {
+                105
+            } else {
+                defender.juggle_percent()
+            };
             hit.damage = (hit.damage * i32::from(percent) + 50) / 100;
             let (damage, guard) = (hit.damage, hit.guarded);
             self.actors[i].landed = true;
@@ -743,9 +778,6 @@ impl Fight {
             {
                 capture = Some((i, kind, damage));
             }
-            let yaw = self.actors[i].yaw;
-            let heading = Vec3::new(yaw.sin(), 0., yaw.cos());
-            let away = if heading.dot(-hit.toward_attacker) > 0.75 { heading } else { -hit.toward_attacker };
             let defender = &mut self.actors[1 - i];
 
             if !guard {

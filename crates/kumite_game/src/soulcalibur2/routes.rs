@@ -57,6 +57,89 @@ fn half(bytes: &[u8], i: usize) -> usize {
     u16::from_be_bytes([bytes[i], bytes[i + 1]]) as usize
 }
 
+// A fixed simulation tick can cover a fraction of a motion frame. Build
+// the conversion once, so contact, recovery, pose and link windows use the
+// same clock. Past the last speed change the rate is one frame per tick.
+#[derive(Default)]
+pub(super) struct MotionClock {
+    hundredths: Vec<usize>,
+}
+
+impl MotionClock {
+    pub(super) fn read(code: &[u8]) -> Self {
+        Self::decode(code).unwrap_or_default()
+    }
+
+    fn decode(code: &[u8]) -> Option<Self> {
+        // Only the contiguous, single-frame 0x18 commands starting at
+        // motion entry. Each condition must jump over exactly its own call.
+        let mut ops = code.windows(21).enumerate().filter(|(_, w)| w[..3] == [0x8b, 0, 8] && w[6..10] == [0xa5, 1, 2, 0x28] && w[12..16] == [0x8b, 0, 0x18, 0x89] && w[18..] == [0x25, 3, 2]);
+        let (first, entry) = ops.next()?;
+        let mut phase = 0;
+        let mut percent = 100;
+        let mut hundredths = vec![0];
+        for (i, (offset, w)) in std::iter::once((first, entry)).chain(ops).enumerate() {
+            if offset != first + 21 * i || half(w, 10) != offset + 21 {
+                return None;
+            }
+            let frame = match (i, w[3], half(w, 4)) {
+                (0, 0x8b, 0x7400) => 0,
+                (1.., 0x89, n @ 1..=300) if n * 100 > phase => n,
+                _ => return None,
+            };
+            while phase < frame * 100 {
+                phase += percent;
+                hundredths.push(phase);
+            }
+            // The operand is a binary16 percentage. Accept exact whole
+            // percentages only, keeping the simulation integer on all hosts.
+            let bits = half(w, 16);
+            let exponent = bits >> 10;
+            if !(18..=22).contains(&exponent) {
+                return None;
+            }
+            let mantissa = 1024 + (bits & 1023);
+            let unit = 1 << (25 - exponent);
+            percent = mantissa / unit;
+            if !mantissa.is_multiple_of(unit) || !(10..=200).contains(&percent) {
+                return None;
+            }
+        }
+        (percent == 100 && phase > 0).then_some(Self { hundredths })
+    }
+
+    pub fn elapsed(&self, frame: usize) -> usize {
+        let Some(&last) = self.hundredths.last() else { return frame };
+        if frame > last / 100 {
+            return self.hundredths.len() - 1 + (frame - last / 100);
+        }
+        self.hundredths.partition_point(|&v| v < frame * 100)
+    }
+
+    pub fn position(&self, tick: usize) -> usize {
+        match self.hundredths.last() {
+            None => tick * 100,
+            Some(&last) if tick >= self.hundredths.len() => last + (tick + 1 - self.hundredths.len()) * 100,
+            Some(_) => self.hundredths[tick],
+        }
+    }
+}
+
+// A bounded 0x3a flag pair marks the circling part of a step.
+pub(super) fn orbit(code: &[u8]) -> Option<RangeInclusive<usize>> {
+    for (offset, w) in code.windows(30).enumerate() {
+        if matches!(w, [0x8b, 0, 8, 0x89, _, _, 0x89, _, _, 0xa5, 1, 3, 0x28, _, _, 0x8b, 0, 0x3a, 0x25, 9, 1, 0x2a, _, _, 0x8b, 0, 0x3a, 0x25, 10, 1])
+            && half(w, 13) == offset + 24
+            && half(w, 22) == offset + 30
+            && half(w, 4) <= half(w, 7)
+            && half(w, 7) <= 300
+        {
+            return Some(half(w, 4)..=half(w, 7));
+        }
+    }
+    None
+}
+
 // Timed 0x1d pose turn. Other argument layouts may address different
 // transforms. Only the two-tick, actor-local form has been checked.
 pub(super) struct PoseTurn {
@@ -117,6 +200,12 @@ fn transition(mut a: &[u8], l: &mut Link) -> Option<()> {
     match a {
         [0x8b, _, _, 0x25, 7, 1, 8, ..] => {}
         [0x8b, _, _, 0x89, _, _, 0x25, 7, 2, ..] if l.trigger == Trigger::DirectionChange => l.enter = half(a, 4),
+        // A single clock test can jump directly into another clip at a
+        // fixed frame (the default continuation of Xianghua's 1kA,A).
+        [0x8b, _, _, 0x89, _, _, 0x25, 7, 2, 8] if l.trigger == Trigger::Clock && l.from == l.until => {
+            l.enter = half(a, 4);
+            l.switch = l.from;
+        }
         [0x8b, _, _, 0x8b, 0x78 | 0x7a, 0, 0x25, 7, 2, ..] => l.carry = true,
         [0x8b, _, _, 0x89, _, _, 0x89, _, _, 0x25, 7, 3, ..] => {
             l.enter = half(a, 4);
@@ -196,6 +285,8 @@ fn parse(code: &[u8], mut at: usize, preparation: bool) -> Option<Branch> {
                 l.trigger = Trigger::Charge(ticks);
             }
             (8, false) if !timed => {
+                // 0x7400 is the start of this motion, including frame zero.
+                let a = if a == 0x7400 && tail[3] == 0x8b && tail[6] == 0x89 { 0 } else { a };
                 let r = bounds(a, b.unwrap_or(a));
                 l.from = *r.start();
                 l.until = (*r.end()).min(300);
@@ -222,6 +313,8 @@ fn parse(code: &[u8], mut at: usize, preparation: bool) -> Option<Branch> {
             }
             (0x24, true) if a == 0x4004 && l.direction == 0 && b.is_none() => l.direction = 0xc004,
             (0xb, false) if a == 0x22 && b.is_none() && timed && l.contact.is_none() => l.contact = Some(true),
+            // A button edge followed by an exact directional test (e.g. 3B,6B).
+            (2, false) if l.trigger == Trigger::Press && l.direction == 0 && b.is_none() && tail[3] == 0x8b && matches!(a, 0x1004 | 0x1006 | 0x1008) => l.direction = a as u16,
             (0x24, false) if l.direction == 0 && b.is_none() => l.direction = a as u16,
             (0x2b | 0x2c, false) if motion.is_none() && b.is_none() => {
                 motion = Some(match a {
@@ -310,7 +403,7 @@ fn nested(code: &[u8], mut pos: usize, end: usize, dir: u8, depth: usize, motion
     for _ in 0..10 {
         let block = code.get(pos..end)?;
         match block {
-            [0x8b, 0, op @ (0x24 | 3 | 0x2b | 0x2c), 0x8b, _, _, 0xa5, 1, 2, 0x28, _, _, ..] => {
+            [0x8b, 0, op @ (0x24 | 2 | 3 | 0x2b | 0x2c), 0x8b, _, _, 0xa5, 1, 2, 0x28, _, _, ..] => {
                 let stop = half(block, 10);
                 if stop <= pos + 12 || stop > end {
                     return None;
@@ -319,7 +412,7 @@ fn nested(code: &[u8], mut pos: usize, end: usize, dir: u8, depth: usize, motion
                 // 8-way run chords have a separate set of motion tests.
                 // The same block also appears in the standing program.
                 let matches = match op {
-                    3 | 0x24 => matches_dir(value as u16, dir),
+                    2 | 3 | 0x24 => matches_dir(value as u16, dir),
                     _ if motion == Motion::Running => run_direction(*op, value)? == dir,
                     _ => return None,
                 };
@@ -348,7 +441,7 @@ pub(super) fn selectors(code: &[u8], motion: Motion) -> Vec<(Key, usize)> {
             start += 9;
         }
         let Some(block) = code.get(start..end) else { continue };
-        if !matches!(block, [0x8b, 0, 0x24 | 3 | 0x2b | 0x2c, ..]) {
+        if !matches!(block, [0x8b, 0, 0x24 | 2 | 3 | 0x2b | 0x2c, ..]) {
             continue;
         }
         for direction in 1..=9 {
@@ -473,10 +566,9 @@ pub(super) fn action_links(code: &[u8], stance: bool, preparation: bool) -> impl
                 }
                 Trigger::Press if b.timed || (stance && (b.terms == 1 || l.direction != 0)) => Some(l),
                 Trigger::Hold | Trigger::Charge(_) | Trigger::Release | Trigger::ReleasedAll if b.timed => Some(l),
-                // A stance can finish at a single fixed tick and start its
-                // reach from frame zero (both of Kilik's crouch-dash throws).
-                Trigger::Clock if stance && b.timed && l.from == l.until && l.from == l.switch && l.switch > 0 && (l.enter == 0 || preparation) => Some(l),
-                Trigger::Clock if b.timed && (l.carry || (l.enter > 0 && l.enter == l.switch && l.from == l.enter)) => Some(l),
+                // A fixed switch frame can start a fresh attack at zero, or
+                // continue on the next part of the same animation.
+                Trigger::Clock if b.timed && (l.carry || (l.switch > 0 && l.from == l.switch && (l.from == l.until || l.enter == l.switch))) => Some(l),
                 _ => None,
             }
         })
@@ -586,6 +678,15 @@ mod tests {
             assert_eq!(key.buttons, 6);
             assert_eq!(row, if key.direction == 6 { 45 } else { 38 });
         }
+        // An exact direction nested inside B+K must leave neutral B+K
+        // bound to the fallback stance.
+        code[14] = 2;
+        code[17] = 4;
+        let choices = selectors(&code, Motion::Standing);
+        assert_eq!(choices.len(), 9);
+        for (key, row) in choices {
+            assert_eq!(row, if key.direction == 8 { 45 } else { 38 });
+        }
         for end in [12, 24, 27, 39, 255] {
             code[23] = end;
             assert!(selectors(&code, Motion::Standing).is_empty());
@@ -618,6 +719,27 @@ mod tests {
     }
 
     #[test]
+    fn motion_clock_maps_windows_and_returns_to_real_time() {
+        let mut code = vec![];
+        for (op, frame, speed) in [(0x8b, 0x7400u16, 0x4e40u16), (0x89, 10, 0x5500), (0x89, 18, 0x5640)] {
+            let end = code.len() as u8 + 21;
+            code.extend([0x8b, 0, 8, op]);
+            code.extend(frame.to_be_bytes());
+            code.extend([0xa5, 1, 2, 0x28, 0, end, 0x8b, 0, 0x18, 0x89]);
+            code.extend(speed.to_be_bytes());
+            code.extend([0x25, 3, 2]);
+        }
+        let clock = MotionClock::read(&code);
+        assert_eq!([clock.position(1), clock.position(39), clock.position(41)], [25, 975, 1080]);
+        assert_eq!([clock.elapsed(10), clock.elapsed(18), clock.elapsed(19), clock.elapsed(64)], [40, 50, 51, 96]);
+        for end in 0..code.len() {
+            assert_eq!(MotionClock::read(&code[..end]).elapsed(19), 19);
+        }
+        code[11] += 1;
+        assert_eq!(MotionClock::read(&code).position(41), 4100);
+    }
+
+    #[test]
     fn automatic_second_hit_waits_for_the_first_contact() {
         let mut code = vec![0x8b, 0, 8, 0x89, 0, 18, 0x89, 0, 22, 0xa5, 1, 3, 0x28, 0, 37, 0x8b, 1, 20, 0x89, 0, 23, 0x89, 0, 23, 0x25, 7, 3, 0x8b, 0, 2, 0x8b, 1, 21, 0x25, 0x21, 2, 8];
         let choices = automatic(&code);
@@ -632,14 +754,15 @@ mod tests {
     }
 
     #[test]
-    fn a_single_tick_stance_switch_can_restart_motion() {
+    fn a_single_tick_switch_can_restart_a_stance_or_strike() {
         let time = [0x8b, 0, 8, 0x89, 0, 7, 0xa5, 1, 2, 0x28, 0, 25];
         let jump = [0x8b, 1, 234, 0x89, 0, 0, 0x89, 0, 7, 0x25, 7, 3, 8];
         let mut code = [&time[..], &jump].concat();
         let l = links(&code, true).next().unwrap();
         assert_eq!((l.from, l.until, l.switch, l.enter, l.row), (7, 7, 7, 0, 490));
-        assert!(links(&code, false).next().is_none());
+        assert_eq!(links(&code, false).next().unwrap().row, 490);
         code[20] = 8;
+        assert!(links(&code, false).next().is_none());
         assert!(links(&code, true).next().is_none());
     }
 

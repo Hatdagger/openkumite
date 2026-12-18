@@ -7,6 +7,7 @@ use glam::{Quat, Vec3};
 
 const FALL: u16 = 0x8000;
 const MID_STAGGER: usize = 161;
+const HIGH_STAGGER: usize = 220;
 const STAFF_STAGGER: usize = 350;
 const JUGGLE: usize = 856;
 const LAND: usize = 870;
@@ -54,7 +55,9 @@ impl Blow {
     }
     pub fn accepts(self, actor: &Actor) -> bool {
         if actor.downed() {
-            self.targets & 0x10 != 0
+            // Low attacks and floor-reaching attacks have separate bits.
+            // Talim's 3B,6[B] is a mid (0x6f) that hits a prone target.
+            self.targets & 0x20 != 0
         } else if actor.airborne() {
             self.targets & 8 != 0
         } else {
@@ -182,6 +185,7 @@ impl Actor {
         match (self.action, self.airborne(), self.response.row) {
             (Action::Hurt, true, Some(JUGGLE)) => 60,
             (Action::Hurt, true, _) => 70,
+            (Action::Hurt, false, Some(270 | 272 | 274 | 276)) if self.downed() => 70,
             _ => 100,
         }
     }
@@ -202,6 +206,7 @@ impl Actor {
         }
         let force = blow.hit[usize::from(counter)];
         let airborne = self.airborne();
+        let relaunched = airborne && self.response.row == Some(JUGGLE);
         let momentum = if airborne { self.response.drift } else { Vec3::ZERO };
         let floor = self.downed();
         let posture = if floor {
@@ -211,7 +216,14 @@ impl Actor {
         } else {
             0
         };
-        let column = posture + direction(self.yaw, away);
+        // Hit columns name the attacker's flank, opposite the side of
+        // the defender used by the throw selector.
+        let column = posture
+            + match direction(self.yaw, away) {
+                1 => 2,
+                2 => 1,
+                side => side,
+            };
         let (mut row, mut fall) = self.style.reactions.select(force.index, column).unwrap_or((117, false));
         if airborne {
             row = JUGGLE;
@@ -238,7 +250,15 @@ impl Actor {
             // US Practice 3B and A+B have very similar vertical speeds
             // despite different recorded impulses. On the second hit the
             // horizontal speed increases by the new impulse.
-            let lift = if airborne { 1.09 } else { 1.2 };
+            // A second air hit has less lift. In the US 3B, B, B
+            // recording the second B reaches a peak of 2.97 m.
+            let lift = if relaunched {
+                0.90
+            } else if airborne {
+                1.09
+            } else {
+                1.2
+            };
             state.velocity = (-launch.pitch.sin() * launch.speed * lift).clamp(-0.18, 0.25);
             state.drift = (momentum + launch.horizontal(away)).clamp_length_max(0.35);
         } else if row == STAFF_STAGGER {
@@ -301,7 +321,15 @@ impl Actor {
         self.position += self.response.drift;
         // Keep the impulse through the initial recoil. The US
         // recording shows about 0.28 m of retreat between late thrusts.
-        if !matches!(row, STAFF_STAGGER | MID_STAGGER) || self.frame >= 10 {
+        // The longer recoil after Nightmare's stance A must carry
+        // the victim out of the return swing. In Practice the gap
+        // increases from 0.98 m at contact to 2.53 m by tick 38.
+        let sustain = match row {
+            HIGH_STAGGER => 20,
+            STAFF_STAGGER | MID_STAGGER => 10,
+            _ => 0,
+        };
+        if self.frame >= sustain {
             self.response.drift *= 0.875;
         }
         // Some rows (e.g. 337) settle prone without the high bit.

@@ -1,7 +1,7 @@
 //! Binding the US version's action, motion and impact tables to the playable subset.
 use super::{
     commands::{Commands, Scripts},
-    routes::{Link, PoseTurn},
+    routes::{Link, MotionClock, PoseTurn},
     Action,
 };
 use anyhow::{ensure, Context, Result};
@@ -166,19 +166,21 @@ pub struct Animation {
     /// VTB sequence selected by the presentation action, if present.
     pub voice: Option<usize>,
     pub(super) wrists: super::hands::Wrists,
+    pub(super) clock: MotionClock,
     hand_events: Vec<(usize, usize, usize)>,
 }
 impl Animation {
     fn load(bank: &Bank<'_>, id: usize) -> Result<Self> {
         let clip = bank.clip(id)?;
         let frames = clip.samples()?.iter().map(|s| Frame::new(s, &clip)).collect::<Result<_>>()?;
-        Ok(Self { frames, ticks: clip.frames, step: clip.step, voice: None, wrists: Default::default(), hand_events: Vec::new() })
+        Ok(Self { frames, clock: MotionClock::default(), ticks: clip.frames, step: clip.step, voice: None, wrists: Default::default(), hand_events: Vec::new() })
     }
     pub fn sample(&self, tick: usize) -> Frame {
-        let i = tick.min(self.ticks - 1);
-        let a = i / self.step;
+        let i = self.clock.position(tick.min(self.ticks - 1));
+        let step = self.step * 100;
+        let a = (i / step).min(self.frames.len() - 1);
         let b = (a + 1).min(self.frames.len() - 1);
-        self.frames[a].blend(&self.frames[b], (i % self.step) as f32 / self.step as f32)
+        self.frames[a].blend(&self.frames[b], (i % step) as f32 / step as f32)
     }
     pub(super) fn hand_pose(&self, side: usize, tick: usize) -> Option<(usize, usize)> {
         let mut gesture = None;
@@ -234,6 +236,8 @@ pub struct Attack {
     pub(super) recover_at: usize,
     pub(super) jump_kick: bool,
     pub(super) turn: Option<PoseTurn>,
+    pub(super) motion: usize,
+    pub(super) orbit: Option<std::ops::RangeInclusive<usize>>,
     pub mask: u32,
     pub level: Level,
 }
@@ -366,11 +370,11 @@ impl Style {
             // The directional branches below are verified for Raphael’s
             // Preparation and its two lateral transitions in the US bank.
             let preparation = index == 13 && stance && matches!(row, 180 | 181 | 388 | 396);
-            let (links, next) = scripts.followups(row, routable, stance, preparation)?;
+            let (mut links, next) = scripts.followups(row, routable, stance, preparation)?;
             if stance && (links.is_empty() && next.is_none() && !cancels[row] || half(action, 0)? == 0xffff) {
                 continue;
             }
-            let animation = clip(row)?;
+            let mut animation = clip(row)?;
             let duration = match half(action, 52)? {
                 0xfffe => animation.ticks,
                 t => t,
@@ -390,10 +394,47 @@ impl Style {
             let recover_at = duration.saturating_sub(scripts.recovery(row)?).max(end + 1);
             let jump_kick =
                 selectors.iter().any(|(k, target)| *target == row && k.buttons == 4 && k.direction >= 7 && matches!(k.motion, super::commands::Motion::Standing | super::commands::Motion::LateJump));
-            let turn = PoseTurn::read(scripts.get(row)?);
-            strikes.push(Attack { turn, blow, row, recover_at, jump_kick, links, next: next.map(Action::Strike), clip: animation, start, end: end.min(duration), damage, duration, mask, level });
+            let script = scripts.get(row)?;
+            let turn = PoseTurn::read(script);
+            let clock = MotionClock::read(script);
+            animation.ticks = clock.elapsed(animation.ticks);
+            for (tick, _, _) in &mut animation.hand_events {
+                *tick = clock.elapsed(*tick);
+            }
+            for link in &mut links {
+                link.from = clock.elapsed(link.from);
+                if link.until != usize::MAX {
+                    link.until = clock.elapsed(link.until + 1).saturating_sub(1);
+                }
+                link.switch = clock.elapsed(link.switch);
+            }
+            let recover_at = clock.elapsed(recover_at);
+            let duration = clock.elapsed(duration);
+            let start = clock.elapsed(start);
+            let end = clock.elapsed(end + 1).saturating_sub(1);
+            animation.clock = clock;
+            let motion = half(action, 0)?;
+            let orbit = super::routes::orbit(script);
+            strikes.push(Attack {
+                motion,
+                orbit,
+                turn,
+                blow,
+                row,
+                recover_at,
+                jump_kick,
+                links,
+                next: next.map(Action::Strike),
+                clip: animation,
+                start,
+                end: end.min(duration),
+                damage,
+                duration,
+                mask,
+                level,
+            });
         }
-        let durations: Vec<_> = strikes.iter().map(|s| s.duration).collect();
+        let durations: Vec<_> = strikes.iter().map(|s| s.clip.clock.position(s.duration) / 100).collect();
         for hit in &mut strikes {
             if let Some(Action::Strike(row)) = hit.next {
                 hit.next = indices[row].map(Action::Strike).or_else(|| throws.iter().position(|t| t.start == row).map(Action::Reach));
@@ -482,6 +523,40 @@ impl Style {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires OK_SC2"]
+    fn us_move_coverage() -> Result<()> {
+        use std::collections::BTreeSet;
+        let root = std::path::PathBuf::from(std::env::var_os("OK_SC2").context("missing OK_SC2")?);
+        let (mut missing, mut variants) = (0, 0);
+        for i in (0..24).filter(|n| !matches!(n, 18 | 19)) {
+            let style = Style::load(&root, i)?;
+            let rows: BTreeSet<_> = style.strikes.iter().map(|a| a.row).collect();
+            let motions: BTreeSet<_> = style.strikes.iter().map(|a| a.motion).collect();
+            let bytes = record(&root, 4, fighter_slot(i) + 28)?;
+            let parts = sections(&bytes);
+            let commands = parts.first().context("no actions")?;
+            let moves = &commands[word(commands, 48)?..word(commands, 52)?];
+            let hits = &commands[word(commands, 56)?..word(commands, 60)?];
+            // Inspect the entire local action range, including rows with
+            // no known incoming edge. Different rows can share a clip.
+            let mut unbound = Vec::new();
+            for row in 167..half(commands, 42)? {
+                let id = half(moves, row * 96 + 88)?;
+                if rows.contains(&row) || id >= hits.len() / 96 || half(hits, id * 96 + 58)? == 0 {
+                    continue;
+                }
+                unbound.push(row);
+                variants += usize::from(motions.contains(&half(moves, row * 96)?));
+            }
+            eprintln!("style {i} has {} unbound damage rows {unbound:?}", unbound.len());
+            missing += unbound.len();
+        }
+        eprintln!("{missing} unbound damage rows, {variants} with a known motion");
+        assert!(missing <= 1332, "lost coverage of US attack rows");
+        Ok(())
+    }
 
     fn key(parent: u8, position: Vec3) -> Attachment {
         Attachment { parent, position, rotation: Quat::IDENTITY }

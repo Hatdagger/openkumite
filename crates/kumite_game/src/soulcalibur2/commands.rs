@@ -329,7 +329,7 @@ impl<'a> Scripts<'a> {
         let primary = [result[0].1, result[1].1, result[2].1];
         for (i, row) in primary.into_iter().enumerate() {
             for link in routes::links(self.get(row)?, false) {
-                if link.button.count_ones() == 2 && link.button & (1 << i) != 0 && link.from == 0 && link.until == 1 {
+                if link.button.count_ones() == 2 && link.button & (1 << i) != 0 && link.from == 0 && link.until == 1 && routes::matches_dir(link.direction, 5) {
                     let key = Key { motion: Motion::Standing, direction: 5, buttons: link.button };
                     if !result.iter().any(|(k, _)| *k == key) {
                         result.push((key, link.row));
@@ -541,7 +541,7 @@ mod tests {
             unique += style.strikes.len();
         }
         eprintln!("total: {direct} commands, {follow} links, {unique} actions, {charged} charge transitions");
-        assert!(direct > 1100 && follow > 60 && charged >= 100);
+        assert!(direct >= 2178 && follow >= 3998 && unique >= 3667 && charged >= 109);
         Ok(())
     }
 
