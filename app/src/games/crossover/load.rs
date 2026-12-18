@@ -391,7 +391,7 @@ impl Runtime {
         };
 
         let ui = debug::EguiLayer::new(renderer.device(), renderer.overlay_format(), window);
-        let (overlay, announcer) = overlay::Overlay::load(&ui.ctx, root, args, &names, br3)?;
+        let (overlay, announcer) = overlay::Overlay::load(&ui.ctx, root, args, &names, br3, &overlay::Own::of(root, [&lineup.players[0], &lineup.players[1]], title_id))?;
         if let Some(music) = arg(args, "--music") {
             ensure!(music == "t3:jin", "currently supported music override: t3:jin");
             track = announcer.as_ref().and_then(|a| a.music(16)).cloned();
