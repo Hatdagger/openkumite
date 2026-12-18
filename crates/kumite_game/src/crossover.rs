@@ -122,6 +122,9 @@ pub struct RoundState {
     ko_move_frames: u32,
     after_replay: Option<[Presentation; 2]>,
     result_frames: u32,
+    /// Result steps left before the winner's victory motion would end: its last frame is held from then on until the
+    /// next round (u32::MAX: keep stepping, for a pose of unknown length or one that holds itself).
+    victory_steps: u32,
     result_pair: Option<(retarget::Rig, retarget::Rig)>,
     result_contact: Option<result_contact::ContactPose>,
     timeout_loser_frames: u32,
@@ -203,6 +206,7 @@ impl Match {
                 after_replay: None,
 
                 result_frames: 180,
+                victory_steps: u32::MAX,
                 result_pair: None,
                 result_contact: None,
                 timeout_loser_frames: 0,

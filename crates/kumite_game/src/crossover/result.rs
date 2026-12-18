@@ -3,6 +3,9 @@ use super::*;
 use crate::tekken;
 use kumite_sim::camera::{EndCam, Subject};
 
+/// Frames of the fade out of a round's result and into the next round.
+pub const ROUND_FADE: u32 = 20;
+
 impl Match {
     /// Paired celebrations keep the defeated fighter visible and animated.
     pub fn result_paired(&self) -> bool {
@@ -30,6 +33,21 @@ impl Match {
         }
     }
 
+    /// How dark the screen is between rounds (0 clear, 1 black): the held victory pose fades out over the result's
+    /// last [`ROUND_FADE`] frames and the next round's preparation fades in, so the reset to the starting places is
+    /// not seen. Presentation only: the first round, the match's end and a skipped result do not fade out.
+    pub fn round_fade(&self) -> f32 {
+        let n = ROUND_FADE as f32;
+        match self.state.phase {
+            Phase::Result if self.state.wins.iter().all(|&w| w < self.state.rounds) => {
+                let left = self.state.result_frames.saturating_sub(self.state.phase_frame);
+                (1.0 - left as f32 / n).clamp(0.0, 1.0)
+            }
+            Phase::Ready if self.state.wins != [0, 0] => (1.0 - self.state.phase_frame as f32 / n).clamp(0.0, 1.0),
+            _ => 0.0,
+        }
+    }
+
     pub fn result_focus(&self) -> Option<usize> {
         if !matches!(self.state.phase, Phase::Result | Phase::Over) {
             return None;
@@ -54,6 +72,7 @@ impl Match {
         self.state.loser_camera = None;
         self.refresh();
         self.state.result_frames = 180;
+        self.state.victory_steps = u32::MAX;
         if self.state.clock == 0 {
             if let Some(w) = self.state.winner {
                 let loser = 1 - w;
@@ -105,16 +124,30 @@ impl Match {
         let origin = self.solo_origin();
         let [left, right] = &mut self.fighters;
         let (own, other) = if w == 0 { (left, right) } else { (right, left) };
-        let frames = match own {
-            Fighter::Soul(b) => b.pose(origin, self.state.screen_right.cross(Vec3::Y), true),
+        // (frames the result lasts, and how long the victory motion itself plays: its last frame is held after that, so
+        // a short celebration does not fall back into the fighting stance before the next round)
+        let (frames, motion) = match own {
+            Fighter::Soul(b) => {
+                let n = b.pose(origin, self.state.screen_right.cross(Vec3::Y), true);
+                (n, n)
+            }
             Fighter::Tobal(b) => {
                 b.pose(origin, self.state.screen_right.cross(Vec3::Y), true);
-                60
+                (60, u32::MAX)
             }
-            Fighter::Psx(b) => b.pose(origin, self.state.screen_right.cross(Vec3::Y), true),
-            Fighter::BloodyRoar(b) => b.victory(origin, self.state.screen_right.cross(Vec3::Y), self.state.wins[w] >= self.state.rounds),
-            Fighter::Doa(d, _) => d.victory(self.state.wins[w] as usize).clamp(180, 600),
-            Fighter::Virtua(v) => v.fight.crossover_victory(&v.setup, self.state.wins[w] as usize).clamp(180, 600),
+            Fighter::Psx(b) => {
+                let n = b.pose(origin, self.state.screen_right.cross(Vec3::Y), true);
+                (n, n)
+            }
+            Fighter::BloodyRoar(b) => (b.victory(origin, self.state.screen_right.cross(Vec3::Y), self.state.wins[w] >= self.state.rounds), u32::MAX),
+            Fighter::Doa(d, _) => {
+                let n = d.victory(self.state.wins[w] as usize);
+                (n.clamp(180, 600), n)
+            }
+            Fighter::Virtua(v) => {
+                let n = v.fight.crossover_victory(&v.setup, self.state.wins[w] as usize);
+                (n.clamp(180, 600), n)
+            }
             Fighter::Tekken4(t) => {
                 let (frames, paired) = t.crossover_victory(&self.state.views[1 - w]);
                 if paired && let Some(target) = other.rig(0) {
@@ -126,7 +159,8 @@ impl Match {
                         }
                     }
                 }
-                frames
+                // (T4 holds its own last frame and keeps its result camera moving: crossover_pose_step)
+                (frames, u32::MAX)
             }
             Fighter::Tekken(_, t) => {
                 if let Some(r) = &t.rounds {
@@ -142,13 +176,16 @@ impl Match {
                     let cam = EndCam::winner(t.camera.data(), &t.subject(0), self.state.wins[w] % 2 == 1, 0, &mut |_| 0);
                     t.camera_mode = tekken::CameraMode::End { cam, who: 0 };
                     t.step_camera_only();
-                    t.fight.fighters[0].current_move(&t.fight.data).frames.clamp(180, 600)
+                    // (step_result_pose already holds a Tekken winner's last frame)
+                    (t.fight.fighters[0].current_move(&t.fight.data).frames.clamp(180, 600), u32::MAX)
                 } else {
-                    180
+                    (180, u32::MAX)
                 }
             }
         };
         self.state.result_frames = self.state.phase_frame + frames;
+        // (a motion of n frames ends on its nth step: n - 1 steps show its last frame)
+        self.state.victory_steps = if motion == u32::MAX { u32::MAX } else { motion.saturating_sub(1) };
         self.refresh();
         self.result_partner_pose();
     }
@@ -242,7 +279,12 @@ impl Match {
             }
         }
         if let Some(focus) = self.result_focus() {
-            self.step_result_pose(focus);
+            if self.state.winner != Some(focus) || self.state.victory_steps > 0 {
+                self.step_result_pose(focus);
+                if self.state.winner == Some(focus) && self.state.victory_steps != u32::MAX {
+                    self.state.victory_steps -= 1;
+                }
+            }
             // a knocked-out DOA2 fighter goes on with the game's K.O. scene: she ends her collapse and lies
             if self.state.views[1 - focus].health == 0
                 && let Fighter::Doa(d, _) = &mut self.fighters[1 - focus]

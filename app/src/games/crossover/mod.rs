@@ -854,6 +854,12 @@ impl Runtime {
                 party::hud(ctx, game, p, &self.names, &self.guests, self.paused);
             } else {
                 self.overlay.draw(ctx, game, &self.names, self.paused);
+                // (between rounds: the result fades out and the next round fades in over the reset)
+                let fade = game.round_fade();
+                if fade > 0.0 {
+                    let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("crossover_round_fade")));
+                    p.rect_filled(ctx.viewport_rect(), 0.0, egui::Color32::from_black_alpha((fade * 255.0).round() as u8));
+                }
             }
             #[cfg(target_os = "android")]
             if let Some(pads) = controls {
