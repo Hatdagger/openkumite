@@ -192,6 +192,19 @@ impl Runtime {
             self.game.start_intros()
         }
     }
+    /// Training's reset: both fighters back at the round's start (offline only, between steps).
+    fn training_reset(&mut self) -> bool {
+        if !self.game.training() || self.net.is_some() || self.party.is_some() {
+            return false;
+        }
+        self.game.training_reset();
+        if let Some(stage) = &mut self.doa_stage {
+            stage.restart();
+        }
+        self.sway = Default::default();
+        self.input_frame = 0;
+        true
+    }
     fn request_skip(&mut self) -> bool {
         let scene = !self.paused && matches!(self.game.phase, CrossPhase::Intro | CrossPhase::Replay | CrossPhase::Result);
         self.skip |= scene;
@@ -1242,6 +1255,11 @@ impl ApplicationHandler for Play {
                                         r.pause(!r.paused);
                                     }
                                 }
+                                KeyCode::KeyR | KeyCode::F5 => {
+                                    if let Some(r) = &mut self.run {
+                                        r.training_reset();
+                                    }
+                                }
                                 KeyCode::Enter | KeyCode::NumpadEnter => {
                                     if let Some(r) = &mut self.run {
                                         r.request_skip();
@@ -1344,7 +1362,14 @@ impl ApplicationHandler for Play {
                 a.resume();
             }
         }
-        for (_, _, key) in self.pads.poll(&self.controls) {
+        for (_, button, key) in self.pads.poll(&self.controls) {
+            // Training: SELECT resets the fighters (HOME still leaves).
+            if button == crate::controls::PadButton::Select
+                && let Some(r) = self.run.as_mut()
+                && r.training_reset()
+            {
+                continue;
+            }
             if key == Some(crate::menu::Key::Back) {
                 if self.embedded {
                     self.back = true;

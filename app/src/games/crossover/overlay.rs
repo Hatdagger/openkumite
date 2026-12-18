@@ -81,6 +81,9 @@ impl Overlay {
                 p.text(edge - vec2(0., 2.) * scale, if i == 0 { Align2::LEFT_BOTTOM } else { Align2::RIGHT_BOTTOM }, "BEAST", FontId::proportional(11. * scale), Color32::WHITE);
             }
         }
+        if g.training() {
+            training_banner(ctx, paused);
+        }
         let gauge = match self {
             Self::Classic(c) => return c.0.crossover_draw(ctx, &c.1, g, &c.2, paused),
             Self::Standard(gauge) => gauge,
@@ -109,12 +112,14 @@ impl Overlay {
                     let hp = g.views[i].health.clamp(0, 10000) as f32 / 10000.;
                     p.rect_filled(rect(hp).shrink(scale), 1., if hp < 0.25 { Color32::from_rgb(255, 80, 62) } else { Color32::from_rgb(39, 215, 173) });
                     label(edge + vec2(sign * width, 16. * scale), if i == 0 { Align2::LEFT_TOP } else { Align2::RIGHT_TOP }, name, 13.);
-                    for w in 0..g.rounds {
+                    for w in 0..if g.training() { 0 } else { g.rounds } {
                         let pos = edge + vec2(sign * (5. + 11. * w as f32), 22.) * scale;
                         p.circle_filled(pos, 3.8 * scale, if w < g.wins[i] { Color32::GOLD } else { Color32::from_black_alpha(170) });
                     }
                 }
-                label(pos2(mid, y + 6. * scale), Align2::CENTER_CENTER, &g.clock.div_ceil(60).to_string(), 24.);
+                if !g.training() {
+                    label(pos2(mid, y + 6. * scale), Align2::CENTER_CENTER, &g.clock.div_ceil(60).to_string(), 24.);
+                }
             }
         }
         let call = if paused {
@@ -122,7 +127,7 @@ impl Overlay {
         } else {
             match g.phase {
                 CrossPhase::Ready => "READY".into(),
-                CrossPhase::Fight if g.phase_frame < 25 => "FIGHT".into(),
+                CrossPhase::Fight if g.phase_frame < 25 && !g.training() => "FIGHT".into(),
                 CrossPhase::Ko if g.clock == 0 => "TIME UP".into(),
                 CrossPhase::Ko if g.ring_out.is_some() => "RING OUT".into(),
                 CrossPhase::Ko => "K.O.".into(),
@@ -135,6 +140,28 @@ impl Overlay {
             label(area.center() - vec2(0., 75. * scale), Align2::CENTER_CENTER, &call, 25.);
         }
     }
+}
+
+/// Training's label and its keys, under the bars whichever HUD draws them.
+fn training_banner(ctx: &egui::Context, paused: bool) {
+    let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("cross_training")));
+    let area = crate::hud::play_area(ctx);
+    let scale = (area.width() / 640.).min(area.height() / 360.);
+    let at = pos2(area.center().x, area.top() + 52. * scale);
+    let text = |at, text: &str, size: f32, colour| {
+        let font = FontId::proportional(size * scale);
+        p.text(at + vec2(scale, scale), Align2::CENTER_CENTER, text, font.clone(), Color32::BLACK);
+        p.text(at, Align2::CENTER_CENTER, text, font, colour);
+    };
+    text(at, "TRAINING", 14., Color32::from_rgb(255, 214, 41));
+    let keys = if crate::hud::touch_controls() {
+        "SELECT: reset positions · START: pause"
+    } else if paused {
+        "Start: resume · Esc: leave"
+    } else {
+        "Select or R: reset positions · Start: pause · Esc: leave"
+    };
+    text(at + vec2(0., 15. * scale), keys, 10., Color32::WHITE);
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

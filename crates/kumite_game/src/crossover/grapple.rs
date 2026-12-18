@@ -317,6 +317,7 @@ impl Match {
         }
     }
     pub(super) fn begin_pair(&mut self, i: usize, name: String, connected: bool) {
+        self.training_before_pair();
         self.state.pose_fade = None;
         self.state.pose_override = [None, None];
         let rigs = self.fighters[i].rig(1).zip(self.fighters[1 - i].rig(0));
