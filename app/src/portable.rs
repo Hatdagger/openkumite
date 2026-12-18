@@ -88,17 +88,15 @@ fn make(root: &Path) -> anyhow::Result<Option<PathBuf>> {
     }
     let to = dir.join("assets");
     let mut old = None;
-    if root.is_dir() && root != to && !to.exists() {
-        if std::fs::rename(root, &to).is_err() {
-            // another drive: copied
-            let total = size(root);
-            let mut done = 0;
-            copy_tree(root, &to, &mut |n| {
-                done += n;
-                set(State::Copying { done, total });
-            })?;
-            old = Some(root.to_path_buf());
-        }
+    // (a rename that fails: another drive, copied)
+    if root.is_dir() && root != to && !to.exists() && std::fs::rename(root, &to).is_err() {
+        let total = size(root);
+        let mut done = 0;
+        copy_tree(root, &to, &mut |n| {
+            done += n;
+            set(State::Copying { done, total });
+        })?;
+        old = Some(root.to_path_buf());
     }
     std::fs::write(dir.join(crate::assetdir::PORTABLE), "OpenKumite keeps its game data (assets) and its save (save) in this folder.\r\n")?;
     Ok(old)
