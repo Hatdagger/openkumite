@@ -237,7 +237,7 @@ impl Actor {
         if let Action::Strike(i) = self.action {
             let hit = &self.style.strikes[i];
             if self.follow.is_none() {
-                self.follow = hit.links.iter().find(|l| l.matches(self.frame, key, &self.input, distance)).copied();
+                self.follow = hit.links.iter().find(|l| l.contact.is_none_or(|needed| needed == self.landed) && l.matches(self.frame, key, &self.input, distance)).copied();
                 if self.follow.is_some() {
                     self.queue = None;
                 }
@@ -583,6 +583,12 @@ impl Fight {
             return;
         }
         if self.freeze > 0 {
+            if self.pair.is_none() {
+                let facing = self.actors[1].position.x - self.actors[0].position.x;
+                for (i, actor) in self.actors.iter_mut().enumerate() {
+                    actor.input.during_stop(input[i], if i == 0 { facing } else { -facing });
+                }
+            }
             self.freeze -= 1;
             return;
         }
@@ -624,17 +630,34 @@ impl Fight {
             p.wall_contact(p.position - goal);
         }
         let delta = self.actors[1].position - self.actors[0].position;
-        // Use the new line of centers for separation, shoe contacts and
-        // knockback. Tangential travel creates no penetration.
         let direction = delta.try_normalize().unwrap_or(direction);
+        // During a frontal string the attacker keeps driving forward.
+        // Pushing along the new line of centres each tick turns a small
+        // lateral step into an orbit around the hit opponent.
+        let push = self
+            .actors
+            .iter()
+            .enumerate()
+            .find_map(|(i, actor)| {
+                if !matches!(actor.action, Action::Strike(_)) || self.actors[1 - i].action != Action::Hurt {
+                    return None;
+                }
+                let axis = Vec3::new(actor.yaw.sin(), 0., actor.yaw.cos()) * if i == 0 { 1. } else { -1. };
+                (axis.dot(direction) > 0.75).then_some(axis)
+            })
+            .unwrap_or(direction);
         let separate = self.actors.iter().all(|p| !p.airborne() && !p.downed());
         let mut gap = if separate { (0.65 - delta.length()).max(0.) } else { 0. };
-        if separate && delta.length_squared() < 1.65 * 1.65 && !self.actors.iter().any(|p| matches!(p.action, Action::Reach(_))) {
+        // A foot passing low through an attack is not a planted shoe.
+        // It must not move both roots before the weapon is sampled.
+        if separate && delta.length_squared() < 1.65 * 1.65 && !self.actors.iter().any(|p| matches!(p.action, Action::Reach(_) | Action::Strike(_))) {
             let toes = self.actors.each_ref().map(feet::planted);
             gap = gap.max(feet::separation(&toes[0], &toes[1], direction));
         }
         self.shoe_contact = gap > 0.;
         if gap > 0. {
+            let direction = push;
+            gap /= push.dot(delta.normalize_or_zero()).max(0.75);
             let starts = self.actors.each_ref().map(|p| p.position);
             let mut moved = [0.; 2];
             for (i, actor) in self.actors.iter_mut().enumerate() {
@@ -688,10 +711,8 @@ impl Fight {
         let trade = contacts.iter().all(Option::is_some);
         for (i, contact) in contacts.into_iter().enumerate() {
             let Some((blow, counter, mut hit)) = contact else { continue };
-            // The Practice HUD reports 70% for a strike that catches a
-            // launched opponent. Round once before scoring and applying HP.
-            let target = &self.actors[1 - i];
-            let percent = if !hit.guarded && !hit.deflected && target.action == Action::Hurt && target.airborne() { 70 } else { 100 };
+            // Round once before scoring and applying HP.
+            let percent = if hit.guarded || hit.deflected { 100 } else { self.actors[1 - i].juggle_percent() };
             hit.damage = (hit.damage * i32::from(percent) + 50) / 100;
             let (damage, guard) = (hit.damage, hit.guarded);
             self.actors[i].landed = true;
@@ -712,6 +733,9 @@ impl Fight {
             {
                 capture = Some((i, kind, damage));
             }
+            let yaw = self.actors[i].yaw;
+            let heading = Vec3::new(yaw.sin(), 0., yaw.cos());
+            let away = if heading.dot(-hit.toward_attacker) > 0.75 { heading } else { -hit.toward_attacker };
             let defender = &mut self.actors[1 - i];
 
             if !guard {
@@ -723,7 +747,7 @@ impl Fight {
                 defender.life = (defender.life - damage).max(0);
             }
             if capture.is_none() || defender.life == 0 {
-                defender.receive(blow, -hit.toward_attacker, guard, counter);
+                defender.receive(blow, away, guard, counter);
             }
             self.freeze = self.freeze.max(if guard { 3 } else { 5 });
             self.impacts[1 - i] = Some(hit);

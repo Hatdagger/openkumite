@@ -27,6 +27,7 @@ pub(super) struct Link {
     pub grab: bool,
     pub enter: usize,
     pub carry: bool,
+    pub contact: Option<bool>,
     pub trigger: Trigger,
     pub distance: Option<(u16, u16)>,
     pub direction: u16,
@@ -77,6 +78,8 @@ pub(super) fn matches_dir(test: u16, d: u8) -> bool {
         0x3001 => d >= 7,
         0x3002 => d <= 3,
         0x4004 => d <= 3,
+        // Complement of the lower three directions in a follow-up.
+        0xc004 => (4..=9).contains(&d),
         0x2002 => d == 2,
         0x4008 => d >= 7,
         _ => false,
@@ -194,6 +197,8 @@ fn parse(code: &[u8], mut at: usize, preparation: bool) -> Option<Branch> {
                 let r = bounds(a, b?);
                 l.distance = Some((*r.start() as u16, *r.end() as u16));
             }
+            (0x24, true) if a == 0x4004 && l.direction == 0 && b.is_none() => l.direction = 0xc004,
+            (0xb, false) if a == 0x22 && b.is_none() && timed && l.contact.is_none() => l.contact = Some(true),
             (0x24, false) if l.direction == 0 && b.is_none() => l.direction = a as u16,
             (0x2b | 0x2c, false) if motion.is_none() && b.is_none() => {
                 motion = Some(match a {
@@ -362,27 +367,98 @@ pub(super) fn links(code: &[u8], stance: bool) -> impl Iterator<Item = Link> + '
     action_links(code, stance, false)
 }
 
-pub(super) fn action_links(code: &[u8], stance: bool, preparation: bool) -> impl Iterator<Item = Link> + '_ {
-    branches(code, preparation).filter_map(move |b| {
-        let mut l = b.link;
-        if b.motion.is_some() || (l.button > 8 && !stance) || l.enter > 300 || l.switch > 300 {
-            return None;
+// A single outer clock check can enclose a list of independent input
+// tests (e.g. Voldo A,A / A,B / A,K). Every child must end inside the
+// parent and contain just a transition and return. Do not treat an inner
+// test as an unconditional command if its parent is unknown.
+fn timed_choices(code: &[u8]) -> Vec<Link> {
+    let mut choices = Vec::new();
+    for (pos, w) in code.windows(15).enumerate() {
+        if !matches!(w, [0x8b, 0, 8, 0x89, _, _, 0x89, _, _, 0xa5, 1, 3, 0x28, _, _]) {
+            continue;
         }
-        match l.trigger {
-            Trigger::DirectionChange if preparation && b.timed => Some(l),
-            Trigger::Clock if (b.timed || (preparation && l.carry)) && l.direction != 0 => {
-                l.trigger = Trigger::Direction;
-                Some(l)
+        let (from, until, end) = (half(w, 4), half(w, 7), half(w, 13));
+        if from > until || until > 300 || end.saturating_sub(pos + 15) > 8 * 25 {
+            continue;
+        }
+        let mut at = pos + 15;
+        let saved = choices.len();
+        while let Some([0x8b, 0, 6, 0x8b, 0, button @ (1 | 2 | 4 | 8), 0xa5, 1, 2, 0x28, _, _, ..]) = code.get(at..end) {
+            let next = half(code, at + 10);
+            let Some(body) = code.get(at + 12..next).filter(|_| next <= end) else { break };
+            let mut l = Link { from, until, button: *button, ..Default::default() };
+            if !matches!(body, [0x8b, _, _, 0x89, _, _, 0x89, _, _, 0x25, 7, 3, 8]) || transition(body, &mut l).is_none() || l.enter > 300 || l.switch > 300 {
+                break;
             }
-            Trigger::Press if b.timed || (stance && (b.terms == 1 || l.direction != 0)) => Some(l),
-            Trigger::Hold | Trigger::Charge(_) | Trigger::Release | Trigger::ReleasedAll if b.timed => Some(l),
-            // A stance can finish at a single fixed tick and start its
-            // reach from frame zero (both of Kilik's crouch-dash throws).
-            Trigger::Clock if stance && b.timed && l.from == l.until && l.from == l.switch && l.switch > 0 && (l.enter == 0 || preparation) => Some(l),
-            Trigger::Clock if b.timed && (l.carry || (l.enter > 0 && l.enter == l.switch && l.from == l.enter)) => Some(l),
-            _ => None,
+            choices.push(l);
+            at = next;
         }
-    })
+        if at != end || choices.len() < saved + 2 {
+            choices.truncate(saved);
+        }
+    }
+    choices
+}
+
+// An action can replace a pending automatic transition on contact
+// (0 and 1) or on a miss (2). Check that the two contact paths agree.
+fn automatic(code: &[u8]) -> Vec<Link> {
+    let mut out = Vec::new();
+    for (pos, w) in code.windows(15).enumerate() {
+        if !matches!(w, [0x8b, 0, 8, 0x89, _, _, 0x89, _, _, 0xa5, 1, 3, 0x28, _, _]) {
+            continue;
+        }
+        let (from, until) = (half(w, 4), half(w, 7));
+        let Some(body) = code.get(pos + 15..half(w, 13)) else { continue };
+        let [0x8b, _, _, 0x89, _, _, 0x89, _, _, 0x25, 7, 3, tail @ ..] = body else { continue };
+        let switch = half(body, 7);
+        let enter = half(body, 4);
+        if switch == 0 || switch > 300 || enter != switch || from > until || !(until..=until + 1).contains(&switch) || from == enter {
+            continue;
+        }
+        // Defer until the actual change of motion. An earlier cancel can
+        // still win, and a hit on the last active tick can change the row.
+        let link = Link { from: switch, until: switch, switch, enter, row: half(body, 1), trigger: Trigger::Clock, ..Default::default() };
+        match tail {
+            [8] => out.push(link),
+            [0x8b, 0, 2, 0x8b, _, _, 0x25, 0x21, 2, 8] => {
+                out.push(Link { contact: Some(false), row: half(tail, 4), ..link });
+                out.push(Link { contact: Some(true), ..link });
+            }
+            [0x8b, 0, 1, 0x8b, _, _, 0x25, 0x21, 2, 0x8b, 0, 0, 0x8b, _, _, 0x25, 0x21, 2, 8] if half(tail, 4) == half(tail, 13) => {
+                out.push(Link { contact: Some(true), row: half(tail, 4), ..link });
+                out.push(Link { contact: Some(false), ..link });
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+pub(super) fn action_links(code: &[u8], stance: bool, preparation: bool) -> impl Iterator<Item = Link> + '_ {
+    branches(code, preparation)
+        .filter_map(move |b| {
+            let mut l = b.link;
+            if b.motion.is_some() || (l.button > 8 && !stance) || l.enter > 300 || l.switch > 300 {
+                return None;
+            }
+            match l.trigger {
+                Trigger::DirectionChange if preparation && b.timed => Some(l),
+                Trigger::Clock if (b.timed || (preparation && l.carry)) && l.direction != 0 => {
+                    l.trigger = Trigger::Direction;
+                    Some(l)
+                }
+                Trigger::Press if b.timed || (stance && (b.terms == 1 || l.direction != 0)) => Some(l),
+                Trigger::Hold | Trigger::Charge(_) | Trigger::Release | Trigger::ReleasedAll if b.timed => Some(l),
+                // A stance can finish at a single fixed tick and start its
+                // reach from frame zero (both of Kilik's crouch-dash throws).
+                Trigger::Clock if stance && b.timed && l.from == l.until && l.from == l.switch && l.switch > 0 && (l.enter == 0 || preparation) => Some(l),
+                Trigger::Clock if b.timed && (l.carry || (l.enter > 0 && l.enter == l.switch && l.from == l.enter)) => Some(l),
+                _ => None,
+            }
+        })
+        .chain(timed_choices(code))
+        .chain(automatic(code))
 }
 
 #[cfg(test)]
@@ -486,6 +562,36 @@ mod tests {
             assert!(!link.matches(0, None, &pad(held, 5), 0));
         }
         assert!(link.matches(0, None, &pad(0, 5), 0));
+    }
+
+    #[test]
+    fn independent_children_must_fit_their_outer_window() {
+        let mut code = vec![0x8b, 0, 8, 0x89, 0, 1, 0x89, 0, 13, 0xa5, 1, 3, 0x28, 0, 65];
+        for (button, end) in [(1, 40), (4, 65)] {
+            code.extend([0x8b, 0, 6, 0x8b, 0, button, 0xa5, 1, 2, 0x28, 0, end, 0x8b, 1, button, 0x89, 0, 0, 0x89, 0, 13, 0x25, 7, 3, 8]);
+        }
+        let choices = timed_choices(&code);
+        assert_eq!(choices.len(), 2);
+        assert_eq!((choices[1].button, choices[1].from, choices[1].until, choices[1].row), (4, 1, 13, 260));
+        for n in 0..code.len() {
+            assert!(timed_choices(&code[..n]).is_empty());
+        }
+        code[26] = 41;
+        assert!(timed_choices(&code).is_empty());
+    }
+
+    #[test]
+    fn automatic_second_hit_waits_for_the_first_contact() {
+        let mut code = vec![0x8b, 0, 8, 0x89, 0, 18, 0x89, 0, 22, 0xa5, 1, 3, 0x28, 0, 37, 0x8b, 1, 20, 0x89, 0, 23, 0x89, 0, 23, 0x25, 7, 3, 0x8b, 0, 2, 0x8b, 1, 21, 0x25, 0x21, 2, 8];
+        let choices = automatic(&code);
+        assert_eq!(choices.len(), 2);
+        assert_eq!((choices[0].contact, choices[0].row, choices[0].from), (Some(false), 277, 23));
+        assert_eq!((choices[1].contact, choices[1].row, choices[1].from), (Some(true), 276, 23));
+        for n in 0..code.len() {
+            assert!(automatic(&code[..n]).is_empty());
+        }
+        code[29] = 1;
+        assert!(automatic(&code).is_empty());
     }
 
     #[test]

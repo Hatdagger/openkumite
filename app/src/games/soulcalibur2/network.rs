@@ -54,7 +54,7 @@ pub(in crate::games) fn assets_hash(root: &std::path::Path, key: &str, stage: Op
     // Game revisions can share a Cargo version. Mix the simulation
     // revision into Versus, spectator and Cross-fight sessions so older
     // combat rules cannot enter the same match.
-    add(b"sc2-combat-v3");
+    add(b"sc2-combat-v4");
     add(key.as_bytes());
     if let Some(stage) = stage {
         add(&data::record(root, 3, if stage == 398 { 370 } else { stage })?);

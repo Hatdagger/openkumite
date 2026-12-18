@@ -27,6 +27,7 @@ pub(super) struct Key {
 #[derive(Clone, Default, Hash)]
 pub(super) struct Input {
     buttons: u8,
+    buffered: Option<Key>,
     held_ticks: [u8; 4],
     pub(super) direction: u8,
     previous: u8,
@@ -51,7 +52,29 @@ impl Input {
     pub(super) fn charged(&self, mask: u8, ticks: u8) -> bool {
         self.buttons & mask == mask && self.held_ticks.iter().enumerate().all(|(i, &age)| mask & (1 << i) == 0 || age >= ticks)
     }
+    // Sample the button edge even while the pose and motion clocks are stopped.
+    // Remember its direction. A tap released before play resumes still counts,
+    // but a held button must never generate a second edge on the next tick.
+    pub(super) fn during_stop(&mut self, pad: Pad, facing: f32) {
+        let buttons = pad.buttons & 15;
+        if buttons == self.buttons {
+            return;
+        }
+        if let Some(key) = self.clone().sample(pad, facing) {
+            self.buffered = Some(key);
+        }
+        self.buttons = buttons;
+        for (i, age) in self.held_ticks.iter_mut().enumerate() {
+            if buttons & (1 << i) == 0 {
+                *age = 0;
+            }
+        }
+    }
     pub fn read(&mut self, pad: Pad, facing: f32) -> Option<Key> {
+        let buffered = self.buffered.take();
+        self.sample(pad, facing).or(buffered)
+    }
+    fn sample(&mut self, pad: Pad, facing: f32) -> Option<Key> {
         let buttons = pad.buttons & 15;
         let pressed = buttons & !self.buttons;
         self.buttons = buttons;
@@ -348,6 +371,29 @@ impl Commands {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn hit_stop_keeps_a_tap_and_does_not_extend_a_charge() {
+        for facing in [1., -1.] {
+            let mut input = Input::default();
+            let press = Pad { buttons: 2, left: facing < 0., right: facing > 0., ..Default::default() };
+            input.during_stop(press, facing);
+            input.during_stop(Pad::default(), facing);
+            assert_eq!(input.read(Pad::default(), facing), Some(Key { direction: 6, buttons: 2, motion: Motion::Standing }));
+            assert!(input.read(Pad::default(), facing).is_none());
+            assert!(input.read(press, facing).is_some());
+            for _ in 0..5 {
+                input.during_stop(press, facing);
+            }
+            assert!(input.read(press, facing).is_none());
+            assert!(input.charged(2, 2));
+            assert!(!input.charged(2, 3));
+            input.during_stop(Pad::default(), facing);
+            input.during_stop(press, facing);
+            assert!(input.read(press, facing).is_some());
+            assert!(input.read(press, facing).is_none());
+        }
+    }
+
     #[test]
     fn held_buttons_dont_repeat_and_directions_are_relative() {
         let pad = Pad { buttons: 1, right: true, down: true, ..Default::default() };

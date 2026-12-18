@@ -374,8 +374,12 @@ impl Fight {
         let profile = self.opponents.profile;
         let me = &self.actors[i];
         let other = &self.actors[1 - i];
-        if self.result.is_some() || self.freeze > 0 {
+        if self.result.is_some() {
             return idle;
+        }
+        if self.freeze > 0 {
+            // Keep the program's last hold without advancing or re-pressing it.
+            return Pad { buttons: me.input.buttons(), ..idle };
         }
         if let Some(pair) = &self.pair {
             brain.playing = None;

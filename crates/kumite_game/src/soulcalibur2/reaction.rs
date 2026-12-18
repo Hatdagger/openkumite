@@ -173,6 +173,16 @@ impl Actor {
     pub fn airborne(&self) -> bool {
         self.response.height > 0. || matches!(self.action, Action::Jump(_)) && (6..=23).contains(&self.frame)
     }
+    pub(super) fn juggle_percent(&self) -> u8 {
+        // The launcher is full strength. In US Practice the next two
+        // airborne contacts in 3B, B, B register at 70% and 60%. Count
+        // airborne reactions, not earlier grounded hits in the string.
+        match (self.action, self.airborne(), self.response.row) {
+            (Action::Hurt, true, Some(JUGGLE)) => 60,
+            (Action::Hurt, true, _) => 70,
+            _ => 100,
+        }
+    }
     pub fn downed(&self) -> bool {
         self.action == Action::Down || self.response.floor
     }
