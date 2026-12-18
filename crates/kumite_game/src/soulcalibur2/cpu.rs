@@ -35,6 +35,10 @@ fn pad(word: u16) -> Option<Pad> {
 }
 
 fn program(raw: &[u8], state: u16, alternate: bool) -> Option<(Vec<Pad>, u32)> {
+    decode(raw, state, alternate, false)
+}
+
+fn decode(raw: &[u8], state: u16, alternate: bool, practice: bool) -> Option<(Vec<Pad>, u32)> {
     let mut chance = 100;
     let mut words = raw.as_chunks::<4>().0.iter().map(|v| (u16::from_le_bytes([v[0], v[1]]), u16::from_le_bytes([v[2], v[3]])));
     // Skip the parameter types and the four metadata words.
@@ -67,6 +71,12 @@ fn program(raw: &[u8], state: u16, alternate: bool) -> Option<(Vec<Pad>, u32)> {
             (6, 5) if chance == 100 => {
                 let (percent @ 1..=99, 0) = words.next()? else { return None };
                 let (offset @ 2.., 0) = words.next()? else { return None };
+                // Practice plays the first sequence deterministically. Some
+                // alternates point outside this entry. Never follow them.
+                if practice {
+                    chance = u32::from(percent);
+                    continue;
+                }
                 let split = usize::from(offset) - 1;
                 if words.clone().nth(split - 1) != Some((5, 5)) || words.len() <= split {
                     return None;
@@ -80,7 +90,7 @@ fn program(raw: &[u8], state: u16, alternate: bool) -> Option<(Vec<Pad>, u32)> {
             }
             (data, 1) => {
                 let (ticks, 0) = words.next()? else { return None };
-                if !(1..=120).contains(&ticks) || out.len() + usize::from(ticks) > 240 {
+                if ticks == 0 || (!practice && ticks > 120) || out.len() + usize::from(ticks) > if practice { 300 } else { 240 } {
                     return None;
                 }
                 out.extend(std::iter::repeat_n(pad(data)?, usize::from(ticks)));
@@ -95,20 +105,43 @@ fn program(raw: &[u8], state: u16, alternate: bool) -> Option<(Vec<Pad>, u32)> {
 fn half(v: &[u8]) -> usize {
     u16::from_le_bytes([v[0], v[1]]) as usize
 }
+/// Group 1 uses the same timed controller programs for CPU decisions
+/// and the Practice menu. Menu entries are independent of AI weights.
+pub(super) struct Programs<'a> {
+    bytes: &'a [u8],
+    entries: &'a [u8],
+    count: usize,
+}
+impl<'a> Programs<'a> {
+    pub fn read(parts: &[&'a [u8]]) -> Result<Self> {
+        let bytes = *parts.first().context("missing CPU scripts")?;
+        let entries = *parts.get(1).filter(|p| p.len() >= 4).context("missing CPU index")?;
+        let count = u32::from_le_bytes(entries[..4].try_into()?) as usize;
+        ensure!(count <= WIDTH && entries.len() >= 4 + count * 48, "invalid CPU directory");
+        Ok(Self { bytes, entries, count })
+    }
+    fn get(&self, i: usize) -> Option<(&[u8], &[u8])> {
+        if i >= self.count {
+            return None;
+        }
+        let entry = &self.entries[4 + 48 * i..];
+        let start = half(&entry[2..]) * 4;
+        let end = if i + 1 == self.count { self.bytes.len() } else { half(&entry[50..]) * 4 };
+        Some((&entry[..48], self.bytes.get(start..end)?))
+    }
+    pub fn inputs(&self, i: usize) -> Option<Vec<Pad>> {
+        let (_, raw) = self.get(i)?;
+        decode(raw, 0, false, true).map(|(inputs, _)| inputs)
+    }
+}
 impl Library {
     pub fn read(bytes: &[u8], commands: &super::commands::Commands, strikes: &[Attack]) -> Result<Self> {
         let parts = sections(bytes);
-        let programs = parts.first().context("missing CPU scripts")?;
-        let index = parts.get(1).filter(|p| p.len() >= 4).context("missing CPU index")?;
+        let programs = Programs::read(&parts)?;
         let weights = parts.get(4).filter(|p| p.len() == 14 * WIDTH * 2).context("missing CPU profiles")?;
-        let count = u32::from_le_bytes(index[..4].try_into()?) as usize;
-        ensure!(count <= WIDTH && index.len() >= 4 + count * 48, "invalid CPU directory");
         let mut plans = vec![];
-        for i in 0..count {
-            let entry = &index[4 + 48 * i..];
-            let start = half(&entry[2..]) * 4;
-            let end = if i + 1 == count { programs.len() } else { half(&entry[50..]) * 4 };
-            let raw = programs.get(start..end).context("invalid CPU sequence extent")?;
+        for i in 0..programs.count {
+            let (entry, raw) = programs.get(i).context("invalid CPU sequence extent")?;
             let range = half(&entry[40..]) as u16;
             if half(entry) != i || range == 0 || entry[46] == 0 || entry[47] == 0 {
                 continue;

@@ -293,7 +293,9 @@ pub fn paint(game: &mut Game, ctx: &egui::Context) -> Result<()> {
             return Ok(());
         }
         if fight.training {
-            practice(&p, screen, fight, &game.training, game.scene.as_ref().map(|scene| scene.effects.marks).unwrap_or_default());
+            if !game.paused {
+                practice(&p, screen, fight, &game.training, game.scene.as_ref().map(|scene| scene.effects.marks).unwrap_or_default());
+            }
         } else {
             let art = game.art.battle(&game.root, ctx)?;
             battle(&p, screen, fight, art, &game.series);
@@ -315,26 +317,71 @@ pub fn paint(game: &mut Game, ctx: &egui::Context) -> Result<()> {
             }
         }
         if game.paused && fight.training {
+            use kumite_game::soulcalibur2::practice::CATEGORIES;
             let t = &game.training;
-            let rows = super::practice::ROWS;
-            p.rect_filled(rect(640., 360., 828., 590.), 6., C::from_black_alpha(229));
-            label(640., 111., 34., "COMMAND LIST", GOLD);
-            label(640., 157., 23., &format!("‹    OPPONENT     {}    ›", t.name()), C::WHITE);
-            for (x, heading) in [(430., "INPUT"), (650., "ACTIVE"), (807., "LENGTH"), (952., "DAMAGE")] {
-                label(x, 207., 20., heading, GOLD);
+            let guide = &fight.actors[0].style.guide;
+            let inactive = C::from_rgb(24, 39, 64);
+            p.rect_filled(rect(640., 360., 980., 614.), 8., C::from_rgba_unmultiplied(5, 11, 28, 245));
+            label(420., 99., 31., "COMMAND LIST", GOLD);
+            label(866., 99., 22., &format!("B    Opponent    {}", t.name()), C::WHITE);
+            for (i, name) in CATEGORIES.into_iter().chain(["Frames"]).enumerate() {
+                let x = 224. + i as f32 * 104.;
+                let active = t.tab == i;
+                let enabled = guide.get(i).is_none_or(|rows| !rows.is_empty());
+                p.rect_filled(rect(x, 157., 101., 42.), 3., if active { C::from_rgb(17, 85, 87) } else { inactive });
+                label(
+                    x,
+                    157.,
+                    21.,
+                    name,
+                    if active {
+                        GOLD
+                    } else if enabled {
+                        C::WHITE
+                    } else {
+                        C::GRAY
+                    },
+                );
             }
-            for (i, action) in t.moves.iter().skip(t.page * rows).take(rows).enumerate() {
-                let y = 246. + i as f32 * 36.;
-                if i % 2 == 0 {
-                    p.rect_filled(rect(640., y, 784., 34.), 0., EDGE);
+            if let Some(entries) = guide.get(t.tab) {
+                let first = t.cursor / 5 * 5;
+                for (i, entry) in entries.iter().enumerate().skip(first).take(5) {
+                    let y = 226. + (i - first) as f32 * 74.;
+                    let selected = i == t.cursor;
+                    p.rect_filled(rect(640., y, 934., 70.), 4., if selected { C::from_rgb(16, 78, 82) } else { inactive });
+                    label(213., y, 23., &(i + 1).to_string(), if selected { GOLD } else { C::WHITE });
+                    let line = |offset, value: &str, color| {
+                        let font = FontId::proportional(23. * s);
+                        let width = p.layout_no_wrap(value.to_owned(), font.clone(), color).size().x;
+                        let size = font.size * (840. * s / width).min(1.);
+                        p.text(at(255., y + offset), Align2::LEFT_CENTER, value, FontId::proportional(size), color);
+                    };
+                    line(-15., &entry.name, if selected { GOLD } else { C::WHITE });
+                    line(15., &entry.command, TEAM[0]);
                 }
-                label(430., y, 20., &action.input, C::WHITE);
-                label(650., y, 20., &format!("{}–{}", action.first, action.last), C::WHITE);
-                label(807., y, 20., &action.duration.to_string(), C::WHITE);
-                label(952., y, 20., &action.damage.to_string(), C::WHITE);
+                label(406., 578., 20., &format!("Up / Down     {} of {}", t.cursor + 1, entries.len()), GOLD);
+                label(860., 578., 20., "6 forward     2 down     + together     - hold", C::WHITE);
+                if entries.get(t.cursor).is_some_and(|e| !e.inputs.is_empty()) {
+                    label(892., 628., 20., "K    Play inputs", GOLD);
+                }
+            } else {
+                let rows = super::practice::ROWS;
+                for (x, heading) in [(430., "INPUT"), (650., "ACTIVE"), (807., "LENGTH"), (952., "DAMAGE")] {
+                    label(x, 207., 20., heading, GOLD);
+                }
+                for (i, action) in t.moves.iter().skip(t.cursor * rows).take(rows).enumerate() {
+                    let y = 246. + i as f32 * 36.;
+                    if i % 2 == 0 {
+                        p.rect_filled(rect(640., y, 784., 34.), 0., inactive);
+                    }
+                    label(430., y, 20., &action.input, C::WHITE);
+                    label(650., y, 20., &format!("{}–{}", action.first, action.last), C::WHITE);
+                    label(807., y, 20., &action.duration.to_string(), C::WHITE);
+                    label(952., y, 20., &action.damage.to_string(), C::WHITE);
+                }
+                label(640., 578., 20., &format!("Up / Down     Page {} / {}", t.cursor + 1, t.moves.len().div_ceil(rows)), GOLD);
             }
-            label(640., 578., 20., &format!("UP / DOWN     PAGE {} / {}", t.page + 1, t.moves.len().div_ceil(rows)), GOLD);
-            label(640., 619., 20., "A   RESET POSITION         START   RESUME         BACK   LEAVE", C::WHITE);
+            label(496., 628., 20., "Left / Right    Category       A    Reset       Start    Resume", C::WHITE);
         } else if game.paused {
             label(640., 340., 56., "PAUSE", GOLD)
         } else if let Some(winner) = fight.result {

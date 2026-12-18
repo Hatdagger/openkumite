@@ -81,6 +81,7 @@ struct Volume {
 #[derive(Clone)]
 pub(super) struct Pose {
     boot: Vec3,
+    forearm: bool,
     body: Vec<Mat4>,
     weapon: Vec<Mat4>,
 }
@@ -105,7 +106,10 @@ impl Pose {
         // but whiffs at 1.862 m. For that discipline extend the foot
         // sphere to the toe along the committed heading, never sideways.
         let boot = if armed && actor.style.owner == 0 && matches!(actor.action,super::Action::Strike(i) if actor.style.strikes[i].jump_kick) { world.transform_vector3(Vec3::Z) } else { Vec3::ZERO };
-        Some(Self { body, weapon, boot })
+        // Ivy's rising strike crosses the head with her forearm.
+        // The wrist alone passes above the defender at close range.
+        let forearm = armed && actor.style.owner == 6 && matches!(actor.action, super::Action::Strike(i) if actor.style.strikes[i].row == 296);
+        Some(Self { body, weapon, boot, forearm })
     }
     fn place(&self, shape: Shape) -> Option<Volume> {
         let point = |p: Point| {
@@ -118,6 +122,9 @@ impl Pose {
         let mut ends = [point(shape.ends[0])?, point(shape.ends[1])?];
         if matches!(shape.ends[0].bone, 17 | 21) && shape.radius > 0. {
             ends[1] += self.boot * radius;
+        }
+        if self.forearm && shape.ends[0].bone == 9 && shape.radius > 0. {
+            ends[1] = self.body.get(6)?.w_axis.truncate();
         }
         Some(Volume { ends, radius })
     }

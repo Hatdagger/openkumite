@@ -42,6 +42,16 @@ pub(super) struct Input {
 }
 
 impl Input {
+    // A quarter circle can enter a stance without an attack button.
+    // Issue it on the final direction edge only. Keep the short buffer
+    // for styles whose command requires an attack on a later tick.
+    pub(super) fn motion_entry(&self) -> Option<Key> {
+        if self.held != 1 || self.buttons != 0 || self.arc_age != 0 {
+            return None;
+        }
+        Some(Key { direction: self.direction, buttons: 0, motion: self.special? })
+    }
+
     pub(super) fn direction_changed(&self) -> bool {
         self.held == 1
     }
@@ -93,14 +103,19 @@ impl Input {
             self.special = match (self.arc, dir) {
                 ([2, 3], 6) => Some(Motion::QuarterForward),
                 ([2, 1], 4) => Some(Motion::QuarterBack),
+                ([1, 2], 3) if self.crouch > 0 => Some(Motion::Crouching),
                 _ => None,
             };
             self.arc = [self.arc[1], dir];
             self.arc_age = 0;
         }
         if dir != self.direction {
+            // 8-way run survives changing the heading without going
+            // through neutral. Several Practice scripts turn just before
+            // their button edge.
+            let turn = self.direction != 5 && self.held >= 18 && self.crouch == 0;
             self.held = 0;
-            self.running = dir != 5 && self.previous == dir && self.age <= 12 && self.direction == 5;
+            self.running = dir != 5 && (turn || self.previous == dir && self.age <= 12 && self.direction == 5);
             self.direction = dir;
             if dir != 5 {
                 self.previous = dir;
@@ -109,7 +124,9 @@ impl Input {
         }
         self.held = self.held.saturating_add(1);
         let low = self.crouch > 0;
-        if buttons & GUARD != 0 && dir <= 3 {
+        // After a crouch guard, holding down maintains the posture even
+        // when G is released. A fresh sidestep still becomes an 8-way run.
+        if (buttons & GUARD != 0 || low) && dir <= 3 {
             self.crouch = 5;
         } else {
             self.crouch = self.crouch.saturating_sub(1);
@@ -124,7 +141,7 @@ impl Input {
         }
         let motion = if let Some(special) = self.special.take().filter(|_| dir != 5 && self.arc_age <= 5) {
             special
-        } else if low && (dir <= 3 || (buttons & 7).count_ones() >= 2) {
+        } else if low && (dir <= 3 || buttons.count_ones() >= 2) {
             Motion::Crouching
         } else if low && dir == 5 {
             Motion::Rising
@@ -283,18 +300,114 @@ impl<'a> Scripts<'a> {
                 bind(Motion::LateJump, direction, i, row);
             }
         }
-        // US style-specific command programs follow the common routines.
-        // Preserve program priority when direction masks overlap.
-        for (offset, motion) in [(281, Motion::Standing), (282, Motion::Running), (283, Motion::Crouching)] {
-            for (key, row) in routes::selectors(self.get(base + offset)?, motion) {
+        // The common dispatchers call the style's own helpers. Most
+        // styles use consecutive tables. Others test a second set when
+        // entering from neutral (e.g. Talim's A+B and Necrid's 214).
+        let mut standing = self.get(base + 281)?;
+        for (back, motion) in [(7, Motion::Standing), (6, Motion::Running), (5, Motion::Crouching)] {
+            let dispatch = self.get(base.checked_sub(back).context("missing command dispatcher")?)?;
+            let helper = dispatch
+                .windows(6)
+                .rev()
+                .find_map(|w| if matches!(w, [0x8b, 0x31, 0xb5..=0xbb, 0x25, 13, 1]) { Some(base + 281 + usize::from(w[2] - 0xb5)) } else { None })
+                .context("missing style selector")?;
+            let code = self.get(helper)?;
+            if motion == Motion::Standing {
+                standing = code;
+            } else if motion == Motion::Crouching {
+                // Voldo can start Caliostro Rush by sweeping across the
+                // three low directions after entering full crouch.
+                for (pos, w) in code.windows(43).enumerate() {
+                    if w[..10] == [0x8b, 0, 0x2b, 0x8b, 0, 0x48, 0xa5, 1, 2, 0x28]
+                        && w[12..22] == [0x8b, 0, 12, 0x8b, 0, 10, 0xa5, 1, 2, 0x28]
+                        && be(w, 10) == pos + 30
+                        && be(w, 22) == pos + 30
+                        && w[24..28] == [0x89, 0, 1, 0x2a]
+                        && be(w, 28) == pos + 33
+                        && w[30..34] == [0x89, 0, 0, 0x28]
+                        && be(w, 34) == pos + 43
+                        && w[36] == 0x8b
+                        && w[39..] == [0x25, 7, 1, 8]
+                    {
+                        result.push((Key { motion, direction: 3, buttons: 0 }, be(w, 37)));
+                    }
+                }
+            }
+            for (key, row) in routes::selectors(code, motion) {
                 if !result.iter().any(|&(k, _)| k == key) {
                     result.push((key, row));
                 }
             }
         }
+        // Some neutral chords resolve during the first two ticks
+        // of a primary attack. Select the neutral arm over the
+        // corresponding alternate weapon state.
+        for (button, row) in [result[0].1, result[1].1, result[2].1].into_iter().enumerate() {
+            for w in self.get(row)?.windows(58).rev() {
+                if w.starts_with(&[0x8b, 0, 8, 0x89, 0, 0, 0x89, 0, 2, 0xa5, 1, 3, 0x28])
+                    && matches!(w[15..21], [0x8b, 0, 5, 0x8b, 3 | 5 | 6, 0])
+                    && w[19] & (1 << button) != 0
+                    && w[27..33] == [0x8b, 0, 2, 0x8b, 0x10, 0]
+                    && w[25..27] == w[37..39]
+                    && w[39..43] == [0x89, 0, 1, 0x2a]
+                    && w[45..49] == [0x89, 0, 0, 0x28]
+                    && w[51] == 0x8b
+                    && w[54..] == [0x25, 7, 1, 8]
+                {
+                    result.push((Key { motion: Motion::Standing, direction: 5, buttons: w[19] }, be(w, 52)));
+                }
+            }
+        }
+        // A supplemental selector may omit the default chord. Keep
+        // the common program for that case, after the specific controls.
+        if standing != self.get(base + 281)? {
+            for (key, row) in routes::selectors(self.get(base + 281)?, Motion::Standing) {
+                if key.direction == 5 && key.buttons.count_ones() == 2 && key.buttons & GUARD == 0 && key.motion == Motion::Standing {
+                    result.push((key, row));
+                }
+            }
+        }
+        // A second selector is called for Stalker and Distortion.
+        // Follow only the known, local helper with its facing guard.
+        if standing.windows(6).any(|w| w == [0x8b, 0x31, 0xb8, 0x25, 13, 1]) {
+            let helper = self.get(base + 284)?;
+            if helper.starts_with(&[1, 0, 0, 0x8b, 0, 12, 0x8b, 0, 0, 0xa5, 1, 2, 0x28]) {
+                result.extend(routes::front_chords(standing, helper));
+            }
+        }
+        // The short standing selector for a backward quarter circle
+        // checks the free posture either before or after the motion.
+        for w in standing.windows(43) {
+            let free = [0x8b, 0, 12, 0x8b, 0, 10];
+            let back = [0x8b, 0, 0x2c, 0x8b, 0, 0x57];
+            if ((w[..6] == free && w[12..18] == back) || (w[..6] == back && w[12..18] == free))
+                && w[6..10] == [0xa5, 1, 2, 0x28]
+                && w[18..22] == w[6..10]
+                && w[10..12] == w[22..24]
+                && w[24..28] == [0x89, 0, 1, 0x2a]
+                && w[30..34] == [0x89, 0, 0, 0x28]
+                && w[36] == 0x8b
+                && w[39..] == [0x25, 7, 1, 8]
+            {
+                result.push((Key { motion: Motion::QuarterBack, direction: 4, buttons: 0 }, be(w, 37)));
+            }
+        }
+        // The neutral step and the repeated step share two action
+        // exclusions. The neutral one names the second exclusion.
+        for w in standing.windows(106) {
+            if w.starts_with(&[0x8b, 0, 0x2b, 0x8b, 0, 0x47, 0xa5, 1, 2, 0x28])
+                && w[24..30] == [0x8b, 0, 11, 0x8b, 0, 10]
+                && w[49..52] == [0x8b, 0, 14]
+                && w[74..77] == w[49..52]
+                && w[99..102] == w[77..80]
+                && w[102..] == [0x25, 7, 1, 8]
+            {
+                result.push((Key { motion: Motion::QuarterForward, direction: 6, buttons: 0 }, be(w, 100)));
+            }
+        }
         // A dash may test the chord immediately OR with the stick already
         // neutral. Both success paths dispatch the same entry motion.
-        for w in self.get(base + 281)?.windows(78) {
+        for w in standing.windows(78) {
             if w[..10] != [0x8b, 0, 0x2c, 0x8b, 0, 0x4c, 0xa5, 1, 2, 0x28]
                 || w[12..16] != [0x8b, 0, 6, 0x8b]
                 || !matches!(w[16], 9 | 10)
@@ -313,7 +426,7 @@ impl<'a> Scripts<'a> {
         }
         // Some disciplines dispatch the quarter circle to a movement
         // program before testing A / B / K, including the crouch dash.
-        for w in self.get(base + 281)?.windows(43) {
+        for w in standing.windows(43) {
             if w[..10] != [0x8b, 0, 0x2c, 0x8b, 0, 0x4c, 0xa5, 1, 2, 0x28] || w[12..22] != [0x8b, 0, 0xb, 0x8b, 0, 10, 0xa5, 1, 2, 0x96] || !matches!(w[37..], [0x8b, _, _, 0x25, 7, 1]) {
                 continue;
             }
@@ -337,6 +450,8 @@ impl<'a> Scripts<'a> {
                 }
             }
         }
+        let mut keys = std::collections::HashSet::new();
+        result.retain(|(key, _)| keys.insert(*key));
         Ok(result)
     }
 }
@@ -410,6 +525,9 @@ mod tests {
         for (down, motion) in [(false, Motion::Rising), (true, Motion::Crouching)] {
             let mut input = Input::default();
             input.read(Pad { buttons: GUARD, down: true, ..Default::default() }, 1.);
+            for _ in 0..30 {
+                input.read(Pad { down: true, ..Default::default() }, 1.);
+            }
             let key = input.read(Pad { down, buttons: 2, ..Default::default() }, 1.).unwrap();
             assert_eq!(key.motion, motion);
         }
@@ -433,6 +551,9 @@ mod tests {
             Motion::Standing => Vec::new(),
             Motion::LateJump => vec![Pad { buttons: GUARD, ..pad }; 10],
             Motion::Running => vec![Pad { buttons: 0, ..pad }, Pad::default()],
+            Motion::Crouching if key.buttons == 0 => {
+                vec![Pad { down: true, buttons: GUARD, ..Default::default() }, Pad { left: pad.right, right: pad.left, ..pad }, Pad { down: true, ..Default::default() }]
+            }
             Motion::Crouching | Motion::Rising => vec![Pad { down: true, buttons: GUARD, ..Default::default() }],
             Motion::QuarterForward | Motion::QuarterBack => vec![Pad { down: true, ..Default::default() }, Pad { down: true, buttons: 0, ..pad }],
         };
@@ -441,7 +562,7 @@ mod tests {
     }
     fn play_command(key: Key, facing: f32) -> Option<Key> {
         let mut input = Input::default();
-        command_input(key, facing).into_iter().fold(None, |_, p| input.read(p, facing))
+        command_input(key, facing).into_iter().fold(None, |_, p| input.read(p, facing).or_else(|| input.motion_entry()))
     }
 
     #[test]

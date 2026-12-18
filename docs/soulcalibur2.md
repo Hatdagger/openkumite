@@ -50,15 +50,15 @@ Movement follows OpenKumite’s controller bindings. The first three buttons are
 
 For Mitsurugi, try A twice, B twice or K followed by B. Release the button between taps. Forward + A+B followed by A and back + A+B followed by A lead to different attacks. Try down + B+K followed by A, then delay A to change the follow-up. Neutral A+B has a second active window. G can cancel a basic slash during startup.
 
-The US action programs supply the button combinations, ranges of frames, destination moves and starting frames of recognized transitions. The reader also handles some holds, releases, changes of direction, distance checks and stance loops. Of the registered transitions, 106 require a button or chord to stay held for a minimum time. Releasing one button resets its counter. Player inputs and CPU programs use the same checks. It skips unsupported script operations. The US pack test finds 2,178 input bindings, 3,998 transitions and 3,667 action records across 22 independent styles. Several records can describe different phases or variants of one move.
+The US action programs supply the button combinations, ranges of frames, destination moves and starting frames of recognized transitions. The reader also handles some holds, releases, changes of direction, distance checks and stance loops. Of the registered transitions, 118 require a button or chord to stay held for a minimum time. Releasing one button resets its counter. Player inputs and CPU programs use the same checks. It skips unsupported script operations. The US pack test finds 2,417 input bindings, 5,095 transitions and 3,977 action records across 22 independent styles. Several records can describe different phases or variants of one move.
 
-To audit remaining gaps, set `OK_SC2` to the converted US pack and run `cargo test --release -p kumite_game --lib us_move_coverage -- --ignored --nocapture`. It lists local action rows with damage outside the loaded strike graph for each style. Of 1,332 such rows, 501 reuse a known motion. Rows may include alternate hit properties, scripted events and unused variants. The audit counts records, not distinct missing moves.
+To audit remaining gaps, set `OK_SC2` to the converted US pack and run `cargo test --release -p kumite_game --lib us_move_coverage -- --ignored --nocapture`. It lists local action rows with damage outside the loaded strike graph for each style. Of 1,133 such rows, 483 reuse a known motion. Rows may include alternate hit properties, scripted events and unused variants. The audit counts records, not distinct missing moves.
 
 Try these strings in Practice. Directions are relative to the fighter. A comma separates presses, a plus sign means press together, and brackets mean hold. Damage is from the US Practice tests against Taki at the recorded starting distances. A sequence landing against a stationary opponent does not establish that it is inescapable.
 
 | Fighter | Input | Result |
 | --- | --- | --- |
-| Talim | Down-forward+B, forward+B | Release B early for an airborne follow-up and 49 total damage. |
+| Talim | Down-forward+B, forward+B | Release B early for an airborne follow-up and 49 total damage. Watch the defender rebound before settling on the floor. |
 | Talim | Down-forward+B, forward+[B] | Hold the second B through the charge to catch the landing for 68. |
 | Xianghua | Down-back+K, slide to A, A | The automatic third hit brings the total to 60. Add B for 88, K for 85 or up+B or down+B for 89 from opposite sides. |
 | Nightmare | B+K, then A, B or K | Neutral stance deals 27, 42 or 18. Up, down and back with B+K enter other stances. |
@@ -90,7 +90,22 @@ This is an early implementation. It has no verified PS2 gameplay parity. The com
 
 ## Practice and replay
 
-Press Start to pause Practice. Left and Right cycle the dummy through P2 control, standing guard, crouching guard, CPU and guard after a hit. Up and Down page through commands. The first attack resets the drill. Press Start again to continue. The list shows actions recognized by the current decoder.
+### Practice command list
+
+Press Start during Practice to open the list. Use Left and Right to change category. Up and Down select an entry or turn pages in Frames.
+
+| Button | Action |
+| --- | --- |
+| A (horizontal attack) | Reset the position, input history and combo count |
+| B (vertical attack) | Cycle through P2 control, standing guard, crouching guard, CPU and guard after a hit |
+| K (kick) | Reset, play the selected inputs on P1 and resume the fight |
+| Start | Resume without resetting |
+
+The eight categories come from your US export. A, B, K, Throws and Misc. group the commands. Signature, Quick and Power repeat selected entries. The number pad describes directions facing right, with 6 forward and 2 down. A plus joins simultaneous buttons. A trailing dash means hold. Frames lists the engine's direct bindings with active frames, duration and damage. The three bonus styles without named lists open Frames directly.
+
+Try Taki's Misc. category. The Possession entries start by playing down, down-back, back before the attack. For Talim try A+B, then down-forward+A+B. Change the dummy to guard after a hit to check where a string can be blocked.
+
+Playback runs the selected controller sequence from standard spacing or from close range for throws. It uses the selected dummy. Cases that require a particular facing, a grounded opponent or an incoming hit can produce a different outcome. The US pack test plays 2,530 named entries from 19 styles on both sides, including repeated category entries. It compares the opening actions of 29 entries with PS2 observations. Other inputs still need individual verification of timing, damage and follow-ups.
 
 A decisive local knockout or ring-out in Arcade, Versus, Watch or Weapon Master replays the last 84 ticks at half speed. Start skips the replay. Team and timed modes keep their normal pace. The live score, timer and controller state remain frozen while the replay camera moves. The US announcer bank supplies round numbers, fight starts, knockouts, ring-outs, time limits and mission results. Playback timing is reconstructed.
 

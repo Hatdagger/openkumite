@@ -237,7 +237,10 @@ impl Actor {
         self.yaw = yaw;
     }
     fn step_relative(&mut self, input: Pad, direction: Vec3, distance: u16, screen: f32) {
-        let key = self.input.read(input, screen);
+        let key = self.input.read(input, screen).or_else(|| {
+            let k = self.input.motion_entry()?;
+            self.style.commands.resolve(k).map(|_| k)
+        });
         let walking = (i32::from(input.right) - i32::from(input.left)) as f32 * screen.signum();
         let sidestep = (i32::from(input.down) - i32::from(input.up)) as f32;
         let guard = input.buttons & 8 != 0;
@@ -287,7 +290,9 @@ impl Actor {
                         return None;
                     }
                     let rear = matches!(self.style.strikes[id].next, Some(Action::Reach(_))) && (Quat::from_rotation_y(-self.yaw) * direction).z < 0.;
-                    (rear || matches!(k.motion, commands::Motion::QuarterBack | commands::Motion::QuarterForward)).then_some(id)
+                    // A directional command grab can begin with a
+                    // damaging strike. Check it before the generic reach.
+                    (rear || k.direction != 5 && matches!(k.buttons, 9 | 10) || matches!(k.motion, commands::Motion::QuarterBack | commands::Motion::QuarterForward)).then_some(id)
                 })
             } else {
                 None

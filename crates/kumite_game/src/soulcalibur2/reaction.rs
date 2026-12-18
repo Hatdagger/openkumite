@@ -11,6 +11,7 @@ const HIGH_STAGGER: usize = 220;
 const STAFF_STAGGER: usize = 350;
 const JUGGLE: usize = 856;
 const LAND: usize = 870;
+const FLOOR_BOUNCE: usize = 879;
 const RISE: usize = 969;
 const ROLL: usize = 981;
 
@@ -112,7 +113,7 @@ impl Reactions {
             }
             table.push(row);
         }
-        for id in [270, 272, 274, 276, JUGGLE, LAND, RISE, RISE + 1, RISE + 2, RISE + 3, ROLL, ROLL + 1, ROLL + 2, ROLL + 3] {
+        for id in [270, 272, 274, 276, JUGGLE, LAND, FLOOR_BOUNCE, RISE, RISE + 1, RISE + 2, RISE + 3, ROLL, ROLL + 1, ROLL + 2, ROLL + 3] {
             register(id)?;
         }
         Ok(Self { table, action, clips })
@@ -134,6 +135,7 @@ pub(super) struct ResponseState {
     fall: bool,
     pub height: f32,
     velocity: f32,
+    spike: bool,
     floor: bool,
     pub(super) wall: bool,
     pub chain: u8,
@@ -153,7 +155,7 @@ impl ResponseState {
         }
     }
     pub(super) fn hash_fields(&self) -> impl std::hash::Hash {
-        (self.row, self.guard, self.drift.to_array().map(f32::to_bits), self.fall, self.height.to_bits(), self.velocity.to_bits(), self.floor, self.wall, self.chain)
+        (self.row, self.guard, self.drift.to_array().map(f32::to_bits), self.fall, self.height.to_bits(), self.velocity.to_bits(), self.spike, self.floor, self.wall, self.chain)
     }
 }
 pub(super) fn direction(facing: f32, away: Vec3) -> usize {
@@ -176,14 +178,17 @@ impl Actor {
         self.response.row = Some(RISE);
     }
     pub fn airborne(&self) -> bool {
-        self.response.height > 0. || matches!(self.action, Action::Jump(_)) && (6..=23).contains(&self.frame)
+        self.response.height > 0. || self.bouncing() || matches!(self.action, Action::Jump(_)) && (6..=23).contains(&self.frame)
+    }
+    fn bouncing(&self) -> bool {
+        self.action == Action::Hurt && self.response.row == Some(FLOOR_BOUNCE) && self.pose().pose.root.y > 0.38
     }
     pub(super) fn juggle_percent(&self) -> u8 {
         // The launcher is full strength. In US Practice the next two
         // airborne contacts in 3B, B, B register at 70% and 60%. Count
         // airborne reactions, not earlier grounded hits in the string.
         match (self.action, self.airborne(), self.response.row) {
-            (Action::Hurt, true, Some(JUGGLE)) => 60,
+            (Action::Hurt, true, Some(JUGGLE | FLOOR_BOUNCE)) => 60,
             (Action::Hurt, true, _) => 70,
             (Action::Hurt, false, Some(270 | 272 | 274 | 276)) if self.downed() => 70,
             _ => 100,
@@ -206,7 +211,7 @@ impl Actor {
         }
         let force = blow.hit[usize::from(counter)];
         let airborne = self.airborne();
-        let relaunched = airborne && self.response.row == Some(JUGGLE);
+        let relaunched = airborne && matches!(self.response.row, Some(JUGGLE | FLOOR_BOUNCE));
         let momentum = if airborne { self.response.drift } else { Vec3::ZERO };
         let floor = self.downed();
         let posture = if floor {
@@ -259,6 +264,7 @@ impl Actor {
             } else {
                 1.2
             };
+            state.spike = airborne && launch.speed * launch.pitch.sin() > 0.;
             state.velocity = (-launch.pitch.sin() * launch.speed * lift).clamp(-0.18, 0.25);
             state.drift = (momentum + launch.horizontal(away)).clamp_length_max(0.35);
         } else if row == STAFF_STAGGER {
@@ -295,12 +301,22 @@ impl Actor {
             }
             return true;
         }
-        if self.airborne() {
+        if self.response.height > 0. {
             self.position += self.response.drift;
             self.response.velocity -= 0.0056;
             self.response.height += self.response.velocity;
-            if self.response.height <= 0.18 || self.frame >= 112 {
-                let landing = if matches!(row, 269 | 271 | 273 | 275) { row + 1 } else { LAND };
+            // A downward air hit (Talim 3B,6B) hands over to a
+            // recorded fall and rebound while the hips are still high.
+            // Upward juggles continue their trajectory to the floor.
+            let threshold = if self.response.spike { 1.0 } else { 0.18 };
+            if self.response.height <= threshold || self.frame >= 112 {
+                let landing = if self.response.spike {
+                    FLOOR_BOUNCE
+                } else if matches!(row, 269 | 271 | 273 | 275) {
+                    row + 1
+                } else {
+                    LAND
+                };
                 self.prev = Some(self.pose());
                 self.response = ResponseState { row: Some(landing), fall: true, drift: self.response.drift, chain: self.response.chain, ..Default::default() };
                 self.frame = 0;
@@ -336,8 +352,10 @@ impl Actor {
         if self.action == Action::Hurt && self.frame >= duration && self.pose().pose.root.y < 0.38 {
             self.response.fall = true;
         }
-        if self.response.fall && self.frame > 4 && self.pose().pose.root.y < 0.38 {
-            self.response.floor = true;
+        if self.response.fall && self.frame > 4 {
+            // The first floor contact is temporary during a rebound.
+            let low = self.pose().pose.root.y < 0.38;
+            self.response.floor = low || (row != FLOOR_BOUNCE && self.response.floor);
         }
         if self.frame < duration {
             return true;
@@ -408,6 +426,38 @@ mod tests {
         }
     }
 
+    #[test]
+    #[ignore = "requires a US disc export in OK_SC2"]
+    fn downward_air_hit_rebounds_before_knockdown() -> Result<()> {
+        let root = std::path::PathBuf::from(std::env::var_os("OK_SC2").unwrap());
+        let mut f = Fight::on_stage(&root, [14, 2], 20)?;
+        f.training = true;
+        f.practice_distance(0.9642)?;
+        let mut floor = false;
+        let mut peak = 0_f32;
+        let mut settled = false;
+        for tick in 0..155 {
+            let attack = tick < 5 || (10..18).contains(&tick);
+            let input = Pad { down: tick < 5, right: attack, buttons: if attack { 2 } else { 0 }, ..Default::default() };
+            f.step([input, Pad::default()]);
+            let target = &f.actors[1];
+            if target.response.row == Some(FLOOR_BOUNCE) {
+                if target.downed() {
+                    floor = true;
+                }
+                if floor && target.airborne() {
+                    assert!(!target.downed());
+                    peak = peak.max(target.pose().pose.root.y);
+                }
+                if peak > 0. && target.downed() {
+                    settled = true;
+                }
+            }
+        }
+        assert!(floor && settled);
+        assert!((0.65..=1.0).contains(&peak), "rebound height {peak}");
+        Ok(())
+    }
     fn practice() -> Result<Fight> {
         let root = std::path::PathBuf::from(std::env::var_os("OK_SC2").context("set OK_SC2")?);
         let mut f = Fight::on_stage(&root, [0, 2], 20)?;

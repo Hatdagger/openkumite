@@ -583,7 +583,7 @@ impl Game {
                     self.paused = false;
                 } else if self.paused && self.mode == Mode::Practice {
                     if let Some(f) = &mut self.fight {
-                        self.training.key(key, f);
+                        self.paused = !self.training.key(key, f);
                     }
                 } else if confirm && self.replay.skip() {
                     return false;

@@ -84,6 +84,7 @@ impl Follow {
     }
 }
 struct Capture {
+    air: bool,
     range: u16,
     direction: u16,
 }
@@ -102,7 +103,7 @@ impl Capture {
             [.., 0x8b, 0, 0x24, 0x8b, hi, lo, 0xa5, 1, 2, 0x28, a, b] if [*a, *b] == limit[13..15] => u16::from_be_bytes([*hi, *lo]),
             _ => 0,
         };
-        Some(Self { range, direction })
+        Some(Self { range, direction, air: false })
     }
 }
 
@@ -218,7 +219,15 @@ impl Throw {
                 continue;
             }
             let escape = if direct.map_or(id == 0x1006 || id == 0x100c, |buttons| buttons & 2 != 0) { 2 } else { 1 };
-            throws.push(read(start, row, keys, escape).with_context(|| format!("special {start} -> {row}"))?);
+            let mut throw = read(start, row, keys, escape).with_context(|| format!("special {start} -> {row}"))?;
+            // Ivy's rising weapon strike has a normal damage window
+            // plus a paired contact. In US Practice it strikes a standing
+            // target (296 -> 157). Only catch an airborne defender.
+            if half(contact, 50)? == 0xc9 && half(contact, 58)? != 0 {
+                throw.keys.clear();
+                throw.capture = Some(Capture { air: true, range: u16::MAX, direction: 0 });
+            }
+            throws.push(throw);
         }
         // A clean hit may lead to one throw or to a directional throw
         // followed by its default. Leave other multi-way selectors alone.
@@ -278,6 +287,9 @@ impl Throw {
             n += 1;
         }
         Ok(throws)
+    }
+    pub(super) fn reach_for(&self, row: usize) -> bool {
+        self.start == row && self.capture.is_none()
     }
     pub(super) fn resolve(throws: &[Self], key: Key) -> Option<usize> {
         throws.iter().position(|t| t.keys.contains(&key)).or(match key.buttons {
@@ -394,12 +406,14 @@ impl Fight {
     pub(super) fn hit_throw(&self, i: usize, row: usize) -> Option<usize> {
         let target = &self.actors[1 - i];
         let to = target.position - self.actors[i].position;
-        if target.airborne() || target.downed() || super::reaction::direction(target.yaw, to) != 0 {
+        if target.downed() || super::reaction::direction(target.yaw, to) != 0 {
             return None;
         }
         let actor = &self.actors[i];
         let distance = to.length() * 1000.;
-        actor.style.throws.iter().position(|t| t.start == row && t.capture.as_ref().is_some_and(|c| distance <= f32::from(c.range) && super::routes::matches_dir(c.direction, actor.input.direction)))
+        actor.style.throws.iter().position(|t| {
+            t.start == row && t.capture.as_ref().is_some_and(|c| c.air == target.airborne() && distance <= f32::from(c.range) && super::routes::matches_dir(c.direction, actor.input.direction))
+        })
     }
     pub(super) fn start_pair(&mut self, i: usize, kind: usize, escape: u8, total: i32) {
         let yaw = self.actors[i].yaw + std::f32::consts::PI;
@@ -633,6 +647,34 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    #[ignore = "uses an exported US disc in OK_SC2"]
+    fn rising_weapon_contact_uses_the_standing_reaction() -> Result<()> {
+        let root = std::path::PathBuf::from(std::env::var_os("OK_SC2").unwrap());
+        let mut fight = Fight::on_stage(&root, [6, 2], 20)?;
+        fight.training = true;
+        for facing in [1., -1.] {
+            fight.reset();
+            fight.practice_distance(0.775)?;
+            for a in &mut fight.actors {
+                a.position.x *= facing;
+                a.yaw *= facing;
+            }
+            let mut contacts = vec![];
+            for tick in 0..65 {
+                let p = if tick < 4 { Pad { up: true, buttons: 6, ..Default::default() } } else { Pad::default() };
+                fight.step([p, Pad::default()]);
+                assert!(fight.pair.is_none());
+                if let Some(hit) = &fight.impacts[1]
+                    && hit.age == 0
+                {
+                    contacts.push((fight.actors[0].motion_rows()[0], fight.actors[1].motion_rows()[1], hit.damage));
+                }
+            }
+            assert_eq!(contacts, [(Some(296), Some(157), 28)]);
+        }
+        Ok(())
+    }
     #[test]
     #[ignore = "uses an exported US disc in OK_SC2"]
     fn flanks_rear_special_and_escape_windows() -> Result<()> {

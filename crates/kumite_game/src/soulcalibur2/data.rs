@@ -259,6 +259,7 @@ pub struct Style {
     pub victories: Vec<Animation>,
     pub strikes: Vec<Attack>,
     pub(super) commands: Commands,
+    pub guide: super::practice::Guide,
     pub(super) cpu: super::cpu::Library,
     pub(super) throws: Vec<super::grapple::Throw>,
     pub(super) turned: [usize; 12],
@@ -371,7 +372,9 @@ impl Style {
             // Preparation and its two lateral transitions in the US bank.
             let preparation = index == 13 && stance && matches!(row, 180 | 181 | 388 | 396);
             let (mut links, next) = scripts.followups(row, routable, stance, preparation)?;
-            if stance && (links.is_empty() && next.is_none() && !cancels[row] || half(action, 0)? == 0xffff) {
+            // A selectable dodge, counter or weapon change can have
+            // its own animation without a hit record or a follow-up.
+            if stance && (links.is_empty() && next.is_none() && !cancels[row] && !selectors.iter().any(|(_, r)| *r == row) || half(action, 0)? == 0xffff) {
                 continue;
             }
             let mut animation = clip(row)?;
@@ -383,7 +386,7 @@ impl Style {
                 continue;
             }
             for link in &links {
-                if link.button == 8 {
+                if link.button == 8 || matches!(link.trigger, super::routes::Trigger::Direction | super::routes::Trigger::DirectionChange) {
                     cancels[link.row] = true;
                 }
             }
@@ -437,11 +440,11 @@ impl Style {
         let durations: Vec<_> = strikes.iter().map(|s| s.clip.clock.position(s.duration) / 100).collect();
         for hit in &mut strikes {
             if let Some(Action::Strike(row)) = hit.next {
-                hit.next = indices[row].map(Action::Strike).or_else(|| throws.iter().position(|t| t.start == row).map(Action::Reach));
+                hit.next = indices[row].map(Action::Strike).or_else(|| throws.iter().position(|t| t.reach_for(row)).map(Action::Reach));
             }
             hit.links.retain_mut(|link| {
                 if (link.button > 8 || (hit.damage == 0 && link.button == 0))
-                    && let Some(id) = throws.iter().position(|t| t.start == link.row)
+                    && let Some(id) = throws.iter().position(|t| t.reach_for(link.row))
                 {
                     link.row = id;
                     link.grab = true;
@@ -457,9 +460,23 @@ impl Style {
         let turned = turned.map(|row| indices.get(row).copied().flatten());
         ensure!(turned.iter().all(Option::is_some), "missing turning attack");
         let turned = turned.map(Option::unwrap);
-        let commands = Commands(selectors.into_iter().filter_map(|(key, row)| Some((key, (*indices.get(row)?)?))).collect());
+        // A reach can also have damage for its paired contact. Its
+        // controller binding belongs to the throw selector just once.
+        let commands = Commands(
+            selectors
+                .into_iter()
+                .filter_map(|(key, row)| {
+                    if super::grapple::Throw::resolve(&throws, key).is_some_and(|i| throws[i].start == row) {
+                        return None;
+                    }
+                    Some((key, (*indices.get(row)?)?))
+                })
+                .collect(),
+        );
         ensure!(commands.0.iter().take(3).map(|(k, _)| k.buttons).eq([1, 2, 4]), "missing primary strikes");
-        let cpu = super::cpu::Library::read(&record(root, 1, FIGHTER_IDS[index] as usize)?, &commands, &strikes)?;
+        let book = record(root, 1, FIGHTER_IDS[index] as usize)?;
+        let cpu = super::cpu::Library::read(&book, &commands, &strikes)?;
+        let guide = super::practice::guide(&book).unwrap_or_default();
         let defense = [clip(138)?, clip(146)?, clip(140)?, clip(147)?];
         let idle = clip(0)?;
         let mut scabbards = [None; 2];
@@ -497,6 +514,7 @@ impl Style {
             commands,
             reactions,
             cpu,
+            guide,
             turned,
             jump: [clip(35)?, clip(36)?, clip(37)?],
             defense,

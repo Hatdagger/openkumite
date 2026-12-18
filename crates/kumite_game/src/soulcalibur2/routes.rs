@@ -187,6 +187,7 @@ pub(super) fn matches_dir(test: u16, d: u8) -> bool {
         // Complement of the lower three directions in a follow-up.
         0xc004 => (4..=9).contains(&d),
         0x2002 => d == 2,
+        0x2008 => d == 8,
         0x4008 => d >= 7,
         _ => false,
     }
@@ -196,6 +197,11 @@ fn transition(mut a: &[u8], l: &mut Link) -> Option<()> {
     // Certain rows clear the key buffer or set stance flags before branching.
     while let [0x8b, 0, 6, 0x25, 3, 1, tail @ ..] | [0x89, _, _, 0x19, _, _, tail @ ..] | [0x8b, 0, 0xb, 0x89, _, _, 0x25, 3, 2, tail @ ..] = a {
         a = tail;
+    }
+    // A stance exit may set its local state, clear the orbit flag
+    // and consume the input before jumping into the attack.
+    if let [0x8b, 0, 4, 0x89, _, _, 0x25, 12, 2, 0x8b, 0, 0x3a, 0x25, 10, 1, 0x8b, 0, 6, 0x25, 3, 1, rest @ ..] = a {
+        a = rest;
     }
     match a {
         [0x8b, _, _, 0x25, 7, 1, 8, ..] => {}
@@ -267,6 +273,9 @@ fn parse(code: &[u8], mut at: usize, preparation: bool) -> Option<Branch> {
                     _ => return None,
                 };
             }
+            // A press of K with A released is already enforced by
+            // exact chord matching. It must not become a release of K.
+            (5, true) if l.trigger == Trigger::Press && b.is_none() && matches!(a, 1 | 2 | 4) && a & usize::from(l.button) == 0 => {}
             // A released AND B released differs from releasing either
             // half of a chord. Xianghua's second A+B window uses this.
             (5, true) if b.is_none() && matches!(a, 1 | 2 | 4) && matches!(l.trigger, Trigger::Release | Trigger::ReleasedAll) => {
@@ -296,7 +305,8 @@ fn parse(code: &[u8], mut at: usize, preparation: bool) -> Option<Branch> {
                 timed = true;
             }
             // Apply the extra state guard only on the verified stance routes.
-            (0xb, true) if a == 10 && (motion.is_some() || (preparation && timed)) => {}
+            (0xb, true) if a == 10 && (motion.is_some() || (preparation && timed) || (timed && l.direction == 0x1008 && l.until == 300)) => {}
+            (0xc, false) if a == 10 && b.is_none() && motion.is_some() => {}
             // The lateral selector uses the opposite vertical masks from 0x24.
             // Holding a direction before entering Preparation does not retrigger.
             (0x25, false) if preparation && l.trigger == Trigger::Clock && b.is_none() && l.direction == 0 => {
@@ -314,8 +324,31 @@ fn parse(code: &[u8], mut at: usize, preparation: bool) -> Option<Branch> {
             (0x24, true) if a == 0x4004 && l.direction == 0 && b.is_none() => l.direction = 0xc004,
             (0xb, false) if a == 0x22 && b.is_none() && timed && l.contact.is_none() => l.contact = Some(true),
             // A button edge followed by an exact directional test (e.g. 3B,6B).
-            (2, false) if l.trigger == Trigger::Press && l.direction == 0 && b.is_none() && tail[3] == 0x8b && matches!(a, 0x1004 | 0x1006 | 0x1008) => l.direction = a as u16,
-            (0x24, false) if l.direction == 0 && b.is_none() => l.direction = a as u16,
+            (2, false) if matches!(l.trigger, Trigger::Press | Trigger::Clock) && l.direction == 0 && b.is_none() && tail[3] == 0x8b && matches!(a, 0x1000..=0x1004 | 0x1006..=0x1009) => {
+                l.direction = a as u16
+            }
+            (0, false) if terms == 1 && a == 0x2002 && b.is_none() => l.direction = a as u16,
+            (1, false) if terms == 1 && matches!(a, 0x4004 | 0x4008) && b.is_none() => l.direction = a as u16,
+            (3, false) if b.is_none() && l.trigger == Trigger::Clock => {
+                l.direction = match (l.direction, a) {
+                    (0, 0x3001..=0x3002 | 0x3004 | 0x3008) => a as u16,
+                    (0x4004, 0x3004) => 0x1003,
+                    (0x4004, 0x3008) => 0x1009,
+                    (0x4008, 0x3004) => 0x1001,
+                    (0x4008, 0x3008) => 0x1007,
+                    _ => return None,
+                };
+            }
+            (0x24, false) if l.direction == 0 => {
+                l.direction = match (a, b) {
+                    (_, None) => a as u16,
+                    (0x4004, Some(0x3004)) => 0x1003,
+                    (0x4004, Some(0x3008)) => 0x1009,
+                    (0x4008, Some(0x3004)) => 0x1001,
+                    (0x4008, Some(0x3008)) => 0x1007,
+                    _ => return None,
+                };
+            }
             (0x2b | 0x2c, false) if motion.is_none() && b.is_none() => {
                 motion = Some(match a {
                     0x37 | 0x4c => Motion::QuarterForward,
@@ -346,7 +379,17 @@ fn parse(code: &[u8], mut at: usize, preparation: bool) -> Option<Branch> {
             if transition(action, &mut l).is_some() {
                 return Some(Branch { link: l, motion, timed, terms });
             }
-            if !matches!(action, [0x8b, 0, 0x14 | 0x20 | 0xb | 8, ..]) {
+            // A button and its clock window can be followed by a
+            // direction check. Accept it only with the same exit.
+            if matches!(action, [0x8b, 0, 5, 0x8b, 0, 1 | 2 | 4, 0xa5, 1, 2, 0x96, 0x28, _, _, ..]) {
+                if half(action, 11) != stop {
+                    return None;
+                }
+            } else if matches!(action, [0x8b, 0, 2 | 5 | 6 | 0x24, 0x8b, _, _, 0xa5, 1, 2, 0x28, _, _, ..]) {
+                if half(action, 10) != stop {
+                    return None;
+                }
+            } else if !matches!(action, [0x8b, 0, 0x14 | 0x20 | 0xb | 8, ..]) {
                 return None;
             }
         } else if transition(code.get(at..target)?, &mut l).is_some() {
@@ -367,7 +410,19 @@ fn parse(code: &[u8], mut at: usize, preparation: bool) -> Option<Branch> {
 
 fn branches(code: &[u8], preparation: bool) -> impl Iterator<Item = Branch> + '_ {
     code.windows(3).enumerate().filter_map(move |(i, w)| {
-        if w[..2] != [0x8b, 0] || !matches!(w[2], 5 | 6 | 8 | 0x14 | 0x20 | 0x24 | 0x25 | 0x2b | 0x2c) {
+        if w[..2] != [0x8b, 0] || !matches!(w[2], 0..=3 | 5 | 6 | 8 | 0x14 | 0x20 | 0x24 | 0x25 | 0x2b | 0x2c) {
+            return None;
+        }
+        // The true arm of a motion test can start with a button
+        // selector and end with a jump past a default stance. Don't
+        // promote that button to a standing command (e.g. 214A+B).
+        if i >= 12
+            && code[i - 12..i - 9] == [0x8b, 0, 0x2c]
+            && code[i - 6..i - 2] == [0xa5, 1, 2, 0x28]
+            && matches!(half(code, i - 8), 0x4c | 0x4d)
+            && let Some(arm) = code.get(i..half(code, i - 2))
+            && arm.windows(4).any(|w| w[..2] == [8, 0x2a])
+        {
             return None;
         }
         let b = parse(code, i, preparation)?;
@@ -403,7 +458,17 @@ fn nested(code: &[u8], mut pos: usize, end: usize, dir: u8, depth: usize, motion
     for _ in 0..10 {
         let block = code.get(pos..end)?;
         match block {
-            [0x8b, 0, op @ (0x24 | 2 | 3 | 0x2b | 0x2c), 0x8b, _, _, 0xa5, 1, 2, 0x28, _, _, ..] => {
+            // A pair of masks in the same AND can narrow the input
+            // to a diagonal, followed by further choices on failure.
+            [0x8b, 0, 0x24, 0x8b, _, _, 0xa5, 1, 2, 0x28, _, _, 0x8b, 0, 0x24, 0x8b, _, _, 0xa5, 1, 2, 0x28, _, _, 0x89, 0, 1, 0x2a, _, _, 0x89, 0, 0, 0x28, _, _, 0x8b, _, _, 0x25, 7, 1, 8, ..]
+                if half(block, 10) == pos + 30 && half(block, 22) == pos + 30 && half(block, 28) == pos + 33 && half(block, 34) == pos + 43 =>
+            {
+                if matches_dir(half(block, 4) as u16, dir) && matches_dir(half(block, 16) as u16, dir) {
+                    return Some(half(block, 37));
+                }
+                pos += 43;
+            }
+            [0x8b, 0, op @ (1 | 0x24 | 2 | 3 | 0x2b | 0x2c), 0x8b, _, _, 0xa5, 1, 2, 0x28, _, _, ..] => {
                 let stop = half(block, 10);
                 if stop <= pos + 12 || stop > end {
                     return None;
@@ -412,7 +477,7 @@ fn nested(code: &[u8], mut pos: usize, end: usize, dir: u8, depth: usize, motion
                 // 8-way run chords have a separate set of motion tests.
                 // The same block also appears in the standing program.
                 let matches = match op {
-                    2 | 3 | 0x24 => matches_dir(value as u16, dir),
+                    1 | 2 | 3 | 0x24 => matches_dir(value as u16, dir),
                     _ if motion == Motion::Running => run_direction(*op, value)? == dir,
                     _ => return None,
                 };
@@ -428,6 +493,96 @@ fn nested(code: &[u8], mut pos: usize, end: usize, dir: u8, depth: usize, motion
     None
 }
 
+// Facing the opponent, the helper dispatches A+B after the rear
+// section, then B+K. Each ordered directional arm ends with a return.
+pub(super) fn front_chords(standing: &[u8], helper: &[u8]) -> Vec<(Key, usize)> {
+    let mut out = Vec::new();
+    for (at, w) in helper.windows(12).enumerate() {
+        if !matches!(w, [0x8b, 0, 6, 0x8b, 3 | 6, 0, 0xa5, 1, 2, 0x28, _, _]) {
+            continue;
+        }
+        let Some(branch) = helper.get(at + 12..half(w, 10)) else { continue };
+        let Some(p) = branch.windows(9).rposition(|x| x == [0x8b, 0, 0x13, 0x89, 0xff, 0xa6, 0x89, 0, 90] || x == [0x8b, 0, 0x42, 0x89, 0xff, 0xa6, 0x89, 0, 90]) else { continue };
+        let Some(mut tail) = branch.get(p + 15..) else { continue };
+        if tail.starts_with(&[0x89, 0, 1, 0x2a]) && tail.len() >= 12 {
+            tail = &tail[12..];
+        }
+        let start = at + 12 + branch.len() - tail.len();
+        for direction in 1..=9 {
+            let row = nested(helper, start, half(w, 10), direction, 0, Motion::Standing).or_else(|| {
+                if let [.., 0x2a, _, _, 0x8b, hi, lo, 0x25, 7, 1, 8] = tail
+                    && matches!(direction, 4..=6)
+                {
+                    return Some(u16::from_be_bytes([*hi, *lo]) as usize);
+                }
+                None
+            });
+            if let Some(row) = row {
+                out.push((Key { motion: Motion::Standing, direction, buttons: w[4] }, row));
+            }
+        }
+    }
+    // The low A+K pair is tested before this helper, front after rear.
+    for w in standing.windows(46) {
+        if matches!(
+            w,
+            [
+                0x8b,
+                0,
+                0x24,
+                0x8b,
+                0x40,
+                4,
+                0xa5,
+                1,
+                2,
+                0x28,
+                _,
+                _,
+                0x8b,
+                0,
+                0x13,
+                0x89,
+                0xff,
+                0xa6,
+                0x89,
+                0,
+                90,
+                0xa5,
+                1,
+                3,
+                0x28,
+                _,
+                _,
+                0x89,
+                0,
+                1,
+                0x2a,
+                _,
+                _,
+                0x89,
+                0,
+                0,
+                0x28,
+                _,
+                _,
+                0x8b,
+                _,
+                _,
+                0x25,
+                7,
+                1,
+                8
+            ]
+        ) {
+            for direction in 1..=3 {
+                out.push((Key { motion: Motion::Standing, direction, buttons: 5 }, half(w, 40)));
+            }
+        }
+    }
+    out
+}
+
 pub(super) fn selectors(code: &[u8], motion: Motion) -> Vec<(Key, usize)> {
     let mut out = Vec::new();
     // Some selectors test a chord once and then dispatch on direction
@@ -441,7 +596,7 @@ pub(super) fn selectors(code: &[u8], motion: Motion) -> Vec<(Key, usize)> {
             start += 9;
         }
         let Some(block) = code.get(start..end) else { continue };
-        if !matches!(block, [0x8b, 0, 0x24 | 2 | 3 | 0x2b | 0x2c, ..]) {
+        if !matches!(block, [0x8b, 0, 1 | 0x24 | 2 | 3 | 0x2b | 0x2c, ..]) {
             continue;
         }
         for direction in 1..=9 {
@@ -454,9 +609,37 @@ pub(super) fn selectors(code: &[u8], motion: Motion) -> Vec<(Key, usize)> {
             }
         }
     }
+    // The quarter circle may have a throw arm followed by a
+    // default movement. Both arm exits must agree on its end.
+    for (pos, w) in code.windows(22).enumerate() {
+        if !matches!(w, [0x8b, 0, 0x2c, 0x8b, 0, 0x4c | 0x4d, 0xa5, 1, 2, 0x28, _, _, ..]) {
+            continue;
+        }
+        let end = half(w, 10);
+        if end <= pos + 22 {
+            continue;
+        }
+        if let Some([8, 0x2a, hi, lo, 0x8b, _, _, 0x25, 7, 1, 8]) = code.get(end - 11..end)
+            && u16::from_be_bytes([*hi, *lo]) as usize == end
+        {
+            let (motion, direction) = if w[5] == 0x4c { (Motion::QuarterForward, 6) } else { (Motion::QuarterBack, 4) };
+            out.push((Key { motion, direction, buttons: 0 }, half(code, end - 6)));
+        }
+    }
     for b in branches(code, false) {
         let l = b.link;
         let mode = b.motion.unwrap_or(motion);
+        if !b.timed
+            && l.trigger == Trigger::Clock
+            && l.distance.is_none()
+            && let Some(arc @ (Motion::QuarterForward | Motion::QuarterBack)) = b.motion
+        {
+            let direction = if arc == Motion::QuarterForward { 6 } else { 4 };
+            if matches_dir(l.direction, direction) {
+                out.push((Key { motion: arc, direction, buttons: 0 }, l.row));
+            }
+            continue;
+        }
         if b.timed || l.trigger != Trigger::Press || l.distance.is_some() || (l.button.count_ones() < 2 && !matches!(mode, Motion::QuarterForward | Motion::QuarterBack)) {
             continue;
         }
@@ -503,7 +686,11 @@ fn timed_choices(code: &[u8]) -> Vec<Link> {
             let next = half(code, at + 10);
             let Some(body) = code.get(at + 12..next).filter(|_| next <= end) else { break };
             let mut l = Link { from, until, button: *button, ..Default::default() };
-            if !matches!(body, [0x8b, _, _, 0x89, _, _, 0x89, _, _, 0x25, 7, 3, 8]) || transition(body, &mut l).is_none() || l.enter > 300 || l.switch > 300 {
+            if !matches!(body, [0x8b, _, _, 0x25, 7, 1, 8] | [0x8b, _, _, 0x8b, 0x78 | 0x7a, 0, 0x25, 7, 2, 8] | [0x8b, _, _, 0x89, _, _, 0x89, _, _, 0x25, 7, 3, 8])
+                || transition(body, &mut l).is_none()
+                || l.enter > 300
+                || l.switch > 300
+            {
                 break;
             }
             choices.push(l);
@@ -524,12 +711,17 @@ fn automatic(code: &[u8]) -> Vec<Link> {
         if !matches!(w, [0x8b, 0, 8, 0x89, _, _, 0x89, _, _, 0xa5, 1, 3, 0x28, _, _]) {
             continue;
         }
+        // A button test sharing this clock test's failure label
+        // belongs to the same condition. Never promote it to automatic.
+        if pos >= 3 && code[pos - 3] == 0x28 && half(code, pos - 2) == half(w, 13) {
+            continue;
+        }
         let (from, until) = (half(w, 4), half(w, 7));
         let Some(body) = code.get(pos + 15..half(w, 13)) else { continue };
         let [0x8b, _, _, 0x89, _, _, 0x89, _, _, 0x25, 7, 3, tail @ ..] = body else { continue };
         let switch = half(body, 7);
         let enter = half(body, 4);
-        if switch == 0 || switch > 300 || enter != switch || from > until || !(until..=until + 1).contains(&switch) || from == enter {
+        if switch == 0 || switch > 300 || enter > 300 || from > until || !(until..=until + 1).contains(&switch) || from == switch || (enter != switch && tail != [8]) {
             continue;
         }
         // Defer until the actual change of motion. An earlier cancel can
@@ -551,6 +743,93 @@ fn automatic(code: &[u8]) -> Vec<Link> {
     out
 }
 
+// A stance can group two lateral movement choices under one clock
+// and posture check. The two directions within a choice form an OR.
+// Read only complete blocks with matching success and failure labels.
+fn lateral_steps(code: &[u8]) -> Vec<Link> {
+    let mut out = vec![];
+    for (pos, w) in code.windows(138).enumerate() {
+        if !matches!(w, [0x8b, 0, 8, 0x89, _, _, 0x8b, 0x7f, 0xff, 0xa5, 1, 3, 0x28, _, _, 0x8b, 0, 11, 0x8b, 0, 10, 0xa5, 1, 2, 0x96, 0x28, _, _, 0x89, 0, 1, 0x2a, _, _, 0x89, 0, 0, 0x28, _, _, ..])
+            || half(w, 13) != pos + 34
+            || half(w, 26) != pos + 34
+            || half(w, 32) != pos + 37
+            || half(w, 38) != pos + 138
+            || half(w, 4) > 300
+        {
+            continue;
+        }
+        for start in [40, 89] {
+            let arm = &w[start..start + 49];
+            if !matches!(
+                arm,
+                [
+                    0x8b,
+                    0,
+                    0x24,
+                    0x8b,
+                    _,
+                    _,
+                    0xa5,
+                    1,
+                    2,
+                    0x29,
+                    _,
+                    _,
+                    0x8b,
+                    0,
+                    0x24,
+                    0x8b,
+                    _,
+                    _,
+                    0xa5,
+                    1,
+                    2,
+                    0x28,
+                    _,
+                    _,
+                    0x89,
+                    0,
+                    1,
+                    0x2a,
+                    _,
+                    _,
+                    0x89,
+                    0,
+                    0,
+                    0x28,
+                    _,
+                    _,
+                    0x8b,
+                    _,
+                    _,
+                    0x89,
+                    _,
+                    _,
+                    0x89,
+                    _,
+                    _,
+                    0x25,
+                    7,
+                    3,
+                    8
+                ]
+            ) {
+                continue;
+            }
+            let base = pos + start;
+            if half(arm, 10) != base + 24 || half(arm, 22) != base + 30 || half(arm, 28) != base + 33 || half(arm, 34) != base + 49 {
+                continue;
+            }
+            for offset in [4, 16] {
+                let mut l = Link { direction: half(arm, offset) as u16, trigger: Trigger::Direction, from: half(w, 4), until: 300, ..Default::default() };
+                if transition(&arm[36..], &mut l).is_some() && l.enter <= 300 && l.switch <= 300 {
+                    out.push(l);
+                }
+            }
+        }
+    }
+    out
+}
 pub(super) fn action_links(code: &[u8], stance: bool, preparation: bool) -> impl Iterator<Item = Link> + '_ {
     branches(code, preparation)
         .filter_map(move |b| {
@@ -564,16 +843,18 @@ pub(super) fn action_links(code: &[u8], stance: bool, preparation: bool) -> impl
                     l.trigger = Trigger::Direction;
                     Some(l)
                 }
-                Trigger::Press if b.timed || (stance && (b.terms == 1 || l.direction != 0)) => Some(l),
+                Trigger::Press if b.timed || (stance && (b.terms == 1 || l.direction != 0 || l.switch != 0)) => Some(l),
                 Trigger::Hold | Trigger::Charge(_) | Trigger::Release | Trigger::ReleasedAll if b.timed => Some(l),
                 // A fixed switch frame can start a fresh attack at zero, or
                 // continue on the next part of the same animation.
+                Trigger::Clock if b.timed && l.contact == Some(true) && (l.until..=l.until + 1).contains(&l.switch) => Some(l),
                 Trigger::Clock if b.timed && (l.carry || (l.switch > 0 && l.from == l.switch && (l.from == l.until || l.enter == l.switch))) => Some(l),
                 _ => None,
             }
         })
         .chain(timed_choices(code))
         .chain(automatic(code))
+        .chain(if stance { lateral_steps(code) } else { Vec::new() })
 }
 
 #[cfg(test)]
