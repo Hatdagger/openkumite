@@ -73,6 +73,24 @@ sound events and exact PS1 lighting are still missing. Local party matches
 and two-player rollback use the shared Cross-fight rules. For online
 four-player Tobal games, use [Multiplayer](tobal2.md#multiplayer).
 
+## Arcade
+
+Choose **Arcade** on the start menu, then pick your fighter in the Cross-fight picker and press **Fight**.
+You face seven CPU fighters drawn in turn from every installed game, then a boss: True Ogre, Unknown,
+Jinpachi, Dural, Tengu, Uranus or Kohryu, Udan or Inferno, from another game than yours when one is installed.
+Locked fighters can still appear as opponents. Each opponent fights in an arena of its own game, or a random
+installed arena when its game has none. Match options such as `--rounds` carry over to every fight.
+
+A win loads the next fight straight away. After a loss, or after **Escape**, the picker offers **Continue**
+to retry the same fight, or **Give up**. Beating the boss shows the clear and how many continues you used.
+
+A second local player can jump in during any Arcade fight. Press **Start** on the second controller, or
+right **Shift** on the keyboard, and player two takes over the CPU fighter where it stands. If player two
+wins, player one may continue from the same stage.
+
+The command line takes the same flag. For example, `openkumite --mode crossover --player t4:Paul:1 --arcade`
+is what the menu launches. The fighters' own endings are not played yet.
+
 ## Local play
 
 Choose **Cross-fight** on the Game data screen or launch the picker directly on desktop

@@ -1,6 +1,7 @@
 //! Same row navigation, pointer hit testing and gamepad as the Game data screen.
 //! A page of ten entries keeps large rosters reachable on small windows.
 use super::*;
+pub(crate) mod arcade;
 mod art;
 mod feedback;
 mod paint;
@@ -33,6 +34,9 @@ pub(super) enum Action {
     Delete,
     Clear,
     Connect(bool),
+    /// Arcade: the lost fight again; leave the ladder.
+    Continue,
+    GiveUp,
 }
 
 pub(crate) struct Character {
@@ -66,6 +70,8 @@ pub(crate) struct Menu {
     editing_server: Option<bool>,
     room: String,
     signal: String,
+    /// The Arcade ladder under way (kept across its fights).
+    pub(crate) arcade: Option<arcade::Run>,
 }
 
 impl Menu {
@@ -184,28 +190,43 @@ impl Menu {
         }
         true
     }
-    pub(super) fn prompt(&self) -> &'static str {
+    /// An Arcade run waiting on the picker: after a loss, or cleared.
+    pub(super) fn arcade_waiting(&self) -> Option<&arcade::Run> {
+        self.arcade.as_ref().filter(|a| a.state != arcade::State::Fighting)
+    }
+    pub(super) fn prompt(&self) -> std::borrow::Cow<'static, str> {
+        if let Some(a) = self.arcade_waiting() {
+            return a.prompt().into();
+        }
         if self.games.len() < 2 {
-            "Convert fighters from two different games first."
+            "Convert fighters from two different games first.".into()
         } else if self.stages.is_empty() {
-            "Convert a Tekken Tag, Tekken 4, VF4 or DOA2 arena first."
+            "Convert a Tekken Tag, Tekken 4, VF4 or DOA2 arena first.".into()
         } else if let Some(server) = self.editing_server {
             if server {
-                "Enter the Matchbox server URL. Use wss:// on HTTPS."
+                "Enter the Matchbox server URL. Use wss:// on HTTPS.".into()
             } else {
-                "Enter a shared room code of up to 16 letters or digits."
+                "Enter a shared room code of up to 16 letters or digits.".into()
             }
         } else if self.online {
-            "Choose identical fighters, outfits and arena on both devices. Each player controls one fighter."
+            "Choose identical fighters, outfits and arena on both devices. Each player controls one fighter.".into()
         } else if self.editing.is_some() {
-            "Choose an entry. Selecting the other player's game swaps the fighters."
+            "Choose an entry. Selecting the other player's game swaps the fighters.".into()
         } else {
-            "Choose fighters and an arena. Play locally or join an online room."
+            "Choose fighters and an arena. Play locally or join an online room.".into()
         }
     }
     pub(super) fn rows(&self) -> Vec<Row> {
         let mut rows = Vec::new();
         let mut push = |text: String, act: Action, note: Option<String>| rows.push(Row { text, on: true, act: Act::Cross(act), right: note.map(|s| (s, GOLD)) });
+        if let Some(a) = self.arcade_waiting() {
+            if a.state == arcade::State::Lost {
+                let stage = a.stage().map(|s| s.name.to_uppercase());
+                push("CONTINUE".into(), Action::Continue, stage);
+            }
+            push(if a.state == arcade::State::Lost { "GIVE UP" } else { "DONE" }.into(), Action::GiveUp, None);
+            return rows;
+        }
         if let Some(server) = self.editing_server {
             for c in KEYS.chars() {
                 push(if server { c } else { c.to_ascii_uppercase() }.to_string(), Action::Key(c), None);
@@ -289,8 +310,15 @@ impl Screen {
         self.cross = menu;
         self.go(Page::Cross, None, status);
     }
+    /// A Cross-fight ended (`winner`: the side that won the match; `challenged`: player two had jumped in): an Arcade run's next fight, if it goes on.
+    pub(crate) fn arcade_after(&mut self, winner: Option<usize>, challenged: bool) -> Option<Vec<String>> {
+        self.cross.arcade.as_mut()?.after(winner, challenged)
+    }
     pub(super) fn back_cross(&mut self, status: &Status) {
-        if let Some(server) = self.cross.editing_server.take() {
+        if self.cross.arcade_waiting().is_some() {
+            self.cross.arcade = None;
+            self.go(Page::Cross, None, status);
+        } else if let Some(server) = self.cross.editing_server.take() {
             self.go(Page::Cross, Some(Act::Cross(Action::EditRoom(server))), status);
         } else if self.cross.online {
             self.cross.online = false;
@@ -351,8 +379,27 @@ impl Screen {
             Action::Start | Action::Connect(_) => {
                 let host = if let Action::Connect(host) = a { Some(host) } else { None };
                 if self.cross.ready() {
-                    self.commands.push(Command::PlayCross(self.cross.args(host)));
+                    let mut args = self.cross.args(host);
+                    self.cross.arcade = None;
+                    if host.is_none() {
+                        let m = &self.cross;
+                        let seed = picks::getrandom_seed() as u32;
+                        if let Some(run) = arcade::begin(m.picker.root.as_deref(), &m.games, &m.stages, &args, seed) {
+                            args = run.args().unwrap_or(args);
+                            self.cross.arcade = Some(run);
+                        }
+                    }
+                    self.commands.push(Command::PlayCross(args));
                 }
+            }
+            Action::Continue => {
+                if let Some(args) = self.cross.arcade.as_mut().and_then(arcade::Run::resume) {
+                    self.commands.push(Command::PlayCross(args));
+                }
+            }
+            Action::GiveUp => {
+                self.cross.arcade = None;
+                self.go(Page::Cross, None, status);
             }
         }
     }

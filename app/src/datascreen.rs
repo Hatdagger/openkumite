@@ -76,10 +76,13 @@ impl Root {
                 }
             }
             Now::Cross(game, menu) if game.leaving() => {
+                let (winner, challenged) = (game.winner(), game.challenged());
                 let (window, renderer, message) = game.leave();
                 let mut d = Data::new(&self.root, window, renderer);
                 game.return_pads(&mut d.screen);
                 d.screen.open_cross(std::mem::take(menu.as_mut()), &Status::default());
+                // (an Arcade win: the ladder's next fight, launched on the next switch)
+                d.cross = d.screen.arcade_after(winner.filter(|_| message.is_none()), challenged);
                 d.message = message;
                 self.now = Now::Data(Box::new(d));
             }
@@ -92,6 +95,8 @@ impl Root {
                         self.now = Now::Cross(Box::new(game), Box::new(d.screen.take_cross()));
                     }
                     Err(e) => {
+                        // (an Arcade fight that failed waits on CONTINUE)
+                        d.screen.arcade_after(None, false);
                         d.message = Some(format!("Cross-fight could not start. {e:#}"));
                         d.resumed(event_loop);
                     }

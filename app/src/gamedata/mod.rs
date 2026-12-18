@@ -1088,7 +1088,7 @@ impl Screen {
                     }
                 }
                 Page::Cross => {
-                    say(&painter, &mut y, self.cross.prompt(), small, GREY);
+                    say(&painter, &mut y, &self.cross.prompt(), small, GREY);
                     if let Some(input) = self.cross.input() {
                         say(&painter, &mut y, &input, small, GOLD);
                     }
