@@ -463,10 +463,13 @@ impl Runtime {
             }
         }
         let mut wanted = vec![];
+        // Tag has its own announcer table at the root of its pack.
+        // Reuse it for calls only, never for a Tekken 3 music override.
+        let calls = self.announcer.as_ref().or(self.tag_sound.as_ref());
         if phase != CrossPhase::Result
             && g.phase == CrossPhase::Result
             && g.winner.is_none()
-            && let Some(announcer) = &self.announcer
+            && let Some(announcer) = calls
             && let Some(sound) = announcer.announce(tekken::bout::Announcement::Draw, [true; 2])
         {
             audio.sound(&sound);
@@ -475,7 +478,7 @@ impl Runtime {
 
         if phase == CrossPhase::Ready
             && g.phase == CrossPhase::Fight
-            && let Some(announcer) = &self.announcer
+            && let Some(announcer) = calls
             && let Some(sound) = announcer.announce(tekken::bout::Announcement::Fight, [true; 2])
         {
             audio.sound(&sound);
@@ -487,7 +490,7 @@ impl Runtime {
         if phase == CrossPhase::Fight
             && g.phase == CrossPhase::Ko
             && g.ring_out.is_none()
-            && let Some(announcer) = &self.announcer
+            && let Some(announcer) = calls
             && let Some(sound) = announcer.announce(if self.party.is_some() && g.clock > 0 { tekken::bout::Announcement::Ko } else { g.announcement() }, [true; 2])
         {
             audio.sound(&sound);

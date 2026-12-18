@@ -21,16 +21,24 @@ impl Overlay {
         // a match between fighters from other games.
         let bars = hud::beast::Gauge::load(ctx, &root.join("packs/br3"));
         let gauge = if beast { Some(bars?) } else { bars.ok() };
-        let media = if let Some(p) = arg(args, "--hud-assets") {
-            Some(PathBuf::from(p))
-        } else {
-            [root.join("packs/ttt/assets/t3"), root.join("packs/t3/assets"), root.join("t3"), root.to_owned()].into_iter().find(|p| kumite_fs::exists(&p.join("gamedata/screens.json")))
+        let classic = |media: &Path| -> Result<_> {
+            let announcer = tekken::sound::SoundData::load(&kumite_assets::Assets { root: media.to_owned() }).context("Tekken 3 announcer audio missing from HUD assets")?;
+            let art = art::Art::load(ctx, media);
+            let data = hud::HudData::load(&art.screens, &serde_json::Value::Null);
+            ensure!(data.bar_w() > 0 && !art.fonts.is_empty(), "--hud-assets must contain Tekken 3 HUD and fonts");
+            Ok((art, data, announcer))
         };
-        let Some(media) = media else { return Ok((Self::Standard(gauge), None)) };
-        let announcer = tekken::sound::SoundData::load(&kumite_assets::Assets { root: media.clone() }).context("Tekken 3 announcer audio missing from HUD assets")?;
-        let art = art::Art::load(ctx, &media);
-        let mut data = hud::HudData::load(&art.screens, &serde_json::Value::Null);
-        ensure!(data.bar_w() > 0 && !art.fonts.is_empty(), "--hud-assets must contain Tekken 3 HUD and fonts");
+        // Tag may contain just Tekken 3 screen art. Keep each candidate's
+        // audio and art together, and let a complete standalone pack win.
+        let media = if let Some(p) = arg(args, "--hud-assets") {
+            Some(classic(Path::new(&p))?)
+        } else {
+            [root.join("packs/ttt/assets/t3"), root.join("packs/t3/assets"), root.join("t3"), root.to_owned()]
+                .into_iter()
+                .filter(|p| kumite_fs::exists(&p.join("gamedata/screens.json")))
+                .find_map(|p| classic(&p).ok())
+        };
+        let Some((art, mut data, announcer)) = media else { return Ok((Self::Standard(gauge), None)) };
         let info = hud::HudInfo { models: [usize::MAX - 1, usize::MAX], names: names.clone(), humans: [true, true], ..Default::default() };
         for (model, name) in info.models.into_iter().zip(names) {
             data.extra_names.insert(model, name.clone());
@@ -127,4 +135,28 @@ impl Overlay {
             label(area.center() - vec2(0., 75. * scale), Align2::CENTER_CENTER, &call, 25.);
         }
     }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn incomplete_tag_hud_is_optional_unless_requested() -> Result<()> {
+    use std::fs;
+    let root = std::env::temp_dir().join(format!("ok_cross_hud_{}", std::process::id()));
+    let tag = root.join("packs/ttt/assets");
+    let nested = tag.join("t3");
+    fs::create_dir_all(nested.join("gamedata"))?;
+    fs::write(nested.join("gamedata/screens.json"), b"{}")?;
+    fs::create_dir_all(tag.join("gamedata"))?;
+    fs::write(tag.join("gamedata/sound.json"), br#"{"dialect":"ttt"}"#)?;
+    let ctx = egui::Context::default();
+    let names = ["Yoshimitsu".into(), "Kasumi".into()];
+    let (hud, audio) = Overlay::load(&ctx, &root, &[], &names, false)?;
+    assert!(matches!(hud, Overlay::Standard(None)) && audio.is_none());
+    let args = ["--hud-assets".into(), nested.to_string_lossy().into_owned()];
+    let err = Overlay::load(&ctx, &root, &args, &names, false).err().context("explicit incomplete HUD path must fail")?;
+    assert!(format!("{err:#}").contains("sound.json"));
+    fs::write(nested.join("gamedata/sound.json"), b"invalid")?;
+    assert!(matches!(Overlay::load(&ctx, &root, &[], &names, false)?, (Overlay::Standard(None), None)));
+    fs::remove_dir_all(root)?;
+    Ok(())
 }

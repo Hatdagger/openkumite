@@ -162,7 +162,10 @@ These graphics come from your converted disc. Both players can use different HUD
 Tekken 3 supplies the announcer and round calls when installed. It also supplies
 the bars if BR3 is absent. The game looks for Tekken 3 media in `ROOT/packs/ttt/assets/t3/`,
 `ROOT/packs/t3/assets/`, `ROOT/t3/` and `ROOT/` in that order. Use `--hud-assets PATH`
-to override the Tekken 3 search path. The built-in HUD works without either presentation pack.
+to require a specific Tekken 3 pack. Automatic discovery skips incomplete packs, including
+Tekken Tag installs with only screen art in the nested `t3/` folder. If a match uses
+Tekken Tag fighters or an arena, its own audio can supply round calls when Tekken 3
+is unavailable. The built-in HUD works without either presentation pack.
 
 If voices or camera data are missing, use **Convert again** to refresh the relevant pack.
 T4 voice fixes require converter pack format 13 (or the
