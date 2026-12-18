@@ -149,6 +149,7 @@ where
     #[cfg(target_os = "android")]
     fn suspended(&mut self, _: &ActiveEventLoop) {
         self.suspended = true;
+        self.blur();
         self.held.clear();
         self.pads.release_all();
         self.tapped.clear();
@@ -159,8 +160,15 @@ where
 
     fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         #[cfg(target_os = "android")]
-        if crate::games::mobile::input(&mut self.pads, self.window.as_deref(), &event) {
-            return;
+        {
+            // Android can deliver a pending redraw after TerminateWindow.
+            // The renderer has no target until resumed() installs a new surface.
+            if self.suspended && !matches!(event, WindowEvent::CloseRequested) {
+                return;
+            }
+            if crate::games::mobile::input(&mut self.pads, self.window.as_deref(), &event) {
+                return;
+            }
         }
         match event {
             WindowEvent::CloseRequested => el.exit(),
