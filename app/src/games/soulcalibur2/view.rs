@@ -506,19 +506,9 @@ impl Scene {
         let distance = (3.82 + 0.78 * (separation - 1.6).max(0.)).max((separation + 2.5) / (r.aspect() * 0.72));
         // During a throw the two roots can cross or coincide. Keep the
         // original viewing side and frame the airborne and grounded bodies.
-        let mut side = (b - a).cross(Vec3::Y).try_normalize().unwrap_or(Vec3::Z);
-        if side.z < 0. {
-            side = -side;
-        }
+        let side = fight.screen_right().cross(Vec3::Y);
         let phase = fight.throw_phase();
         let arc = phase.map_or(0., |t| (t * std::f32::consts::PI).sin().powi(2));
-        if phase.is_some() {
-            let yaw = fight.actors[0].yaw;
-            side = Vec3::new(-yaw.cos(), 0., yaw.sin());
-            if side.z < 0. {
-                side = -side;
-            }
-        }
         // Reuse the two rendered poses. Some reaction clips contain their
         // own vertical travel without a simulated launch (e.g. row 346).
         let mut pose = |i: usize| self.players[i].pose(r, &fight.actors[i], &self.arena.stage.floor, Source::Local(fight, None));

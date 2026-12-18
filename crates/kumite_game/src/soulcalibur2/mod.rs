@@ -9,6 +9,7 @@ mod ground;
 pub mod hands;
 pub mod master;
 mod maxi;
+mod movement;
 pub mod practice;
 mod reaction;
 mod routes;
@@ -53,6 +54,7 @@ pub enum Action {
     Idle,
     Advance,
     Retreat,
+    Step(u8),
     Guard,
     Crouch,
     Strike(usize),
@@ -93,6 +95,7 @@ pub struct Actor {
     paired: Option<Frame>,
     landed: bool,
     response: reaction::ResponseState,
+    travel: movement::Travel,
     input: Input,
     follow: Option<routes::Link>,
     stance_follow: Option<routes::Link>,
@@ -131,6 +134,7 @@ impl Actor {
             paired: None,
             landed: false,
             response: Default::default(),
+            travel: Default::default(),
             input: Input::default(),
             follow: None,
             stance_follow: None,
@@ -147,6 +151,7 @@ impl Actor {
             Action::Idle => &self.style.idle,
             Action::Advance => &self.style.forward,
             Action::Retreat => &self.style.back,
+            Action::Step(row) => self.style.movement.clip(row),
             Action::Guard => &self.style.guard,
             Action::Crouch => &self.style.crouch,
             Action::Strike(i) => &self.style.strikes[i].clip,
@@ -168,7 +173,8 @@ impl Actor {
             return frame.clone();
         }
         let clip = self.clip();
-        let mut f = clip.sample(if self.action == Action::Down { clip.ticks - 1 } else { tick.min(clip.ticks - 1) });
+        let mut f =
+            if self.action.travel().is_some() { clip.sample_at(self.travel.sample()) } else { clip.sample(if self.action == Action::Down { clip.ticks - 1 } else { tick.min(clip.ticks - 1) }) };
         // The program turns the body and weapon without steering root
         // travel. A continuation can reuse this clip but has its own program.
         if let Action::Strike(i) = self.action
@@ -196,6 +202,7 @@ impl Actor {
         self.response = Default::default();
         self.frame = 0;
         self.action = action;
+        self.travel = Default::default();
         self.follow = None;
         self.stance_follow = None;
         if action == Action::Hurt {
@@ -260,7 +267,7 @@ impl Actor {
         if key.is_some_and(|k| self.ground_attack(k)) {
             return;
         }
-        if self.step_response(input, direction) {
+        if self.step_response(input) {
             return;
         }
         if target_down
@@ -308,7 +315,7 @@ impl Actor {
                 }
             }
         } else if let Some(key) = key {
-            let free = matches!(self.action, Action::Idle | Action::Advance | Action::Retreat | Action::Guard | Action::Crouch);
+            let free = self.action.free();
             // A style-specific guard motion can take precedence over a
             // parry. Voldo's turning B+G also has a separate entry clip
             // that must finish before the reach starts.
@@ -423,12 +430,9 @@ impl Actor {
             } else if let Some(q) = self.queue.take() {
                 let floor = self.style.floor_entries.iter().find(|m| target_down && m.from.is_none() && q.key.direction == 2 && q.key.buttons == m.buttons);
                 Action::Strike(floor.map_or(q.attack, |m| m.attack))
-            } else if walking > 0. {
-                Action::Advance
-            } else if walking < 0. {
-                Action::Retreat
             } else {
-                Action::Idle
+                self.locomotion(direction, screen, distance);
+                return;
             };
             if matches!(next, Action::Strike(_)) && next == self.action {
                 self.frame = 0;
@@ -443,9 +447,6 @@ impl Actor {
             if !matches!(next, Action::Strike(_)) && self.frame >= self.clip().ticks {
                 self.frame = 0
             }
-            if !guard && !matches!(next, Action::Strike(_)) {
-                self.position += Vec3::new(-direction.z, 0., direction.x) * screen.signum() * sidestep * 0.035;
-            }
         }
         if let Action::Strike(id) = self.action
             && let Some(orbit) = &self.style.strikes[id].orbit
@@ -459,7 +460,7 @@ impl Actor {
         // as Xianghua's forward+B+K and leaves the blade on the wrong side.
         let direction = if matches!(self.action, Action::Strike(_)) { Vec3::new(self.yaw.sin(), 0., self.yaw.cos()) } else { direction };
         let side = Vec3::new(direction.z, 0., -direction.x);
-        if matches!(self.action, Action::Advance | Action::Retreat | Action::Strike(_) | Action::Jump(_) | Action::Reach(_)) {
+        if matches!(self.action, Action::Strike(_) | Action::Jump(_) | Action::Reach(_)) {
             self.position += direction * motion.z.clamp(-0.3, 0.3) + side * motion.x.clamp(-0.3, 0.3);
         }
     }
@@ -519,6 +520,7 @@ pub struct Fight {
     pub finished: usize,
     arena: Arc<arena::Arena>,
     pub ring_out: [bool; 2],
+    right: Vec3,
     shoe_contact: bool,
     opponents: cpu::Opponents,
     pair: Option<grapple::Pair>,
@@ -558,6 +560,7 @@ impl Fight {
             finished: 0,
             arena: Arc::new(arena),
             ring_out: [false; 2],
+            right: Vec3::X,
             shoe_contact: false,
             pair: None,
             opponents: Default::default(),
@@ -601,6 +604,7 @@ impl Fight {
         self.pair = None;
         self.ring_out = [false; 2];
         self.shoe_contact = false;
+        self.right = Vec3::X;
         let spacing = self.arena.start_x();
         for (i, p) in self.actors.iter_mut().enumerate() {
             p.position = Vec3::X * if i == 0 { -spacing } else { spacing };
@@ -615,6 +619,7 @@ impl Fight {
             p.prev = None;
             p.swing.clear();
             p.input = Input::default();
+            p.travel = Default::default();
             p.follow = None;
             p.stance_follow = None;
             p.queue = None;
@@ -661,7 +666,7 @@ impl Fight {
         }
         if self.freeze > 0 {
             if self.pair.is_none() {
-                let facing = self.actors[1].position.x - self.actors[0].position.x;
+                let facing = self.facing_sign();
                 for (i, actor) in self.actors.iter_mut().enumerate() {
                     actor.input.during_stop(input[i], if i == 0 { facing } else { -facing });
                 }
@@ -669,6 +674,7 @@ impl Fight {
             self.freeze -= 1;
             return;
         }
+        self.right = self.screen_right();
         self.time += 1;
         let mut mission = self.mission.take();
         let mut input = input;
@@ -700,9 +706,10 @@ impl Fight {
         let distance = (previous[0].distance(previous[1]) * 1000.) as u16;
         let direction = (self.actors[1].position - self.actors[0].position).try_normalize().unwrap_or(Vec3::X);
         let prone = self.actors.each_ref().map(Actor::downed);
+        let screen = self.facing_sign();
         for (i, p) in self.actors.iter_mut().enumerate() {
             let axis = if i == 0 { direction } else { -direction };
-            p.step_relative(input[i], axis, distance, axis.x, prone[1 - i]);
+            p.step_relative(input[i], axis, distance, if i == 0 { screen } else { -screen }, prone[1 - i]);
             // Resolve motion before sampling weapon, hurt and throw positions.
             let goal = p.position;
             self.arena.block_walls(previous[i], &mut p.position);
@@ -730,6 +737,14 @@ impl Fight {
         // A foot passing low through an attack is not a planted shoe.
         // It must not move both roots before the weapon is sampled.
         if separate && delta.length_squared() < 1.65 * 1.65 && !self.actors.iter().any(|p| matches!(p.action, Action::Reach(_) | Action::Strike(_))) {
+            // A forward run starts moving the stationary partner before
+            // the hard body limit. Split the closing motion, allowing the
+            // same wall solver to transfer any blocked part to the runner.
+            if distance <= 1400 && self.actors.iter().any(|a| matches!(a.action, Action::Step(61..=63))) {
+                let closing = (previous[0].distance(previous[1]) - delta.length()).max(0.);
+                let pressure = (1.7 - delta.length()).clamp(0., 1.) * 0.4;
+                gap = gap.max(closing * pressure);
+            }
             let toes = self.actors.each_ref().map(feet::planted);
             gap = gap.max(feet::separation(&toes[0], &toes[1], direction));
         }

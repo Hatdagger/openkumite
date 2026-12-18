@@ -409,6 +409,7 @@ impl Fight {
     pub fn cpu(&mut self, i: usize) -> Pad {
         let idle = Pad::default();
         let escape = self.escape_window(i);
+        let forward = (self.facing_sign() > 0.) == (i == 0);
         let brain = &mut self.opponents.brains[i];
         let profile = self.opponents.profile;
         let me = &self.actors[i];
@@ -435,7 +436,6 @@ impl Fight {
             return idle;
         }
         let delta = other.position - me.position;
-        let forward = delta.x >= 0.;
         let distance = (delta.length() * 1000.) as u16;
         if me.action == Action::Down {
             brain.playing = None;

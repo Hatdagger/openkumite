@@ -129,7 +129,7 @@ impl Guest {
             if p.action != Action::Down {
                 p.knockout();
                 p.frame += 1;
-                p.step_response(Pad::default(), Vec3::X);
+                p.step_response(Pad::default());
             }
             return;
         }
@@ -147,7 +147,7 @@ impl Guest {
         vec![Sweep { from: at, to: at, radius: 0.325 }]
     }
     pub fn free(&self) -> bool {
-        matches!(self.actor.action, Action::Idle | Action::Advance | Action::Retreat | Action::Crouch | Action::Guard)
+        self.actor.action.free()
     }
     pub fn view(&self) -> View {
         let p = &self.actor;

@@ -87,7 +87,7 @@ impl Training {
         }
         if self.previous != pads[0] {
             self.previous = pads[0];
-            let label = pad_label(pads[0], (f.actors[1].position.x - f.actors[0].position.x).signum());
+            let label = pad_label(pads[0], f.facing_sign());
             if !label.is_empty() {
                 self.history.push_front(label);
                 self.history.truncate(7);

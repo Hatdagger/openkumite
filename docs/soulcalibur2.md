@@ -173,6 +173,43 @@ OK_SC2=/path/to/pack cargo run --release -p kumite_game --example sc2_compare
 
 The default run checks [95 command and combo cases](../crates/kumite_game/examples/sc2_us.json) and 45 [starting roster cases](../crates/kumite_game/examples/sc2_starters.json) from US Practice at the shrine. The roster checks use A, B and K from each starting fighter against Taki. The optional `fighters` pair on an individual case overrides the suite pair. The PS2 HUD supplies damage, and the observed motion rows identify contacts and reactions. The input durations are replay values. Capture jitter prevents a frame-exact timing claim. Air tumbles can also vary between PS2 runs. The tool checks the ordered contacts, reaction rows, damage and selected launch peaks and landing distances. It prints observed contact ticks. Only fields supplied in a case are scored. Send an additional JSON file after `--` to test a different matchup. Each input segment contains duration, player one direction and buttons, then player two direction and buttons. Directions use the physical keypad, with 5 neutral. A, B, K and G use bits 1, 2, 4 and 8. Optional `ticks` are counted from one. Each optional `joints` entry supplies `frame`, zero-based `seat` and `index`, a world-space `xyz` triple and `tolerance` in metres. The program exits unsuccessfully on any mismatch.
 
+### How eight-way movement works
+
+A short input and a held direction can start with the same pose and produce different travel. For example, from player one's starting side, tap Up and release. Mitsurugi finishes a sidestep even with the stick at neutral. Hold Up instead and he starts circling. Attacking or guarding can interrupt the movement. When crossing the arena, forward and back follow the camera. Passing under an airborne opponent can still switch sides.
+
+The [movement code](../crates/kumite_game/src/soulcalibur2/movement.rs) uses the local action bank of the current fighting style. These are the observed US Practice paths. The six lateral directions in the last row include the diagonals.
+
+| Input | Opening | Short release | First run stride | Sustained stride |
+| --- | --- | --- | --- | --- |
+| Forward | 48 | 50 | 61 | 62, 63 alternating |
+| Back | 49 | 51 | 67 | 86 |
+| Lateral | 68–73 | 52–57 | 74–79 | 88–98, even rows |
+
+The US executable (`SLUS_206.43`) reads the movement and attack rows separately at `0x16f130` and `0x16f154`. The lookup around `0x171424` masks the local row to 12 bits and indexes 96-byte records. A row number and a motion clip number have different meanings. For example, rows 62 and 63 select different windows of the same clip. The action record supplies the window, playback percentage and duration. The script supplies additional speed and steering choices. The script selects a different rate within 1,400 mm for the standard sidestep and 2,500 mm for sustained backward movement. Some changes of direction carry the current stride phase into the new clip. Mitsurugi's initial lateral target is 160% at long range and 123.5% close up. Taki's corresponding targets are 151.5% and 116.25%.
+
+The reference comes from 64 local trials on the US PS2 version in PCSX2. For each trial, compare the latched direction, action row, local tick, motion phase and positions of both players. Measure travel from the first directional input. Measure separation between the two player centres. Counting displayed frames alone misses action transitions during a held input.
+
+The table gives displacement in metres eight ticks into the first run stride, with Mitsurugi facing Taki at Eurydice Shrine. Starting separation was about 1.77 m. A lateral hold spends five ticks in the opening row. Forward and back spend twelve. Values are rounded to the nearest millimetre.
+
+| Input | PS2 | Native |
+| --- | ---: | ---: |
+| Forward | 1.019 | 1.008 |
+| Back | 0.448 | 0.448 |
+| Up | 0.702 | 0.701 |
+| Down | 0.700 | 0.699 |
+| Up + forward | 0.761 | 0.761 |
+| Down + forward | 0.759 | 0.759 |
+| Up + back | 0.520 | 0.515 |
+| Down + back | 0.514 | 0.513 |
+
+The following tests check movement independently of the attack and combo comparisons. They require a local US export.
+
+```sh
+OK_SC2=/path/to/pack cargo test --release -p kumite_game --lib soulcalibur2::movement::tests -- --include-ignored
+```
+
+The opening measurements do not establish full parity. Steering, the hand-off between clips and how a running fighter pushes the defender remain approximations. For example, eight ticks into row 62 the PS2 fighters were about 0.80 m apart and the native pair was 0.65 m apart. Short sidesteps can also end closer to the starting point. The tests cover sampled directions and attack interruptions. They do not exhaust every style, wall contact or cancel window.
+
 ## Movies and Arcade endings
 
 On the title screen, press Left or Right to choose the console or Arcade opening. Press Guard (Circle, or B on the default player one keyboard) to watch it. Start still opens mode select from the title.

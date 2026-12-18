@@ -42,12 +42,12 @@ impl Fight {
             }
             let before = p.position;
             p.frame += 1;
-            if !p.step_response(Default::default(), toward) {
+            if !p.step_response(Default::default()) {
                 if p.life == 0 {
                     p.knockout();
                 } else if p.action == Action::Idle {
                     p.frame %= p.style.idle.ticks;
-                } else if p.frame >= p.clip().ticks || p.action == Action::Recover && p.frame > 14 {
+                } else if p.action.travel().is_some() || p.frame >= p.clip().ticks || p.action == Action::Recover && p.frame > 14 {
                     p.set(Action::Idle);
                 }
             }

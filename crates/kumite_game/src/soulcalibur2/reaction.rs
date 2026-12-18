@@ -402,7 +402,7 @@ impl Actor {
         state.drift *= 0.975;
         self.response = state;
     }
-    pub(super) fn step_response(&mut self, input: Pad, toward: Vec3) -> bool {
+    pub(super) fn step_response(&mut self, input: Pad) -> bool {
         if self.response.guard > 0 {
             self.response.guard -= 1;
             self.position += self.response.drift * 0.32;
@@ -414,7 +414,7 @@ impl Actor {
         if self.action == Action::Down {
             let roll = input.left != input.right;
             if self.frame >= 18.max(usize::from(self.response.wait)) || roll || input.buttons & 8 != 0 || input.up {
-                let back = if roll { (input.left && toward.x > 0.) || (input.right && toward.x < 0.) } else { false };
+                let back = roll && matches!(self.input.direction, 1 | 4 | 7);
                 let side = super::ground::side(row);
                 let next = if roll { ROLL + side + usize::from(back) * 2 } else { RISE + side };
                 self.set(Action::GetUp);
@@ -659,7 +659,9 @@ mod tests {
         fight.training = true;
         for reverse in [false, true] {
             fight.reset();
-            fight.practice_distance(2.1)?;
+            // Start at the measured Practice spacing. The 26-tick run
+            // must reach the recorded launch range before pressing B.
+            fight.practice_distance(1.77)?;
             if reverse {
                 for a in &mut fight.actors {
                     a.position.x *= -1.;
@@ -672,6 +674,11 @@ mod tests {
             // Check HP before Practice automatically heals an idle fighter.
             const END: usize = 220;
             for tick in 0..END {
+                if tick == 26 {
+                    let [a, b] = &fight.actors;
+                    let gap = a.position.distance(b.position);
+                    assert!((1.89..=1.97).contains(&gap), "launch gap {gap}");
+                }
                 let attack = Pad {
                     up: tick <= 26,
                     buttons: match tick {

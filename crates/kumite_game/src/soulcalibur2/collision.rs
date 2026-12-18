@@ -284,7 +284,8 @@ mod tests {
             tested += pending.len();
             // Vary posture and movement as well as range. In particular,
             // Xianghua's down-back+B+K targets a sidestepping opponent.
-            for (target, step) in [(0, false), (3, false), (0, true)] {
+            // Also let the step develop before aiming the strike.
+            for (target, step, delay) in [(0, false, 0), (3, false, 0), (0, true, 0), (0, true, 14)] {
                 if pending.is_empty() {
                     break;
                 }
@@ -299,12 +300,15 @@ mod tests {
                         f.reset();
                         f.practice_distance(distance).unwrap();
                         for tick in 0..120 {
-                            f.step([if tick == 0 { press } else { Pad::default() }, Pad { up: step && tick < 18, ..Default::default() }]);
+                            f.step([if tick == delay { press } else { Pad::default() }, Pad { up: step && tick < 18, ..Default::default() }]);
+                            if tick < delay {
+                                continue;
+                            }
                             let actor = &f.actors[0];
                             let Action::Strike(i) = actor.action else { break };
                             // Some openings (e.g. Mitsurugi 1A) transfer
                             // to the released variant before they can hit.
-                            if tick == 0 {
+                            if tick == delay {
                                 assert_eq!(actor.style.strikes[i].row, row);
                             }
                             if actor.landed && f.last_damage > 0 {

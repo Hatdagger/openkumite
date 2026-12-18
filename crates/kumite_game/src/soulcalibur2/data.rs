@@ -175,12 +175,63 @@ impl Animation {
         let frames = clip.samples()?.iter().map(|s| Frame::new(s, &clip)).collect::<Result<_>>()?;
         Ok(Self { frames, clock: MotionClock::default(), ticks: clip.frames, step: clip.step, voice: None, wrists: Default::default(), hand_events: Vec::new() })
     }
+    /// Bake the action's clip window and constant playback speed once.
+    /// The run script advances a separate, variable clock at runtime.
+    fn stride(mut self, record: &[u8], lead: Option<&Animation>) -> Result<Self> {
+        let start = half(record, 2)?;
+        let end = half(record, 4)?;
+        let rate = f32::from_bits(word(record, 12)? as u32);
+        ensure!(start <= self.ticks && (1.0..=200.).contains(&rate), "invalid stride start or rate");
+        if start == 0 && rate == 100. {
+            return Ok(self);
+        }
+        let duration = half(record, 52)?;
+        let count = if duration == 0xfffe { end.saturating_sub(start) } else { duration };
+        ensure!((1..=300).contains(&count), "invalid stride window");
+        let offset = start * 100;
+        let rate = rate.round() as usize;
+        let mut root = Vec3::ZERO;
+        let mut prev = if start == 0 { Vec3::ZERO } else { self.root_at(offset) };
+        let mut frames = Vec::with_capacity(count);
+        for tick in 0..count {
+            let time = offset + (tick + usize::from(start != 0)) * rate;
+            let mut f = self.sample_at(time);
+            let mut delta = f.pose.root - prev;
+            prev = f.pose.root;
+            if let Some(walk) = lead
+                && tick < 2
+            {
+                // The forward run has a second track that continues the
+                // opening walk. Approximate the two-tick hand-off in US Practice.
+                let at = (half(record, 18)? + tick) * 100;
+                let step = walk.root_at(at) - walk.root_at(at.saturating_sub(100));
+                delta = step.lerp(delta, tick as f32 * 0.5);
+            }
+            root += delta;
+            f.pose.root = root;
+            frames.push(f);
+        }
+        self.frames = frames;
+        self.ticks = count;
+        self.step = 1;
+        Ok(self)
+    }
     pub fn sample(&self, tick: usize) -> Frame {
-        let i = self.clock.position(tick.min(self.ticks - 1));
+        self.sample_at(self.clock.position(tick.min(self.ticks - 1)))
+    }
+    pub(super) fn sample_at(&self, i: usize) -> Frame {
+        let (a, b, t) = self.keys(i);
+        self.frames[a].blend(&self.frames[b], t)
+    }
+    pub(super) fn root_at(&self, i: usize) -> Vec3 {
+        let (a, b, t) = self.keys(i);
+        self.frames[a].pose.root.lerp(self.frames[b].pose.root, t)
+    }
+    fn keys(&self, i: usize) -> (usize, usize, f32) {
         let step = self.step * 100;
         let a = (i / step).min(self.frames.len() - 1);
         let b = (a + 1).min(self.frames.len() - 1);
-        self.frames[a].blend(&self.frames[b], (i % step) as f32 / step as f32)
+        (a, b, (i % step) as f32 / step as f32)
     }
     pub(super) fn hand_pose(&self, side: usize, tick: usize) -> Option<(usize, usize)> {
         let mut gesture = None;
@@ -254,6 +305,7 @@ pub struct Style {
     pub crouch: Animation,
     pub forward: Animation,
     pub back: Animation,
+    pub(super) movement: super::movement::Bank,
     pub impact: Animation,
     pub entrances: Vec<Animation>,
     pub victories: Vec<Animation>,
@@ -541,7 +593,14 @@ impl Style {
         let weapon = read(weapon_parts.first().context("missing weapon rig")?)?;
         let collision =
             super::collision::Rig::new(body_parts.get(1).context("missing hurt volumes")?, weapon_parts.get(if index == 16 { 1 } else { 2 }).context("missing strike volumes")?, weapon.joints)?;
-        let forward = clip(42)?;
+        let forward = clip(48)?;
+        let stride_clip = |row: usize| -> Result<Animation> {
+            let action = moves.get(row * 96..row * 96 + 96).context("missing movement record")?;
+            let lead = if row == 61 && half(action, 16)? == half(moves, 48 * 96)? { Some(&forward) } else { None };
+            clip(row)?.stride(action, lead)
+        };
+        let back = stride_clip(49)?;
+        let movement = super::movement::Bank::load(&scripts, stride_clip, |row| Ok((half(moves, row * 96 + 50)?, half(moves, row * 96 + 52)?)))?;
         let idle_pose = idle.sample(0).matrices(&body, Mat4::IDENTITY)?;
         let feet = super::feet::Feet::new(&body);
         // A borrowed idle may begin in a deep lunge. Also measure the
@@ -570,7 +629,8 @@ impl Style {
             guard: clip(5)?,
             crouch: clip(6)?,
             forward,
-            back: clip(43)?,
+            back,
+            movement,
             impact: clip(11)?,
             entrances,
             victories,
