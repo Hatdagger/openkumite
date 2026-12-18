@@ -263,6 +263,7 @@ pub struct Style {
     pub(super) cpu: super::cpu::Library,
     pub(super) throws: Vec<super::grapple::Throw>,
     pub(super) turned: [usize; 12],
+    pub(super) ground: Vec<super::ground::GroundMove>,
     pub(super) jump: [Animation; 3],
     pub(super) defense: [Animation; 4],
 }
@@ -349,6 +350,8 @@ impl Style {
         let mut todo: std::collections::VecDeque<_> = selectors.iter().map(|k| k.1).collect();
         let turned = scripts.turned(routable)?;
         todo.extend(turned);
+        let mut ground = super::ground::GroundMove::read(&scripts, routable)?;
+        todo.extend(ground.iter().map(|m| m.attack));
         // Only decode reachable attacks. Stance, helper and reaction rows
         // share the table, but are not standalone player commands.
         while let Some(row) = todo.pop_front() {
@@ -357,7 +360,10 @@ impl Style {
             }
             let action = &moves[row * 96..][..96];
             let hit = half(action, 88)?;
-            let (start, end, damage, mask, level) = if let Some(r) = hits.get(hit * 96..hit * 96 + 96) {
+            let roll = if ground.iter().any(|m| m.attack == row) { super::ground::GroundMove::roll(scripts.get(row)?, routable) } else { None };
+            let (start, end, damage, mask, level) = if roll.is_some() {
+                (0, 0, 0, 0, Level::Unknown)
+            } else if let Some(r) = hits.get(hit * 96..hit * 96 + 96) {
                 (half(r, 54)?, half(r, 56)?, half(r, 58)? as i32, word(r, 0)? as u32, Level::from_targets(half(r, 50)?))
             } else if hit == 0xffff {
                 (0, 0, 0, 0, Level::Unknown)
@@ -371,16 +377,20 @@ impl Style {
             // The directional branches below are verified for Raphael’s
             // Preparation and its two lateral transitions in the US bank.
             let preparation = index == 13 && stance && matches!(row, 180 | 181 | 388 | 396);
-            let (mut links, next) = scripts.followups(row, routable, stance, preparation)?;
+            let (mut links, next) = if let Some((_, target)) = roll { (vec![], Some(target)) } else { scripts.followups(row, routable, stance, preparation)? };
+            // Xianghua ends Guei and the held Reverse Shui Shian cancel
+            // in the second lying posture. Keep the non-damaging cancel.
+            let ends_down = index == 8 && scripts.get(row)?.ends_with(&[0x8b, 0x30, 0xd0, 0x25, 0x0d, 1, 2]);
             // A selectable dodge, counter or weapon change can have
             // its own animation without a hit record or a follow-up.
-            if stance && (links.is_empty() && next.is_none() && !cancels[row] && !selectors.iter().any(|(_, r)| *r == row) || half(action, 0)? == 0xffff) {
+            if stance && (links.is_empty() && next.is_none() && !ends_down && !cancels[row] && !selectors.iter().any(|(_, r)| *r == row) || half(action, 0)? == 0xffff) {
                 continue;
             }
             let mut animation = clip(row)?;
-            let duration = match half(action, 52)? {
-                0xfffe => animation.ticks,
-                t => t,
+            let duration = match (roll, half(action, 52)?) {
+                (Some((ticks, _)), _) => ticks,
+                (_, 0xfffe) => animation.ticks,
+                (_, t) => t,
             };
             if !(1..=300).contains(&duration) || start > duration {
                 continue;
@@ -427,7 +437,7 @@ impl Style {
                 recover_at,
                 jump_kick,
                 links,
-                next: next.map(Action::Strike),
+                next: next.map(Action::Strike).or(ends_down.then_some(Action::Down)),
                 clip: animation,
                 start,
                 end: end.min(duration),
@@ -457,6 +467,16 @@ impl Style {
                 false
             });
         }
+        // Some styles also dispatch to non-attacking stance programs
+        // from here. Only expose a command for a loaded action.
+        ground.retain_mut(|m| {
+            if let Some(id) = indices[m.attack] {
+                m.attack = id;
+                true
+            } else {
+                false
+            }
+        });
         let turned = turned.map(|row| indices.get(row).copied().flatten());
         ensure!(turned.iter().all(Option::is_some), "missing turning attack");
         let turned = turned.map(Option::unwrap);
@@ -515,6 +535,7 @@ impl Style {
             reactions,
             cpu,
             guide,
+            ground,
             turned,
             jump: [clip(35)?, clip(36)?, clip(37)?],
             defense,

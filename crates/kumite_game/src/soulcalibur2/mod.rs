@@ -5,6 +5,7 @@ mod commands;
 mod cpu;
 mod finish;
 mod grapple;
+mod ground;
 pub mod hands;
 pub mod master;
 pub mod practice;
@@ -251,6 +252,9 @@ impl Actor {
             q.age += 1
         }
         self.frame += 1;
+        if key.is_some_and(|k| self.ground_attack(k)) {
+            return;
+        }
         if self.step_response(input, direction) {
             return;
         }
@@ -350,6 +354,10 @@ impl Actor {
             && self.frame >= self.style.strikes[i].duration
             && let Some(next) = self.style.strikes[i].next
         {
+            if next == Action::Down {
+                self.start_prone(1);
+                return;
+            }
             self.set(next);
             if matches!(next, Action::Reach(_)) {
                 self.face(direction);

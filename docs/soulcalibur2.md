@@ -50,9 +50,9 @@ Movement follows OpenKumite’s controller bindings. The first three buttons are
 
 For Mitsurugi, try A twice, B twice or K followed by B. Release the button between taps. Forward + A+B followed by A and back + A+B followed by A lead to different attacks. Try down + B+K followed by A, then delay A to change the follow-up. Neutral A+B has a second active window. G can cancel a basic slash during startup.
 
-The US action programs supply the button combinations, ranges of frames, destination moves and starting frames of recognized transitions. The reader also handles some holds, releases, changes of direction, distance checks and stance loops. Of the registered transitions, 118 require a button or chord to stay held for a minimum time. Releasing one button resets its counter. Player inputs and CPU programs use the same checks. It skips unsupported script operations. The US pack test finds 2,417 input bindings, 5,130 transitions and 3,977 action records across 22 independent styles. Several records can describe different phases or variants of one move.
+The US action programs supply the button combinations, ranges of frames, destination moves and starting frames of recognized transitions. The reader also handles some holds, releases, changes of direction, distance checks and stance loops. Of the registered transitions, 119 require a button or chord to stay held for a minimum time. Releasing one button resets its counter. Player inputs and CPU programs use the same checks. It skips unsupported script operations. The US pack test finds 2,417 input bindings, 5,137 transitions and 3,989 action records across 22 independent styles. Several records can describe different phases or variants of one move.
 
-To audit remaining gaps, set `OK_SC2` to the converted US pack and run `cargo test --release -p kumite_game --lib us_move_coverage -- --ignored --nocapture`. It lists local action rows with damage outside the loaded strike graph for each style. Of 1,133 such rows, 483 reuse a known motion. Rows may include alternate hit properties, scripted events and unused variants. The audit counts records, not distinct missing moves.
+To audit remaining gaps, set `OK_SC2` to the converted US pack and run `cargo test --release -p kumite_game --lib us_move_coverage -- --ignored --nocapture`. It lists local action rows with damage outside the loaded strike graph for each style. Of 1,122 such rows, 483 reuse a known motion. Rows may include alternate hit properties, scripted events and unused variants. The audit counts records, not distinct missing moves.
 
 Try these strings in Practice. Directions are relative to the fighter. A comma separates presses, a plus sign means press together, and brackets mean hold. Damage is from the US Practice tests against Taki at the recorded starting distances. A sequence landing against a stationary opponent does not establish that it is inescapable.
 
@@ -113,7 +113,22 @@ Try Taki's Misc. category. The Possession entries start by playing down, down-ba
 
 Playback uses the command’s recorded setup to position the dummy for close, side and rear attacks. With the default P2 setting, the dummy crouches during the two low throw demonstrations. A live P2 input or another dummy setting overrides this behavior. A moving or guarding opponent can turn before the catch. Some moves still require a manual setup, including knockdowns and incoming hits.
 
-The US pack test plays 2,530 named entries from 19 styles on both sides, including repeated category entries. It compares the opening actions of 29 entries with PS2 observations. Other inputs still need individual verification of timing, damage and follow-ups.
+The US pack test plays 2,530 named entries from 19 styles on both sides, including repeated category entries. Each entry must begin an action, including a stance or throw attempt. The tests compare the opening actions of 29 entries and six additional ground commands with PS2 observations. Other inputs still need individual verification of timing, damage and follow-ups.
+
+### Attacks from the ground
+
+Press the buttons while lying down, before the automatic rise. Practice begins these demonstrations on the floor. For the backward roll you can press back together with the chord or one frame earlier.
+
+| Fighter | Command | Move |
+| --- | --- | --- |
+| Heihachi | B+K | Spring Kick |
+| Heihachi | A+B | Rising Cross-Chop |
+| Heihachi | Back+A+B | Backward Roll into Rising Cross-Chop |
+| Kilik | A+B | Heaven Monument |
+| Kilik | A+K | Rising Flare |
+| Xianghua | A+B | Guei |
+
+The starting pose matters. For example, hold down-back+A+B with Xianghua to cancel Reverse Shui Shian into a lying position. Release the buttons, then tap A+B to use Guei. Moves against a downed opponent use separate conditions.
 
 A decisive local knockout or ring-out in Arcade, Versus, Watch or Weapon Master replays the last 84 ticks at half speed. Start skips the replay. Team and timed modes keep their normal pace. The live score, timer and controller state remain frozen while the replay camera moves. The US announcer bank supplies round numbers, fight starts, knockouts, ring-outs, time limits and mission results. Playback timing is reconstructed.
 

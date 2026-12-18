@@ -31,6 +31,7 @@ enum Start {
     Left,
     Behind,
     Crouching,
+    Down(usize),
 }
 impl Technique {
     pub fn needs_crouching_dummy(&self) -> bool {
@@ -41,12 +42,20 @@ impl Technique {
     /// The dummy is free to move or defend as soon as playback starts.
     pub fn position(&self, fight: &mut super::Fight) -> anyhow::Result<()> {
         use std::f32::consts::{FRAC_PI_2, PI};
-        fight.practice_distance(if matches!(self.start, Start::Normal) { 1.16 } else { 0.8 })?;
+        fight.practice_distance(match self.start {
+            Start::Normal => 1.16,
+            Start::Down(0) => 1.72,
+            Start::Down(_) => 1.08,
+            _ => 0.8,
+        })?;
+        if let Start::Down(side) = self.start {
+            fight.actors[0].start_prone(side);
+        }
         fight.actors[1].yaw += match self.start {
             Start::Right => FRAC_PI_2,
             Start::Left => -FRAC_PI_2,
             Start::Behind => PI,
-            Start::Normal | Start::Close | Start::Crouching => 0.,
+            Start::Normal | Start::Close | Start::Crouching | Start::Down(_) => 0.,
         };
         Ok(())
     }
@@ -94,7 +103,7 @@ pub(super) fn guide(bytes: &[u8]) -> Option<Guide> {
             let command = label(pool, half(commands, id)?)?;
             // The optional prefix already supplies the approach or stance.
             // Don't add the CPU's synthetic crouch / run a second time.
-            let inputs = (|| {
+            let mut inputs = (|| {
                 let mut pads = if setup == 0 { vec![] } else { programs.inputs(setup)? };
                 pads.extend(programs.inputs(id)?);
                 Some(pads)
@@ -109,9 +118,17 @@ pub(super) fn guide(bytes: &[u8]) -> Option<Guide> {
                 3 => Start::Left,
                 4 => Start::Behind,
                 5 if category == 3 => Start::Crouching,
+                side @ (11 | 12) => Start::Down(side - 11),
                 _ if category == 3 => Start::Close,
                 _ => Start::Normal,
             };
+            // These programs wait for a knockdown before the first
+            // direction or chord. Positioning already starts on the floor.
+            if matches!(start, Start::Down(_))
+                && let Some(first) = inputs.iter().position(|p| *p != Pad::default())
+            {
+                inputs.drain(..first);
+            }
             entries.push(Technique { name, command, inputs, start });
         }
     }
@@ -191,7 +208,7 @@ mod tests {
     #[test]
     #[ignore = "requires a US disc export in OK_SC2"]
     fn play_disc_commands_through_both_sides() -> anyhow::Result<()> {
-        use super::super::Fight;
+        use super::super::{Action, Fight};
         let root = std::path::PathBuf::from(std::env::var_os("OK_SC2").unwrap());
         let mut count = 0;
         for slot in (0..24).filter(|n| !matches!(n, 18 | 19)) {
@@ -249,11 +266,13 @@ mod tests {
                             }
                         }
                         let mut rows = vec![];
+                        let mut started = false;
                         for mut p in row.inputs.iter().copied().chain(std::iter::repeat_n(Pad::default(), 105)) {
                             if side < 0. {
                                 std::mem::swap(&mut p.left, &mut p.right);
                             }
                             fight.step([p, Pad::default()]);
+                            started |= matches!(fight.actors[0].action, Action::Strike(_) | Action::Reach(_) | Action::Throwing);
                             if let Some(r) = fight.actors[0].motion_rows()[0]
                                 && rows.last() != Some(&r)
                             {
@@ -261,6 +280,7 @@ mod tests {
                             }
                             assert!(fight.actors.iter().all(|a| a.position.is_finite() && a.yaw.is_finite()));
                         }
+                        assert!(started, "no action for slot {slot} tab {tab} index {index} side {side}");
                         assert!(rows.starts_with(expected), "slot {slot} tab {tab} index {index} side {side} observed {rows:?} expected {expected:?}");
                     }
                 }

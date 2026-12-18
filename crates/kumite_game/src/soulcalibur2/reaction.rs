@@ -13,7 +13,7 @@ const JUGGLE: usize = 856;
 const LAND: usize = 870;
 const FLOOR_BOUNCE: usize = 879;
 const RISE: usize = 969;
-const ROLL: usize = 981;
+pub(super) const ROLL: usize = 981;
 
 #[derive(Clone, Copy, Default)]
 struct Force {
@@ -113,7 +113,7 @@ impl Reactions {
             }
             table.push(row);
         }
-        for id in [270, 272, 274, 276, JUGGLE, LAND, FLOOR_BOUNCE, RISE, RISE + 1, RISE + 2, RISE + 3, ROLL, ROLL + 1, ROLL + 2, ROLL + 3] {
+        for id in [1, 2, 270, 272, 274, 276, JUGGLE, LAND, FLOOR_BOUNCE, RISE, RISE + 1, RISE + 2, RISE + 3, ROLL, ROLL + 1, ROLL + 2, ROLL + 3] {
             register(id)?;
         }
         Ok(Self { table, action, clips })
@@ -183,6 +183,11 @@ pub(super) fn direction(facing: f32, away: Vec3) -> usize {
     }
 }
 impl Actor {
+    pub(super) fn start_prone(&mut self, side: usize) {
+        self.set(Action::Down);
+        self.response = ResponseState { row: Some(1 + side), floor: true, fall: true, ..Default::default() };
+        self.prev = None;
+    }
     pub(super) fn rise_after_throw(&mut self) {
         self.set(Action::GetUp);
         self.response.row = Some(RISE);
@@ -318,7 +323,7 @@ impl Actor {
             let roll = input.left != input.right;
             if self.frame >= 18 || roll || input.buttons & 8 != 0 || input.up {
                 let back = if roll { (input.left && toward.x > 0.) || (input.right && toward.x < 0.) } else { false };
-                let side = usize::from(matches!(row, 870 | 871 | 273..=276));
+                let side = super::ground::side(row);
                 let next = if roll { ROLL + side + usize::from(back) * 2 } else { RISE + side };
                 self.set(Action::GetUp);
                 self.response = ResponseState { row: Some(next), ..Default::default() };
