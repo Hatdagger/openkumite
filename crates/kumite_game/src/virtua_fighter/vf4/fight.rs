@@ -688,6 +688,17 @@ impl Setup {
         pose
     }
 
+    /// Which way a lying body points on the floor: hips to chest, level and of unit length (None: no such joints, or
+    /// the body is upright or too short to tell).
+    fn lying_axis(&self, i: usize, f: &Fighter) -> Option<Vec3> {
+        let joints = &self.fighters[i].joints;
+        let (hip, chest) = (joints.iter().position(|j| j.name == "k_kosi")?, joints.iter().position(|j| j.name == "k_mune")?);
+        let pose = self.pose_at(i, f, false);
+        let at = |n: usize| pose.get(n).map(|m| m.w_axis.truncate());
+        let axis = (at(chest)? - at(hip)?).with_y(0.0);
+        (axis.length() > 0.1).then(|| axis.normalize())
+    }
+
     /// Fighter `f`'s motion centre in world space (F+0x8c, node 46).
     /// The skin's k_kosi joint is node 25 and can differ during smoothing.
     pub fn hips(&self, i: usize, f: &Fighter) -> Vec3 {
@@ -3843,7 +3854,16 @@ impl Fight {
         self.f[i].combo_damage = 0;
         let motion = s.basic(i, self.f[i].style, if face_down { 44 } else { 43 }).or_else(|| lie.iter().find(|n| s.motion(i, n).is_some()).copied());
         if let Some(n) = motion {
+            let before = s.lying_axis(i, &self.f[i]);
             self.play(s, i, n, true, End::None, Some(State::Down));
+            // The down idle lies one way round from the fighter's heading (feet ahead). A reaction that landed the
+            // other way round (head ahead: hit from behind, or turned by a foreign push) would swing the body 180°
+            // about its hips in one frame. Turn the heading instead, so the body stays where it fell.
+            if let (Some(before), Some(after)) = (before, s.lying_axis(i, &self.f[i]))
+                && before.dot(after) < 0.0
+            {
+                self.f[i].yaw = wrap(self.f[i].yaw + PI);
+            }
         }
         // Normal thrown recovery waits out its damage-derived lock, then
         // the 40-frame automatic rise delay (act_rc_rise 0x207d10).
