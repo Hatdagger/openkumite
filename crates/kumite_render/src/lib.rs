@@ -101,12 +101,13 @@ pub struct SkinVertex {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 struct GpuSkinVertex {
-    pos: [f32; 3],
-    uv: [f32; 2],
+    // (the four-wide attributes first, each at a multiple of 16 bytes)
     joints: [u32; 4],
     weights: [f32; 4],
-    normal: [f32; 3],
     look: [f32; 4],
+    pos: [f32; 3],
+    normal: [f32; 3],
+    uv: [f32; 2],
 }
 
 fn gpu_skin(vertices: &[SkinVertex]) -> Vec<GpuSkinVertex> {
@@ -1159,7 +1160,15 @@ impl Renderer {
         let skinned_layout = layout(&[Some(&globals_layout), Some(&texture_layout), Some(&bones_layout)]);
         let static_layout = layout(&[Some(&globals_layout), Some(&texture_layout)]);
 
-        let skin_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Uint32x4, 3 => Float32x4, 4 => Float32x3, 5 => Float32x4];
+        let skin_attrs = [
+            (0, wgpu::VertexFormat::Float32x3, 48),
+            (1, wgpu::VertexFormat::Float32x2, 72),
+            (2, wgpu::VertexFormat::Uint32x4, 0),
+            (3, wgpu::VertexFormat::Float32x4, 16),
+            (4, wgpu::VertexFormat::Float32x3, 60),
+            (5, wgpu::VertexFormat::Float32x4, 32),
+        ]
+        .map(|(shader_location, format, offset)| wgpu::VertexAttribute { format, offset, shader_location });
         let static_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4];
         use wgpu::CompareFunction::{Always, Equal, Less, LessEqual};
         let skin_vb = [wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<GpuSkinVertex>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &skin_attrs }];
@@ -3209,6 +3218,8 @@ mod tests {
         assert_eq!((g.pos, g.uv, g.weights, g.normal, g.look), (v.pos, v.uv, v.weights, v.normal, v.look));
         // (the stride the pipelines' vertex layout declares)
         assert_eq!(std::mem::size_of::<GpuSkinVertex>(), 80);
+        assert_eq!([std::mem::offset_of!(GpuSkinVertex, joints), std::mem::offset_of!(GpuSkinVertex, weights), std::mem::offset_of!(GpuSkinVertex, look)], [0, 16, 32]);
+        assert_eq!([std::mem::offset_of!(GpuSkinVertex, pos), std::mem::offset_of!(GpuSkinVertex, normal), std::mem::offset_of!(GpuSkinVertex, uv)], [48, 60, 72]);
     }
 
     #[test]
