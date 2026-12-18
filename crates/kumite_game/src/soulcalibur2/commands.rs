@@ -27,6 +27,7 @@ pub(super) struct Key {
 #[derive(Clone, Default, Hash)]
 pub(super) struct Input {
     buttons: u8,
+    held_ticks: [u8; 4],
     pub(super) direction: u8,
     previous: u8,
     age: u8,
@@ -40,13 +41,23 @@ pub(super) struct Input {
 }
 
 impl Input {
+    pub(super) fn direction_changed(&self) -> bool {
+        self.held == 1
+    }
     pub(super) fn buttons(&self) -> u8 {
         self.buttons
+    }
+    // The most recently pressed member of a chord limits its charge.
+    pub(super) fn charged(&self, mask: u8, ticks: u8) -> bool {
+        self.buttons & mask == mask && self.held_ticks.iter().enumerate().all(|(i, &age)| mask & (1 << i) == 0 || age >= ticks)
     }
     pub fn read(&mut self, pad: Pad, facing: f32) -> Option<Key> {
         let buttons = pad.buttons & 15;
         let pressed = buttons & !self.buttons;
         self.buttons = buttons;
+        for (i, age) in self.held_ticks.iter_mut().enumerate() {
+            *age = if buttons & (1 << i) == 0 { 0 } else { age.saturating_add(1) };
+        }
         let forward = (pad.right as i8 - pad.left as i8) * if facing < 0. { -1 } else { 1 };
         let dir = (5 + forward + 3 * (pad.up as i8 - pad.down as i8)) as u8;
         self.age = self.age.saturating_add(1);
@@ -162,9 +173,9 @@ impl<'a> Scripts<'a> {
         Ok(entry.windows(6).find(|v| v[0] == 0x89 && v[3..] == [0x19, 0, 5]).map_or(0, |v| be(v, 1)))
     }
 
-    pub fn followups(&self, row: usize, routable: usize, stance: bool) -> Result<(Vec<routes::Link>, Option<usize>)> {
+    pub fn followups(&self, row: usize, routable: usize, stance: bool, preparation: bool) -> Result<(Vec<routes::Link>, Option<usize>)> {
         let code = self.get(row)?;
-        let mut links: Vec<_> = routes::links(code, stance).collect();
+        let mut links: Vec<_> = routes::action_links(code, stance, preparation).collect();
         let mut next = None;
         if stance {
             // Stance idle programs call a shared input selector and loop
@@ -461,7 +472,7 @@ mod tests {
     fn commands_across_disc_styles() -> Result<()> {
         use super::super::Style;
         let root = std::path::PathBuf::from(std::env::var_os("OK_SC2").unwrap());
-        let (mut direct, mut follow, mut unique) = (0, 0, 0);
+        let (mut direct, mut follow, mut unique, mut charged) = (0, 0, 0, 0);
         for i in (0..24).filter(|n| !matches!(n, 18 | 19)) {
             let style = Style::load(&root, i)?;
             let count = style.commands.0.len();
@@ -475,6 +486,7 @@ mod tests {
                 assert!(*index < style.strikes.len());
             }
             for hit in &style.strikes {
+                charged += hit.links.iter().filter(|link| matches!(link.trigger, routes::Trigger::Charge(_))).count();
                 assert!(hit.start <= hit.end && hit.end <= hit.duration);
                 assert!(hit.links.iter().all(|l| l.row < if l.grab { style.throws.len() } else { style.strikes.len() }));
             }
@@ -482,8 +494,8 @@ mod tests {
             follow += linked;
             unique += style.strikes.len();
         }
-        eprintln!("total: {direct} commands, {follow} links, {unique} attacks");
-        assert!(direct > 1100 && follow > 60);
+        eprintln!("total: {direct} commands, {follow} links, {unique} actions, {charged} charge transitions");
+        assert!(direct > 1100 && follow > 60 && charged >= 100);
         Ok(())
     }
 

@@ -469,6 +469,41 @@ mod tests {
     use super::*;
     #[test]
     #[ignore = "requires a US disc export in OK_SC2"]
+    fn mitsurugi_cpu_can_charge_back_b_from_both_sides() -> Result<()> {
+        let root = std::path::PathBuf::from(std::env::var_os("OK_SC2").unwrap());
+        for seat in [0, 1] {
+            let mut f = Fight::on_stage(&root, if seat == 0 { [0, 2] } else { [2, 0] }, 20)?;
+            f.training = true;
+            f.practice_distance(1.7725)?;
+            let style = &f.actors[seat].style;
+            let id = style
+                .cpu
+                .0
+                .iter()
+                .position(|p| p.first.is_some_and(|i| style.strikes[i].row == 198) && p.inputs.windows(20).any(|w| w.iter().all(|v| v.buttons & 2 != 0)))
+                .context("missing held back+B program")?;
+            f.opponents.brains[seat].playing = Some((id, 0));
+            let mut hit = None;
+            for _ in 0..90 {
+                let mut pads = [Pad::default(); 2];
+                if f.opponents.brains[seat].playing.is_some() {
+                    pads[seat] = f.cpu(seat);
+                }
+                f.step(pads);
+                if let Some(impact) = &f.impacts[1 - seat]
+                    && impact.age == 0
+                {
+                    hit = Some((f.actors[seat].motion_rows()[0], impact.damage));
+                    break;
+                }
+            }
+            assert_eq!(hit, Some((Some(509), 55)), "seat {seat}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires a US disc export in OK_SC2"]
     fn xianghua_arcade_chords_and_leaping_strike() -> Result<()> {
         let root = std::path::PathBuf::from(std::env::var_os("OK_SC2").unwrap());
         let mut fight = Fight::on_stage(&root, [8, 0], 20)?;

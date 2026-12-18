@@ -1,7 +1,7 @@
 //! Compile a bounded subset of the US action table's conditional branches.
 //! Only accept known comparisons with a shared failure target. Never run
 //! bytecode or follow arbitrary jumps from a data pack.
-use super::commands::{Key, Motion};
+use super::commands::{Input, Key, Motion};
 use std::ops::RangeInclusive;
 
 #[derive(Clone, Copy, Hash, Debug, PartialEq, Eq, Default)]
@@ -9,10 +9,12 @@ pub(super) enum Trigger {
     #[default]
     Press,
     Hold,
+    Charge(u8),
     Release,
     ReleasedAll,
     Clock,
     Direction,
+    DirectionChange,
 }
 
 #[derive(Clone, Copy, Hash, Debug, Default)]
@@ -31,13 +33,17 @@ pub(super) struct Link {
 }
 
 impl Link {
-    pub fn matches(self, frame: usize, key: Option<Key>, held: u8, direction: u8, distance: u16) -> bool {
+    pub fn matches(self, frame: usize, key: Option<Key>, input: &Input, distance: u16) -> bool {
+        let held = input.buttons();
+        let direction = input.direction;
         if !(self.from..=self.until).contains(&frame) || self.distance.is_some_and(|(a, b)| !(a..=b).contains(&distance)) {
             return false;
         }
         match self.trigger {
             Trigger::Clock => true,
+            Trigger::Charge(ticks) => input.charged(self.button, ticks) && matches_dir(self.direction, direction),
             Trigger::Direction => matches_dir(self.direction, direction),
+            Trigger::DirectionChange => input.direction_changed() && matches_dir(self.direction, direction),
             Trigger::Press => key.is_some_and(|k| k.buttons == self.button && matches_dir(self.direction, k.direction)),
             Trigger::ReleasedAll => held & self.button == 0 && matches_dir(self.direction, direction),
             Trigger::Release => held & self.button != self.button && matches_dir(self.direction, direction),
@@ -84,6 +90,7 @@ fn transition(mut a: &[u8], l: &mut Link) -> Option<()> {
     }
     match a {
         [0x8b, _, _, 0x25, 7, 1, 8, ..] => {}
+        [0x8b, _, _, 0x89, _, _, 0x25, 7, 2, ..] if l.trigger == Trigger::DirectionChange => l.enter = half(a, 4),
         [0x8b, _, _, 0x8b, 0x78 | 0x7a, 0, 0x25, 7, 2, ..] => l.carry = true,
         [0x8b, _, _, 0x89, _, _, 0x89, _, _, 0x25, 7, 3, ..] => {
             l.enter = half(a, 4);
@@ -106,7 +113,7 @@ struct Branch {
     terms: u8,
 }
 
-fn parse(code: &[u8], mut at: usize) -> Option<Branch> {
+fn parse(code: &[u8], mut at: usize, preparation: bool) -> Option<Branch> {
     let mut l = Link { until: usize::MAX, trigger: Trigger::Clock, ..Default::default() };
     let mut motion = None;
     let mut timed = false;
@@ -151,6 +158,17 @@ fn parse(code: &[u8], mut at: usize) -> Option<Branch> {
                 l.button |= a as u8;
                 l.trigger = Trigger::ReleasedAll;
             }
+            // A duration test counts continuous pad input, independently of
+            // the surrounding action clock. Chords store the mask in the high byte.
+            (0x20, false) if l.button == 0 && tail[3] == 0x8b && tail[6] == 0x89 => {
+                l.button = match a {
+                    1 | 2 | 4 | 8 => a as u8,
+                    0x300 | 0x500 | 0x600 => (a >> 8) as u8,
+                    _ => return None,
+                };
+                let ticks = u8::try_from(b?).ok().filter(|&n| n > 0)?;
+                l.trigger = Trigger::Charge(ticks);
+            }
             (8, false) if !timed => {
                 let r = bounds(a, b.unwrap_or(a));
                 l.from = *r.start();
@@ -160,7 +178,18 @@ fn parse(code: &[u8], mut at: usize) -> Option<Branch> {
                 }
                 timed = true;
             }
-            (0xb, true) if a == 10 && motion.is_some() => {}
+            // Apply the extra state guard only on the verified stance routes.
+            (0xb, true) if a == 10 && (motion.is_some() || (preparation && timed)) => {}
+            // The lateral selector uses the opposite vertical masks from 0x24.
+            // Holding a direction before entering Preparation does not retrigger.
+            (0x25, false) if preparation && l.trigger == Trigger::Clock && b.is_none() && l.direction == 0 => {
+                l.direction = match a {
+                    0x3002 => 0x3001,
+                    0x3001 => 0x3002,
+                    _ => return None,
+                };
+                l.trigger = Trigger::DirectionChange;
+            }
             (0x14, false) if l.distance.is_none() => {
                 let r = bounds(a, b?);
                 l.distance = Some((*r.start() as u16, *r.end() as u16));
@@ -196,7 +225,7 @@ fn parse(code: &[u8], mut at: usize) -> Option<Branch> {
             if transition(action, &mut l).is_some() {
                 return Some(Branch { link: l, motion, timed, terms });
             }
-            if !matches!(action, [0x8b, 0, 0x14 | 0xb | 8, ..]) {
+            if !matches!(action, [0x8b, 0, 0x14 | 0x20 | 0xb | 8, ..]) {
                 return None;
             }
         } else if transition(code.get(at..target)?, &mut l).is_some() {
@@ -215,12 +244,12 @@ fn parse(code: &[u8], mut at: usize) -> Option<Branch> {
     None
 }
 
-fn branches(code: &[u8]) -> impl Iterator<Item = Branch> + '_ {
+fn branches(code: &[u8], preparation: bool) -> impl Iterator<Item = Branch> + '_ {
     code.windows(3).enumerate().filter_map(move |(i, w)| {
-        if w[..2] != [0x8b, 0] || !matches!(w[2], 5 | 6 | 8 | 0x14 | 0x24 | 0x2b | 0x2c) {
+        if w[..2] != [0x8b, 0] || !matches!(w[2], 5 | 6 | 8 | 0x14 | 0x20 | 0x24 | 0x25 | 0x2b | 0x2c) {
             return None;
         }
-        let b = parse(code, i)?;
+        let b = parse(code, i, preparation)?;
         // Reject a suffix of an AND (e.g. don't turn 6+A+B into A+B).
         if i >= 3 && code[i - 3] == 0x28 {
             let j = half(code, i - 2);
@@ -304,7 +333,7 @@ pub(super) fn selectors(code: &[u8], motion: Motion) -> Vec<(Key, usize)> {
             }
         }
     }
-    for b in branches(code) {
+    for b in branches(code, false) {
         let l = b.link;
         let mode = b.motion.unwrap_or(motion);
         if b.timed || l.trigger != Trigger::Press || l.distance.is_some() || (l.button.count_ones() < 2 && !matches!(mode, Motion::QuarterForward | Motion::QuarterBack)) {
@@ -330,21 +359,26 @@ pub(super) fn selectors(code: &[u8], motion: Motion) -> Vec<(Key, usize)> {
 }
 
 pub(super) fn links(code: &[u8], stance: bool) -> impl Iterator<Item = Link> + '_ {
-    branches(code).filter_map(move |b| {
+    action_links(code, stance, false)
+}
+
+pub(super) fn action_links(code: &[u8], stance: bool, preparation: bool) -> impl Iterator<Item = Link> + '_ {
+    branches(code, preparation).filter_map(move |b| {
         let mut l = b.link;
         if b.motion.is_some() || (l.button > 8 && !stance) || l.enter > 300 || l.switch > 300 {
             return None;
         }
         match l.trigger {
-            Trigger::Clock if b.timed && l.direction != 0 => {
+            Trigger::DirectionChange if preparation && b.timed => Some(l),
+            Trigger::Clock if (b.timed || (preparation && l.carry)) && l.direction != 0 => {
                 l.trigger = Trigger::Direction;
                 Some(l)
             }
             Trigger::Press if b.timed || (stance && (b.terms == 1 || l.direction != 0)) => Some(l),
-            Trigger::Hold | Trigger::Release | Trigger::ReleasedAll if b.timed => Some(l),
+            Trigger::Hold | Trigger::Charge(_) | Trigger::Release | Trigger::ReleasedAll if b.timed => Some(l),
             // A stance can finish at a single fixed tick and start its
             // reach from frame zero (both of Kilik's crouch-dash throws).
-            Trigger::Clock if stance && b.timed && l.from == l.until && l.from == l.switch && l.switch > 0 && l.enter == 0 => Some(l),
+            Trigger::Clock if stance && b.timed && l.from == l.until && l.from == l.switch && l.switch > 0 && (l.enter == 0 || preparation) => Some(l),
             Trigger::Clock if b.timed && (l.carry || (l.enter > 0 && l.enter == l.switch && l.from == l.enter)) => Some(l),
             _ => None,
         }
@@ -355,14 +389,80 @@ pub(super) fn links(code: &[u8], stance: bool) -> impl Iterator<Item = Link> + '
 mod tests {
     use super::*;
     #[test]
+    #[ignore = "requires OK_SC2"]
+    fn raphael_preparation_responds_to_the_stick_after_entry() -> anyhow::Result<()> {
+        use super::super::Fight;
+        use kumite_sim::input::Pad;
+        let root = std::path::PathBuf::from(std::env::var_os("OK_SC2").unwrap());
+        let mut f = Fight::on_stage(&root, [13, 2], 20)?;
+        f.training = true;
+        for (delay, direction, button, expected) in [
+            (34, 5, 1, &[195, 388, 184][..]),
+            (34, 6, 1, &[195, 388, 399]),
+            (34, 5, 2, &[195, 388, 361]),
+            (34, 5, 4, &[195, 388, 378]),
+            (34, 4, 0, &[195, 388, 396]),
+            (34, 8, 0, &[195, 388, 180, 189]),
+            (34, 2, 0, &[195, 388, 181, 190]),
+            // A stick already held before entering the stance is not a new sidestep.
+            (22, 8, 0, &[195, 388]),
+            (22, 2, 0, &[195, 388]),
+        ] {
+            f.reset();
+            f.practice_distance(0.9882)?;
+            let mut seen = Vec::new();
+            for tick in 0..145 {
+                let mut p = Pad::default();
+                if tick < delay {
+                    p.right = true;
+                    p.buttons = 2;
+                } else if button == 0 && tick < delay + 20 {
+                    p.left = direction == 4;
+                    p.up = direction == 8;
+                    p.down = direction == 2;
+                    p.buttons = 2;
+                } else if (delay + 3..delay + 8).contains(&tick) {
+                    p.buttons = button;
+                    p.right = direction == 6;
+                }
+                f.step([p, Pad::default()]);
+                if let Some(row) = f.actors[0].motion_rows()[0]
+                    && seen.last() != Some(&row)
+                {
+                    seen.push(row);
+                }
+            }
+            assert_eq!(seen, expected, "delay {delay}, direction {direction}, button {button}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn charged_chords_require_uninterrupted_overlap() {
+        let mut input = Input::default();
+        let link = Link { from: 1, until: 8, button: 3, trigger: Trigger::Charge(3), ..Default::default() };
+        for (tick, (held, expected)) in [(1, false), (3, false), (3, false), (2, false), (3, false), (3, false), (3, true), (7, true)].into_iter().enumerate() {
+            let key = input.read(kumite_sim::input::Pad { buttons: held, ..Default::default() }, 1.);
+            assert_eq!(link.matches(tick + 1, key, &input, 0), expected);
+        }
+    }
+
+    fn pad(buttons: u8, direction: u8) -> Input {
+        let mut input = Input::default();
+        input.read(kumite_sim::input::Pad { buttons, ..Default::default() }, 1.);
+        input.direction = direction;
+        input
+    }
+
+    #[test]
     fn directed_charge_checks_the_current_stick_even_without_a_new_press() {
         let mut link = Link { from: 4, until: 10, direction: 0x1008, button: 2, trigger: Trigger::Hold, ..Default::default() };
-        assert!(!link.matches(2, None, 2, 6, 0));
-        assert!(link.matches(6, None, 2, 6, 0));
-        assert!(!link.matches(6, None, 2, 4, 0));
+        assert!(!link.matches(2, None, &pad(2, 6), 0));
+        assert!(link.matches(6, None, &pad(2, 6), 0));
+        assert!(!link.matches(6, None, &pad(2, 4), 0));
         link.trigger = Trigger::Release;
-        assert!(link.matches(10, None, 0, 6, 0));
-        assert!(!link.matches(10, None, 0, 4, 0));
+        assert!(link.matches(10, None, &pad(0, 6), 0));
+        assert!(!link.matches(10, None, &pad(0, 4), 0));
     }
     #[test]
     fn nested_direction_only_selects_inside_the_chord() {
@@ -383,9 +483,9 @@ mod tests {
     fn releasing_one_button_preserves_a_held_follow_up() {
         let link = Link { trigger: Trigger::ReleasedAll, button: 3, ..Default::default() };
         for held in [1, 2, 3] {
-            assert!(!link.matches(0, None, held, 5, 0));
+            assert!(!link.matches(0, None, &pad(held, 5), 0));
         }
-        assert!(link.matches(0, None, 0, 5, 0));
+        assert!(link.matches(0, None, &pad(0, 5), 0));
     }
 
     #[test]
@@ -458,10 +558,10 @@ mod tests {
     #[test]
     fn release_tests_button_and_range() {
         let l = Link { trigger: Trigger::Release, button: 1, from: 1, until: 8, distance: Some((1501, 65535)), ..Default::default() };
-        assert!(!l.matches(2, None, 1, 5, 1501));
-        assert!(!l.matches(2, None, 0, 5, 1500));
-        assert!(!l.matches(9, None, 0, 5, 1501));
-        assert!(l.matches(8, None, 0, 5, 1501));
+        assert!(!l.matches(2, None, &pad(1, 5), 1501));
+        assert!(!l.matches(2, None, &pad(0, 5), 1500));
+        assert!(!l.matches(9, None, &pad(0, 5), 1501));
+        assert!(l.matches(8, None, &pad(0, 5), 1501));
     }
     #[test]
     #[ignore = "requires the US pack in OK_SC2"]

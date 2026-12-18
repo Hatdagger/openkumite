@@ -362,7 +362,10 @@ impl Style {
             if !stance && (start == 0 || start > end || end > 240 || !(1..=120).contains(&damage)) {
                 continue;
             }
-            let (links, next) = scripts.followups(row, routable, stance)?;
+            // The directional branches below are verified for Raphael’s
+            // Preparation and its two lateral transitions in the US bank.
+            let preparation = index == 13 && stance && matches!(row, 180 | 181 | 388 | 396);
+            let (links, next) = scripts.followups(row, routable, stance, preparation)?;
             if stance && (links.is_empty() && next.is_none() && !cancels[row] || half(action, 0)? == 0xffff) {
                 continue;
             }

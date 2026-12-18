@@ -83,6 +83,29 @@ impl Follow {
         self.pending.filter(|(at, _)| tick >= *at).map(|(_, id)| id)
     }
 }
+struct Capture {
+    range: u16,
+    direction: u16,
+}
+
+impl Capture {
+    // Read the range and hit-confirm checks for one call only. In the
+    // directional form both tests share the same failure destination.
+    fn read(conditions: &[u8]) -> Option<Self> {
+        if !conditions.windows(10).any(|w| w == [0x8b, 0, 0xb, 0x8b, 0, 0x22, 0xa5, 1, 2, 0x28]) {
+            return None;
+        }
+        let at = conditions.windows(15).rposition(|w| w[..7] == [0x8b, 0, 0x14, 0x8b, 0x7f, 0xff, 0x89] && w[9..13] == [0xa5, 1, 3, 0x28])?;
+        let limit = &conditions[at..];
+        let range = u16::from_be_bytes([limit[7], limit[8]]);
+        let direction = match &conditions[..at] {
+            [.., 0x8b, 0, 0x24, 0x8b, hi, lo, 0xa5, 1, 2, 0x28, a, b] if [*a, *b] == limit[13..15] => u16::from_be_bytes([*hi, *lo]),
+            _ => 0,
+        };
+        Some(Self { range, direction })
+    }
+}
+
 pub(super) struct Throw {
     row: usize,
     chains: Vec<Chain>,
@@ -90,7 +113,7 @@ pub(super) struct Throw {
     pub(super) start: usize,
     // Some attacks switch into a paired animation only after a clean
     // short-range hit. They cannot be selected as a normal reach.
-    capture_range: Option<u16>,
+    capture: Option<Capture>,
     keys: Vec<Key>,
     escape: u8,
     pub(super) mask: u32,
@@ -163,7 +186,7 @@ impl Throw {
             let damage = amount_schedule(script, half(power, 2 * id)?)?;
             let reach = load(half(moves, start * 96)?)?;
             ensure!(!active.is_empty() && *active.end() < reach.ticks, "invalid grab window");
-            Ok(Self { row, chains: Vec::new(), start, reach, mask, active, pair, damage, keys, escape, capture_range: None })
+            Ok(Self { row, chains: Vec::new(), start, reach, mask, active, pair, damage, keys, escape, capture: None })
         };
         let mut throws = Vec::new();
         // Record numbers 2 and 6 are the front pair. The flank and back
@@ -197,9 +220,8 @@ impl Throw {
             let escape = if direct.map_or(id == 0x1006 || id == 0x100c, |buttons| buttons & 2 != 0) { 2 } else { 1 };
             throws.push(read(start, row, keys, escape).with_context(|| format!("special {start} -> {row}"))?);
         }
-        // Read only unambiguous hit-confirmed branches. A local action
-        // can also dispatch several catches depending on angle or input.
-        // Do not guess which of these conditional variants should run.
+        // A clean hit may lead to one throw or to a directional throw
+        // followed by its default. Leave other multi-way selectors alone.
         for start in 0..actions.len() {
             let Some(hit) = contact(start) else { continue };
             if half(hit, 58)? == 0 || half(hit, 50)? & 0x80 != 0 {
@@ -214,21 +236,25 @@ impl Throw {
                 (0x1002..0x1100).contains(&half(actions.get(n)?, 88).ok()?).then_some((at, n))
             });
             let Some((at, row)) = calls.next() else { continue };
-            if calls.next().is_some() {
-                continue;
-            }
-            let conditions = &code[at.saturating_sub(280)..at];
-            if !conditions.windows(10).any(|w| w == [0x8b, 0, 0xb, 0x8b, 0, 0x22, 0xa5, 1, 2, 0x28]) {
-                continue;
-            }
-            let Some(limit) = conditions.windows(13).rev().find(|w| w[..7] == [0x8b, 0, 0x14, 0x8b, 0x7f, 0xff, 0x89] && w[9..] == [0xa5, 1, 3, 0x28]) else {
-                continue;
+            let Some(first) = Capture::read(&code[at.saturating_sub(280)..at]) else { continue };
+            let fallback = if let Some((end, other)) = calls.next() {
+                if calls.next().is_some() || first.direction == 0 || at + 7 > end {
+                    continue;
+                }
+                let Some(second) = Capture::read(&code[at + 7..end]) else { continue };
+                if second.direction != 0 || second.range != first.range {
+                    continue;
+                }
+                Some((other, second))
+            } else {
+                None
             };
-            let range = u16::from_be_bytes([limit[7], limit[8]]);
-            ensure!((1..=10000).contains(&range), "invalid hit throw range");
-            let mut paired = read(start, row, Vec::new(), 0).with_context(|| format!("hit throw {start} -> {row}"))?;
-            paired.capture_range = Some(range);
-            throws.push(paired);
+            for (target, condition) in std::iter::once((row, first)).chain(fallback) {
+                ensure!((1..=10000).contains(&condition.range), "invalid hit throw range");
+                let mut paired = read(start, target, Vec::new(), 0).with_context(|| format!("hit throw {start} -> {target}"))?;
+                paired.capture = Some(condition);
+                throws.push(paired);
+            }
         }
         let mut n = 0;
         while n < throws.len() {
@@ -371,7 +397,9 @@ impl Fight {
         if target.airborne() || target.downed() || super::reaction::direction(target.yaw, to) != 0 {
             return None;
         }
-        self.actors[i].style.throws.iter().position(|t| t.start == row && t.capture_range.is_some_and(|r| to.length() * 1000. <= f32::from(r)))
+        let actor = &self.actors[i];
+        let distance = to.length() * 1000.;
+        actor.style.throws.iter().position(|t| t.start == row && t.capture.as_ref().is_some_and(|c| distance <= f32::from(c.range) && super::routes::matches_dir(c.direction, actor.input.direction)))
     }
     pub(super) fn start_pair(&mut self, i: usize, kind: usize, escape: u8, total: i32) {
         let yaw = self.actors[i].yaw + std::f32::consts::PI;
@@ -753,6 +781,38 @@ mod tests {
 
     #[test]
     #[ignore = "uses an exported US disc in OK_SC2"]
+    fn mitsurugi_ak_checks_direction_at_contact_on_either_side() -> Result<()> {
+        let root = std::path::PathBuf::from(std::env::var_os("OK_SC2").unwrap());
+        for seat in [0, 1] {
+            let mut f = Fight::on_stage(&root, if seat == 0 { [0, 2] } else { [2, 0] }, 20)?;
+            f.training = true;
+            for (dir, row, damage) in [(0, 188, 58), (-1, 188, 58), (1, 189, 63)] {
+                f.reset();
+                f.practice_distance(1.7725)?;
+                let mut paired = None;
+                let mut total = 0;
+                for tick in 0..200 {
+                    let mut pads = [Pad::default(); 2];
+                    let side = if seat == 0 { dir } else { -dir };
+                    pads[seat] = Pad { buttons: if tick < 4 { 5 } else { 0 }, left: side < 0 && tick >= 4, right: side > 0 && tick >= 4, ..Default::default() };
+                    f.step(pads);
+                    if let Some(p) = &f.pair {
+                        paired = Some(f.actors[seat].style.throws[p.kind].row);
+                    }
+                    if let Some(hit) = &f.impacts[1 - seat]
+                        && hit.age == 0
+                    {
+                        total += hit.damage;
+                    }
+                }
+                assert_eq!((paired, total), (Some(row), damage), "P{} direction {dir}", seat + 1);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires OK_SC2"]
     fn mitsurugi_bk_requires_an_unblocked_close_hit() -> Result<()> {
         let root = std::path::PathBuf::from(std::env::var_os("OK_SC2").unwrap());
         let mut f = Fight::on_stage(&root, [0, 2], 20)?;

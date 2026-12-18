@@ -237,7 +237,7 @@ impl Actor {
         if let Action::Strike(i) = self.action {
             let hit = &self.style.strikes[i];
             if self.follow.is_none() {
-                self.follow = hit.links.iter().find(|l| l.matches(self.frame, key, input.buttons, self.input.direction, distance)).copied();
+                self.follow = hit.links.iter().find(|l| l.matches(self.frame, key, &self.input, distance)).copied();
                 if self.follow.is_some() {
                     self.queue = None;
                 }
