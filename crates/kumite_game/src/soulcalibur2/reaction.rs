@@ -44,12 +44,13 @@ pub(super) struct Blow {
     block: Force,
     guard_ticks: usize,
     targets: u16,
+    lateral_launch: bool,
 }
 impl Blow {
-    pub fn read(r: &[u8]) -> Self {
+    pub fn read(r: &[u8], lateral_launch: bool) -> Self {
         let half = |i: usize| u16::from_le_bytes([r[i], r[i + 1]]);
         let hit = std::array::from_fn(|i| Response { index: usize::from(half(72 + 2 * i)), push: Force::read(&r[8 + 12 * i..]), launch: Force::read(&r[14 + 12 * i..]) });
-        Self { hit, air: Force::read(&r[32..]), block: Force::read(&r[38..]), guard_ticks: usize::from(half(64)).min(60), targets: half(50) }
+        Self { hit, lateral_launch, air: Force::read(&r[32..]), block: Force::read(&r[38..]), guard_ticks: usize::from(half(64)).min(60), targets: half(50) }
     }
     pub(super) fn knocks_down(self, counter: bool, actor: &Actor) -> bool {
         actor.style.reactions.select(self.hit[usize::from(counter)].index, 0).is_some_and(|(id, fall)| fall || matches!(id, 269..=284))
@@ -127,6 +128,44 @@ impl Reactions {
     }
 }
 
+pub(super) struct Damage {
+    pub applied: i32,
+    // Practice shows the individual hit rounded independently of the total.
+    pub single: i32,
+    pub percent: u8,
+    pub remainder: i32,
+}
+
+// Count airborne contacts independently of grounded hits in the string.
+// A lateral launch uses the existing 5% flank bonus. Keep the fractional
+// part through successive hits so rounding does not accumulate per swing.
+#[derive(Clone, Copy, Default, Hash)]
+struct Juggle {
+    contacts: u8,
+    lateral: bool,
+    remainder: i32,
+}
+impl Juggle {
+    fn rate(self) -> i32 {
+        let percent = match self.contacts {
+            0 => 70,
+            1 => 60,
+            2 => 50,
+            _ => 45,
+        };
+        percent * if self.lateral { 105 } else { 100 }
+    }
+    fn score(self, power: i32) -> Damage {
+        let rate = self.rate();
+        let points = power * rate;
+        let single = (points + 5000) / 10000;
+        let with_remainder = points + self.remainder;
+        let damage = (with_remainder + 5000) / 10000;
+        let carry = if self.lateral { with_remainder - damage * 10000 } else { 0 };
+        Damage { applied: damage, single, percent: (rate / 100) as u8, remainder: carry }
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 pub(super) struct ResponseState {
     pub row: Option<usize>,
@@ -139,6 +178,7 @@ pub(super) struct ResponseState {
     floor: bool,
     pub(super) wall: bool,
     pub chain: u8,
+    juggle: Juggle,
     // Practice can delay automatic recovery. An explicit input still wins.
     pub(super) wait: u8,
 }
@@ -167,7 +207,20 @@ impl ResponseState {
         }
     }
     pub(super) fn hash_fields(&self) -> impl std::hash::Hash {
-        (self.row, self.guard, self.drift.to_array().map(f32::to_bits), self.fall, self.height.to_bits(), self.velocity.to_bits(), self.spike, self.floor, self.wall, self.chain, self.wait)
+        (
+            self.row,
+            self.guard,
+            self.drift.to_array().map(f32::to_bits),
+            self.fall,
+            self.height.to_bits(),
+            self.velocity.to_bits(),
+            self.spike,
+            self.floor,
+            self.wall,
+            self.chain,
+            self.wait,
+            self.juggle,
+        )
     }
 }
 pub(super) fn direction(facing: f32, away: Vec3) -> usize {
@@ -200,15 +253,25 @@ impl Actor {
     fn bouncing(&self) -> bool {
         self.action == Action::Hurt && self.response.row == Some(FLOOR_BOUNCE) && self.pose().pose.root.y > 0.38
     }
-    pub(super) fn juggle_percent(&self) -> u8 {
-        // The launcher is full strength. In US Practice the next two
-        // airborne contacts in 3B, B, B register at 70% and 60%. Count
-        // airborne reactions, not earlier grounded hits in the string.
-        match (self.action, self.airborne(), self.response.row) {
-            (Action::Hurt, true, Some(JUGGLE | FLOOR_BOUNCE)) => 60,
-            (Action::Hurt, true, _) => 70,
-            (Action::Hurt, false, Some(270 | 272 | 274 | 276)) if self.downed() => 70,
-            _ => 100,
+    pub(super) fn damage_scale(&self, power: i32, away: Vec3, guarded: bool) -> Damage {
+        if !guarded && self.action == Action::Hurt && self.airborne() {
+            return self.response.juggle.score(power);
+        }
+        let percent = if guarded {
+            100
+        } else if !self.airborne() && !self.downed() && matches!(direction(self.yaw, away), 1 | 2) {
+            105
+        } else if self.action == Action::Hurt && self.downed() && matches!(self.response.row, Some(270 | 272 | 274 | 276)) {
+            70
+        } else {
+            100
+        };
+        let damage = (power * percent + 50) / 100;
+        Damage { applied: damage, single: damage, percent: percent as u8, remainder: 0 }
+    }
+    pub(super) fn carry_damage(&mut self, remainder: i32) {
+        if self.response.row == Some(JUGGLE) {
+            self.response.juggle.remainder = remainder;
         }
     }
     pub fn downed(&self) -> bool {
@@ -229,7 +292,18 @@ impl Actor {
         let force = blow.hit[usize::from(counter)];
         let airborne = self.airborne();
         let relaunched = airborne && matches!(self.response.row, Some(JUGGLE | FLOOR_BOUNCE));
-        let momentum = if airborne { self.response.drift } else { Vec3::ZERO };
+        let previous = self.response.juggle;
+        let descent = self.response.velocity.min(0.);
+        // The next impulse redirects the defender. Carrying the full
+        // drift through every strike pushes them beyond the last swing.
+        let extended = relaunched && (previous.lateral || previous.contacts >= 2);
+        let momentum = if extended {
+            self.response.drift * 0.4
+        } else if airborne {
+            self.response.drift
+        } else {
+            Vec3::ZERO
+        };
         let floor = self.downed();
         let posture = if floor {
             8
@@ -268,6 +342,7 @@ impl Actor {
         if flying {
             // The floating clips contain a local tumble around the hip.
             // Integrate the vertical component separately until touchdown.
+            state.juggle = if airborne { Juggle { contacts: previous.contacts.saturating_add(1), ..previous } } else { Juggle { lateral: blow.lateral_launch && row == 269, ..Default::default() } };
             let impulse = -launch.pitch.sin() * launch.speed;
             state.spike = airborne && impulse < 0.;
             if impulse > 0. && state.rising_arc() {
@@ -276,16 +351,31 @@ impl Actor {
                 // though the launch speeds differ. The tumble starts
                 // below the previous hip position.
                 state.height = (height - 0.056).max(0.22);
-                // Fit the first and subsequent lifts to Mitsurugi A+B
-                // and 3B,B,B. Neither scales the horizontal impulse.
-                let scale = if relaunched {
-                    0.776
+                // Repeated upward hits lose lift. US Practice staff
+                // strikes impart the same 90 mm/tick impulse, but the
+                // later arcs start at roughly 87, 70, 55 and 45 mm/tick.
+                let velocity = if extended {
+                    let lift = match state.juggle.contacts {
+                        0..=2 => 1.05,
+                        3 => 0.85,
+                        4 => 0.66,
+                        _ => 0.54,
+                    };
+                    impulse * lift
+                } else if relaunched {
+                    // Preserve the measured second lift in Mitsurugi's 3B,B,B.
+                    0.027 + impulse * 0.776
                 } else if airborne {
-                    0.89
+                    // A descending catch retains part of the downward
+                    // velocity. This fit is measured for the lateral launch.
+                    // The staff catches below the standing hip. Earlier kicks
+                    // that hit above the hip still use the full upward lift.
+                    let fall = if state.juggle.lateral && height < self.style.idle.sample(0).pose.root.y { descent / 6. } else { 0. };
+                    (0.027 + impulse * 0.89 + fall).max(0.027)
                 } else {
-                    1.
+                    0.027 + impulse
                 };
-                state.velocity = (0.027 + impulse * scale).min(0.25);
+                state.velocity = velocity.min(0.25);
             } else {
                 state.height = height.max(0.22);
                 let lift = if relaunched {
@@ -351,7 +441,8 @@ impl Actor {
                 // These clips start prone. Without the floor flag the
                 // first five frames accepted standing attacks.
                 let floor = matches!(landing, 270 | 272 | 274 | 276);
-                self.response = ResponseState { row: Some(landing), fall: true, floor, drift: self.response.drift, chain: self.response.chain, ..Default::default() };
+                let juggle = if landing == FLOOR_BOUNCE { self.response.juggle } else { Juggle::default() };
+                self.response = ResponseState { row: Some(landing), fall: true, floor, drift: self.response.drift, chain: self.response.chain, juggle, ..Default::default() };
                 self.frame = 0;
             }
             return true;
@@ -549,6 +640,73 @@ mod tests {
         assert!((0.65..=1.0).contains(&peak), "rebound height {peak}");
         Ok(())
     }
+    #[test]
+    fn air_damage_counts_only_contacts_after_launch() {
+        for (contacts, rate) in [70, 60, 50, 45, 45].into_iter().enumerate() {
+            let juggle = Juggle { contacts: contacts as u8, ..Default::default() };
+            let hit = juggle.score(20);
+            assert_eq!(hit.percent, rate);
+            assert_eq!(hit.applied, i32::from(rate) / 5);
+        }
+        assert_eq!(Juggle::default().rate(), 7000);
+    }
+
+    #[test]
+    #[ignore = "requires an exported US disc in OK_SC2"]
+    fn raven_slaughter_into_phoenix_roar() -> Result<()> {
+        let root = std::path::PathBuf::from(std::env::var_os("OK_SC2").unwrap());
+        let mut fight = Fight::on_stage(&root, [7, 2], 20)?;
+        fight.training = true;
+        for reverse in [false, true] {
+            fight.reset();
+            fight.practice_distance(2.1)?;
+            if reverse {
+                for a in &mut fight.actors {
+                    a.position.x *= -1.;
+                    a.yaw += std::f32::consts::PI;
+                }
+            }
+            let mut contacts = vec![];
+            let mut snapshot = None;
+            // The mirrored route reaches an open edge before the fifth hit.
+            // Check HP before Practice automatically heals an idle fighter.
+            const END: usize = 220;
+            for tick in 0..END {
+                let attack = Pad {
+                    up: tick <= 26,
+                    buttons: match tick {
+                        26 => 2,
+                        75 => 3,
+                        _ => 0,
+                    },
+                    ..Default::default()
+                };
+                let guard = Pad { buttons: if contacts.is_empty() { 0 } else { 8 }, ..Default::default() };
+                fight.step([attack, guard]);
+                if let Some(hit) = &fight.impacts[1]
+                    && hit.age == 0
+                {
+                    assert!(!hit.guarded);
+                    contacts.push((fight.actors[0].motion_rows()[0].unwrap(), fight.last_damage, fight.last_percent, fight.combo_damage));
+                    if contacts.len() == 4 {
+                        snapshot = Some((tick, fight.clone()));
+                    }
+                }
+            }
+            // Two US Practice recordings show 79 total. The HUD displays
+            // the last hit as 7 at 47%, independently of total rounding.
+            assert_eq!(contacts, [(234, 36, 100, 36), (355, 11, 73, 47), (356, 9, 63, 56), (357, 8, 52, 64), (358, 7, 47, 71), (359, 7, 47, 79)]);
+            assert_eq!(fight.actors[1].life, LIFE - 79);
+            let (at, mut replay) = snapshot.unwrap();
+            for _ in at + 1..END {
+                replay.step([Pad::default(), Pad { buttons: 8, ..Default::default() }]);
+            }
+            assert_eq!(replay.combo_damage, fight.combo_damage);
+            assert_eq!(replay.actors[1].life, fight.actors[1].life);
+        }
+        Ok(())
+    }
+
     fn practice() -> Result<Fight> {
         let root = std::path::PathBuf::from(std::env::var_os("OK_SC2").context("set OK_SC2")?);
         let mut f = Fight::on_stage(&root, [0, 2], 20)?;

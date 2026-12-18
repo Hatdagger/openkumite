@@ -406,7 +406,10 @@ impl Style {
             todo.extend(next);
             todo.extend(links.iter().map(|l| l.row));
             indices[row] = Some(strikes.len());
-            let blow = hits.get(hit * 96..hit * 96 + 96).map(super::reaction::Blow::read).unwrap_or_default();
+            // A front catch by Kilik's up-run B turns the victim sideways
+            // in US Practice. The other launch directions need separate checks.
+            let lateral_launch = index == 7 && row == 234;
+            let blow = hits.get(hit * 96..hit * 96 + 96).map(|r| super::reaction::Blow::read(r, lateral_launch)).unwrap_or_default();
             let recover_at = duration.saturating_sub(scripts.recovery(row)?).max(end + 1);
             let jump_kick =
                 selectors.iter().any(|(k, target)| *target == row && k.buttons == 4 && k.direction >= 7 && matches!(k.motion, super::commands::Motion::Standing | super::commands::Motion::LateJump));

@@ -787,16 +787,9 @@ impl Fight {
             let alignment = heading.dot(-hit.toward_attacker);
             let frontal = reaction::direction(defender.yaw, heading) == 0;
             let away = if !orbit && (alignment > 0.75 || (frontal && alignment > 0.5)) { heading } else { -hit.toward_attacker };
-            // Round once before scoring and applying HP.
-            let percent = if hit.guarded || hit.deflected {
-                100
-            } else if !defender.airborne() && !defender.downed() && matches!(reaction::direction(defender.yaw, away), 1 | 2) {
-                105
-            } else {
-                defender.juggle_percent()
-            };
-            hit.damage = (hit.damage * i32::from(percent) + 50) / 100;
-            let (damage, guard) = (hit.damage, hit.guarded);
+            let reaction::Damage { applied: damage, single, percent, remainder } = defender.damage_scale(hit.damage, away, hit.guarded || hit.deflected);
+            hit.damage = damage;
+            let guard = hit.guarded;
             self.actors[i].landed = true;
             if hit.deflected {
                 let repel = self.actors[1 - i].action == Action::Repel;
@@ -819,7 +812,7 @@ impl Fight {
 
             if !guard {
                 if self.training && i == 0 {
-                    self.last_damage = damage;
+                    self.last_damage = single;
                     self.last_percent = percent;
                     self.combo_damage = if defender.action == Action::Hurt { self.combo_damage.saturating_add(damage) } else { damage };
                 }
@@ -827,6 +820,7 @@ impl Fight {
             }
             if capture.is_none() || defender.life == 0 {
                 defender.receive(blow, away, -hit.toward_attacker, guard, counter);
+                defender.carry_damage(remainder);
             }
             self.freeze = self.freeze.max(if guard { 3 } else { 5 });
             self.impacts[1 - i] = Some(hit);
@@ -834,10 +828,9 @@ impl Fight {
         for (i, p) in self.actors.iter_mut().enumerate() {
             match self.arena.constrain(previous[i], &mut p.position) {
                 Some(height) => p.elevation = height,
-                None if self.training => {
-                    p.position = previous[i];
-                    p.life = LIFE;
-                }
+                // Practice stops at an open edge. Healing here would erase
+                // earlier hits while a juggle is still in progress.
+                None if self.training => p.position = previous[i],
                 None => {
                     self.ring_out[i] = true;
                     p.life = 0;
