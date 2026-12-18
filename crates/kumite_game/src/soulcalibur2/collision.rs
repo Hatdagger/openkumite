@@ -87,7 +87,11 @@ pub(super) struct Pose {
 
 impl Pose {
     pub fn sample(actor: &Actor, armed: bool) -> Option<Self> {
-        let frame = actor.pose();
+        Self::at(actor, armed, actor.frame)
+    }
+
+    fn at(actor: &Actor, armed: bool, tick: usize) -> Option<Self> {
+        let frame = actor.pose_at(tick);
         let world = actor.world();
         let body = frame.joint_matrices(&actor.style.rig, world).ok()?;
         let mut weapon = Vec::new();
@@ -163,12 +167,29 @@ pub(super) fn contact(attacker: &Actor, defender: &Actor, mask: u32, prev: [Opti
     let a = Pose::sample(attacker, true)?;
     let b = Pose::sample(defender, false)?;
     let [old_a, old_b] = [prev[0].unwrap_or(&a), prev[1].unwrap_or(&b)];
+    // A hit/whiff branch replaces the action before the next sample.
+    // Finish the last interval of this swing up to that boundary, at
+    // the resolved root. Never sweep into the destination clip.
+    let boundary = match attacker.action {
+        super::Action::Strike(i) => {
+            let hit = &attacker.style.strikes[i];
+            let next = attacker.frame + 1;
+            if attacker.frame == hit.end && hit.links.iter().any(|l| l.contact.is_some() && l.switch == next) {
+                Pose::at(attacker, true, next)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    };
     let rig = &attacker.style.collision;
     for &shape in rig.attacks.iter().filter(|s| mask & s.mask != 0) {
         let Some(end) = a.place(shape) else { continue };
         let start = old_a.place(shape).unwrap_or(end);
+        let last = boundary.as_ref().and_then(|p| p.place(shape));
         for &ball in &defender.style.collision.body {
-            if let Some(hit) = sweep(start, end, old_b.place(ball)?.ends[0], b.place(ball)?.ends[0], ball.radius) {
+            let target = b.place(ball)?.ends[0];
+            if let Some(hit) = sweep(start, end, old_b.place(ball)?.ends[0], target, ball.radius).or_else(|| sweep(end, last?, target, target, ball.radius)) {
                 return Some(hit);
             }
         }

@@ -57,6 +57,29 @@ fn half(bytes: &[u8], i: usize) -> usize {
     u16::from_be_bytes([bytes[i], bytes[i + 1]]) as usize
 }
 
+// Timed 0x1d pose turn. Other argument layouts may address different
+// transforms. Only the two-tick, actor-local form has been checked.
+pub(super) struct PoseTurn {
+    start: usize,
+    angle: f32,
+}
+impl PoseTurn {
+    pub(super) fn read(code: &[u8]) -> Option<Self> {
+        let w = code.windows(27).find(|w| w[..4] == [0x8b, 0, 8, 0x89] && w[6..10] == [0xa5, 1, 2, 0x28] && w[12..16] == [0x8b, 0, 0x1d, 0x89] && w[18..] == [0x8b, 0, 2, 0x8b, 0, 1, 0x25, 3, 4])?;
+        let signed = i16::from_be_bytes([w[16], w[17]]);
+        Some(Self { start: half(w, 4), angle: f32::from(signed).to_radians() })
+    }
+    pub(super) fn yaw(&self, tick: usize) -> f32 {
+        if tick < self.start {
+            0.
+        } else if tick == self.start {
+            self.angle * 0.5
+        } else {
+            self.angle
+        }
+    }
+}
+
 fn bounds(a: usize, b: usize) -> RangeInclusive<usize> {
     (if a == 0x7fff { 0 } else { a })..=(if b == 0x7fff { u16::MAX as usize } else { b })
 }
@@ -464,6 +487,20 @@ pub(super) fn action_links(code: &[u8], stance: bool, preparation: bool) -> impl
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pose_turn_reads_signed_degrees_at_the_scripted_tick() {
+        let mut code = [0x8b, 0, 8, 0x89, 0, 17, 0xa5, 1, 2, 0x28, 0, 0, 0x8b, 0, 0x1d, 0x89, 0xff, 0xec, 0x8b, 0, 2, 0x8b, 0, 1, 0x25, 3, 4];
+        let t = PoseTurn::read(&code).unwrap();
+        assert_eq!(t.yaw(16), 0.);
+        assert_eq!(t.yaw(17), (-10_f32).to_radians());
+        assert_eq!(t.yaw(18), (-20_f32).to_radians());
+        assert_eq!(t.yaw(42), t.yaw(18));
+        assert!(PoseTurn::read(&code[..26]).is_none());
+        code[20] = 3;
+        assert!(PoseTurn::read(&code).is_none());
+    }
+
     #[test]
     #[ignore = "requires OK_SC2"]
     fn raphael_preparation_responds_to_the_stick_after_entry() -> anyhow::Result<()> {

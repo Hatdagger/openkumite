@@ -1,7 +1,7 @@
 //! Binding the US version's action, motion and impact tables to the playable subset.
 use super::{
     commands::{Commands, Scripts},
-    routes::Link,
+    routes::{Link, PoseTurn},
     Action,
 };
 use anyhow::{ensure, Context, Result};
@@ -73,7 +73,7 @@ impl Frame {
         let mut pose = clip.pose(raw)?;
         // The body joints already include the authored turn. In the US
         // game the parent of the hip keeps the actor's world heading even
-        // when the motion heading changes. Reserve pose.yaw for a change
+        // when the motion heading changes. Use pose.yaw for scripted turns or a change
         // of reference frame during blending (e.g. a throw side swap).
         pose.yaw = 0.;
         let mask = clip.mask;
@@ -233,6 +233,7 @@ pub struct Attack {
     pub duration: usize,
     pub(super) recover_at: usize,
     pub(super) jump_kick: bool,
+    pub(super) turn: Option<PoseTurn>,
     pub mask: u32,
     pub level: Level,
 }
@@ -389,7 +390,8 @@ impl Style {
             let recover_at = duration.saturating_sub(scripts.recovery(row)?).max(end + 1);
             let jump_kick =
                 selectors.iter().any(|(k, target)| *target == row && k.buttons == 4 && k.direction >= 7 && matches!(k.motion, super::commands::Motion::Standing | super::commands::Motion::LateJump));
-            strikes.push(Attack { blow, row, recover_at, jump_kick, links, next: next.map(Action::Strike), clip: animation, start, end: end.min(duration), damage, duration, mask, level });
+            let turn = PoseTurn::read(scripts.get(row)?);
+            strikes.push(Attack { turn, blow, row, recover_at, jump_kick, links, next: next.map(Action::Strike), clip: animation, start, end: end.min(duration), damage, duration, mask, level });
         }
         let durations: Vec<_> = strikes.iter().map(|s| s.duration).collect();
         for hit in &mut strikes {

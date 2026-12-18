@@ -280,7 +280,7 @@ mod tests {
             f.actors[0].position = Vec3::X * (-0.6);
             f.actors[1].position = Vec3::X * 0.76;
             let blow = f.actors[0].style.strikes[0].blow;
-            f.actors[1].receive(blow, Vec3::X, false, false);
+            f.actors[1].receive(blow, Vec3::X, Vec3::X, false, false);
             for _ in 0..24 {
                 f.step(Default::default());
             }

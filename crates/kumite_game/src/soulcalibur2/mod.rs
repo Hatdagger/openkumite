@@ -157,19 +157,29 @@ impl Actor {
         }
     }
     pub fn pose(&self) -> Frame {
+        self.pose_at(self.frame)
+    }
+    fn pose_at(&self, tick: usize) -> Frame {
         if let Some(frame) = &self.paired {
             return frame.clone();
         }
         let clip = self.clip();
-        let mut f = clip.sample(if self.action == Action::Down { clip.ticks - 1 } else { self.frame.min(clip.ticks - 1) });
+        let mut f = clip.sample(if self.action == Action::Down { clip.ticks - 1 } else { tick.min(clip.ticks - 1) });
+        // The program turns the body and weapon without steering root
+        // travel. A continuation can reuse this clip but has its own program.
+        if let Action::Strike(i) = self.action
+            && let Some(turn) = &self.style.strikes[i].turn
+        {
+            f.pose.yaw += turn.yaw(tick);
+        }
         if self.response.height > 0. {
             f.pose.root.y = self.response.height;
         }
         let blend = if self.action == Action::Recover { 14 } else { 5 };
         if let Some(prev) = &self.prev
-            && self.frame < blend
+            && tick < blend
         {
-            prev.blend(&f, (self.frame + 1) as f32 / blend as f32)
+            prev.blend(&f, (tick + 1) as f32 / blend as f32)
         } else {
             f
         }
@@ -747,7 +757,7 @@ impl Fight {
                 defender.life = (defender.life - damage).max(0);
             }
             if capture.is_none() || defender.life == 0 {
-                defender.receive(blow, away, guard, counter);
+                defender.receive(blow, away, -hit.toward_attacker, guard, counter);
             }
             self.freeze = self.freeze.max(if guard { 3 } else { 5 });
             self.impacts[1 - i] = Some(hit);
