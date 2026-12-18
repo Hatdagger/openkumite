@@ -86,6 +86,8 @@ pub(crate) struct Menu {
     rolled: [bool; MAX],
     /// Endless: start the next round as soon as the picker is back.
     again: bool,
+    /// The seat that won the last finished match (`--last-winner`, 1-based in the flag).
+    last_winner: Option<usize>,
 }
 
 impl Menu {
@@ -162,6 +164,9 @@ impl Menu {
         if self.streak[..self.count()].iter().any(|&n| n > 0) {
             args.extend(["--streak".into(), self.streak[..self.count()].iter().map(u32::to_string).collect::<Vec<_>>().join(",")]);
         }
+        if let Some(w) = self.last_winner.filter(|&w| w < self.count()) {
+            args.extend(["--last-winner".into(), (w + 1).to_string()]);
+        }
         if self.count() == MAX && self.picker.teams {
             args.push("--teams".into())
         }
@@ -178,6 +183,7 @@ impl Menu {
             self.again = false;
             return;
         };
+        self.last_winner = winner;
         for (i, n) in self.streak.iter_mut().enumerate() {
             *n = if Some(i) == winner { *n + 1 } else { 0 };
         }

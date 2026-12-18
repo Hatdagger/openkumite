@@ -801,7 +801,7 @@ mod tests {
         m.finish(Some(Some(1)));
         assert_eq!(m.streak[..2], [0, 2]);
         assert!(m.again);
-        assert!(m.args(None).join(" ").contains("--streak 0,2"));
+        assert!(m.args(None).join(" ").contains("--streak 0,2 --last-winner 2"));
         assert_ne!(m.seats[0].game, m.seats[1].game);
         m.finish(Some(Some(0)));
         assert_eq!(m.streak[..2], [1, 0]);
