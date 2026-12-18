@@ -56,7 +56,8 @@ mod demo;
 mod export;
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 mod portable;
-#[cfg(not(target_arch = "wasm32"))]
+// (Android's imports; the desktops' export is tested against it)
+#[cfg(any(target_os = "android", test))]
 mod transfer;
 #[cfg(not(target_arch = "wasm32"))]
 mod update;
