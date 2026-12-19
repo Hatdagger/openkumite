@@ -230,7 +230,7 @@ impl Showcase {
                     models.push(&**m);
                 }
                 (Body::Soul1(b), Fighter::Soul1(f)) => {
-                    b.pose(r, &f.fighter.rig, &poses[i]);
+                    b.pose(r, &f.fighter.rig, &poses[i], None);
                     models.extend(b.models());
                 }
                 (Body::Psx(b), Fighter::Psx(f)) => models.extend(b.draw(r, f, paired)),

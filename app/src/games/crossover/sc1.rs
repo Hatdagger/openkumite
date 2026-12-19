@@ -2,10 +2,11 @@
 //! atlas (a tile per page and pixel format the strips read it as).
 use anyhow::{ensure, Context, Result};
 use glam::Mat4;
-use kumite_game::soulcalibur1::HANDS;
+use kumite_game::soulcalibur1::weapon::{Mount, Weapon};
 use kumite_render::{Renderer, SkinVertex, SkinnedModel};
 use ok_soulcalibur_dc_converter::{
     fighters::{Costume, NAMES, SLOTS},
+    motion::Frame,
     olnk,
     texture::{self, Format, SIDE},
 };
@@ -44,56 +45,37 @@ impl Atlas {
     }
 }
 
-/// A fighter's costume and the weapon in its hands.
+/// A fighter's costume and its weapon (held, worn, or both: see [`kumite_game::soulcalibur1::weapon`]).
 pub(super) struct Body {
     pub model: SkinnedModel,
-    /// the weapon, skinned to one matrix per piece (a hand's world matrix: [`kumite_game::soulcalibur1::HANDS`])
-    pub weapon: Option<SkinnedModel>,
-    pieces: usize,
+    weapon: Option<(SkinnedModel, Weapon)>,
 }
 
 impl Body {
-    pub fn load(r: &Renderer, costume: &Costume, weapon: Option<&Costume>) -> Result<Self> {
+    /// `mounts`: where the fighter wears its weapon pieces (from the pack; `None`: held in the hands).
+    pub fn load(r: &Renderer, costume: &Costume, weapon: Option<&Costume>, mounts: Option<Vec<Mount>>) -> Result<Self> {
         let model = skin(r, costume, &|j| j)?;
-        let (weapon, pieces) = match weapon {
-            Some(w) => {
-                // each bone's top-level piece: the weapon's model space is the holding hand's, so a piece moves
-                // with that hand's world matrix
-                let bones = &w.model.bones;
-                let top = |mut b: usize| {
-                    while let Some(p) = bones.get(b).and_then(|x| x.parent) {
-                        b = p;
-                    }
-                    b
-                };
-                let mut roots: Vec<usize> = (0..bones.len()).map(top).collect();
-                roots.sort_unstable();
-                roots.dedup();
-                let piece = |j: u16| roots.iter().position(|&r| r == top(j as usize)).unwrap_or(0).min(HANDS.len() - 1) as u16;
-                match skin(r, w, &piece) {
-                    Ok(m) => (Some(m), roots.len()),
-                    Err(e) => {
-                        log::warn!("Soulcalibur weapon not drawn: {e:#}");
-                        (None, 0)
-                    }
-                }
+        let weapon = weapon.and_then(|w| match skin(r, w, &|j| j) {
+            Ok(m) => Some((m, Weapon::new(&w.model, mounts))),
+            Err(e) => {
+                log::warn!("Soulcalibur weapon not drawn: {e:#}");
+                None
             }
-            None => (None, 0),
-        };
-        Ok(Self { model, weapon, pieces })
+        });
+        Ok(Self { model, weapon })
     }
 
-    /// Sets the costume's skinning matrices and the weapon's from the bones' world matrices.
-    pub fn pose(&self, r: &Renderer, rig: &kumite_game::soulcalibur1::rig::Rig, world: &[Mat4]) {
+    /// Sets the costume's skinning matrices and the weapon's from the bones' world matrices and the frame they were
+    /// posed from (`None`: a pose from elsewhere; the weapon then rests where it is worn).
+    pub fn pose(&self, r: &Renderer, rig: &kumite_game::soulcalibur1::rig::Rig, world: &[Mat4], frame: Option<&Frame>) {
         r.update_bones(&self.model, &rig.skin(world));
-        if let Some(w) = &self.weapon {
-            let hands: Vec<Mat4> = (0..self.pieces.clamp(1, HANDS.len())).map(|k| world.get(HANDS[k]).copied().unwrap_or(Mat4::IDENTITY)).collect();
-            r.update_bones(w, &hands);
+        if let Some((m, w)) = &self.weapon {
+            r.update_bones(m, &w.skin(&w.pose(world, frame)));
         }
     }
 
     pub fn models(&self) -> impl Iterator<Item = &SkinnedModel> {
-        std::iter::once(&self.model).chain(self.weapon.as_ref())
+        std::iter::once(&self.model).chain(self.weapon.as_ref().map(|(m, _)| m))
     }
 }
 

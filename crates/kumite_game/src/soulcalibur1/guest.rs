@@ -148,6 +148,10 @@ impl Guest {
             _ => Vec3::ZERO,
         }
     }
+    /// The frame posing it now (`None`: its rest pose).
+    pub fn frame(&self) -> Option<&Frame> {
+        self.frame_at(self.frame)
+    }
     /// The bones' world matrices now.
     pub fn matrices(&self) -> Vec<Mat4> {
         let Some(frame) = self.frame_at(self.frame) else {
@@ -219,9 +223,9 @@ impl Guest {
         let toward = if to.dot(right) >= 0. { pad.right } else { pad.left };
         let away = if to.dot(right) >= 0. { pad.left } else { pad.right };
         let buttons = pad.buttons;
-        if let Some(i) = moves.strike(buttons & 0b1110).and_then(|s| moves.strikes.iter().position(|x| x == s)) {
+        if let Some(i) = moves.strike(buttons & 0b0111).and_then(|s| moves.strikes.iter().position(|x| x == s)) {
             self.play(moves.strikes[i].motion, State::Strike(i));
-        } else if buttons & 1 != 0 {
+        } else if buttons & super::moves::GUARD != 0 {
             self.play(moves.guard.unwrap_or(moves.stance), State::Guard);
         } else if toward || away {
             let dir = if toward { 1. } else { -1. };
