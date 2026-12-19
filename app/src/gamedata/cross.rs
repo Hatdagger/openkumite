@@ -61,10 +61,34 @@ pub(super) const TIMES: [u32; 5] = [30, 45, 60, 99, 0];
 pub(super) struct Rules {
     pub rounds: u32,
     pub seconds: u32,
+    /// The announcer locked for the round calls and for the results (None:
+    /// the set leader's game).
+    pub calls: Option<kumite_catalog::Part>,
+    pub results: Option<kumite_catalog::Part>,
 }
 impl Default for Rules {
     fn default() -> Self {
-        Self { rounds: 2, seconds: 60 }
+        Self { rounds: 2, seconds: 60, calls: None, results: None }
+    }
+}
+/// The games whose announcer Cross-fight can play, in the menu's order.
+pub(super) const ANNOUNCERS: [kumite_catalog::Part; 4] = [kumite_catalog::Part::T3, kumite_catalog::Part::Ttt, kumite_catalog::Part::Doa2, kumite_catalog::Part::Sc2];
+/// The next announcer lock: AUTO, then each game in turn.
+pub(super) fn next_announcer(now: Option<kumite_catalog::Part>) -> Option<kumite_catalog::Part> {
+    match now.and_then(|p| ANNOUNCERS.iter().position(|&a| a == p)) {
+        None => Some(ANNOUNCERS[0]),
+        Some(i) => ANNOUNCERS.get(i + 1).copied(),
+    }
+}
+pub(super) fn announcer_label(p: Option<kumite_catalog::Part>) -> &'static str {
+    use kumite_catalog::Part;
+    match p {
+        None => "AUTO",
+        Some(Part::T3) => "TEKKEN 3",
+        Some(Part::Ttt) => "TEKKEN TAG",
+        Some(Part::Doa2) => "DOA2",
+        Some(Part::Sc2) => "SOULCALIBUR II",
+        Some(_) => "AUTO",
     }
 }
 const KEYS: &str = "1234567890qwertyuiopasdfghjkl:zxcvbnm.-/";
@@ -169,6 +193,11 @@ impl Menu {
         }
         if self.streak[..self.count()].iter().any(|&n| n > 0) {
             args.extend(["--streak".into(), self.streak[..self.count()].iter().map(u32::to_string).collect::<Vec<_>>().join(",")]);
+        }
+        for (key, lock) in [("--announcer-calls", self.rules.calls), ("--announcer-results", self.rules.results)] {
+            if let Some(p) = lock {
+                args.extend([key.into(), p.kind().into()]);
+            }
         }
         if let Some(w) = self.last_winner.filter(|&w| w < self.count()) {
             args.extend(["--last-winner".into(), (w + 1).to_string()]);

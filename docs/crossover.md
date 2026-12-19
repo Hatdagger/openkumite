@@ -84,7 +84,7 @@ openkumite --mode crossover --player sc2:TAKI --opponent doa2:kasumi --streak 0,
 openkumite --mode crossover --player t3:paul --opponent br3:BAK --announcer-calls doa2 --announcer-results t3
 ```
 
-`--streak a,b` and `--last-winner 1|2` describe the set so far. `--announcer-calls` locks the game for the round and FIGHT calls and `--announcer-results` for the K.O., time and draw calls. `auto` follows the set.
+`--streak a,b` and `--last-winner 1|2` describe the set so far. `--announcer-calls` locks the game for the round and FIGHT calls and `--announcer-results` for the K.O., time and draw calls. `auto` follows the set. In the picker, press **Start** and change **ROUND CALLS** and **RESULT CALLS**. The picker passes the set's streaks and last winner itself.
 
 ## Arcade
 

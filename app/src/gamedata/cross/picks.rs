@@ -102,6 +102,9 @@ pub(super) enum Op {
     /// Match options: cycle rounds to win, cycle the round time.
     Rounds,
     Time,
+    /// The announcer locks for the round calls and the results.
+    Calls,
+    Results,
 }
 struct Press {
     start: Pos2,
@@ -543,6 +546,8 @@ impl Menu {
             rows.push((format!("ROUNDS TO WIN    {rounds}"), Op::Rounds));
             let time = if self.rules.seconds == 0 { "NO LIMIT".into() } else { format!("{} SEC", self.rules.seconds) };
             rows.push((format!("ROUND TIME    {time}"), Op::Time));
+            rows.push((format!("ROUND CALLS    {}", announcer_label(self.rules.calls)), Op::Calls));
+            rows.push((format!("RESULT CALLS    {}", announcer_label(self.rules.results)), Op::Results));
         }
         rows.extend(self.picker.fx.settings());
         rows.push(("GAME DATA".into(), Op::Exit));
@@ -587,6 +592,14 @@ impl Menu {
                 }
                 Time => {
                     self.rules.seconds = TIMES[(TIMES.iter().position(|&t| t == self.rules.seconds).unwrap_or(0) + 1) % TIMES.len()];
+                    return None;
+                }
+                Calls => {
+                    self.rules.calls = next_announcer(self.rules.calls);
+                    return None;
+                }
+                Results => {
+                    self.rules.results = next_announcer(self.rules.results);
                     return None;
                 }
                 _ => {}
@@ -893,6 +906,27 @@ mod tests {
         assert!(!m.args(Some(true)).iter().any(|s| matches!(s.as_str(), "--player3" | "--player4" | "--ai" | "--teams")));
     }
     #[test]
+    fn options_lock_each_kind_of_announcer_call() {
+        use kumite_catalog::Part;
+        use Op::*;
+        let mut m = menu();
+        frame(&mut m, &[(0, Settings)]);
+        let at = |m: &Menu, op| m.options().iter().position(|o| o.1 == op).unwrap();
+        let (calls, results) = (at(&m, Calls), at(&m, Results));
+        assert!(!m.args(None).join(" ").contains("--announcer"));
+        frame(&mut m, &[(0, Setup(calls))]);
+        frame(&mut m, &[(0, Setup(results))]);
+        frame(&mut m, &[(0, Setup(results))]);
+        assert_eq!((m.rules.calls, m.rules.results), (Some(Part::T3), Some(Part::Ttt)));
+        let args = m.args(None).join(" ");
+        assert!(args.contains("--announcer-calls t3 --announcer-results ttt"), "{args}");
+        for _ in 0..ANNOUNCERS.len() {
+            frame(&mut m, &[(0, Setup(calls))]);
+        }
+        assert_eq!(m.rules.calls, None);
+        assert!(m.options()[calls].0.ends_with("AUTO"));
+    }
+    #[test]
     fn options_set_rounds_and_time_and_endless_rolls_random_seats_again() {
         use Op::*;
         let mut m = menu();
@@ -901,7 +935,7 @@ mod tests {
         let (rounds, time) = (at(&m, Rounds), at(&m, Time));
         frame(&mut m, &[(0, Setup(rounds))]);
         frame(&mut m, &[(0, Setup(time))]);
-        assert_eq!(m.rules, Rules { rounds: 3, seconds: 99 });
+        assert_eq!(m.rules, Rules { rounds: 3, seconds: 99, ..Rules::default() });
         assert!(m.picker.settings.is_some());
         let args = m.args(None).join(" ");
         assert!(args.contains("--rounds 3 --round-time 99"), "{args}");
@@ -909,7 +943,7 @@ mod tests {
             frame(&mut m, &[(0, Setup(rounds))]);
         }
         frame(&mut m, &[(0, Setup(time))]);
-        assert_eq!(m.rules, Rules { rounds: 0, seconds: 0 });
+        assert_eq!(m.rules, Rules { rounds: 0, seconds: 0, ..Rules::default() });
         assert!(m.args(None).join(" ").contains("--rounds 1 --round-time 0"));
         frame(&mut m, &[(0, Back)]);
         frame(&mut m, &[(1, Random)]);
