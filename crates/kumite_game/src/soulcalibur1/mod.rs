@@ -10,6 +10,7 @@ pub mod common;
 pub mod guest;
 pub mod moves;
 pub mod rig;
+pub mod weapon;
 
 use anyhow::{Context, Result};
 use ok_soulcalibur_dc_converter::{fighters, motion::Motion};
@@ -44,9 +45,8 @@ pub fn weapon(root: &Path, group: usize) -> Result<Option<fighters::Costume>> {
     Ok(None)
 }
 
-/// The hand bone that holds each top-level piece of a weapon, in the order the weapon's root bones come: the
-/// first piece in hand 6 (the hand that swings A and B in the move tables), the next in hand 10 (Sophitia's
-/// shield, Taki's second blade, Maxi's other stick). Matched by eye against the stances; not read from the game.
+/// The hand bones a weapon's first two pieces are held in when the pack has no `sc1/mounts.json` (an older pack):
+/// a guess by eye. A newer pack places every piece as the game does ([`weapon`]).
 pub const HANDS: [usize; 2] = [6, 10];
 
 fn costume_in(human: &[u8], group: usize, slot: usize) -> Result<fighters::Costume> {
@@ -115,8 +115,11 @@ mod tests {
         let root = std::env::temp_dir().join("ok_sc1_pack_test");
         let disc = ok_converter_common::disc::Disc::open_path(Path::new(&disc))?;
         kumite_packs::soulcalibur1::convert(&disc, &ok_converter_common::io::StdFs(root.clone()), &|_| ())?;
+        // where the game has Mitsurugi wear his pieces: the blade in the right hand (slot 8), the sheath on the hips (13)
+        let mounts = weapon::mounts(&root, 0).context("no weapon mounts")?;
+        assert_eq!(mounts.iter().map(|m| m.slot).collect::<Vec<_>>(), [Some(8), Some(13)]);
         // (group, name, a two-button strike its standing list gives: Seung Mina B+K, Taki A+K, Voldo A+B)
-        for (group, name, two) in [(1, "Seung Mina", 4 | 8), (2, "Taki", 2 | 8), (4, "Voldo", 2 | 4)] {
+        for (group, name, two) in [(1, "Seung Mina", 2 | 4), (2, "Taki", 1 | 4), (4, "Voldo", 1 | 2)] {
             let f = Fighter::load(&root, group)?;
             // walks may be None: their motions use the second packing, not read yet
             assert!(f.moves.known && f.moves.guard.is_some(), "{name}: {:?}", f.moves);
@@ -153,8 +156,8 @@ mod tests {
             assert!(s.damage > 0 && [6, 10, 14, 17].contains(&s.bone), "{s:?}");
         }
         // kicks hit with a foot, sword strikes with a hand
-        assert!(f.moves.strike(8).is_some_and(|s| [14, 17].contains(&s.bone)));
-        assert!(f.moves.strike(2).is_some_and(|s| [6, 10].contains(&s.bone)));
+        assert!(f.moves.strike(4).is_some_and(|s| [14, 17].contains(&s.bone)));
+        assert!(f.moves.strike(1).is_some_and(|s| [6, 10].contains(&s.bone)));
         let w = guest::Guest::load(&root, 0)?.matrices();
         let y = |b: usize| w[b].w_axis.y;
         println!("Mitsurugi pose {:.1} cm", (y(2) - (y(14) + y(17)) / 2.) * 100.);
@@ -186,8 +189,8 @@ mod tests {
         }
         assert!(!f.moves.strikes.iter().any(|s| s.buttons == "a+k"), "A+K changes stance");
         // the kick hits with a foot, nunchaku strikes with a hand
-        assert!(f.moves.strike(8).is_some_and(|s| [14, 17].contains(&s.bone)));
-        assert!(f.moves.strike(2).is_some_and(|s| [6, 10].contains(&s.bone)));
+        assert!(f.moves.strike(4).is_some_and(|s| [14, 17].contains(&s.bone)));
+        assert!(f.moves.strike(1).is_some_and(|s| [6, 10].contains(&s.bone)));
         // every motion read stays near the origin (garbage from a misread packing lands metres away)
         // (own motions only: the shared bank's throws and ring-out falls do travel that far)
         for m in f.motions.iter().filter(|m| m.index < fighters::SHARED) {
@@ -223,8 +226,8 @@ mod tests {
         assert!(!f.moves.strikes.iter().any(|s| s.buttons == "a+b" || s.buttons == "b+k"), "A+B and B+K are parries");
         // one-handed sword: A and B swing the same hand; the kicks land with a foot
         let hand = |b: u8| f.moves.strike(b).map(|s| s.bone);
-        assert!(hand(2).is_some_and(|b| [6, 10].contains(&b)) && hand(2) == hand(4), "{:?}", f.moves.strikes);
-        for kick in [8, 2 | 8] {
+        assert!(hand(1).is_some_and(|b| [6, 10].contains(&b)) && hand(1) == hand(2), "{:?}", f.moves.strikes);
+        for kick in [4, 1 | 4] {
             assert!(f.moves.strike(kick).is_some_and(|s| [14, 17].contains(&s.bone)), "{:?}", f.moves.strikes);
         }
         // (own motions only: the shared bank's throws and ring-out falls do travel that far)
@@ -261,10 +264,10 @@ mod tests {
         }
         assert!(!f.moves.strikes.iter().any(|s| s.buttons == "b+k" || s.buttons == "a+k"), "B+K and A+K fall back on B and A");
         // a two-handed axe: A, B and A+B land with a hand, the kick with a foot
-        for weapon in [2, 4, 2 | 4] {
+        for weapon in [1, 2, 1 | 2] {
             assert!(f.moves.strike(weapon).is_some_and(|s| [6, 10].contains(&s.bone)), "{:?}", f.moves.strikes);
         }
-        assert!(f.moves.strike(8).is_some_and(|s| [14, 17].contains(&s.bone)), "{:?}", f.moves.strikes);
+        assert!(f.moves.strike(4).is_some_and(|s| [14, 17].contains(&s.bone)), "{:?}", f.moves.strikes);
         // (own motions only: the shared bank's throws and ring-out falls do travel that far)
         for m in f.motions.iter().filter(|m| m.index < fighters::SHARED) {
             assert!(m.frames.iter().all(|x| x.root.iter().all(|v| v.abs() < 8.)), "motion {} wanders off", m.index);
@@ -304,10 +307,10 @@ mod tests {
         }
         assert_eq!(f.moves.strikes.len(), 3, "{:?}", f.moves.strikes);
         // the snake sword's A and B land with a hand, the kick with a foot
-        for weapon in [2, 4] {
+        for weapon in [1, 2] {
             assert!(f.moves.strike(weapon).is_some_and(|s| [6, 10].contains(&s.bone)), "{:?}", f.moves.strikes);
         }
-        assert!(f.moves.strike(8).is_some_and(|s| [14, 17].contains(&s.bone)), "{:?}", f.moves.strikes);
+        assert!(f.moves.strike(4).is_some_and(|s| [14, 17].contains(&s.bone)), "{:?}", f.moves.strikes);
         // (own motions only: the shared bank's throws and ring-out falls do travel that far)
         for m in f.motions.iter().filter(|m| m.index < fighters::SHARED) {
             assert!(m.frames.iter().all(|x| x.root.iter().all(|v| v.abs() < 8.)), "motion {} wanders off", m.index);
@@ -343,8 +346,8 @@ mod tests {
         assert_eq!(f.moves.strikes.len(), 4, "A+B falls back on A, B+K is the shield parry: {:?}", f.moves.strikes);
         // sword in one hand: A and B swing the same hand; the kicks land with a foot
         let hand = |b: u8| f.moves.strike(b).map(|s| s.bone);
-        assert!(hand(2).is_some_and(|b| [6, 10].contains(&b)) && hand(2) == hand(4), "{:?}", f.moves.strikes);
-        for kick in [8, 2 | 8] {
+        assert!(hand(1).is_some_and(|b| [6, 10].contains(&b)) && hand(1) == hand(2), "{:?}", f.moves.strikes);
+        for kick in [4, 1 | 4] {
             assert!(f.moves.strike(kick).is_some_and(|s| [14, 17].contains(&s.bone)), "{:?}", f.moves.strikes);
         }
         // (own motions only: the shared bank's throws and ring-out falls do travel that far)
@@ -383,10 +386,10 @@ mod tests {
         }
         assert_eq!(f.moves.strikes.len(), 5, "A+K falls back on A: {:?}", f.moves.strikes);
         // the axe lands with a hand (A, B, A+B, B+K), the kick with a foot
-        for weapon in [2, 4, 2 | 4, 4 | 8] {
+        for weapon in [1, 2, 1 | 2, 2 | 4] {
             assert!(f.moves.strike(weapon).is_some_and(|s| [6, 10].contains(&s.bone)), "{:?}", f.moves.strikes);
         }
-        assert!(f.moves.strike(8).is_some_and(|s| [14, 17].contains(&s.bone)), "{:?}", f.moves.strikes);
+        assert!(f.moves.strike(4).is_some_and(|s| [14, 17].contains(&s.bone)), "{:?}", f.moves.strikes);
         // (own motions only: the shared bank's throws and ring-out falls do travel that far)
         for m in f.motions.iter().filter(|m| m.index < fighters::SHARED) {
             assert!(m.frames.iter().all(|x| x.root.iter().all(|v| v.abs() < 8.)), "motion {} wanders off", m.index);
@@ -507,9 +510,9 @@ mod tests {
         }
         assert!(!f.moves.strikes.iter().any(|s| s.buttons == "a+b" || s.buttons == "b+k"), "{:?}", f.moves.strikes);
         // the kicks hit with a foot, zweihander strikes with a hand
-        assert!(f.moves.strike(8).is_some_and(|s| [14, 17].contains(&s.bone)));
-        assert!(f.moves.strike(2 | 8).is_some_and(|s| [14, 17].contains(&s.bone)));
-        assert!(f.moves.strike(2).is_some_and(|s| [6, 10].contains(&s.bone)));
+        assert!(f.moves.strike(4).is_some_and(|s| [14, 17].contains(&s.bone)));
+        assert!(f.moves.strike(1 | 4).is_some_and(|s| [14, 17].contains(&s.bone)));
+        assert!(f.moves.strike(1).is_some_and(|s| [6, 10].contains(&s.bone)));
         for m in f.motions.iter().filter(|m| m.index < fighters::SHARED) {
             assert!(m.frames.iter().all(|x| x.root.iter().all(|v| v.abs() < 8.)), "motion {} wanders off", m.index);
         }
@@ -542,8 +545,8 @@ mod tests {
         }
         assert_eq!(f.moves.strikes.len(), 5, "his A+B and A+K need the alternate flag (read since the move-conditions change): {:?}", f.moves.strikes);
         // the kick hits with a foot, the Chinese blade with a hand
-        assert!(f.moves.strike(8).is_some_and(|s| [14, 17].contains(&s.bone)));
-        assert!(f.moves.strike(2).is_some_and(|s| [6, 10].contains(&s.bone)));
+        assert!(f.moves.strike(4).is_some_and(|s| [14, 17].contains(&s.bone)));
+        assert!(f.moves.strike(1).is_some_and(|s| [6, 10].contains(&s.bone)));
         for m in f.motions.iter().filter(|m| m.index < fighters::SHARED) {
             assert!(m.frames.iter().all(|x| x.root.iter().all(|v| v.abs() < 8.)), "motion {} wanders off", m.index);
         }
@@ -688,9 +691,9 @@ mod tests {
         }
         assert_eq!(f.moves.strikes.len(), 3, "A+B, B+K and A+K have no hit record: {:?}", f.moves.strikes);
         // katana swings with a hand, the kick lands with a foot
+        assert!(f.moves.strike(1).is_some_and(|s| [6, 10].contains(&s.bone)), "{:?}", f.moves.strikes);
         assert!(f.moves.strike(2).is_some_and(|s| [6, 10].contains(&s.bone)), "{:?}", f.moves.strikes);
-        assert!(f.moves.strike(4).is_some_and(|s| [6, 10].contains(&s.bone)), "{:?}", f.moves.strikes);
-        assert!(f.moves.strike(8).is_some_and(|s| [14, 17].contains(&s.bone)), "{:?}", f.moves.strikes);
+        assert!(f.moves.strike(4).is_some_and(|s| [14, 17].contains(&s.bone)), "{:?}", f.moves.strikes);
         // (own motions only: the shared bank's throws and ring-out falls do travel that far; his own
         // mot_yos_66BK_AB leap, motion 95, reaches 8.9 m)
         for m in f.motions.iter().filter(|m| m.index < fighters::SHARED) {
@@ -729,9 +732,9 @@ mod tests {
         let ab = f.moves.strikes.iter().find(|s| s.buttons == "a+b").context("no a+b strike")?;
         assert!(ab.then.len() == 1 && ab.then[0].damage == 30 && ab.live[1] < ab.then[0].live[0], "A+B's second hit: {ab:?}");
         // sword and pistol sword swing with a hand, the kick lands with a foot
+        assert!(f.moves.strike(1).is_some_and(|s| [6, 10].contains(&s.bone)), "{:?}", f.moves.strikes);
         assert!(f.moves.strike(2).is_some_and(|s| [6, 10].contains(&s.bone)), "{:?}", f.moves.strikes);
-        assert!(f.moves.strike(4).is_some_and(|s| [6, 10].contains(&s.bone)), "{:?}", f.moves.strikes);
-        assert!(f.moves.strike(8).is_some_and(|s| [14, 17].contains(&s.bone)), "{:?}", f.moves.strikes);
+        assert!(f.moves.strike(4).is_some_and(|s| [14, 17].contains(&s.bone)), "{:?}", f.moves.strikes);
         for m in f.motions.iter().filter(|m| m.index < fighters::SHARED) {
             assert!(m.frames.iter().all(|x| x.root.iter().all(|v| v.abs() < 10.)), "motion {} wanders off", m.index);
         }

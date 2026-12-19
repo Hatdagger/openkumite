@@ -836,8 +836,8 @@ impl Runtime {
                 }
                 (Body::Soul1(b), Fighter::Soul1(f)) => {
                     match paired {
-                        Some(world) => b.pose(r, &f.fighter.rig, world),
-                        None => b.pose(r, &f.fighter.rig, &f.matrices()),
+                        Some(world) => b.pose(r, &f.fighter.rig, world, None),
+                        None => b.pose(r, &f.fighter.rig, &f.matrices(), f.frame()),
                     }
                     models.extend(b.models());
                 }

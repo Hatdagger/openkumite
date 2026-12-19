@@ -54,7 +54,8 @@ impl Loader<'_> {
                     log::warn!("Soulcalibur fighter {group}: no weapon ({e:#})");
                     None
                 });
-                let body = sc1::Body::load(renderer, &kumite_game::soulcalibur1::costume(&dir, group, slot)?, weapon.as_ref())?;
+                let mounts = kumite_game::soulcalibur1::weapon::mounts(&dir, group);
+                let body = sc1::Body::load(renderer, &kumite_game::soulcalibur1::costume(&dir, group, slot)?, weapon.as_ref(), mounts)?;
                 Ok((Fighter::Soul1(Box::new(guest)), Body::Soul1(Box::new(body)), names[group].to_uppercase()))
             }
             Title::Tobal2 => {

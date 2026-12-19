@@ -6,12 +6,15 @@
 //!  "strikes": [{"buttons": "a", "motion": 0, "live": [8, 12], "damage": 20, "level": "high", "bone": 6}]}
 //! ```
 //!
-//! `buttons`: `a`, `b`, `k` or a `+` join of them (horizontal, vertical, kick: Cross-fight's punch, kick and fourth
-//! button); `live`: the first and last frames that can hit; `bone`: the driven bone whose end is the hitting point;
+//! `buttons`: `a`, `b`, `k` or a `+` join of them (horizontal, vertical, kick: Cross-fight's buttons 1, 2 and 3, as
+//! the Soulcalibur II fighters take them; button 4 guards); `live`: the first and last frames that can hit; `bone`: the driven bone whose end is the hitting point;
 //! `then` (optional): the strike's later hits on the same motion, each `{"live", "damage", "level", "bone"}`.
 use anyhow::{Context, Result};
 use ok_soulcalibur_dc_converter::motion::Motion;
 use serde::Deserialize;
+
+/// Cross-fight's guard button bit (button 4, G), as the Soulcalibur II fighters take it.
+pub const GUARD: u8 = 8;
 use std::path::Path;
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -83,14 +86,14 @@ impl Moves {
         Ok(m)
     }
 
-    /// The strike the pressed buttons (Cross-fight bits: punch 2, kick 4, fourth 8) start, the most buttons first.
+    /// The strike the pressed buttons (Cross-fight bits: A 1, B 2, K 4) start, the most buttons first.
     pub fn strike(&self, buttons: u8) -> Option<&Strike> {
         let bits = |s: &Strike| {
             s.buttons.split('+').map(str::trim).fold(0u8, |acc, b| {
                 acc | match b {
-                    "a" => 2,
-                    "b" => 4,
-                    "k" => 8,
+                    "a" => 1,
+                    "b" => 2,
+                    "k" => 4,
                     _ => 0,
                 }
             })
@@ -120,8 +123,8 @@ mod tests {
     fn strikes_by_buttons() {
         let s = |b: &str, m| Strike { buttons: b.into(), motion: m, live: [1, 2], damage: 1, level: mid(), bone: 0, then: Vec::new() };
         let moves = Moves { strikes: vec![s("a", 1), s("b", 2), s("a+b", 3)], ..Default::default() };
-        assert_eq!(moves.strike(2).map(|s| s.motion), Some(1));
-        assert_eq!(moves.strike(6).map(|s| s.motion), Some(3));
-        assert_eq!(moves.strike(8), None);
+        assert_eq!(moves.strike(1).map(|s| s.motion), Some(1));
+        assert_eq!(moves.strike(3).map(|s| s.motion), Some(3));
+        assert_eq!(moves.strike(4), None);
     }
 }
