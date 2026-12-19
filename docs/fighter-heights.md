@@ -101,7 +101,7 @@ and update its row.
 | `sc1` | Nightmare | — | 167.6 | 132.4 | SC1 not checked yet; SC2 5'6", [Fighter profiles][sc2chars] |
 | `sc1` | Astaroth | — | 193.0 | 152.4 | SC1 not checked yet; SC2 6'4", [Fighter profiles][sc2chars] |
 | `sc1` | Inferno | — | — | 155.7 | SC1 not checked yet, [PS2 manual][sc2us] |
-| `sc1` | Cervantes | — | 177.8 | 121.3 | SC1 not checked yet; SC2 5'10", [Fighter profiles][sc2chars] |
+| `sc1` | Cervantes | 177.8 | 177.8 | 131.4 | SC1 5'10", US Dreamcast in-game Museum profile (1ST_READ.BIN); SC2 5'10", [Fighter profiles][sc2chars] |
 
 [sc1us]: https://archive.org/download/SEGADreamcastManuals_201812/Soul%20Calibur%20%28USA%29_text.pdf
 [sc2us]: https://www.videogamemanual.com/PS2/Soul%20Calibur%20II%20%28USA%29.pdf
