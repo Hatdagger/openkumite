@@ -184,11 +184,14 @@ impl Root {
                 }
             }
             Now::Cross(game, menu) if game.leaving() && !game.suspended => {
+                let (winner, challenged) = (game.winner(), game.challenged());
                 menu.finish(game.result());
                 let (window, renderer, message) = game.leave();
                 let mut d = Data::new(&self.files, window, renderer);
                 game.return_pads(&mut d.screen);
                 d.screen.open_cross(std::mem::take(menu.as_mut()), &d.jobs.status(CAN));
+                // (an Arcade win: the ladder's next fight, launched on the next switch)
+                d.cross = d.screen.arcade_after(winner.filter(|_| message.is_none()), challenged);
                 d.jobs.message = message;
                 self.now = Now::Data(Box::new(d));
             }
@@ -197,6 +200,8 @@ impl Root {
                 match crate::crossover::Play::launch(self.files.join("assets"), args, window, renderer, &mut d.screen.gamepads) {
                     Ok(play) => self.now = Now::Cross(Box::new(play), Box::new(d.screen.take_cross())),
                     Err(e) => {
+                        // (an Arcade fight that failed waits on CONTINUE)
+                        d.screen.arcade_after(None, false);
                         d.set_message(format!("Cross-fight could not start. {e:#}"));
                         d.resumed(event_loop);
                     }

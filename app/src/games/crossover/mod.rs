@@ -11,7 +11,7 @@ mod preview;
 mod psx;
 mod selector;
 pub(crate) use preview::Preview;
-pub(crate) use selector::menu;
+pub(crate) use selector::{menu, rosters};
 mod overlay;
 mod party;
 mod squad;
@@ -1096,6 +1096,8 @@ pub fn run(root: PathBuf, args: Vec<String>) -> Result<()> {
     let mut play = Play {
         embedded: false,
         back: false,
+        challenger: args.iter().any(|a| a == "--challenger"),
+        challenged: false,
         root,
         args,
         size: (w, h),
@@ -1122,6 +1124,10 @@ pub fn run(root: PathBuf, args: Vec<String>) -> Result<()> {
 pub(crate) struct Play {
     embedded: bool,
     back: bool,
+    /// An Arcade fight (`--challenger`): a second player's START takes the CPU's fighter over mid-match; and whether
+    /// one did.
+    challenger: bool,
+    challenged: bool,
     root: PathBuf,
     args: Vec<String>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -1145,9 +1151,12 @@ impl Play {
         let size = renderer.size().into();
         let run = Runtime::load(&root, &args, renderer, Some(&window))?;
         window.set_title(&format!("OpenKumite · {} vs {} · {}", run.names[0], run.names[1], run.stage_name));
+        let challenger = args.iter().any(|a| a == "--challenger");
         Ok(Self {
             embedded: true,
             back: false,
+            challenger,
+            challenged: false,
             root,
             args,
             #[cfg(not(target_arch = "wasm32"))]
@@ -1183,6 +1192,16 @@ impl Play {
     }
     pub(crate) fn leaving(&self) -> bool {
         self.back
+    }
+    /// A second player joined the Arcade fight.
+    pub(crate) fn challenged(&self) -> bool {
+        self.challenged
+    }
+    /// The side that won the match once it is over (None: left early, or a failed launch).
+    pub(crate) fn winner(&self) -> Option<usize> {
+        let g = &self.run.as_ref()?.game;
+        (g.phase == CrossPhase::Over).then_some(())?;
+        (0..2).find(|&i| g.wins[i] >= g.rounds)
     }
     pub(crate) fn leave(&mut self) -> (Option<Arc<Window>>, Option<Renderer>, Option<String>) {
         if let Some(w) = &self.window {
@@ -1361,6 +1380,24 @@ impl ApplicationHandler for Play {
                 let (mut survival_ticks, mut survival_start) = (0, false);
                 while self.lag >= 1.0 / 60.0 {
                     let controllers = self.pads.frame_pads(&self.controls);
+                    // Arcade: a new challenger (P2's START, or right Shift) takes the CPU's side as it stands
+                    if self.challenger
+                        && !self.challenged
+                        && run.party.is_none()
+                        && run.squad.is_none()
+                        && run.net.is_none()
+                        && run.ai[1]
+                        && !run.ai[0]
+                        && (controllers[1].is_some_and(|p| p.start) || self.keys.contains(&KeyCode::ShiftRight))
+                    {
+                        self.challenged = true;
+                        run.ai[1] = false;
+                        run.scripts[1].clear();
+                        log::info!("crossover arcade: player two joins as {}", run.names[1]);
+                        if let Some(w) = &self.window {
+                            w.set_title(&format!("OpenKumite · Arcade · a new challenger: P2 {} vs {} · {}", run.names[1], run.names[0], run.stage_name));
+                        }
+                    }
                     let first = if run.party.is_some() || run.squad.is_some() {
                         0
                     } else {

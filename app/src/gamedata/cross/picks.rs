@@ -179,7 +179,7 @@ impl Menu {
         self
     }
     pub(super) fn show_picker(&self) -> bool {
-        self.ready() && self.picker.root.is_some() && !self.picker.list && !self.online
+        self.ready() && self.picker.root.is_some() && !self.picker.list && !self.online && self.arcade_waiting().is_none()
     }
     pub(in crate::gamedata) fn pointer_event(&mut self, event: &WindowEvent, scale: f32, mouse: Option<Pos2>) -> bool {
         let (id, p, action) = match event {
@@ -685,7 +685,7 @@ impl Menu {
         None
     }
 }
-fn getrandom_seed() -> usize {
+pub(super) fn getrandom_seed() -> usize {
     let mut bytes = [0u8; 4];
     let _ = getrandom::getrandom(&mut bytes);
     u32::from_le_bytes(bytes) as usize
