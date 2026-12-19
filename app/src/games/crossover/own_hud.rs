@@ -6,8 +6,89 @@ use super::*;
 use crate::games::dead_or_alive::doa2hud;
 use crate::games::virtua_fighter::vf4hud;
 use crate::hud::{CrossStyle, CrossStyles};
+use kumite_game::bloody_roar::fight::hud as br2_hud;
 use kumite_game::dead_or_alive::doa2::hud as doa2_hud;
 use std::cell::RefCell;
+use std::collections::HashMap;
+
+/// Bloody Roar 2's HUD primitives (512 x 480, anchored to the window's
+/// edges) painted with egui, their texels decoded from the guest's VRAM.
+#[derive(Default)]
+struct PrimPainter {
+    tex: RefCell<HashMap<(usize, Sheet, [u16; 4]), egui::TextureHandle>>,
+}
+
+use kumite_assets::console::output::layout::{to_quads, Fit, Viewport};
+use kumite_assets::console::output::prim::Prim;
+use kumite_assets::console::output::sprite::{Depth, Sheet};
+
+/// A VRAM halfword as RGBA (0 transparent; the STP bit half alpha).
+fn rgba(c: u16) -> [u8; 4] {
+    if c == 0 {
+        return [0; 4];
+    }
+    let ch = |s: u16| ((((c >> s) & 31) as u32 * 255 + 15) / 31) as u8;
+    [ch(0), ch(5), ch(10), if c & 0x8000 != 0 { 128 } else { 255 }]
+}
+
+/// The texel (u, v) of `s` as the GPU fetches it from `vram` (1024 x 512 halfwords).
+fn texel(vram: &[u16], s: &Sheet, u: u32, v: u32) -> u16 {
+    let word = |x: u32, y: u32| vram.get(((y & 511) * 1024 + (x & 1023)) as usize).copied().unwrap_or(0);
+    let (px, py, cx, cy) = (u32::from(s.page.x), u32::from(s.page.y), u32::from(s.pal.x), u32::from(s.pal.y));
+    match s.page.depth {
+        Depth::P4 => word(cx + ((word(px + u / 4, py + v) >> ((u & 3) * 4)) & 15) as u32, cy),
+        Depth::P8 => word(cx + ((word(px + u / 2, py + v) >> ((u & 1) * 8)) & 255) as u32, cy),
+        Depth::Direct => word(px + u, py + v),
+    }
+}
+
+impl PrimPainter {
+    fn draw(&self, painter: &egui::Painter, area: egui::Rect, prims: &[Prim], key: usize, vram: &[u16]) {
+        let size = [area.width().max(1.).round() as u32, area.height().max(1.).round() as u32];
+        let vp = Viewport::new(size, Fit::Fill);
+        let at = |p: [f32; 4]| egui::pos2(area.left() + (p[0] + 1.) * 0.5 * area.width(), area.top() + (1. - p[1]) * 0.5 * area.height());
+        for q in to_quads(prims, &vp) {
+            let pos = q.pos.map(at);
+            let (texture, uv, colour) = match (q.textured, q.sheet) {
+                (true, Some(sheet)) => {
+                    let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+                    for t in q.uv {
+                        for k in 0..2 {
+                            (lo[k], hi[k]) = (lo[k].min(t[k]), hi[k].max(t[k]));
+                        }
+                    }
+                    let r = [lo[0].floor().clamp(0., 255.) as u16, lo[1].floor().clamp(0., 255.) as u16];
+                    let rect = [r[0], r[1], (hi[0].ceil().clamp(1., 256.) as u16).saturating_sub(r[0]).max(1), (hi[1].ceil().clamp(1., 256.) as u16).saturating_sub(r[1]).max(1)];
+                    let id = self
+                        .tex
+                        .borrow_mut()
+                        .entry((key, sheet, rect))
+                        .or_insert_with(|| {
+                            let [u0, v0, w, h] = rect.map(u32::from);
+                            let px: Vec<u8> = (v0..v0 + h).flat_map(|v| (u0..u0 + w).map(move |u| (u, v))).flat_map(|(u, v)| rgba(texel(vram, &sheet, u & 255, v & 255))).collect();
+                            let image = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &px);
+                            painter.ctx().load_texture(format!("br2_hud_{key}_{sheet:?}_{rect:?}"), image, egui::TextureOptions::NEAREST)
+                        })
+                        .id();
+                    let uv = q.uv.map(|t| egui::pos2((t[0] - f32::from(rect[0])) / f32::from(rect[2]), (t[1] - f32::from(rect[1])) / f32::from(rect[3])));
+                    (id, uv, [egui::Color32::WHITE; 4])
+                }
+                (true, None) => continue,
+                _ => {
+                    let a = if q.semi { 128 } else { 255 };
+                    (egui::TextureId::default(), [egui::epaint::WHITE_UV; 4], q.rgb.map(|[r, g, b]| egui::Color32::from_rgba_unmultiplied(r, g, b, a)))
+                }
+            };
+            let mut mesh = egui::Mesh::with_texture(texture);
+            for k in 0..4 {
+                mesh.vertices.push(egui::epaint::Vertex { pos: pos[k], uv: uv[k], color: colour[k] });
+            }
+            mesh.add_triangle(0, 1, 2);
+            mesh.add_triangle(1, 3, 2);
+            painter.add(egui::Shape::mesh(mesh));
+        }
+    }
+}
 
 /// DOA2's red strip: it holds the health before a hit for 30 frames, then
 /// drains 1/16 of the gap a frame (OpenKumite's; the game draws the combo's
@@ -45,6 +126,9 @@ pub(super) struct OwnHud {
     doa2: Option<RefCell<doa2hud::Hud>>,
     vf4: Option<RefCell<vf4hud::Hud>>,
     red: [Red; 2],
+    /// Bloody Roar 2's halves and their painter.
+    br2: RefCell<[br2_hud::CrossSide; 2]>,
+    prims: PrimPainter,
     /// The rounds each side had won when this round started (the newest blinks).
     wins_at_start: [u32; 2],
     frame: u32,
@@ -60,6 +144,8 @@ impl OwnHud {
         let loaded = |s: Option<CrossStyle>| match s {
             Some(CrossStyle::Doa2) if doa2.is_none() => None,
             Some(CrossStyle::Vf4) if vf4.is_none() => None,
+            // (the HUD pages come with a Bloody Roar 2 fighter's data)
+            Some(CrossStyle::Br2) if !own.br2_vram => None,
             s => s,
         };
         own.styles = CrossStyles { sides: own.styles.sides.map(loaded), centre: loaded(own.styles.centre) };
@@ -99,6 +185,9 @@ impl OwnHud {
                 hud.borrow_mut().draw(ctx, &sprites);
             }
         }
+        if s.sides.contains(&Some(CrossStyle::Br2)) || s.centre == Some(CrossStyle::Br2) {
+            self.draw_br2(ctx, g);
+        }
         if let Some(hud) = &self.vf4 {
             let sides = [0, 1].map(|i| s.sides[i] == Some(CrossStyle::Vf4));
             hud.borrow_mut().draw_cross(ctx, sides, s.centre == Some(CrossStyle::Vf4), g.views.each_ref().map(|v| v.health), g.wins, g.rounds, g.clock.min(99 * 60 + 59));
@@ -106,9 +195,48 @@ impl OwnHud {
     }
 }
 
+impl OwnHud {
+    fn draw_br2(&self, ctx: &egui::Context, g: &Match) {
+        let guest = |i: usize| match &g.fighters[i] {
+            Fighter::Psx(b) if b.title == Title::Br2 => Some(&**b),
+            _ => None,
+        };
+        let Some(vram_of) = (0..2).find_map(guest) else { return };
+        let area = crate::hud::play_area(ctx);
+        let painter = ctx.layer_painter(egui::LayerId::background()).with_clip_rect(area);
+        let reset = g.phase == CrossPhase::Ready && g.phase_frame <= 1;
+        let mut sides = self.br2.borrow_mut();
+        for i in (0..2).filter(|&i| self.styles.sides[i] == Some(CrossStyle::Br2)) {
+            let Some(b) = guest(i) else { continue };
+            // (the guest's own fighter with the shared match's health)
+            let mut f = b.sim.fighters[0].clone();
+            f.o_ac = ((g.views[i].health.clamp(0, 10000) * i32::from(f.o_b0.max(1)) + 5000) / 10000) as i16;
+            f.o_aa = f.o_ac;
+            let prims = sides[i].frame(i, &f, g.wins[i].min(4) as u8, g.rounds.min(4) as u8, None, reset);
+            self.prims.draw(&painter, area, &prims, i, &b.data.vram.words);
+        }
+        if self.styles.centre == Some(CrossStyle::Br2) {
+            let prims = br2_hud::cross_timer(self.frame as i32, (g.clock <= 100 * 60).then_some(g.clock));
+            self.prims.draw(&painter, area, &prims, 2, &vram_of.data.vram.words);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::Red;
+    use super::{rgba, texel, Red};
+    use kumite_assets::console::output::sprite::{Depth, Page, Pal, Sheet};
+
+    #[test]
+    fn texels_follow_the_palette() {
+        let mut vram = vec![0u16; 1024 * 512];
+        // a 4-bit page at (64, 0): texel 1 of row 0 is index 3; the palette at (0, 256), entry 3 pure red
+        vram[64] = 0x0030;
+        vram[256 * 1024 + 3] = 31;
+        let s = Sheet { page: Page { x: 64, y: 0, depth: Depth::P4 }, pal: Pal { x: 0, y: 256 } };
+        assert_eq!(rgba(texel(&vram, &s, 1, 0)), [255, 0, 0, 255]);
+        assert_eq!(rgba(texel(&vram, &s, 0, 0)), [0; 4]);
+    }
 
     #[test]
     fn red_holds_then_drains_and_resets() {

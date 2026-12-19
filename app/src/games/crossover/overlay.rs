@@ -16,6 +16,8 @@ pub(super) struct Own {
     pub doa2_chr: [Option<u8>; 2],
     /// A VF4 fighter's character id (its face and name).
     pub vf4_char: [Option<usize>; 2],
+    /// A Bloody Roar 2 fighter's data (with its HUD pages) is loaded.
+    pub br2_vram: bool,
 }
 
 impl Own {
@@ -32,7 +34,8 @@ impl Own {
             (c.title == Title::Doa2).then(|| doa2play::ROSTER.iter().find(|r| norm(r.0) == norm(who) || norm(r.3) == norm(who)).map(|r| r.2))?
         });
         let vf4_char = [0, 1].map(|i| if let Fighter::Virtua(v) = &game.fighters[i] { v.setup.fighters.first().map(|f| f.char_id) } else { None });
-        Self { styles: hud::CrossStyles::of(picks.map(|c| c.title), arena), plates, doa2_chr, vf4_char }
+        let br2_vram = game.fighters.iter().any(|f| matches!(f, Fighter::Psx(b) if b.title == Title::Br2));
+        Self { styles: hud::CrossStyles::of(picks.map(|c| c.title), arena), plates, doa2_chr, vf4_char, br2_vram }
     }
 }
 
@@ -106,8 +109,16 @@ impl Overlay {
             let area = crate::hud::play_area(ctx);
             let scale = (area.width() / 640.).min(area.height() / 360.);
             let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("psx_gauge")));
+            let styles = match self {
+                Self::Classic(c) => c.0.cross,
+                Self::Standard(_, s) => *s,
+            };
             for (i, fighter) in g.fighters.iter().enumerate() {
                 let Fighter::Psx(b) = fighter else { continue };
+                // (Bloody Roar 2's own half draws its gauge)
+                if styles.sides[i] == Some(hud::CrossStyle::Br2) {
+                    continue;
+                }
                 let sign = if i == 0 { 1. } else { -1. };
                 let y = if crate::hud::touch_controls() { area.top() + 91. * scale } else { area.bottom() - 32. * scale };
                 let edge = pos2(if i == 0 { area.left() } else { area.right() } + sign * 32. * scale, y);

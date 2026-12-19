@@ -634,3 +634,42 @@ impl Default for Hud {
         Self::new()
     }
 }
+
+/// Cross-fight (engine addition): one side's half of the fight HUD for fighter `f` (its health already the shared
+/// match's): the name, the health bar and its frame, the round lamps (`wins` of `need`), the beast gauge and label
+/// and the combo counter, as `Hud::frame` draws them once the slide-in is over.
+#[derive(Clone, Debug, Default)]
+pub struct CrossSide {
+    st: Option<PState>,
+    cnt: i32,
+}
+
+impl CrossSide {
+    /// One drawn frame; `reset` at a round's start (the red drain and the gauge label start over).
+    pub fn frame(&mut self, p: usize, f: &Fighter, wins: u8, need: u8, name: Option<&str>, reset: bool) -> Vec<Prim> {
+        if reset || self.st.is_none() {
+            self.st = Some(PState::fresh(f));
+            self.cnt = 32;
+        }
+        self.cnt += 1;
+        let cnt = self.cnt;
+        let (mut back, mut front) = (Vec::new(), Vec::new());
+        let c = (f.chr as usize).min(10);
+        let fonts = crate::bloody_roar::output::font::fonts();
+        let name = name.unwrap_or(br2_name(c));
+        let x = if p == 0 { 34 } else { name_x2(c) + fonts.width(&fonts.small, br2_name(c)) - fonts.width(&fonts.small, name) };
+        let mut tmp = Vec::new();
+        fonts.text(&mut tmp, &fonts.small, name, x, 80, pal::GREY);
+        tag(&mut tmp, side_anchor(p, Ax::Start));
+        back.extend(tmp);
+        let st = self.st.as_mut().expect("set above");
+        Hud::bar(st, p, f, f, cnt, (0, 0), 0, need, wins, false, BarAt::default(), (&mut back, &mut front));
+        back.extend(front);
+        back
+    }
+}
+
+/// Cross-fight: the timer at the top centre (`frames` left; None: no limit).
+pub fn cross_timer(cnt: i32, frames: Option<u32>) -> Vec<Prim> {
+    Hud::timer(cnt, frames.map_or(-1, |f| f.min(i16::MAX as u32) as i16), 0).to_vec()
+}

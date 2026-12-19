@@ -75,7 +75,7 @@ four-player Tobal games, use [Multiplayer](tobal2.md#multiplayer).
 
 ## Each game's HUD and announcer
 
-In a duel, each side's life bar, name and round marks come from its fighter's game when that game's HUD art is installed. Tekken 3 and Tekken Tag fighters use Tekken 3's bars and name pictures. Bloody Roar 3 fighters use BR3's bars. Dead or Alive 2 fighters get DOA2's bar, portrait and name, and Virtua Fighter 4 Evolution fighters get VF4's console half with their face and name. The timer follows the arena's game. Other games, and tag, team and group fights, keep the shared bars for now.
+In a duel, each side's life bar, name and round marks come from its fighter's game when that game's HUD art is installed. Tekken 3 and Tekken Tag fighters use Tekken 3's bars and name pictures. Bloody Roar 3 fighters use BR3's bars. Dead or Alive 2 fighters get DOA2's bar, portrait and name, and Virtua Fighter 4 Evolution fighters get VF4's console half with their face and name. Bloody Roar 2 fighters get BR2's health bar, name, round lamps and Beast gauge. The timer follows the arena's game. Other games, and tag, team and group fights, keep the shared bars for now.
 
 One announcer speaks for the whole match. It comes from the game of the player leading the set: the higher win streak, or on a tie the last winner, or else player one. If that game has no announcer here, the other fighter's game, the arena's game and then Tekken 3 or Tag are tried. Tekken 3, Tekken Tag, Dead or Alive 2 and Soulcalibur II announcers are supported. Each call cuts off the previous one, so two announcers never overlap.
 

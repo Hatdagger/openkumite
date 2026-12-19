@@ -37,6 +37,7 @@ pub enum CrossStyle {
     /// Drawn by Cross-fight's own overlay from those games' HUD packs.
     Doa2,
     Vf4,
+    Br2,
 }
 
 /// Cross-fight: the style of each side's bar, name and round marks and of
@@ -56,6 +57,7 @@ impl CrossStyles {
             Title::Br3 => Some(CrossStyle::Br3),
             Title::Doa2 => Some(CrossStyle::Doa2),
             Title::Vf4 => Some(CrossStyle::Vf4),
+            Title::Br2 => Some(CrossStyle::Br2),
             _ => None,
         };
         Self { sides: fighters.map(style), centre: style(arena) }
@@ -65,7 +67,7 @@ impl CrossStyles {
     /// match's shared one (BR3's bars whenever they are loaded).
     /// A part another drawer paints: this HUD leaves it out.
     pub fn external(own: Option<CrossStyle>) -> bool {
-        matches!(own, Some(CrossStyle::Doa2 | CrossStyle::Vf4))
+        matches!(own, Some(CrossStyle::Doa2 | CrossStyle::Vf4 | CrossStyle::Br2))
     }
 
     pub fn pick(own: Option<CrossStyle>, br3: bool) -> CrossStyle {
