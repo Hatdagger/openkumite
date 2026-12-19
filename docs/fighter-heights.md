@@ -96,7 +96,7 @@ and update its row.
 | `sc1` | Kilik | — | 167.6 | 120.0 | SC1 not checked yet; SC2 5'6", [Fighter profiles][sc2chars] |
 | `sc1` | Xianghua | — | 152.4 | 120.4 | SC1 not checked yet; SC2 5'0", [Fighter profiles][sc2chars] |
 | `sc1` | Lizardman | 180.3 | — | 126.5 | SC1 5'11", US Dreamcast in-game Museum profile (1ST_READ.BIN); no SC2 profile, [PS2 manual][sc2us] |
-| `sc1` | Yoshimitsu | — | — | 120.3 | SC1 not checked yet, [PS2 manual][sc2us] |
+| `sc1` | Yoshimitsu | 170.2 | — | 127.8 | SC1 5'7", US Dreamcast in-game Museum profile (1ST_READ.BIN); no SC2 profile, [PS2 manual][sc2us] |
 | `sc1` | Edge Master | — | — | 150.4 | SC1 not checked yet, [PS2 manual][sc2us] |
 | `sc1` | Nightmare | — | 167.6 | 132.4 | SC1 not checked yet; SC2 5'6", [Fighter profiles][sc2chars] |
 | `sc1` | Astaroth | — | 193.0 | 152.4 | SC1 not checked yet; SC2 6'4", [Fighter profiles][sc2chars] |

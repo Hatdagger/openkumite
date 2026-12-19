@@ -351,4 +351,42 @@ mod tests {
         assert!(on(&moves(3)?, "b+k").is_some_and(|s| s.then.len() == 1), "Maxi's B+K flurry");
         Ok(())
     }
+
+    /// Yoshimitsu (group 14) from your own disc: `OK_SC1_DISC=/path/disc.cdi cargo test -p kumite_game -- --ignored`.
+    /// His own actions are named `mot_yos_*`. Standing A, B and K are his only neutral strikes, on hit records that
+    /// repeat Mitsurugi's (A 14, B 21, K 15). A+B (`mot_yos_8AB`), B+K (`mot_yos_2BK`, the sitting meditation) and
+    /// A+K (`mot_yos_AK`, a parry that jumps to guard impacts) have no hit record, so none of them is a strike.
+    #[test]
+    #[ignore]
+    fn yoshimitsu_attacks_from_a_converted_pack() -> Result<()> {
+        let Some(disc) = std::env::var_os("OK_SC1_DISC") else {
+            return Ok(());
+        };
+        let root = std::env::temp_dir().join("ok_sc1_pack_test_f14");
+        let disc = ok_converter_common::disc::Disc::open_path(Path::new(&disc))?;
+        kumite_packs::soulcalibur1::convert(&disc, &ok_converter_common::io::StdFs(root.clone()), &|_| ())?;
+        let f = Fighter::load(&root, 14)?;
+        assert!(f.moves.known && f.moves.guard.is_some() && f.moves.hit.is_some() && f.moves.down.is_some(), "{:?}", f.moves);
+        assert_ne!(f.moves.stance, f.motions[0].index, "the stance comes from the table, not the first motion");
+        for (b, damage) in [("a", 14), ("b", 21), ("k", 15)] {
+            let s = f.moves.strikes.iter().find(|s| s.buttons == b).with_context(|| format!("no {b} strike"))?;
+            assert!(s.motion < fighters::SHARED, "{b} is his own motion: {s:?}");
+            assert!(f.motion(s.motion).is_some_and(|m| s.live[0] <= s.live[1] && s.live[1] < m.frames.len() as u32), "{s:?}");
+            assert!(s.damage == damage && [6, 10, 14, 17].contains(&s.bone), "{s:?}");
+        }
+        assert_eq!(f.moves.strikes.len(), 3, "A+B, B+K and A+K have no hit record: {:?}", f.moves.strikes);
+        // katana swings with a hand, the kick lands with a foot
+        assert!(f.moves.strike(2).is_some_and(|s| [6, 10].contains(&s.bone)), "{:?}", f.moves.strikes);
+        assert!(f.moves.strike(4).is_some_and(|s| [6, 10].contains(&s.bone)), "{:?}", f.moves.strikes);
+        assert!(f.moves.strike(8).is_some_and(|s| [14, 17].contains(&s.bone)), "{:?}", f.moves.strikes);
+        // (own motions only: the shared bank's throws and ring-out falls do travel that far; his own
+        // mot_yos_66BK_AB leap, motion 95, reaches 8.9 m)
+        for m in f.motions.iter().filter(|m| m.index < fighters::SHARED) {
+            assert!(m.frames.iter().all(|x| x.root.iter().all(|v| v.abs() < 10.)), "motion {} wanders off", m.index);
+        }
+        let w = guest::Guest::load(&root, 14)?.matrices();
+        let y = |b: usize| w[b].w_axis.y;
+        println!("Yoshimitsu pose {:.1} cm", (y(2) - (y(14) + y(17)) / 2.) * 100.);
+        Ok(())
+    }
 }
