@@ -1,11 +1,12 @@
 //! One Soulcalibur controller for the shared match, in metres (the game's unit is about one). A small native
 //! state machine over the fighter's motions; what each motion is for comes from its move table.
 use super::{
+    borrow::{mix, Lenders},
     moves::{Hit, Strike},
     Fighter,
 };
 use crate::crossover::Phase as Round;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use glam::{Mat4, Vec3};
 use kumite_sim::{
     crossover::{Attack, Contact, Level, Sweep, View},
@@ -47,15 +48,59 @@ pub struct Guest {
     pub connected: bool,
     previous: Vec<Vec3>,
     pub tick: u32,
+    /// for a fighter who borrows its moves each round (Edge Master, Inferno): whom from
+    lenders: Option<Arc<Lenders>>,
+    /// the lenders drawn so far, oldest first
+    pub picks: Vec<usize>,
+    /// whether the next round needs a new lender (it has fought since the last draw)
+    due: bool,
 }
 
 impl Guest {
     pub fn load(root: &Path, group: usize) -> Result<Self> {
-        let fighter = Arc::new(Fighter::load(root, group)?);
+        let human = kumite_fs::read(&root.join(super::DIR).join("HUMAN.DAT")).context("Missing Soulcalibur HUMAN.DAT")?;
+        let lenders = Lenders::load(root, &human, group)?.map(Arc::new);
+        let fighter = match &lenders {
+            // (a stand-in until the first round's draw, which knows the side)
+            Some(l) => l.fighter(l.pick(&[], group as u64), Some(&human)).with_context(|| format!("Soulcalibur fighter {group}: no lender reads"))?,
+            None => Arc::new(Fighter::load_in(root, &human, group, group)?),
+        };
         let stance = fighter.moves.stance;
-        let mut g = Self { fighter, at: Vec3::ZERO, y: 0., yaw: 0., state: State::Stand, motion: stance, frame: 0, health: HEALTH, connected: false, previous: Vec::new(), tick: 0 };
+        let mut g = Self {
+            fighter,
+            at: Vec3::ZERO,
+            y: 0.,
+            yaw: 0.,
+            state: State::Stand,
+            motion: stance,
+            frame: 0,
+            health: HEALTH,
+            connected: false,
+            previous: Vec::new(),
+            tick: 0,
+            lenders,
+            picks: Vec::new(),
+            due: true,
+        };
         g.previous = g.points();
         Ok(g)
+    }
+    /// A borrowing fighter's lender for the round about to start: drawn when it has fought since the last draw
+    /// (several resets before the first round keep one draw). The seed takes in the side (the spawn) and how long
+    /// the last round lasted, so the draws differ between sides and rounds but are the same on every machine.
+    fn draw(&mut self, at: Vec3) {
+        let Some(l) = self.lenders.clone().filter(|_| self.due) else { return };
+        let seed = [self.fighter.group as u64, self.picks.len() as u64, at.x.to_bits().into(), at.z.to_bits().into(), self.tick.into()].into_iter().fold(0x5c1e_d6e0_u64, |h, v| mix(h ^ v));
+        let lender = l.pick(&self.picks, seed);
+        if let Some(f) = l.fighter(lender, None) {
+            self.fighter = f;
+            self.frame = 0;
+            self.picks.push(lender);
+            if self.picks.len() > 32 {
+                self.picks.remove(0);
+            }
+        }
+        self.due = false;
     }
     pub fn position(&self) -> Vec3 {
         self.at + Vec3::Y * self.y
@@ -75,6 +120,7 @@ impl Guest {
         self.previous = self.points();
     }
     pub fn reset(&mut self, at: Vec3, other: Vec3) {
+        self.draw(at);
         self.health = HEALTH;
         self.tick = 0;
         self.play(self.fighter.moves.stance, State::Stand);
@@ -139,6 +185,7 @@ impl Guest {
             self.frame = (self.frame + 1) % self.frames();
             return;
         }
+        self.due = true;
         // face the opponent while free
         let to = (other.position - self.position()).with_y(0.);
         let free = matches!(self.state, State::Stand | State::Walk(_) | State::Guard);
@@ -258,7 +305,10 @@ impl Guest {
         }
     }
     pub fn motion(&self) -> String {
-        format!("sc1_{}_{}", self.fighter.group, self.motion)
+        match self.fighter.moves_of {
+            m if m == self.fighter.group => format!("sc1_{}_{}", self.fighter.group, self.motion),
+            m => format!("sc1_{}_as_{m}_{}", self.fighter.group, self.motion),
+        }
     }
     pub fn connected(&mut self, _: &Contact) {
         self.connected = true;
