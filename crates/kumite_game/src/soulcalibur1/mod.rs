@@ -266,4 +266,43 @@ mod tests {
         println!("Kilik pose {:.1} cm", (y(2) - (y(14) + y(17)) / 2.) * 100.);
         Ok(())
     }
+
+    /// Xianghua (group 12, XIANGHUA in the roster after KILIK, 5' 0" in her Museum profile) from your own disc:
+    /// `OK_SC1_DISC=/path/disc.cdi cargo test -p kumite_game -- --ignored`. A, B and K strike from her standing
+    /// list. Her own A+B (mot_Std_AB) and A+K (mot_Std_AK, no hit record) need condition 0xAF, which is
+    /// not decoded yet, so neutral A+B and A+K fall back on her A and B+K on her B (dropped as repeats).
+    #[test]
+    #[ignore]
+    fn xianghua_attacks_from_a_converted_pack() -> Result<()> {
+        let Some(disc) = std::env::var_os("OK_SC1_DISC") else {
+            return Ok(());
+        };
+        let root = std::env::temp_dir().join("ok_sc1_pack_test_f12");
+        let disc = ok_converter_common::disc::Disc::open_path(Path::new(&disc))?;
+        kumite_packs::soulcalibur1::convert(&disc, &ok_converter_common::io::StdFs(root.clone()), &|_| ())?;
+        let f = Fighter::load(&root, 12)?;
+        assert!(f.moves.known && f.moves.guard.is_some() && f.moves.hit.is_some() && f.moves.down.is_some(), "{:?}", f.moves);
+        assert!(f.moves.walk_forward.is_some() && f.moves.walk_back.is_some(), "{:?}", f.moves);
+        // her walks use the first motion packing, so they load with or without the walks change
+        for w in [f.moves.walk_forward, f.moves.walk_back].into_iter().flatten() {
+            assert!(f.motion(w).is_some_and(|m| !m.frames.is_empty()), "walk motion {w} is not read");
+        }
+        for b in ["a", "b", "k"] {
+            let s = f.moves.strikes.iter().find(|s| s.buttons == b).with_context(|| format!("no {b} strike"))?;
+            assert!(f.motion(s.motion).is_some_and(|m| s.live[0] <= s.live[1] && s.live[1] < m.frames.len() as u32), "{s:?}");
+            assert!(s.damage > 0 && [6, 10, 14, 17].contains(&s.bone), "{s:?}");
+        }
+        assert_eq!(f.moves.strikes.len(), 3, "{:?}", f.moves.strikes);
+        // the kick hits with a foot, her sword strikes with a hand
+        for s in &f.moves.strikes {
+            assert_eq!([14, 17].contains(&s.bone), s.buttons == "k", "{s:?}");
+        }
+        for m in &f.motions {
+            assert!(m.index >= 4096 || m.frames.iter().all(|x| x.root.iter().all(|v| v.abs() < 8.)), "motion {} wanders off", m.index);
+        }
+        let w = guest::Guest::load(&root, 12)?.matrices();
+        let y = |b: usize| w[b].w_axis.y;
+        println!("Xianghua pose {:.1} cm", (y(2) - (y(14) + y(17)) / 2.) * 100.);
+        Ok(())
+    }
 }
