@@ -389,4 +389,43 @@ mod tests {
         Ok(())
     }
 
+    /// Lizardman (group 13) from your own disc: `OK_SC1_DISC=/path/disc.cdi cargo test -p kumite_game -- --ignored`.
+    /// His Museum profile gives his style as Gyulkus ("Rapid Ares Style"), Sophitia's: his hit records repeat hers
+    /// (A 13, B 16, K 16, A+K 38) on motions of his own. B+K is the shield parry (mot_Std_Sshield, no hit) and A+B
+    /// falls back on A (he has no attack-catch), so neither is a strike. Walks: second motion packing (PR 16).
+    #[test]
+    #[ignore]
+    fn lizardman_attacks_from_a_converted_pack() -> Result<()> {
+        let Some(disc) = std::env::var_os("OK_SC1_DISC") else {
+            return Ok(());
+        };
+        let root = std::env::temp_dir().join("ok_sc1_pack_test_f13");
+        let disc = ok_converter_common::disc::Disc::open_path(Path::new(&disc))?;
+        kumite_packs::soulcalibur1::convert(&disc, &ok_converter_common::io::StdFs(root.clone()), &|_| ())?;
+        let f = Fighter::load(&root, 13)?;
+        assert!(f.moves.known && f.moves.guard.is_some() && f.moves.hit.is_some() && f.moves.down.is_some(), "{:?}", f.moves);
+        assert_ne!(f.moves.stance, f.motions[0].index, "the stance comes from the table, not the first motion");
+        for b in ["a", "b", "k", "a+k"] {
+            let s = f.moves.strikes.iter().find(|s| s.buttons == b).with_context(|| format!("no {b} strike"))?;
+            assert!(s.motion < fighters::SHARED, "{b} is his own motion: {s:?}");
+            assert!(f.motion(s.motion).is_some_and(|m| s.live[0] <= s.live[1] && s.live[1] < m.frames.len() as u32), "{s:?}");
+            assert!(s.damage > 0 && [6, 10, 14, 17].contains(&s.bone), "{s:?}");
+        }
+        assert_eq!(f.moves.strikes.len(), 4, "A+B falls back on A, B+K is the shield parry: {:?}", f.moves.strikes);
+        // sword in one hand: A and B swing the same hand; the kicks land with a foot
+        let hand = |b: u8| f.moves.strike(b).map(|s| s.bone);
+        assert!(hand(2).is_some_and(|b| [6, 10].contains(&b)) && hand(2) == hand(4), "{:?}", f.moves.strikes);
+        for kick in [8, 2 | 8] {
+            assert!(f.moves.strike(kick).is_some_and(|s| [14, 17].contains(&s.bone)), "{:?}", f.moves.strikes);
+        }
+        // (own motions only: the shared bank's throws and ring-out falls do travel that far)
+        for m in f.motions.iter().filter(|m| m.index < fighters::SHARED) {
+            assert!(m.frames.iter().all(|x| x.root.iter().all(|v| v.abs() < 8.)), "motion {} wanders off", m.index);
+        }
+        let w = guest::Guest::load(&root, 13)?.matrices();
+        let y = |b: usize| w[b].w_axis.y;
+        println!("Lizardman pose {:.1} cm", (y(2) - (y(14) + y(17)) / 2.) * 100.);
+        Ok(())
+    }
+
 }
