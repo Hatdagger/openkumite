@@ -767,5 +767,4 @@ mod tests {
         println!("Inferno pose (as {}) {:.1} cm", g.fighter.moves_of, (y(2) - (y(14) + y(17)) / 2.) * 100.);
         Ok(())
     }
-
 }
