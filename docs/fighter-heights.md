@@ -105,7 +105,7 @@ at or a little over their profile height from sole to crown: Seung Mina
 | `sc1` | Yoshimitsu | 170.2 | — | 127.8 | SC1 5'7", US Dreamcast in-game Museum profile (1ST_READ.BIN); no SC2 profile, [PS2 manual][sc2us] |
 | `sc1` | Edge Master | — | — | 150.4 | SC1 not checked yet, [PS2 manual][sc2us] |
 | `sc1` | Nightmare | 167.6 | 167.6 | 132.4 | SC1 5'6", US Dreamcast in-game Museum profile (1ST_READ.BIN, "Azure Nightmare"); SC2 5'6", [Fighter profiles][sc2chars] |
-| `sc1` | Astaroth | — | 193.0 | 152.4 | SC1 not checked yet; SC2 6'4", [Fighter profiles][sc2chars] |
+| `sc1` | Astaroth | 193.0 | 193.0 | 144.6 | SC1 6'4", US Dreamcast in-game Museum profile (1ST_READ.BIN, Giant Ax "Kulutues"); SC2 6'4", [Fighter profiles][sc2chars] |
 | `sc1` | Inferno | — | — | 155.7 | SC1 not checked yet, [PS2 manual][sc2us] |
 | `sc1` | Cervantes | — | 177.8 | 121.3 | SC1 not checked yet; SC2 5'10", [Fighter profiles][sc2chars] |
 

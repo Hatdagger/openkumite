@@ -568,4 +568,50 @@ mod tests {
         println!("Yoshimitsu pose {:.1} cm", (y(2) - (y(14) + y(17)) / 2.) * 100.);
         Ok(())
     }
+
+    /// Astaroth (group 17, ASTAROTH in the voice-test list and roster, Giant Ax "Kulutues", 6' 4" in his Museum
+    /// profile) from your own disc: `OK_SC1_DISC=/path/disc.cdi cargo test -p kumite_game -- --ignored`. His standing
+    /// A, B, K and A+B hit records repeat Rock's (A 33, B 43, K 30, A+B 36) on motions of his own. His B+K
+    /// (mot_Std_BK1, the opening hit of a grab) tests the alternate flag (condition 0xAF), which is clear for him;
+    /// A+K falls back on A, so it is no strike of its own.
+    #[test]
+    #[ignore]
+    fn astaroth_attacks_from_a_converted_pack() -> Result<()> {
+        let Some(disc) = std::env::var_os("OK_SC1_DISC") else {
+            return Ok(());
+        };
+        let root = std::env::temp_dir().join("ok_sc1_pack_test_f17");
+        let disc = ok_converter_common::disc::Disc::open_path(Path::new(&disc))?;
+        kumite_packs::soulcalibur1::convert(&disc, &ok_converter_common::io::StdFs(root.clone()), &|_| ())?;
+        let f = Fighter::load(&root, 17)?;
+        assert!(f.moves.known && f.moves.guard.is_some() && f.moves.hit.is_some() && f.moves.down.is_some(), "{:?}", f.moves);
+        assert_ne!(f.moves.stance, f.motions[0].index, "the stance comes from the table, not the first motion");
+        assert!(f.moves.walk_forward.is_some() && f.moves.walk_back.is_some(), "{:?}", f.moves);
+        for b in ["a", "b", "k", "a+b", "b+k"] {
+            let s = f.moves.strikes.iter().find(|s| s.buttons == b).with_context(|| format!("no {b} strike"))?;
+            assert!(s.motion < fighters::SHARED, "{b} is his own motion: {s:?}");
+            assert!(f.motion(s.motion).is_some_and(|m| s.live[0] <= s.live[1] && s.live[1] < m.frames.len() as u32), "{s:?}");
+            assert!(s.damage > 0 && [6, 10, 14, 17].contains(&s.bone), "{s:?}");
+        }
+        assert_eq!(f.moves.strikes.len(), 5, "A+K falls back on A: {:?}", f.moves.strikes);
+        // the axe lands with a hand (A, B, A+B, B+K), the kick with a foot
+        for weapon in [2, 4, 2 | 4, 4 | 8] {
+            assert!(f.moves.strike(weapon).is_some_and(|s| [6, 10].contains(&s.bone)), "{:?}", f.moves.strikes);
+        }
+        assert!(f.moves.strike(8).is_some_and(|s| [14, 17].contains(&s.bone)), "{:?}", f.moves.strikes);
+        // (own motions only: the shared bank's throws and ring-out falls do travel that far)
+        for m in f.motions.iter().filter(|m| m.index < fighters::SHARED) {
+            assert!(m.frames.iter().all(|x| x.root.iter().all(|v| v.abs() < 8.)), "motion {} wanders off", m.index);
+        }
+        for w in [f.moves.walk_forward, f.moves.walk_back].into_iter().flatten() {
+            let m = f.motion(w).context("walk")?;
+            let (a, b) = (m.frames[0].root, m.frames[m.frames.len() - 1].root);
+            println!("Astaroth walk {w}: {} frames, root {a:?} -> {b:?}", m.frames.len());
+        }
+        let w = guest::Guest::load(&root, 17)?.matrices();
+        let y = |b: usize| w[b].w_axis.y;
+        println!("Astaroth pose {:.1} cm", (y(2) - (y(14) + y(17)) / 2.) * 100.);
+        Ok(())
+    }
+
 }
