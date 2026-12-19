@@ -52,7 +52,9 @@ impl Fighter {
         let mut skipped = 0;
         // (Edge Master and Inferno have no motion slot of their own: they borrow others' motions, which is the
         // per-fighter work's to map; until then they stand in their rest pose)
-        let mut motions = fighters::motions(&human, group, &mut |_, _| skipped += 1).unwrap_or_else(|e| {
+        // the shared motion bank (numbers 4096 and up: most of Ivy's moves); an older pack has none
+        let cinit = kumite_fs::read(&root.join(DIR).join("CINIT.DAT")).ok();
+        let mut motions = fighters::motions_with_shared(&human, cinit.as_deref(), group, &mut |_, _| skipped += 1).unwrap_or_else(|e| {
             log::info!("Soulcalibur fighter {group}: no motions ({e:#})");
             Vec::new()
         });
@@ -65,7 +67,7 @@ impl Fighter {
         Ok(Self { group, rig: rig::Rig::new(&costume.model), motions, moves })
     }
 
-    /// Its motion by index in `HUMAN.DAT`'s table, if it was read.
+    /// Its motion by index in `HUMAN.DAT`'s table (4096 and up: `CINIT.DAT`'s shared bank), if it was read.
     pub fn motion(&self, index: usize) -> Option<&Motion> {
         self.motions.iter().find(|m| m.index == index)
     }
@@ -157,7 +159,7 @@ mod tests {
         assert!(f.moves.strike(8).is_some_and(|s| [14, 17].contains(&s.bone)));
         assert!(f.moves.strike(2).is_some_and(|s| [6, 10].contains(&s.bone)));
         // every motion read stays near the origin (garbage from a misread packing lands metres away)
-        for m in &f.motions {
+        for m in f.motions.iter().filter(|m| m.index < fighters::SHARED) {
             assert!(m.frames.iter().all(|x| x.root.iter().all(|v| v.abs() < 8.)), "motion {} wanders off", m.index);
         }
         let w = guest::Guest::load(&root, 3)?.matrices();
@@ -194,7 +196,7 @@ mod tests {
         for kick in [8, 2 | 8] {
             assert!(f.moves.strike(kick).is_some_and(|s| [14, 17].contains(&s.bone)), "{:?}", f.moves.strikes);
         }
-        for m in &f.motions {
+        for m in f.motions.iter().filter(|m| m.index < fighters::SHARED) {
             assert!(m.frames.iter().all(|x| x.root.iter().all(|v| v.abs() < 8.)), "motion {} wanders off", m.index);
         }
         let w = guest::Guest::load(&root, 5)?.matrices();
@@ -228,7 +230,7 @@ mod tests {
         assert!(f.moves.strike(8).is_some_and(|s| [14, 17].contains(&s.bone)));
         assert!(f.moves.strike(2 | 8).is_some_and(|s| [14, 17].contains(&s.bone)));
         assert!(f.moves.strike(2).is_some_and(|s| [6, 10].contains(&s.bone)));
-        for m in &f.motions {
+        for m in f.motions.iter().filter(|m| m.index < fighters::SHARED) {
             assert!(m.frames.iter().all(|x| x.root.iter().all(|v| v.abs() < 8.)), "motion {} wanders off", m.index);
         }
         let w = guest::Guest::load(&root, 6)?.matrices();
@@ -265,7 +267,7 @@ mod tests {
             assert!(f.moves.strike(weapon).is_some_and(|s| [6, 10].contains(&s.bone)), "{:?}", f.moves.strikes);
         }
         assert!(f.moves.strike(8).is_some_and(|s| [14, 17].contains(&s.bone)), "{:?}", f.moves.strikes);
-        for m in &f.motions {
+        for m in f.motions.iter().filter(|m| m.index < fighters::SHARED) {
             assert!(m.frames.iter().all(|x| x.root.iter().all(|v| v.abs() < 8.)), "motion {} wanders off", m.index);
         }
         for w in [f.moves.walk_forward, f.moves.walk_back].into_iter().flatten() {
@@ -304,7 +306,7 @@ mod tests {
         // the kick hits with a foot, the Chinese blade with a hand
         assert!(f.moves.strike(8).is_some_and(|s| [14, 17].contains(&s.bone)));
         assert!(f.moves.strike(2).is_some_and(|s| [6, 10].contains(&s.bone)));
-        for m in &f.motions {
+        for m in f.motions.iter().filter(|m| m.index < fighters::SHARED) {
             assert!(m.frames.iter().all(|x| x.root.iter().all(|v| v.abs() < 8.)), "motion {} wanders off", m.index);
         }
         let w = guest::Guest::load(&root, 8)?.matrices();
@@ -340,12 +342,50 @@ mod tests {
         for s in &f.moves.strikes {
             assert_eq!([14, 17].contains(&s.bone), s.buttons == "k", "{s:?}");
         }
-        for m in &f.motions {
+        for m in f.motions.iter().filter(|m| m.index < fighters::SHARED) {
             assert!(m.frames.iter().all(|x| x.root.iter().all(|v| v.abs() < 8.)), "motion {} wanders off", m.index);
         }
         let w = guest::Guest::load(&root, 11)?.matrices();
         let y = |b: usize| w[b].w_axis.y;
         println!("Kilik pose {:.1} cm", (y(2) - (y(14) + y(17)) / 2.) * 100.);
+        Ok(())
+    }
+
+    /// Ivy (group 10) from your own disc: `OK_SC1_DISC=/path/disc.cdi cargo test -p kumite_game -- --ignored`.
+    /// Most of her moves, her standing A, B and K among them, use motions of the shared bank in `CINIT.DAT`
+    /// (numbers 4096 and up). Her neutral A+B falls back on A; her B+K and A+K need conditions, so she has no
+    /// two-button strike. Her walks use the second motion packing (read with PR 16; not asserted either way).
+    #[test]
+    #[ignore]
+    fn ivy_attacks_from_a_converted_pack() -> Result<()> {
+        let Some(disc) = std::env::var_os("OK_SC1_DISC") else {
+            return Ok(());
+        };
+        let root = std::env::temp_dir().join("ok_sc1_pack_test_f10");
+        let disc = ok_converter_common::disc::Disc::open_path(Path::new(&disc))?;
+        kumite_packs::soulcalibur1::convert(&disc, &ok_converter_common::io::StdFs(root.clone()), &|_| ())?;
+        let f = Fighter::load(&root, 10)?;
+        assert!(f.moves.known && f.moves.guard.is_some() && f.moves.hit.is_some() && f.moves.down.is_some(), "{:?}", f.moves);
+        assert_ne!(f.moves.stance, f.motions[0].index, "the stance comes from the table, not the first motion");
+        for b in ["a", "b", "k"] {
+            let s = f.moves.strikes.iter().find(|s| s.buttons == b).with_context(|| format!("no {b} strike"))?;
+            assert!(s.motion >= fighters::SHARED, "{b} comes from the shared bank: {s:?}");
+            assert!(f.motion(s.motion).is_some_and(|m| s.live[0] <= s.live[1] && s.live[1] < m.frames.len() as u32), "{s:?}");
+            assert!(s.damage > 0 && [6, 10, 14, 17].contains(&s.bone), "{s:?}");
+        }
+        assert_eq!(f.moves.strikes.len(), 3, "{:?}", f.moves.strikes);
+        // the snake sword's A and B land with a hand, the kick with a foot
+        for weapon in [2, 4] {
+            assert!(f.moves.strike(weapon).is_some_and(|s| [6, 10].contains(&s.bone)), "{:?}", f.moves.strikes);
+        }
+        assert!(f.moves.strike(8).is_some_and(|s| [14, 17].contains(&s.bone)), "{:?}", f.moves.strikes);
+        // (own motions only: the shared bank's throws and ring-out falls do travel that far)
+        for m in f.motions.iter().filter(|m| m.index < fighters::SHARED) {
+            assert!(m.frames.iter().all(|x| x.root.iter().all(|v| v.abs() < 8.)), "motion {} wanders off", m.index);
+        }
+        let w = guest::Guest::load(&root, 10)?.matrices();
+        let y = |b: usize| w[b].w_axis.y;
+        println!("Ivy pose {:.1} cm", (y(2) - (y(14) + y(17)) / 2.) * 100.);
         Ok(())
     }
 

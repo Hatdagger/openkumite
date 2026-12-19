@@ -68,7 +68,7 @@ pub fn needed(part: Part, input: &Path) -> u64 {
         Part::Doa2 => 1_500_000_000,
         Part::Tobal2 => 4_000_000,
         Part::Sc2 => 1_200_000_000,
-        // (HUMAN.DAT and STAGE.DAT, ~60 MB; and the disc image unpacked from an archive)
+        // (HUMAN.DAT, STAGE.DAT and CINIT.DAT; and the disc image unpacked from an archive)
         Part::Sc1 => 150_000_000,
         Part::Br1 | Part::Br2 => 1_500_000_000,
         Part::Br3 => 3_000_000_000,

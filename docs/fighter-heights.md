@@ -98,7 +98,7 @@ at or a little over their profile height from sole to crown: Seung Mina
 | `sc1` | Siegfried | 165.1 | — | 132.4 | SC1 5'5", US Dreamcast in-game Museum profile (1ST_READ.BIN); not in SC2 (Nightmare is), [PS2 manual][sc2us] |
 | `sc1` | Rock | 175.3 | — | 128.2 | SC1 5'9", US Dreamcast in-game Museum profile (1ST_READ.BIN); no SC2 profile, [PS2 manual][sc2us] |
 | `sc1` | Hwangseong | 170.2 | — | 132.0 | SC1 5'7", US Dreamcast in-game Museum profile (1ST_READ.BIN, "Hwang Sung Kyung"); not in SC2, [PS2 manual][sc2us] |
-| `sc1` | Ivy | — | 177.8 | 140.8 | SC1 not checked yet; SC2 5'10", [Fighter profiles][sc2chars] |
+| `sc1` | Ivy | 177.8 | 177.8 | 142.9 | SC1 5'10", US Dreamcast in-game Museum profile (1ST_READ.BIN); SC2 5'10", [Fighter profiles][sc2chars] |
 | `sc1` | Kilik | 167.6 | 167.6 | 122.1 | SC1 5'6", US Dreamcast in-game Museum profile (1ST_READ.BIN); SC2 5'6", [Fighter profiles][sc2chars] |
 | `sc1` | Xianghua | — | 152.4 | 120.4 | SC1 not checked yet; SC2 5'0", [Fighter profiles][sc2chars] |
 | `sc1` | Lizardman | — | — | 141.4 | SC1 not checked yet, [PS2 manual][sc2us] |

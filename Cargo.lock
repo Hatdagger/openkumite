@@ -4146,7 +4146,7 @@ dependencies = [
 [[package]]
 name = "ok_soulcalibur_dc_converter"
 version = "0.1.0"
-source = "git+https://github.com/Hatdagger/ok_soulcalibur_dc_converter?rev=c3f0bca8fdcc70c6e6c5c91da8621743a5714c01#c3f0bca8fdcc70c6e6c5c91da8621743a5714c01"
+source = "git+https://github.com/Hatdagger/ok_soulcalibur_dc_converter?rev=2ebd96747d0eb6cf003670a5e2a56e63f82095e4#2ebd96747d0eb6cf003670a5e2a56e63f82095e4"
 dependencies = [
  "anyhow",
 ]
