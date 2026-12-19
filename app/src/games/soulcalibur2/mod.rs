@@ -87,6 +87,8 @@ pub(crate) struct Game {
     name: Option<Arc<[f32]>>,
     cue: Option<usize>,
     cinema: Option<Box<cinema::Player>>,
+    /// Cross-fight Arcade's champion (`--arcade-ending SLOT:COSTUME`): back to the Game data screen once its ending is over.
+    ending_return: bool,
     reel: usize,
     track: soundtrack::Background,
 }
@@ -206,12 +208,20 @@ impl Game {
             name: None,
             cue: None,
             cinema: None,
+            ending_return: false,
             reel: 0,
             track: Default::default(),
         };
         if let Some(item) = opt("--movie").map(|v| v.parse::<usize>()).transpose()?.map(cinema::Item::Movie).or_else(|| flag("--ending").then_some(cinema::Item::Story(picks[0]))) {
             game.screen = Screen::Title;
             game.cinema = Some(cinema::Player::new(root, item)?);
+        }
+        // Cross-fight Arcade's champion: the arcade's closing movie, then the fighter's own ending
+        if let Some(v) = opt("--arcade-ending") {
+            let slot = v.split(':').next().unwrap_or_default().parse::<usize>().context("--arcade-ending SLOT:COSTUME")?;
+            game.screen = Screen::Title;
+            game.cinema = Some(cinema::Player::finale(root, slot)?);
+            game.ending_return = true;
         }
         if game.screen == Screen::Roster {
             game.roster();
@@ -736,6 +746,11 @@ impl Runtime for Play {
         }
     }
     fn redraw(&mut self) -> Result<()> {
+        if self.game.ending_return && self.game.cinema.is_none() {
+            self.game.ending_return = false;
+            self.game_data = true;
+            return Ok(());
+        }
         if let Some(movie) = &mut self.game.cinema {
             match movie.load(true) {
                 Ok(true) => self.clock = web_time::Instant::now(),

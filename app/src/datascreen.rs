@@ -30,6 +30,8 @@ pub struct Root {
     root: PathBuf,
     args: Vec<String>,
     now: Now,
+    /// The Cross-fight picker while an Arcade champion's ending plays in its own game (back to it after).
+    parked: Option<Box<crate::gamedata::cross::Menu>>,
 }
 
 enum Now {
@@ -49,7 +51,7 @@ impl Root {
     }
 
     pub fn game(root: PathBuf, args: Vec<String>, app: Session) -> Self {
-        Self { root, args, now: Now::Game(app) }
+        Self { root, args, now: Now::Game(app), parked: None }
     }
 
     /// The Game data screen first.
@@ -58,7 +60,7 @@ impl Root {
         if args.iter().any(|a| a == "--cross-fight-menu") {
             d.screen.open_cross(crate::crossover::menu(&root), &Status::default());
         }
-        Self { root, args, now: Now::Data(Box::new(d)) }
+        Self { root, args, now: Now::Data(Box::new(d)), parked: None }
     }
 
     /// From one to the other: the game asked for the screen; the screen's Play.
@@ -69,6 +71,12 @@ impl Root {
                 let resume = back.renderer.is_none();
                 let mut d = Data::new(&self.root, back.window, back.renderer);
                 d.message = back.message;
+                if let Some(menu) = self.parked.take() {
+                    // (the main game's layers again: the ending's game had its own)
+                    #[cfg(not(target_arch = "wasm32"))]
+                    packs::activate(&self.root);
+                    d.screen.open_cross(*menu, &Status::default());
+                }
                 // Drop the game and its GPU surface before recreating the launcher renderer.
                 self.now = Now::Data(Box::new(d));
                 if resume && let Now::Data(d) = &mut self.now {
@@ -84,6 +92,7 @@ impl Root {
                 d.screen.open_cross(std::mem::take(menu.as_mut()), &Status::default());
                 // (an Arcade win: the ladder's next fight, launched on the next switch)
                 d.cross = d.screen.arcade_after(winner.filter(|_| message.is_none()), challenged);
+                d.ending = d.screen.arcade_ending();
                 d.message = message;
                 self.now = Now::Data(Box::new(d));
             }
@@ -100,6 +109,30 @@ impl Root {
                         d.screen.arcade_after(None, false);
                         d.message = Some(format!("Cross-fight could not start. {e:#}"));
                         d.resumed(event_loop);
+                    }
+                }
+            }
+            // Cross-fight Arcade cleared: the champion's ending in its own game, then the picker again
+            #[cfg(not(target_arch = "wasm32"))]
+            Now::Data(d) if d.ending.is_some() && d.renderer.is_some() => {
+                let Some((title, args)) = d.ending.take() else { return };
+                let root = packs::game_root(&self.root, packs::activate_game(&self.root, title).game);
+                let menu = d.screen.take_cross();
+                let launcher = Launcher { event_loop, window: &mut d.window, renderer: &mut d.renderer, gamepads: &mut d.screen.gamepads };
+                match Session::start(title, root, &args, Some(launcher)) {
+                    Ok(Some(app)) => {
+                        self.parked = Some(Box::new(menu));
+                        self.now = Now::Game(app);
+                    }
+                    other => {
+                        if let Err(e) = other {
+                            log::warn!("arcade ending: {e:#}");
+                        }
+                        packs::activate(&self.root);
+                        d.screen.open_cross(menu, &Status::default());
+                        if d.renderer.is_none() {
+                            d.resumed(event_loop);
+                        }
                     }
                 }
             }
@@ -202,6 +235,8 @@ struct Data {
     /// Start the game.
     play: bool,
     cross: Option<Vec<String>>,
+    /// Cross-fight Arcade's champion's ending to play: its game and command line.
+    ending: Option<(kumite_catalog::Game, Vec<String>)>,
     /// The window closed during a job: it is cancelled, the program ends when it has stopped.
     quit_after: bool,
 }
@@ -239,6 +274,7 @@ impl Data {
             message: None,
             play: false,
             cross: None,
+            ending: None,
             quit_after: false,
         }
     }

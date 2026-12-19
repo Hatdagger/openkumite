@@ -41,7 +41,7 @@ fn android_main(android: AndroidApp) {
     let _ = std::fs::remove_dir_all(files.join("assets.part"));
     let _ = std::fs::remove_dir_all(files.join("import.part"));
     crate::update::cleanup();
-    let mut root = Root { now: Now::Data(Box::new(Data::new(&files, None, None))), android: android.clone(), suspended: true, files };
+    let mut root = Root { now: Now::Data(Box::new(Data::new(&files, None, None))), android: android.clone(), suspended: true, files, parked: None };
     let data = root.files.join("assets");
     let state = crate::packs::activate(&data);
     if state.ready() {
@@ -152,6 +152,8 @@ struct Root {
     /// The app's external files folder: assets/ (and assets.part/ while a copy goes).
     files: PathBuf,
     now: Now,
+    /// The Cross-fight picker while an Arcade champion's ending plays in its own game (back to it after).
+    parked: Option<Box<crate::gamedata::cross::Menu>>,
 }
 
 enum Now {
@@ -178,6 +180,12 @@ impl Root {
                 if let Some(message) = back.message {
                     d.set_message(message);
                 }
+                if let Some(menu) = self.parked.take() {
+                    // (the main game's layers again: the ending's game had its own)
+                    crate::packs::activate(&self.files.join("assets"));
+                    let status = d.jobs.status(CAN);
+                    d.screen.open_cross(*menu, &status);
+                }
                 // Drop the game and its GPU surface before recreating the launcher renderer.
                 self.now = Now::Data(Box::new(d));
                 if resume && let Now::Data(d) = &mut self.now {
@@ -193,6 +201,7 @@ impl Root {
                 d.screen.open_cross(std::mem::take(menu.as_mut()), &d.jobs.status(CAN));
                 // (an Arcade win: the ladder's next fight, launched on the next switch)
                 d.cross = d.screen.arcade_after(winner.filter(|_| message.is_none()), challenged);
+                d.ending = d.screen.arcade_ending();
                 d.jobs.message = message;
                 self.now = Now::Data(Box::new(d));
             }
@@ -205,6 +214,31 @@ impl Root {
                         d.screen.arcade_after(None, false);
                         d.set_message(format!("Cross-fight could not start. {e:#}"));
                         d.resumed(event_loop);
+                    }
+                }
+            }
+            // Cross-fight Arcade cleared: the champion's ending in its own game, then the picker again
+            Now::Data(d) if d.ending.is_some() && d.renderer.is_some() && !d.suspended => {
+                let Some((title, args)) = d.ending.take() else { return };
+                let data = self.files.join("assets");
+                let root = crate::packs::game_root(&data, crate::packs::activate_game(&data, title).game);
+                let menu = d.screen.take_cross();
+                let launcher = Launcher { event_loop, window: &mut d.window, renderer: &mut d.renderer, gamepads: &mut d.screen.gamepads };
+                match Session::start(title, root, &args, Some(launcher)) {
+                    Ok(Some(app)) => {
+                        self.parked = Some(Box::new(menu));
+                        self.now = Now::Game(app);
+                    }
+                    other => {
+                        if let Err(e) = other {
+                            log::warn!("arcade ending: {e:#}");
+                        }
+                        crate::packs::activate(&data);
+                        let status = d.jobs.status(CAN);
+                        d.screen.open_cross(menu, &status);
+                        if d.renderer.is_none() {
+                            d.resumed(event_loop);
+                        }
                     }
                 }
             }
@@ -307,6 +341,8 @@ struct Data {
     /// Start the game (the data converted, or the player back to it).
     play: bool,
     cross: Option<Vec<String>>,
+    /// Cross-fight Arcade's champion's ending to play: its game and command line.
+    ending: Option<(kumite_catalog::Game, Vec<String>)>,
 }
 
 /// The copy as the activity tells it.
@@ -330,7 +366,7 @@ const CAN: Abilities = Abilities { quit: false, folders: true, copy: false, drop
 impl Data {
     fn new(files: &Path, window: Option<Arc<Window>>, renderer: Option<Renderer>) -> Self {
         let egui = renderer.as_ref().map(|r| EguiLayer::new(r.device(), r.overlay_format(), window.as_deref()));
-        Self { window, renderer, egui, suspended: false, jobs: Jobs::new(&files.join("assets")), screen: Screen::new(), picking: None, play: false, cross: None }
+        Self { window, renderer, egui, suspended: false, jobs: Jobs::new(&files.join("assets")), screen: Screen::new(), picking: None, play: false, cross: None, ending: None }
     }
 
     fn set_message(&mut self, m: String) {

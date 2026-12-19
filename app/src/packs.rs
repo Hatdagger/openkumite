@@ -162,7 +162,12 @@ fn ttt_layers(root: &Path, state: &State) -> Vec<PathBuf> {
 
 /// The game reads the main game's layers from now on (Tekken 3: none while the packs are not installed).
 pub fn activate(root: &Path) -> State {
-    let state = State::of(root, game());
+    activate_game(root, game())
+}
+
+/// [`activate`] for `game` rather than the main game (Cross-fight Arcade's ending: the champion's own game).
+pub fn activate_game(root: &Path, game: Game) -> State {
+    let state = State::of(root, game);
     let layers = match state.game {
         Game::T3 if state.inventory.installed => layers(root, &state),
         Game::T3 => Vec::new(),
