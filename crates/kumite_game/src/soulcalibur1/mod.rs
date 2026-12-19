@@ -99,4 +99,32 @@ mod tests {
         println!("Seung Mina pose {:.1} cm", (y(2) - (y(14) + y(17)) / 2.) * 100.);
         Ok(())
     }
+
+    /// Mitsurugi (group 0) from your own disc: `OK_SC1_DISC=/path/disc.cdi cargo test -p kumite_game -- --ignored`.
+    /// His walk motions use the second motion packing, which is not read yet, so he walks in his stance.
+    #[test]
+    #[ignore]
+    fn mitsurugi_attacks_from_a_converted_pack() -> Result<()> {
+        let Some(disc) = std::env::var_os("OK_SC1_DISC") else {
+            return Ok(());
+        };
+        let root = std::env::temp_dir().join("ok_sc1_pack_test_f00");
+        let disc = ok_converter_common::disc::Disc::open_path(Path::new(&disc))?;
+        kumite_packs::soulcalibur1::convert(&disc, &ok_converter_common::io::StdFs(root.clone()), &|_| ())?;
+        let f = Fighter::load(&root, 0)?;
+        assert!(f.moves.known && f.moves.guard.is_some() && f.moves.hit.is_some() && f.moves.down.is_some(), "{:?}", f.moves);
+        assert_ne!(f.moves.stance, f.motions[0].index, "the stance comes from the table, not the first motion");
+        for b in ["a", "b", "k", "a+b", "b+k", "a+k"] {
+            let s = f.moves.strikes.iter().find(|s| s.buttons == b).with_context(|| format!("no {b} strike"))?;
+            assert!(f.motion(s.motion).is_some_and(|m| s.live[0] <= s.live[1] && s.live[1] < m.frames.len() as u32), "{s:?}");
+            assert!(s.damage > 0 && [6, 10, 14, 17].contains(&s.bone), "{s:?}");
+        }
+        // kicks hit with a foot, sword strikes with a hand
+        assert!(f.moves.strike(8).is_some_and(|s| [14, 17].contains(&s.bone)));
+        assert!(f.moves.strike(2).is_some_and(|s| [6, 10].contains(&s.bone)));
+        let w = guest::Guest::load(&root, 0)?.matrices();
+        let y = |b: usize| w[b].w_axis.y;
+        println!("Mitsurugi pose {:.1} cm", (y(2) - (y(14) + y(17)) / 2.) * 100.);
+        Ok(())
+    }
 }
