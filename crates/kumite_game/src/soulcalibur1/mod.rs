@@ -302,7 +302,7 @@ mod tests {
             assert!(f.motion(s.motion).is_some_and(|m| s.live[0] <= s.live[1] && s.live[1] < m.frames.len() as u32), "{s:?}");
             assert!(s.damage > 0 && [6, 10, 14, 17].contains(&s.bone), "{s:?}");
         }
-        assert_eq!(f.moves.strikes.len(), 3, "{:?}", f.moves.strikes);
+        assert_eq!(f.moves.strikes.len(), 5, "his A+B and A+K need the alternate flag (read since the move-conditions change): {:?}", f.moves.strikes);
         // the kick hits with a foot, the Chinese blade with a hand
         assert!(f.moves.strike(8).is_some_and(|s| [14, 17].contains(&s.bone)));
         assert!(f.moves.strike(2).is_some_and(|s| [6, 10].contains(&s.bone)));
@@ -453,7 +453,7 @@ mod tests {
             assert!(f.motion(s.motion).is_some_and(|m| s.live[0] <= s.live[1] && s.live[1] < m.frames.len() as u32), "{s:?}");
             assert!(s.damage > 0 && [6, 10, 14, 17].contains(&s.bone), "{s:?}");
         }
-        assert_eq!(f.moves.strikes.len(), 3, "{:?}", f.moves.strikes);
+        assert_eq!(f.moves.strikes.len(), 4, "her A+B needs the alternate flag (read since the move-conditions change): {:?}", f.moves.strikes);
         // the kick hits with a foot, her sword strikes with a hand
         for s in &f.moves.strikes {
             assert_eq!([14, 17].contains(&s.bone), s.buttons == "k", "{s:?}");
