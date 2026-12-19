@@ -208,7 +208,7 @@ struct Data {
 
 /// What the desktops can do on the Game data screen.
 #[cfg(not(target_arch = "wasm32"))]
-const CAN: Abilities = Abilities { quit: true, folders: false, copy: true, drop: true, import: None, import_folder: None };
+const CAN: Abilities = Abilities { quit: true, folders: false, copy: true, drop: true, import: None, import_folder: None, install_all: true };
 
 impl Data {
     fn new(root: &Path, window: Option<Arc<Window>>, renderer: Option<Renderer>) -> Self {
@@ -385,6 +385,12 @@ impl Data {
                 Some(Command::Pick(part)) => {
                     if let Some(path) = choose(part) {
                         self.host.convert(part, path, None);
+                    }
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                Some(Command::InstallAll) if !self.host.busy() => {
+                    if let Some(dir) = rfd::FileDialog::new().set_title("Install all: the folder that holds your games' disc images").pick_folder() {
+                        self.host.scan(dir, None);
                     }
                 }
                 #[cfg(not(target_arch = "wasm32"))]

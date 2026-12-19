@@ -44,8 +44,9 @@ public class OpenKumiteActivity extends NativeActivity {
     public volatile String importError;
 
     /** What pick() picks: a converted folder (manifest.json), a .zip, the folder of a disc image (its
-     *  files: DISC_FILES), the Half-Life folder (its levels and textures: .bsp, .wad). */
-    public static final int CONVERTED = 0, ZIP = 1, DISC = 2, GAME = 3;
+     *  files: DISC_FILES), the Half-Life folder (its levels and textures: .bsp, .wad), a folder of games for Install
+     *  all (every disc image's files in it and its sub-folders). */
+    public static final int CONVERTED = 0, ZIP = 1, DISC = 2, GAME = 3, ALL = 4;
     /** A disc image's files, in every format the converters read (ok_converter_common's disc module). */
     private static final String[] DISC_FILES = {".cue", ".bin", ".iso", ".chd", ".ccd", ".img", ".mds", ".mdf", ".ecm", ".pbp", ".wav",
         ".zip", ".7z", ".tar", ".gz", ".tgz", ".xz", ".txz", ".zst", ".tzst"};
@@ -160,6 +161,7 @@ public class OpenKumiteActivity extends NativeActivity {
         for (Object[] f : all) {
             String p = ((String) f[1]).toLowerCase(java.util.Locale.ROOT);
             boolean wanted = what == DISC ? !p.contains("/") && isDiscFile(p)
+                : what == ALL ? isDiscFile(p)
                 : what == GAME ? p.endsWith(".bsp") || p.endsWith(".wad") : true;
             if (wanted && ((String) f[1]).startsWith(base)) {
                 files.add(f);
@@ -167,7 +169,8 @@ public class OpenKumiteActivity extends NativeActivity {
             }
         }
         if (files.isEmpty()) {
-            throw new IOException(what == DISC ? "That folder has no disc image in it (.cue, .bin, .chd, .iso, .ccd, .mds, .ecm, .pbp, or a .zip or .7z of it). Choose the folder that holds the disc image's files."
+            throw new IOException(what == ALL ? "That folder has no disc images in it or in its folders (.cue, .bin, .chd, .iso, .ccd, .mds, .ecm, .pbp, or a .zip or .7z of one). Choose the folder that holds your games."
+                : what == DISC ? "That folder has no disc image in it (.cue, .bin, .chd, .iso, .ccd, .mds, .ecm, .pbp, or a .zip or .7z of it). Choose the folder that holds the disc image's files."
                 : "That folder has no levels (.bsp). Choose the Half-Life folder, with cstrike/ and valve/.");
         }
         File dir = out.getParentFile();
