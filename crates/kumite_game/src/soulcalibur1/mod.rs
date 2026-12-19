@@ -30,6 +30,24 @@ pub fn costume(root: &Path, group: usize, slot: usize) -> Result<fighters::Costu
     costume_in(&human, group, slot)
 }
 
+/// Fighter `group`'s weapon: the first of `HUMAN.DAT`'s weapon slots that holds one (`None`: it has none).
+pub fn weapon(root: &Path, group: usize) -> Result<Option<fighters::Costume>> {
+    let human = kumite_fs::read(&root.join(DIR).join("HUMAN.DAT")).context("Missing Soulcalibur HUMAN.DAT")?;
+    let entries = ok_soulcalibur_dc_converter::olnk::entries(&human)?;
+    for slot in fighters::WEAPONS {
+        match entries.get(group * fighters::SLOTS + slot) {
+            Some(pkg) if !pkg.is_empty() => return fighters::weapon(pkg, group, slot).map(Some),
+            _ => {}
+        }
+    }
+    Ok(None)
+}
+
+/// The hand bone that holds each top-level piece of a weapon, in the order the weapon's root bones come: the
+/// first piece in hand 6 (the hand that swings A and B in the move tables), the next in hand 10 (Sophitia's
+/// shield, Taki's second blade, Maxi's other stick). Matched by eye against the stances; not read from the game.
+pub const HANDS: [usize; 2] = [6, 10];
+
 fn costume_in(human: &[u8], group: usize, slot: usize) -> Result<fighters::Costume> {
     anyhow::ensure!(slot < 4, "Soulcalibur costume {slot} out of range");
     let entries = ok_soulcalibur_dc_converter::olnk::entries(human)?;
