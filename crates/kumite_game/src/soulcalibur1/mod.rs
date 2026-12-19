@@ -6,6 +6,7 @@
 //! from the disc; without one the fighter stands in its first motion and cannot attack. Nothing here names a
 //! fighter's moves.
 pub mod borrow;
+pub mod common;
 pub mod guest;
 pub mod moves;
 pub mod rig;

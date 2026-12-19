@@ -37,6 +37,8 @@ enum Voice {
     Tekken(Box<tekken::sound::SoundData>),
     Doa(doa2play::Sounds),
     Soul(sc2::voices::Announcer),
+    /// Soulcalibur's (Dreamcast) bank, each sample at 48 kHz stereo.
+    Soul1(Vec<Arc<[f32]>>),
 }
 
 enum Line {
@@ -83,6 +85,26 @@ impl Voice {
                     Call::Draw => vec![26],
                 };
                 s.line(&ids).map(Line::Pcm)
+            }
+            // Soulcalibur's (Dreamcast) bank: ROUND then the number, or FINAL ROUND.
+            Self::Soul1(s) => {
+                use kumite_game::soulcalibur1::common::line;
+                let ids = match call {
+                    Call::Ready { last: true, .. } => vec![line::FINAL_ROUND],
+                    Call::Ready { round, .. } => vec![line::ROUND, (round as usize).clamp(1, 10)],
+                    Call::Fight => vec![line::FIGHT],
+                    Call::End(Announcement::DoubleKo) => vec![line::DOUBLE_KO],
+                    Call::End(Announcement::TimeUp) => vec![line::TIME_UP],
+                    Call::End(Announcement::Perfect) => vec![line::PERFECT],
+                    Call::End(_) => vec![line::KO],
+                    Call::RingOut => vec![line::RING_OUT],
+                    Call::Draw => vec![line::DRAW],
+                };
+                let mut out = Vec::new();
+                for id in ids {
+                    out.extend_from_slice(s.get(id)?);
+                }
+                Some(Line::Pcm(out.into()))
             }
         }
     }
@@ -132,9 +154,7 @@ pub(super) struct Announcers {
     /// The voice for pre-round calls and for result calls.
     pre: Option<Voice>,
     post: Option<Voice>,
-    #[cfg(not(target_arch = "wasm32"))]
     pub pre_title: Option<Title>,
-    #[cfg(not(target_arch = "wasm32"))]
     pub post_title: Option<Title>,
 }
 
@@ -149,8 +169,31 @@ fn load(root: &Path, title: Title) -> Option<Voice> {
             let a = sc2::voices::Announcer::load(&load::assets(root, Title::Sc2));
             a.line(&[14]).is_some().then_some(Voice::Soul(a))
         }
+        Title::Sc1 => soul1(&load::assets(root, Title::Sc1)).map(Voice::Soul1),
         _ => None,
     }
+}
+
+/// Soulcalibur's (Dreamcast) announcer samples as 48 kHz stereo, None without the pack.
+fn soul1(dir: &Path) -> Option<Vec<Arc<[f32]>>> {
+    use kumite_game::soulcalibur1::common;
+    let bank = common::announcer(&common::cinit(dir).ok()?).map_err(|e| log::warn!("Soulcalibur announcer: {e:#}")).ok()?;
+    (bank.len() > common::line::ROUND).then(|| bank.iter().map(|s| stereo48(&s.pcm, s.rate)).collect())
+}
+
+/// 16-bit mono at `rate` Hz to 48 kHz interleaved stereo (linear), at the level the other announcers play.
+fn stereo48(pcm: &[i16], rate: u32) -> Arc<[f32]> {
+    let rate = u64::from(rate.max(1));
+    let n = pcm.len() as u64 * 48000 / rate;
+    (0..n)
+        .flat_map(|j| {
+            let pos = j * rate;
+            let i = (pos / 48000) as usize;
+            let a = f32::from(pcm[i]);
+            let b = f32::from(*pcm.get(i + 1).unwrap_or(&pcm[i]));
+            [(a + (b - a) * (pos % 48000) as f32 / 48000.) / 48000.; 2]
+        })
+        .collect()
 }
 
 /// `--announcer-calls GAME` and `--announcer-results GAME` lock one game's
@@ -169,14 +212,7 @@ impl Announcers {
         let pre = pick(lock(args, "--announcer-calls")?);
         let post = pick(lock(args, "--announcer-results")?);
         log::info!("crossover announcer: calls {:?}, results {:?}", pre.as_ref().map(|p| p.0), post.as_ref().map(|p| p.0));
-        Ok(Self {
-            #[cfg(not(target_arch = "wasm32"))]
-            pre_title: pre.as_ref().map(|p| p.0),
-            #[cfg(not(target_arch = "wasm32"))]
-            post_title: post.as_ref().map(|p| p.0),
-            pre: pre.map(|p| p.1),
-            post: post.map(|p| p.1),
-        })
+        Ok(Self { pre_title: pre.as_ref().map(|p| p.0), post_title: post.as_ref().map(|p| p.0), pre: pre.map(|p| p.1), post: post.map(|p| p.1) })
     }
 
     /// Say `call`, cutting off any call still playing. True when it spoke.
@@ -221,6 +257,17 @@ mod tests {
         let set = Set { streak: [0, 1], last: None };
         assert_eq!(order([Title::Doa2, Title::Sc2], set, None, Title::T4), [Title::Sc2, Title::Doa2, Title::T4, Title::T3, Title::Ttt]);
         assert_eq!(order([Title::Doa2, Title::Sc2], set, Some(Title::T3), Title::T3)[..3], [Title::T3, Title::Sc2, Title::Doa2]);
+    }
+
+    #[test]
+    fn soulcalibur_calls_join_round_and_number() {
+        let bank: Vec<Arc<[f32]>> = (0..30).map(|i| Arc::from(vec![i as f32; 2])).collect();
+        let v = Voice::Soul1(bank);
+        let Some(Line::Pcm(p)) = v.line(Call::Ready { round: 2, last: false }) else { panic!() };
+        assert_eq!(&p[..], &[25., 25., 2., 2.]);
+        let Some(Line::Pcm(p)) = v.line(Call::RingOut) else { panic!() };
+        assert_eq!(&p[..], &[19., 19.]);
+        assert_eq!(stereo48(&[0, 100], 24000).len(), 8);
     }
 
     #[test]

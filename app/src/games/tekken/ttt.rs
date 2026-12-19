@@ -5327,6 +5327,12 @@ pub fn cross_side(painter: &egui::Painter, v: &View, art: &Art, d: &Data, i: usi
     }
 }
 
+/// Cross-fight: one of Tekken Tag's round banners (`ready`, `round` with its number, `ko`, `time_up`, `perfect`,
+/// `double_ko`, `draw`).
+pub fn cross_banner(painter: &egui::Painter, v: &View, art: &Art, d: &Data, key: &str, n: u32) {
+    banner(painter, v, art, d, key, n);
+}
+
 /// Cross-fight: Tekken Tag's timer (`secs` left; None: INFINITY).
 pub fn cross_timer(painter: &egui::Painter, v: &View, art: &Art, d: &Data, secs: Option<u32>) {
     timer(painter, v, art, &d.raw["hud"], secs);

@@ -71,7 +71,7 @@ impl Default for Rules {
     }
 }
 /// The games whose announcer Cross-fight can play, in the menu's order.
-pub(super) const ANNOUNCERS: [kumite_catalog::Part; 4] = [kumite_catalog::Part::T3, kumite_catalog::Part::Ttt, kumite_catalog::Part::Doa2, kumite_catalog::Part::Sc2];
+pub(super) const ANNOUNCERS: [kumite_catalog::Part; 5] = [kumite_catalog::Part::T3, kumite_catalog::Part::Ttt, kumite_catalog::Part::Doa2, kumite_catalog::Part::Sc2, kumite_catalog::Part::Sc1];
 /// The next announcer lock: AUTO, then each game in turn.
 pub(super) fn next_announcer(now: Option<kumite_catalog::Part>) -> Option<kumite_catalog::Part> {
     match now.and_then(|p| ANNOUNCERS.iter().position(|&a| a == p)) {
@@ -87,6 +87,7 @@ pub(super) fn announcer_label(p: Option<kumite_catalog::Part>) -> &'static str {
         Some(Part::Ttt) => "TEKKEN TAG",
         Some(Part::Doa2) => "DOA2",
         Some(Part::Sc2) => "SOULCALIBUR II",
+        Some(Part::Sc1) => "SOULCALIBUR",
         Some(_) => "AUTO",
     }
 }
