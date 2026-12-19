@@ -6,6 +6,9 @@ use std::{collections::HashMap, path::Path};
 #[derive(Default)]
 pub(super) struct Art {
     pub preview: Option<Box<crate::crossover::Preview>>,
+    /// The two fighters' victory poses behind the portrait boxes (2P), and the picks that could not load.
+    pub showcase: Option<Box<crate::crossover::Showcase>>,
+    pub failed: Vec<String>,
     cache: HashMap<String, Option<TextureHandle>>,
     versus: Option<Vec<u8>>,
 }

@@ -11,18 +11,18 @@ pub(super) fn t4_spawn(root: &Path, stage: usize) -> Result<Option<[Vec3; 2]>> {
     let entry = ttt::t4_entry(root, stage).context("missing arena metadata")?;
     Ok(ttt::t4_area(root, stage, entry["start"].as_u64().unwrap_or(0) as usize).map(|p| [Vec3::new(p[0], 0., p[1]) / 1000., Vec3::new(p[2], 0., p[3]) / 1000.]))
 }
-struct Loader<'a> {
-    root: &'a Path,
-    renderer: &'a Renderer,
-    vf_stage: Option<&'a str>,
-    floor: Option<Arc<kumite_sim::Floor>>,
-    floor_y: f32,
-    br3: bool,
-    cage: bool,
-    audio: bool,
+pub(super) struct Loader<'a> {
+    pub root: &'a Path,
+    pub renderer: &'a Renderer,
+    pub vf_stage: Option<&'a str>,
+    pub floor: Option<Arc<kumite_sim::Floor>>,
+    pub floor_y: f32,
+    pub br3: bool,
+    pub cage: bool,
+    pub audio: bool,
 }
 impl Loader<'_> {
-    fn player(&self, choice: &Choice, ai: bool) -> Result<(Fighter, Body, String)> {
+    pub(super) fn player(&self, choice: &Choice, ai: bool) -> Result<(Fighter, Body, String)> {
         let renderer = self.renderer;
         let root = self.root;
         let title = choice.title;

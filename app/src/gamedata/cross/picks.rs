@@ -129,6 +129,8 @@ pub(super) struct Picker {
     pub art: art::Art,
     pub fx: feedback::Feedback,
     pub lanes: Vec<(Rect, usize)>,
+    /// Where the two portrait boxes are (2P), for the fighters drawn behind them.
+    pub boxes: Option<crate::crossover::Boxes>,
     pressed: HashMap<Option<u64>, Press>,
     repeat: [Option<(Op, Instant)>; MAX],
     history: [HashMap<usize, usize>; MAX],
@@ -1080,6 +1082,43 @@ mod mock_shots {
                 });
                 screen.render(&mut r, &mut frame, &commands)?;
                 drop(frame);
+            }
+            crate::write_png(&dir.join(format!("{name}.png")), &r.capture()?)?;
+        }
+        Ok(())
+    }
+    /// The 2P picker over real fighters from OPENKUMITE_ASSETS (padded with a mock roster to make two games).
+    #[test]
+    #[ignore = "needs converted packs and a GPU"]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    fn render_live_picker() -> anyhow::Result<()> {
+        let root = PathBuf::from(std::env::var_os("OPENKUMITE_ASSETS").unwrap());
+        let dir = PathBuf::from(std::env::var_os("OK_PICKER_SHOTS").unwrap_or_else(|| "target/picker".into()));
+        std::fs::create_dir_all(&dir)?;
+        let mut m = crate::crossover::menu(&root);
+        let mut extra = mock();
+        m.games.append(&mut extra.games);
+        if m.stages.is_empty() {
+            m.stages = extra.stages;
+        }
+        m.seats[0] = Seat { game: 0, fighter: 1, ..Default::default() };
+        m.seats[1] = Seat { game: 0, fighter: 3, ..Default::default() };
+        let mut screen = Screen::new();
+        let status = Status::default();
+        screen.open_cross(m, &status);
+        let mut r = kumite_render::Renderer::headless(1440, 900)?;
+        let mut egui = crate::debug::EguiLayer::new(r.device(), r.overlay_format(), None);
+        crate::gamedata::install_fonts(&egui.ctx);
+        for (name, ready) in [("live", false), ("live_ready", true)] {
+            screen.cross.picker.ready = [ready, ready, false, false];
+            for _ in 0..40 {
+                let mut commands = Vec::new();
+                let mut frame = egui.run(None, r.size(), |ctx| {
+                    commands = screen.frame(ctx, &status);
+                });
+                screen.render(&mut r, &mut frame, &commands)?;
+                drop(frame);
+                std::thread::sleep(std::time::Duration::from_millis(16));
             }
             crate::write_png(&dir.join(format!("{name}.png")), &r.capture()?)?;
         }

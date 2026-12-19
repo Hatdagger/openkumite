@@ -200,8 +200,14 @@ impl Menu {
         let right = duo && i == 1;
         let wide = duo && r.aspect_ratio() > 1.18;
         let base = color.gamma_multiply(0.47);
-        c.fill(r, INK);
-        c.shade(r, base, color.gamma_multiply(0.14));
+        // (the fighter in 3D shows through: only a tint over it)
+        let live = self.picker.art.showcase.as_ref().is_some_and(|sh| sh.shows(i, self.pick(i)));
+        if live {
+            c.shade(r, base.gamma_multiply(0.35), Color32::TRANSPARENT);
+        } else {
+            c.fill(r, INK);
+            c.shade(r, base, color.gamma_multiply(0.14));
+        }
         for n in 0..3 {
             let x = r.left() + r.width() * (0.44 + 0.12 * n as f32);
             c.p.line_segment([pos2(x, r.bottom()), pos2(x + 0.24 * r.width(), r.top())], Stroke::new(0.045 * r.width(), Color32::from_white_alpha(10)));
@@ -212,7 +218,7 @@ impl Menu {
             Game::Br3 => [1, 4, 6, 7, 8, 9].contains(&s.fighter),
             _ => false,
         } ^ (i % 2 == 1);
-        if let Some(tex) = self.portrait(c, s.game, s.fighter, s.costume > 0) {
+        if let Some(tex) = self.portrait(c, s.game, s.fighter, s.costume > 0).filter(|_| !live) {
             let image = if wide { rect(r, if right { 0. } else { 0.38 }, 0., 0.62, 1.) } else { r };
             c.image(&tex, image, flip, wide || title == Game::Doa2);
         }
@@ -292,7 +298,7 @@ impl Menu {
         let pages = total.div_ceil(per);
         let pg = which / per;
         if let Some(g) = list {
-            c.text(top, &short(self.games[g].game).to_string(), LIGHT, top.height() * 0.7, Align2::CENTER_CENTER);
+            c.text(top, short(self.games[g].game), LIGHT, top.height() * 0.7, Align2::CENTER_CENTER);
             c.text(line, "CHOOSE A GAME", DIM, -line.height() * 0.62, Align2::CENTER_CENTER);
         } else {
             let title = self.games[s.game].game;
@@ -526,15 +532,22 @@ impl Menu {
             self.stages(&mut c, rect(body, 0., h, 1., 1. - h))
         } else {
             let layout = Layout::new(r, n);
+            let mut boxes = [[0.0; 3]; 2];
             for i in 0..n {
                 if !self.picker.ready[i] {
                     self.picker.lanes.push((layout.strips[i], i));
                 }
                 let card = layout.heroes[i].shrink(2. * c.unit);
+                if n == 2 {
+                    let at = |p: Pos2| [(p.x - r.left()) / r.width(), (p.y - r.top()) / r.height()];
+                    let [x, y] = at(card.center());
+                    boxes[i] = [x, y, card.height() / r.height()];
+                }
                 self.hero(&mut c, card, i);
                 self.lane(&mut c, layout.strips[i], i, layout.rows[i]);
                 c.border(layout.strips[i], EDGE, 1.);
             }
+            self.picker.boxes = (n == 2).then_some(boxes);
             if n == 2 {
                 let mid = layout.heroes[0].right_center();
                 let vs = Rect::from_center_size(mid + vec2(0., -layout.heroes[0].height() * 0.12), vec2(layout.heroes[0].width() * 0.3, layout.heroes[0].height() * 0.1));

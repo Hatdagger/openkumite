@@ -473,6 +473,7 @@ impl Screen {
         // just settled, so avoid loading the same arena twice on this frame.
         if commands.iter().any(|c| matches!(c, Command::PlayCross(_))) {
             self.cross.picker.art.preview = None;
+            self.cross.picker.art.showcase = None;
             return Ok(());
         }
         if self.visual_cross()
@@ -483,6 +484,18 @@ impl Screen {
             return crate::crossover::Preview::show(&mut self.cross.picker.art.preview, r, ui, root, id, self.cross.picker.fx.still);
         }
         self.cross.picker.art.preview = None;
+        let m = &mut self.cross;
+        if self.page == Page::Cross
+            && m.show_picker()
+            && m.picker.phase == Phase::Fighters
+            && m.picker.settings.is_none()
+            && let (Some(root), Some(boxes)) = (m.picker.root.clone(), m.picker.boxes.filter(|_| m.count() == 2))
+        {
+            let keys = [m.pick(0).to_owned(), m.pick(1).to_owned()];
+            let locked = [m.picker.ready[0], m.picker.ready[1]];
+            let art = &mut m.picker.art;
+            return crate::crossover::Showcase::show(&mut art.showcase, &mut art.failed, r, ui, &root, keys.each_ref().map(String::as_str), locked, &boxes, m.picker.fx.still);
+        }
         let cam = kumite_render::Camera::new(glam::Vec3::Z, glam::Vec3::ZERO, 1.);
         r.render_with(&cam, &[], &[], &[], None, &[], Some(ui))?;
         Ok(())
