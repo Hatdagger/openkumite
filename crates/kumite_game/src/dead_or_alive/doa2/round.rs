@@ -776,7 +776,7 @@ pub fn start(m: &Match, c: &Common, g: &Ground) -> Fight {
     f.cam.x2a84 = 0xFF;
     // the CPUs at the options' NORMAL ([64E520] 1; VS: [64E4D5] = 0x4F05D8[6 x [64E520] + [64E4CC]] = 1); one human
     // against the CPU: [64E4E0] 0 (0x2829A8, before the first frame). Both CPU (our WATCH): [64E4E0] stays 1 (the
-    // game's 0x282E68 would make it 4, a demo whose rounds never end)
+    // game's 0x282E68 would make it 4, a demo whose rounds never end), both at the hardest (doa2::cpu::HARDEST_*)
     if m.cpu != [false; 2] {
         for (s, &cpu) in f.sides.iter_mut().zip(&m.cpu) {
             s.b0 = u8::from(!cpu);
@@ -784,6 +784,8 @@ pub fn start(m: &Match, c: &Common, g: &Ground) -> Fight {
         (f.e520, f.e4d5) = (1, 1);
         if m.cpu != [true; 2] {
             f.e4e0 = 0;
+        } else {
+            (f.e520, f.e4d5) = (doa2::cpu::HARDEST_DIFFICULTY, doa2::cpu::HARDEST_LEVEL);
         }
     }
     f

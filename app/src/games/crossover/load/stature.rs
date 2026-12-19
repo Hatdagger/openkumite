@@ -51,7 +51,7 @@ fn height_sources_cover_every_title() -> Result<()> {
 fn crossover_roster_stature() -> Result<()> {
     let root = PathBuf::from(std::env::var_os("OPENKUMITE_ASSETS").context("OPENKUMITE_ASSETS")?);
     let renderer = Renderer::headless(320, 180)?;
-    let loader = Loader { root: &root, renderer: &renderer, vf_stage: None, floor: None, floor_y: 0., br3: false, cage: false, audio: false };
+    let loader = Loader { root: &root, renderer: &renderer, vf_stage: None, floor: None, floor_y: 0., br3: false, cage: false, audio: false, hardest: false };
     let menu = super::super::menu(&root);
     assert_eq!(menu.games.len(), kumite_game::crossover::registry::titles().count());
     let mut profiles = read_profiles()?;

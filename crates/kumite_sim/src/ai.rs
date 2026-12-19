@@ -533,6 +533,13 @@ impl AiData {
         d.and_then(|p| p.get(level.min(p.len().saturating_sub(1)))).unwrap_or_else(|| NONE.get_or_init(Profile::default))
     }
 
+    /// The hardest CPU (`Ai::new`'s difficulty and level): the table's last row (Tekken 3: 2 and 9; Tekken Tag: 4
+    /// and 7), the one a match of CPUs alone plays at.
+    pub fn hardest(&self) -> (usize, usize) {
+        let (d, l) = self.top();
+        (d.max(0) as usize, l.max(0) as usize)
+    }
+
     /// The highest difficulty and level (Tekken 3: 2 and 9; Tekken Tag: 4 and 7).
     fn top(&self) -> (i32, i32) {
         (self.profiles.len() as i32 - 1, self.profiles.first().map_or(0, |p| p.len() as i32 - 1))

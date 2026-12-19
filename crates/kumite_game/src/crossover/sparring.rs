@@ -561,10 +561,12 @@ impl Default for Sparring {
 }
 
 impl Sparring {
-    pub fn enable_tag_followups(&mut self, data: Arc<AiData>, seed: u32) {
+    /// `hardest`: a match of CPUs alone, the Tag CPU at its table's last difficulty and level (else 2 and 7).
+    pub fn enable_tag_followups(&mut self, data: Arc<AiData>, seed: u32, hardest: bool) {
         let rng = data.rng(0x2545_F491, seed);
         if rng.low {
-            self.tag = Some(TagCpu { data, ai: Ai::new(2, 7, 0), rng });
+            let (difficulty, level) = if hardest { data.hardest() } else { (2, 7) };
+            self.tag = Some(TagCpu { data, ai: Ai::new(difficulty, level, 0), rng });
         }
     }
 

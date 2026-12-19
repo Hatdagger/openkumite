@@ -196,6 +196,14 @@ impl Cross {
         Ok(x)
     }
 
+    /// The CPU at the game's hardest: the options' VERY HARD ([64E520] 3) at the top level ([64E4D5] 7, the
+    /// level tables' last: 0x80 >> level, 7 - level), for a match of CPUs alone. Kept by every round's restart.
+    pub fn hardest_cpu(&mut self) {
+        for f in [&mut self.start, &mut self.f] {
+            (f.e520, f.e4d5) = (doa2::cpu::HARDEST_DIFFICULTY, doa2::cpu::HARDEST_LEVEL);
+        }
+    }
+
     fn a(&mut self) -> Ac<'_> {
         Ac { f: &mut self.f, d: [&self.d[0], &self.d[1]], c: &self.c }
     }

@@ -27,6 +27,8 @@ const SELECT_MODE: [(u32, u16); 4] = [(MODE_FLAGS, 9), (0x001f_5292, 6), (GAME_M
 /// The options (system variable 0x39), the players' records (4 × 0x58 bytes), the table the players' +0x1c comes
 /// from, the arcade's stages (0xc bytes each, from 0x1f52d4).
 const OPTIONS: u32 = 0x001f_4bb0;
+/// The CPU battle's skills (`Machine::cpu_skill`): both computers at the highest, 255 (as a Cross-fight guest's).
+const WATCH_SKILL: [Option<i32>; 4] = [Some(255), Some(255), None, None];
 const PLAYERS: u32 = 0x001f_5394;
 const PLAYER_TABLE: u32 = 0x001f_5d20;
 const LADDER: u32 = 0x001f_52d4;
@@ -419,7 +421,15 @@ impl Machine {
                 // the 4-fighter modes' fight
                 Some(mf) => self.multi_menu_fight(mf),
                 None => {
-                    let choice = self.watch.take().unwrap_or_else(|| self.chosen_fight());
+                    // the options' CPU battle (CPU against CPU, OpenKumite's): both computers at the highest skill
+                    // (their slots' own, `cpu_skill_of`), given back to the options' DIFFICULTY at the next fight
+                    let watched = self.watch.take();
+                    if watched.is_some() {
+                        self.cpu_skill = WATCH_SKILL;
+                    } else if self.cpu_skill == WATCH_SKILL {
+                        self.cpu_skill = [None; 4];
+                    }
+                    let choice = watched.unwrap_or_else(|| self.chosen_fight());
                     self.fight_start(choice)
                 }
             },
