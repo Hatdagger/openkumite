@@ -86,7 +86,7 @@ and update its row.
 | `sc1` | Mitsurugi | 170.2 | 170.2 | 121.3 | SC1 5'7", US Dreamcast in-game Museum profile (1ST_READ.BIN; the [US manual][sc1us] gives none); SC2 5'7", [PS2 profiles][sc2ps] |
 | `sc1` | Seung Mina | — | 162.6 | 117.4 | [US Dreamcast manual][sc1us]: no profile for her and no heights; SC2 5'4", [Fighter profiles][sc2chars] |
 | `sc1` | Taki | — | 170.2 | 118.1 | SC1 not checked yet; SC2 5'7", [Fighter profiles][sc2chars] |
-| `sc1` | Maxi | — | 172.7 | 126.4 | SC1 not checked yet; SC2 5'8", [Fighter profiles][sc2chars] |
+| `sc1` | Maxi | 172.7 | 172.7 | 113.5 | SC1 5'8", US Dreamcast in-game Museum profile (1ST_READ.BIN); SC2 5'8", [Fighter profiles][sc2chars] |
 | `sc1` | Voldo | — | 182.9 | 104.1 | SC1 not checked yet; SC2 6'0", [Fighter profiles][sc2chars] |
 | `sc1` | Sophitia | — | 167.6 | 123.7 | SC1 not checked yet; SC2 5'6", [Fighter profiles][sc2chars] |
 | `sc1` | Siegfried | — | — | 132.4 | SC1 not checked yet, [PS2 manual][sc2us] |
