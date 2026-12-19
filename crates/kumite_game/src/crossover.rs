@@ -32,6 +32,7 @@ pub use rollback::Checkpoint;
 mod result;
 mod result_contact;
 pub(crate) mod retarget;
+mod showcase;
 pub mod sparring;
 pub mod squad;
 mod training;

@@ -891,3 +891,16 @@ mod tests {
         }
     }
 }
+
+/// Convert and install one disc for local testing: OK_CONVERT_PART (a pack id), OK_CONVERT_FROM (the image),
+/// into OPENKUMITE_ASSETS.
+#[cfg(all(test, not(any(target_arch = "wasm32", target_os = "android"))))]
+#[test]
+#[ignore = "needs a game disc"]
+fn convert_one_disc() -> Result<()> {
+    let root = PathBuf::from(std::env::var_os("OPENKUMITE_ASSETS").context("OPENKUMITE_ASSETS")?);
+    let id = std::env::var("OK_CONVERT_PART")?;
+    let part = Part::ALL.into_iter().find(|p| p.kind() == id).context("unknown pack")?;
+    let from = PathBuf::from(std::env::var_os("OK_CONVERT_FROM").context("OK_CONVERT_FROM")?);
+    run(&root, &Job::Convert(part, from, vec![]), &|l| println!("{l}"), &AtomicBool::new(false))
+}
