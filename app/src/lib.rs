@@ -90,6 +90,8 @@ mod room;
 #[cfg(target_os = "macos")]
 mod rumble_mac;
 mod save;
+#[cfg(not(target_arch = "wasm32"))]
+mod scan;
 mod subtract;
 mod theater;
 // (its layout's tests run everywhere)

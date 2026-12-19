@@ -10,7 +10,7 @@ use serde_json::Value;
 use wasm_bindgen::{JsCast, JsValue};
 
 /// Browser support for copying logs, dropping files and importing a converted folder.
-const CAN: Abilities = Abilities { quit: false, folders: false, copy: true, drop: true, import: Some("USE A CONVERTED FOLDER"), import_folder: None };
+const CAN: Abilities = Abilities { quit: false, folders: false, copy: true, drop: true, import: Some("USE A CONVERTED FOLDER"), import_folder: None, install_all: false };
 
 pub struct WebHost {
     last: Value,
@@ -106,6 +106,7 @@ impl WebHost {
                 log: lines(&j["log"]),
                 cancellable: j["kind"] != "remove",
                 cancelling: j["cancelling"].as_bool().unwrap_or(false),
+                batch: None,
             }
         });
         let outcome = v["outcome"].as_object().map(|_| {
@@ -141,6 +142,9 @@ impl WebHost {
             hovering: v["hovering"].as_bool().unwrap_or(false),
             message: v["message"].as_str().map(str::to_string),
             can: CAN,
+            scanning: false,
+            found: None,
+            installing_all: false,
         }
     }
 

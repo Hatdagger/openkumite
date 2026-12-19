@@ -359,9 +359,10 @@ const PICK_CONVERTED: i32 = 0;
 const PICK_ZIP: i32 = 1;
 const PICK_DISC: i32 = 2;
 const PICK_GAME: i32 = 3;
+const PICK_ALL: i32 = 4;
 
 /// What Android can do on the Game data screen: folders picked (the system's picker), a .zip imported.
-const CAN: Abilities = Abilities { quit: false, folders: true, copy: false, drop: false, import: Some("IMPORT A .ZIP"), import_folder: Some("IMPORT GAME DATA FOLDER") };
+const CAN: Abilities = Abilities { quit: false, folders: true, copy: false, drop: false, import: Some("IMPORT A .ZIP"), import_folder: Some("IMPORT GAME DATA FOLDER"), install_all: true };
 
 impl Data {
     fn new(files: &Path, window: Option<Arc<Window>>, renderer: Option<Renderer>) -> Self {
@@ -473,6 +474,11 @@ impl Data {
             self.set_message(format!("{e}"));
             return;
         }
+        // (Install all: the copy looked through for every game; removed when they are converted or dropped)
+        if picker == PICK_ALL {
+            self.jobs.scan(scratch.clone(), Some(scratch));
+            return;
+        }
         let input = if picker == PICK_ZIP { crate::dataui::zip_input(&scratch, part) } else { crate::dataui::input_in(&scratch, part).map(|input| (part, input)) };
         match input {
             Ok((part, input)) => self.jobs.convert(part, input, Some(scratch)),
@@ -527,6 +533,10 @@ impl Data {
                     };
                     self.picking = Some((fallback, PICK_ZIP));
                     Some(PICK_ZIP)
+                }
+                Some(Command::InstallAll) if !self.jobs.busy() => {
+                    self.picking = Some((self.jobs.state.game.part(), PICK_ALL));
+                    Some(PICK_ALL)
                 }
                 Some(Command::ImportFolder) => {
                     self.picking = Some((self.jobs.state.game.part(), PICK_CONVERTED));

@@ -52,6 +52,28 @@ pub struct JobView {
     pub cancellable: bool,
     /// Cancel asked: it stops at its next write.
     pub cancelling: bool,
+    /// Install all: this game's place among those to convert (from 1), and how many.
+    pub batch: Option<(usize, usize)>,
+}
+
+/// A game Install all found ([`Command::InstallAll`]).
+#[derive(Clone, Debug)]
+pub struct FoundGame {
+    pub part: Part,
+    /// Its file (or folder) name.
+    pub file: String,
+    /// Converted already, as it is now: left out.
+    pub installed: bool,
+    /// Told by its archive's name only.
+    pub guessed: bool,
+}
+
+/// What Install all found in the folder, waiting for the player.
+#[derive(Clone, Debug, Default)]
+pub struct FoundView {
+    pub games: Vec<FoundGame>,
+    /// The disc images that are no game it converts.
+    pub unknown: Vec<String>,
 }
 
 /// A job finished (until the player has seen it).
@@ -88,6 +110,8 @@ pub struct Abilities {
     pub import: Option<&'static str>,
     /// A row for another device's converted game data folder (Android: the system's folder picker).
     pub import_folder: Option<&'static str>,
+    /// Install all: a folder looked through for every game (the desktops, Android).
+    pub install_all: bool,
 }
 
 /// The game data as the host knows it.
@@ -114,6 +138,12 @@ pub struct Status {
     /// A message for the player (a pick that failed, ...), until the next command.
     pub message: Option<String>,
     pub can: Abilities,
+    /// Install all is looking through the folder.
+    pub scanning: bool,
+    /// What it found, waiting for the player.
+    pub found: Option<FoundView>,
+    /// Install all is converting the games it found.
+    pub installing_all: bool,
 }
 
 impl Status {
@@ -170,6 +200,12 @@ pub enum Command {
     Export,
     /// Copy this text (the log) where the platform can.
     Copy(String),
+    /// Choose a folder and look through it for every game it holds.
+    InstallAll,
+    /// Convert the games found, one after the other (those converted already left out).
+    InstallFound,
+    /// Forget the games found.
+    DropFound,
     /// Make this game the main one (then start it, when it can).
     MainGame(Part),
 }
@@ -200,6 +236,9 @@ enum Act {
     Quit,
     Import,
     ImportFolder,
+    InstallAll,
+    InstallFound,
+    DropFound,
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     Update,
     // (the desktops' rows)
@@ -614,7 +653,7 @@ impl Screen {
         install_fonts(ctx);
         self.ppp = ctx.pixels_per_point();
         self.follow(status);
-        if self.visual_cross() && status.outcome.is_none() && status.job.is_none() && status.copy.is_none() && status.pending.is_none() && !self.log {
+        if self.visual_cross() && status.outcome.is_none() && status.job.is_none() && status.copy.is_none() && status.pending.is_none() && status.found.is_none() && !status.scanning && !self.log {
             self.cross_frame(ctx, status);
             return std::mem::take(&mut self.commands);
         }
@@ -736,6 +775,8 @@ impl Screen {
                     self.log = false;
                 } else if status.pending.is_some() {
                     self.commands.push(Command::DropPending);
+                } else if status.found.is_some() {
+                    self.commands.push(Command::DropFound);
                 } else if status.outcome.is_some() && status.job.is_none() {
                     self.commands.push(Command::Seen);
                 } else if status.job.is_none() && status.copy.is_none() {
@@ -790,6 +831,9 @@ impl Screen {
             Act::Quit => self.commands.push(Command::Quit),
             Act::Import => self.commands.push(Command::Import),
             Act::ImportFolder => self.commands.push(Command::ImportFolder),
+            Act::InstallAll => self.commands.push(Command::InstallAll),
+            Act::InstallFound => self.commands.push(Command::InstallFound),
+            Act::DropFound => self.commands.push(Command::DropFound),
             #[cfg(not(target_arch = "wasm32"))]
             Act::Update => crate::update::press(),
             #[cfg(target_arch = "wasm32")]
@@ -865,7 +909,19 @@ impl Screen {
             return Vec::new();
         }
         if status.pending.is_some() {
-            return vec![row("CONVERT ANYWAY", true, Act::ConvertAnyway), row("BACK", true, Act::DropPending)];
+            return vec![row("CONVERT ANYWAY", true, Act::ConvertAnyway), row(if status.installing_all { "SKIP THIS GAME" } else { "BACK" }, true, Act::DropPending)];
+        }
+        if status.scanning {
+            return Vec::new();
+        }
+        if let Some(f) = &status.found {
+            let n = f.games.iter().filter(|g| !g.installed).count();
+            let mut v = Vec::new();
+            if n > 0 {
+                v.push(row(&if n == 1 { "INSTALL 1 GAME".to_string() } else { format!("INSTALL {n} GAMES") }, true, Act::InstallFound));
+            }
+            v.push(row("BACK", true, Act::DropFound));
+            return v;
         }
         if let Some(o) = &status.outcome {
             let mut v = Vec::new();
@@ -911,6 +967,9 @@ impl Screen {
                         Row { text: part_title(p), on: !status.loading, act: Act::Part(p), right: Some(right) }
                     })
                     .collect();
+                if status.can.install_all {
+                    v.push(row("INSTALL ALL FROM A FOLDER", !busy && !picking && !status.loading, Act::InstallAll));
+                }
                 // Selection is available before converting any game.
                 v.push(row(&format!("MAIN GAME: {}", part_title(status.main)), !busy && !status.loading, Act::MainGame));
                 if let Some(label) = status.can.import {
@@ -1016,6 +1075,8 @@ impl Screen {
             "CONVERTING".into()
         } else if status.copy.is_some() {
             "COPYING".into()
+        } else if status.scanning {
+            "LOOKING FOR GAMES".into()
         } else if status.pending.is_some() {
             "NOT ENOUGH SPACE?".into()
         } else if let Some(o) = &status.outcome {
@@ -1059,6 +1120,9 @@ impl Screen {
                 Kind::Remove => "REMOVING".into(),
             };
             say(&painter, &mut y, &what, 26.0 * u, WHITE);
+            if let Some((k, n)) = j.batch {
+                say(&painter, &mut y, &format!("Game {k} of {n}"), small, GOLD);
+            }
             let (frac, doing, left_s) = match &self.progress {
                 Some((_, p, _)) => (p.fraction(j.seconds), p.doing.clone(), p.left(j.seconds)),
                 None => (0.0, String::new(), None),
@@ -1090,6 +1154,31 @@ impl Screen {
             bar(&painter, Rect::from_min_size(pos2(left, y), vec2(col, 22.0 * u)), frac, t, u);
             y += 34.0 * u;
             say(&painter, &mut y, &format!("{} of {}", gb(done), gb(all)), small, GREY);
+        } else if status.scanning {
+            say(&painter, &mut y, "Reading each disc image to tell which game it is…", small, GREY);
+        } else if let Some(f) = &status.found {
+            let n = f.games.iter().filter(|g| !g.installed).count();
+            let head = match (f.games.len(), n) {
+                (0, _) => "No game OpenKumite converts was found in that folder.".to_string(),
+                (_, 0) => "Every game found is converted already.".to_string(),
+                (_, 1) => "1 game to convert, one after the other:".to_string(),
+                (_, n) => format!("{n} games to convert, one after the other:"),
+            };
+            say(&painter, &mut y, &head, small + 2.0, WHITE);
+            for g in &f.games {
+                let (note, c) = match (g.installed, g.guessed) {
+                    (true, _) => ("converted already: left out", GREY),
+                    (false, true) => ("by its name", ORANGE),
+                    (false, false) => ("", GREEN),
+                };
+                let line = if note.is_empty() { format!("{} · {}", g.part.name(), g.file) } else { format!("{} · {} ({note})", g.part.name(), g.file) };
+                say(&painter, &mut y, &line, small, c);
+            }
+            if !f.unknown.is_empty() {
+                let shown: Vec<&str> = f.unknown.iter().take(4).map(String::as_str).collect();
+                let more = if f.unknown.len() > 4 { format!(" and {} more", f.unknown.len() - 4) } else { String::new() };
+                say(&painter, &mut y, &format!("Not a game it converts: {}{more}.", shown.join(", ")), small, DIM);
+            }
         } else if let Some(p) = &status.pending {
             // (a browser gives a site an allowance, often less than the disk's free space; rounded so that the space
             // short never reads as enough: the need up, the free space down)
@@ -1194,7 +1283,7 @@ impl Screen {
         let grid = keys.div_ceil(cross::COLUMNS);
         let n = (rows.len() - keys + grid) as f32;
         let mut top = (y + 10.0 * u).max(screen.bottom() - 34.0 * u - n * row_h - 8.0 * u);
-        if matches!(self.page, Page::Home) && status.job.is_none() && status.outcome.is_none() && status.pending.is_none() && !self.log {
+        if matches!(self.page, Page::Home) && status.job.is_none() && status.outcome.is_none() && status.pending.is_none() && status.found.is_none() && !status.scanning && !self.log {
             top = y + 8.0 * u;
         }
         // (rows that would run under the hints: closer together)
@@ -1736,10 +1825,37 @@ mod tests {
     }
 
     #[test]
+    fn install_all_lists_the_games_found_and_installs_them() {
+        let mut s = Screen::new();
+        let mut st = status();
+        st.can.install_all = true;
+        assert!(s.rows(&st).iter().any(|r| r.act == Act::InstallAll && r.on));
+        st.scanning = true;
+        assert!(s.rows(&st).is_empty());
+        st.scanning = false;
+        let game = |part, installed| FoundGame { part, file: "disc.cue".into(), installed, guessed: false };
+        st.found = Some(FoundView { games: vec![game(Part::T3, true), game(Part::Ttt, false), game(Part::Doa2, false)], unknown: vec!["other.iso".into()] });
+        run(&mut s, &st);
+        assert_eq!(s.rows(&st)[0].text, "INSTALL 2 GAMES");
+        s.key(&PhysicalKey::Code(KeyCode::Enter));
+        assert_eq!(run(&mut s, &st), vec![Command::InstallFound]);
+        s.key(&PhysicalKey::Code(KeyCode::Escape));
+        assert_eq!(run(&mut s, &st), vec![Command::DropFound]);
+        // (all converted already: only BACK)
+        st.found = Some(FoundView { games: vec![game(Part::T3, true)], unknown: vec![] });
+        assert_eq!(s.rows(&st).len(), 1);
+        // a game's space question during it: skip that game, on to the next
+        st.found = None;
+        st.installing_all = true;
+        st.pending = Some(Pending { part: Part::Ttt, image: "ttt.iso".into(), needed: 2, free: 1 });
+        assert_eq!(s.rows(&st)[1].text, "SKIP THIS GAME");
+    }
+
+    #[test]
     fn a_job_shows_its_page_and_cancels() {
         let mut s = Screen::new();
         let mut st = status();
-        st.job = Some(JobView { kind: Kind::Convert(Part::T3), seconds: 10.0, log: vec!["[characters] export_gltf -> characters".into()], cancellable: true, cancelling: false });
+        st.job = Some(JobView { kind: Kind::Convert(Part::T3), seconds: 10.0, log: vec!["[characters] export_gltf -> characters".into()], cancellable: true, cancelling: false, batch: None });
         run(&mut s, &st);
         // DETAILS, CANCEL
         s.key(&PhysicalKey::Code(KeyCode::ArrowDown));
@@ -1822,12 +1938,31 @@ mod tests {
         shots.push(("1-home-empty", st.clone(), vec![], false));
         shots.push(("2-tekken3-page", st.clone(), vec![Nav::Go], false));
         let mut job = st.clone();
-        job.job = Some(JobView { kind: Kind::Convert(Part::T3), seconds: 41.0, log: t3_log.clone(), cancellable: true, cancelling: false });
+        job.job = Some(JobView { kind: Kind::Convert(Part::T3), seconds: 41.0, log: t3_log.clone(), cancellable: true, cancelling: false, batch: None });
         shots.push(("3-converting", job.clone(), vec![], false));
         shots.push(("4-details", job, vec![Nav::Go], false));
         let mut pend = st.clone();
         pend.pending = Some(Pending { part: Part::T2, image: "Tekken 2 (USA) (v1.1).7z".into(), needed: 2_700_000_000, free: 1_100_000_000 });
         shots.push(("5-space", pend, vec![], false));
+        let mut found = st.clone();
+        let game = |part, file: &str, installed, guessed| FoundGame { part, file: file.into(), installed, guessed };
+        found.found = Some(FoundView {
+            games: vec![
+                game(Part::T3, "Tekken 3 (USA).cue", true, false),
+                game(Part::Ttt, "Tekken Tag Tournament (USA).iso", false, false),
+                game(Part::Vf4, "Virtua Fighter 4 Evolution (USA).chd", false, false),
+                game(Part::Doa2, "Dead or Alive 2 Hardcore (USA).7z", false, true),
+                game(Part::Br2, "Bloody Roar 2 (USA).cue", false, false),
+            ],
+            unknown: vec!["Ridge Racer (USA).cue".into()],
+        });
+        shots.push(("5a-install-all-found", found, vec![], false));
+        let mut batch = st.clone();
+        batch.job = Some(JobView { kind: Kind::Convert(Part::Ttt), seconds: 95.0, log: vec!["[install all] Tekken Tag Tournament".into()], cancellable: true, cancelling: false, batch: Some((1, 4)) });
+        shots.push(("5b-install-all-converting", batch, vec![], false));
+        let mut home = st.clone();
+        home.can.install_all = true;
+        shots.push(("5c-home-install-all", home, vec![], false));
         st.inventory.set(Part::T3, PackState::Available);
         st.parts[0] = PartView {
             size: 1_400_000_000,

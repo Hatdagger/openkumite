@@ -4,9 +4,11 @@
 //! system dialog; Android's picker and copy).
 
 use crate::gamedata::progress::Kind;
-use crate::gamedata::{Abilities, JobView, Outcome, PartView, Pending, Status};
+use crate::gamedata::{Abilities, FoundGame, FoundView, JobView, Outcome, PartView, Pending, Status};
 use crate::packs::{self, Job, Part, State};
+use crate::scan::{Found, Scan};
 use kumite_packs::Pack;
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -36,6 +38,27 @@ pub struct Jobs {
     pub message: Option<String>,
     /// What the next conversion of each part leaves out, as the player chose it (None: what its pack left out).
     pub skip: [Option<Vec<String>>; Part::ALL.len()],
+    /// Install all looking through a folder (and the folder of its copy: Android's).
+    scanning: Option<(JoinHandle<Scan>, Option<PathBuf>)>,
+    /// What it found, waiting for the player (and that copy's folder).
+    found: Option<(Scan, Option<PathBuf>)>,
+    /// Install all converting the games found, one after the other.
+    batch: Option<Batch>,
+}
+
+/// Install all's games being converted.
+struct Batch {
+    /// Those still to convert.
+    queue: VecDeque<Found>,
+    /// How many there were.
+    total: usize,
+    /// The converted ones, those that failed (and why), and those not converted.
+    done: Vec<Part>,
+    failed: Vec<(Part, String)>,
+    /// The jobs' logs, one after the other.
+    log: Vec<String>,
+    /// The folder of the games' copy (Android's): removed when the last one ends.
+    scratch: Option<PathBuf>,
 }
 
 /// A part's job kind.
@@ -95,7 +118,19 @@ impl Jobs {
     /// installed at once, Tekken Tag Tournament's extras too (made on the games' data as it was before: web/index.html's
     /// refresh alike).
     pub fn new(root: &Path) -> Self {
-        let mut j = Self { root: root.to_path_buf(), state: State::default(), sizes: [0; Part::ALL.len()], running: None, outcome: None, pending: None, message: None, skip: Default::default() };
+        let mut j = Self {
+            root: root.to_path_buf(),
+            state: State::default(),
+            sizes: [0; Part::ALL.len()],
+            running: None,
+            outcome: None,
+            pending: None,
+            message: None,
+            skip: Default::default(),
+            scanning: None,
+            found: None,
+            batch: None,
+        };
         j.refresh();
         if j.state.inventory.needs_install() {
             j.start(Job::Install, None);
@@ -104,7 +139,78 @@ impl Jobs {
     }
 
     pub fn busy(&self) -> bool {
-        self.running.is_some()
+        self.running.is_some() || self.scanning.is_some() || self.batch.is_some()
+    }
+
+    /// Install all: `dir` looked through for every game in it, on a thread (`scratch`: a copy's folder, removed when
+    /// the games found are converted or dropped).
+    pub fn scan(&mut self, dir: PathBuf, scratch: Option<PathBuf>) {
+        self.message = None;
+        self.outcome = None;
+        match std::thread::Builder::new().name("install all".into()).spawn(move || crate::scan::scan(&dir)) {
+            Ok(t) => self.scanning = Some((t, scratch)),
+            Err(e) => {
+                if let Some(s) = scratch {
+                    let _ = std::fs::remove_dir_all(s);
+                }
+                self.message = Some(format!("The folder could not be looked through: {e}"));
+            }
+        }
+    }
+
+    /// Converted already, as it is now (not incomplete, not of an older version): Install all leaves it out.
+    fn installed(&self, part: Part) -> bool {
+        self.state.inventory.get(part) == kumite_catalog::PackState::Available && !self.state.get(part).is_some_and(|m| part.outdated(m))
+    }
+
+    /// The games found converted (`go`), one after the other, or forgotten.
+    pub fn install_found(&mut self, go: bool) {
+        let Some((scan, scratch)) = self.found.take() else { return };
+        let queue: VecDeque<Found> = scan.found.into_iter().filter(|f| !self.installed(f.part)).collect();
+        if !go || queue.is_empty() || self.running.is_some() {
+            if let Some(s) = scratch {
+                let _ = std::fs::remove_dir_all(s);
+            }
+            return;
+        }
+        self.batch = Some(Batch { total: queue.len(), queue, done: Vec::new(), failed: Vec::new(), log: Vec::new(), scratch });
+        self.next();
+    }
+
+    /// The batch's next game converted (or first the space question); the batch's outcome when none is left.
+    fn next(&mut self) {
+        let Some(b) = self.batch.as_mut() else { return };
+        match b.queue.pop_front() {
+            Some(f) => {
+                b.log.push(format!("[install all] {} from {}", f.part.name(), f.input.display()));
+                self.convert(f.part, f.input, None);
+            }
+            None => self.finish_batch(false),
+        }
+    }
+
+    /// The batch ended (all converted, or `cancelled`): what it did, the copy removed.
+    fn finish_batch(&mut self, cancelled: bool) {
+        let Some(b) = self.batch.take() else { return };
+        if let Some(s) = &b.scratch {
+            let _ = std::fs::remove_dir_all(s);
+        }
+        let names = |parts: &mut dyn Iterator<Item = Part>| parts.map(Part::name).collect::<Vec<_>>().join(", ");
+        let mut message = Vec::new();
+        if !b.done.is_empty() {
+            message.push(format!("Converted: {}.", names(&mut b.done.iter().copied())));
+        }
+        for (p, why) in &b.failed {
+            message.push(format!("{} did not convert: {why}", p.name()));
+        }
+        if !b.queue.is_empty() {
+            message.push(format!("Not converted: {}.", names(&mut b.queue.iter().map(|f| f.part))));
+        }
+        if message.is_empty() {
+            message.push("Nothing was converted.".into());
+        }
+        let ok = b.failed.is_empty() && !cancelled && !b.done.is_empty();
+        self.outcome = Some(Outcome { kind: Kind::Install, ok, cancelled, message: message.join(" "), log: b.log });
     }
 
     fn refresh(&mut self) {
@@ -136,13 +242,18 @@ impl Jobs {
         }
     }
 
-    /// The pending conversion started (`go`) or dropped.
+    /// The pending conversion started (`go`) or dropped (Install all: on to its next game).
     pub fn pending(&mut self, go: bool) {
-        if let Some((_, job, scratch)) = self.pending.take() {
+        if let Some((p, job, scratch)) = self.pending.take() {
             if go {
                 self.start(job, scratch);
+                return;
             } else if let Some(s) = scratch {
                 let _ = std::fs::remove_dir_all(s);
+            }
+            if let Some(b) = self.batch.as_mut() {
+                b.failed.push((p.part, "skipped: too little free space.".into()));
+                self.next();
             }
         }
     }
@@ -151,6 +262,24 @@ impl Jobs {
         if let Some(r) = &self.running {
             r.cancel.store(true, Ordering::Relaxed);
         }
+    }
+
+    /// Install all's look through the folder, when it has ended: what it found kept for the player.
+    fn follow_scan(&mut self) -> bool {
+        if !self.scanning.as_ref().is_some_and(|(t, _)| t.is_finished()) {
+            return false;
+        }
+        let Some((t, scratch)) = self.scanning.take() else { return false };
+        match t.join() {
+            Ok(scan) => self.found = Some((scan, scratch)),
+            Err(_) => {
+                if let Some(s) = scratch {
+                    let _ = std::fs::remove_dir_all(s);
+                }
+                self.message = Some("Looking through the folder stopped unexpectedly.".into());
+            }
+        }
+        true
     }
 
     /// Starts `job` on a thread (`scratch`: a folder removed when it ends).
@@ -186,6 +315,9 @@ impl Jobs {
 
     /// A job finished: its outcome kept, the state again. True when one did.
     pub fn follow(&mut self) -> bool {
+        if self.follow_scan() {
+            return true;
+        }
         let Some(r) = self.running.as_mut() else { return false };
         if !r.thread.as_ref().is_some_and(|t| t.is_finished()) {
             return false;
@@ -236,6 +368,23 @@ impl Jobs {
             }
             _ => (false, false, "The conversion stopped unexpectedly.".into()),
         };
+        // (Install all: on to the next game, its outcome when the last one has ended or one was cancelled)
+        if let Some(b) = self.batch.as_mut() {
+            b.log.extend(log);
+            if let Job::Convert(p, ..) = &job {
+                if ok {
+                    b.done.push(*p);
+                } else if !cancelled {
+                    b.failed.push((*p, message));
+                }
+            }
+            if cancelled {
+                self.finish_batch(true);
+            } else {
+                self.next();
+            }
+            return true;
+        }
         self.outcome = Some(Outcome { kind: kind(&job), ok, cancelled, message, log });
         true
     }
@@ -259,6 +408,15 @@ impl Jobs {
             log: r.log.lock().map(|l| l.clone()).unwrap_or_default(),
             cancellable: !matches!(r.job, Job::Remove(_) | Job::Strip(..)),
             cancelling: r.cancel.load(Ordering::Relaxed),
+            batch: self.batch.as_ref().map(|b| (b.total - b.queue.len(), b.total)),
+        });
+        let found = self.found.as_ref().map(|(scan, _)| FoundView {
+            games: scan
+                .found
+                .iter()
+                .map(|f| FoundGame { part: f.part, file: f.input.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), installed: self.installed(f.part), guessed: f.guessed })
+                .collect(),
+            unknown: scan.unknown.clone(),
         });
         Status {
             parts,
@@ -274,6 +432,9 @@ impl Jobs {
             hovering: false,
             message: self.message.clone(),
             can,
+            scanning: self.scanning.is_some(),
+            found,
+            installing_all: self.batch.is_some(),
         }
     }
 
@@ -288,6 +449,8 @@ impl Jobs {
             C::Cancel => self.cancel(),
             C::ConvertAnyway => self.pending(true),
             C::DropPending => self.pending(false),
+            C::InstallFound => self.install_found(true),
+            C::DropFound => self.install_found(false),
             C::Seen => self.outcome = None,
             // (the other game started as a conversion's Play starts it: when it can)
             C::MainGame(p) if !self.busy() => {
@@ -375,6 +538,51 @@ mod tests {
         assert!(o.cancelled && !o.ok && asked.elapsed().as_secs() < 10);
         assert!(!jobs.state.playable());
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Install all: the games found converted one after the other, those that fail said so at the end, and the
+    /// converted ones left out.
+    #[test]
+    fn install_all_converts_each_game_found_in_turn() {
+        let root = std::env::temp_dir().join(format!("ok_install_all_{}", std::process::id()));
+        let games = root.join("games");
+        std::fs::create_dir_all(&games).unwrap();
+        // (no real disc on them: each conversion fails, the next one starts)
+        std::fs::write(games.join("Tekken 2 (USA).7z"), b"x").unwrap();
+        std::fs::write(games.join("Bloody Roar 2.zip"), b"x").unwrap();
+        let mut jobs = Jobs::new(&root.join("data"));
+        while jobs.busy() {
+            jobs.follow();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        jobs.outcome = None;
+        jobs.scan(games.clone(), None);
+        while jobs.found.is_none() {
+            jobs.follow();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let found = jobs.status(Abilities::default()).found.unwrap();
+        assert_eq!(found.games.iter().map(|g| g.part).collect::<Vec<_>>(), vec![Part::T2, Part::Br2]);
+        jobs.install_found(true);
+        let mut seen = Vec::new();
+        while jobs.busy() {
+            jobs.follow();
+            // (this machine's free space may look short: converted anyway)
+            if jobs.pending.is_some() {
+                jobs.pending(true);
+            }
+            if let Some(j) = jobs.status(Abilities::default()).job.and_then(|j| j.batch)
+                && !seen.contains(&j)
+            {
+                seen.push(j);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(seen, vec![(1, 2), (2, 2)]);
+        let o = jobs.outcome.clone().unwrap();
+        assert!(!o.ok && !o.cancelled && o.kind == Kind::Install);
+        assert!(o.message.contains("Tekken 2 did not convert") && o.message.contains("Bloody Roar 2 did not convert"), "{}", o.message);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// The screen's optional parts are the converters' (the browser's game links no converter to ask).
