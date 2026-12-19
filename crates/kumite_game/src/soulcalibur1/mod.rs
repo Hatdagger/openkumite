@@ -530,5 +530,4 @@ mod tests {
         assert!(on(&moves(3)?, "b+k").is_some_and(|s| s.then.len() == 1), "Maxi's B+K flurry");
         Ok(())
     }
-
 }
