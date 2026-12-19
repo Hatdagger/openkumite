@@ -95,6 +95,25 @@ pub struct SkinVertex {
     pub look: [f32; 4],
 }
 
+/// A [`SkinVertex`] as the GPU reads it: the joints as 32-bit indices (`Uint32x4`, as the console renderer's). Some
+/// Android drivers misread 16-bit integer vertex attributes, so a fighter's joints came out wrong and its parts were
+/// drawn squashed flat where its bones are.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+struct GpuSkinVertex {
+    // (the four-wide attributes first, each at a multiple of 16 bytes)
+    joints: [u32; 4],
+    weights: [f32; 4],
+    look: [f32; 4],
+    pos: [f32; 3],
+    normal: [f32; 3],
+    uv: [f32; 2],
+}
+
+fn gpu_skin(vertices: &[SkinVertex]) -> Vec<GpuSkinVertex> {
+    vertices.iter().map(|v| GpuSkinVertex { pos: v.pos, uv: v.uv, joints: v.joints.map(u32::from), weights: v.weights, normal: v.normal, look: v.look }).collect()
+}
+
 /// Towards the fighters' light where the stage has none (metres' axes, y up; not normalised).
 pub const DEFAULT_LIGHT: Vec3 = Vec3::new(0.35, 0.8, 0.5);
 
@@ -1147,10 +1166,18 @@ impl Renderer {
         let skinned_layout = layout(&[Some(&globals_layout), Some(&texture_layout), Some(&bones_layout)]);
         let static_layout = layout(&[Some(&globals_layout), Some(&texture_layout)]);
 
-        let skin_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Uint16x4, 3 => Float32x4, 4 => Float32x3, 5 => Float32x4];
+        let skin_attrs = [
+            (0, wgpu::VertexFormat::Float32x3, 48),
+            (1, wgpu::VertexFormat::Float32x2, 72),
+            (2, wgpu::VertexFormat::Uint32x4, 0),
+            (3, wgpu::VertexFormat::Float32x4, 16),
+            (4, wgpu::VertexFormat::Float32x3, 60),
+            (5, wgpu::VertexFormat::Float32x4, 32),
+        ]
+        .map(|(shader_location, format, offset)| wgpu::VertexAttribute { format, offset, shader_location });
         let static_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4];
         use wgpu::CompareFunction::{Always, Equal, Less, LessEqual};
-        let skin_vb = [wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<SkinVertex>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &skin_attrs }];
+        let skin_vb = [wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<GpuSkinVertex>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &skin_attrs }];
         let line_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x4];
         let line_layout = layout(&[Some(&globals_layout)]);
         let tri = wgpu::PrimitiveTopology::TriangleList;
@@ -1182,7 +1209,7 @@ impl Renderer {
         let (dev, reload_layout, blit_shader) = (device.clone(), blit_layout.clone(), blit_shader.clone());
         let make_pipes = move |format: wgpu::TextureFormat, samples: u32| -> Pipes {
             let device = &dev;
-            let skin_vb = [wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<SkinVertex>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &skin_attrs }];
+            let skin_vb = [wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<GpuSkinVertex>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &skin_attrs }];
             let static_vb = [wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<StaticVertex>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &static_attrs }];
             let line_vb = [wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<LineVertex>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &line_attrs }];
             let make_with = |label: &str,
@@ -1908,7 +1935,7 @@ impl Renderer {
     /// A character's GPU model: `indices` from `blend_from` on are its blended primitives': multiplying ones to
     /// `layers[0]`, additive ones to `layers[1]`, then ordinary ones (`kumite_assets::Character::layers`).
     pub fn skinned(&self, vertices: &[SkinVertex], indices: &[u32], blend_from: usize, layers: [usize; 2], texture: Arc<Texture>) -> SkinnedModel {
-        let vbuf = self.buffer(bytemuck::cast_slice(vertices), wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST);
+        let vbuf = self.buffer(bytemuck::cast_slice(&gpu_skin(vertices)), wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST);
         let ibuf = self.buffer(bytemuck::cast_slice(indices), wgpu::BufferUsages::INDEX);
         let bones = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("bones"),
@@ -1984,7 +2011,7 @@ impl Renderer {
 
     /// Give a model its shadow mesh (skinned to the model's joints).
     pub fn set_shadow(&self, model: &mut SkinnedModel, vertices: &[SkinVertex], indices: &[u32]) {
-        let v = self.buffer(bytemuck::cast_slice(vertices), wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST);
+        let v = self.buffer(bytemuck::cast_slice(&gpu_skin(vertices)), wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST);
         let i = self.buffer(bytemuck::cast_slice(indices), wgpu::BufferUsages::INDEX);
         model.shadow = (!indices.is_empty()).then_some((v, i, indices.len() as u32));
     }
@@ -1992,8 +2019,9 @@ impl Renderer {
     /// Update a deforming part within an existing combined shadow mesh.
     pub fn update_shadow_vertices(&self, model: &SkinnedModel, first: usize, vertices: &[SkinVertex]) {
         if let Some((buffer, _, _)) = &model.shadow {
-            let at = (first * std::mem::size_of::<SkinVertex>()) as u64;
-            let bytes = bytemuck::cast_slice(vertices);
+            let at = (first * std::mem::size_of::<GpuSkinVertex>()) as u64;
+            let vertices = gpu_skin(vertices);
+            let bytes: &[u8] = bytemuck::cast_slice(&vertices);
             if at + bytes.len() as u64 <= buffer.size() {
                 self.queue.write_buffer(buffer, at, bytes);
             }
@@ -2020,9 +2048,10 @@ impl Renderer {
 
     /// A skinned model's vertices from `first` on replaced (a Tekken 4 cloth's, moved each step); past its end: none.
     pub fn update_vertices(&self, model: &SkinnedModel, first: usize, vertices: &[SkinVertex]) {
-        let (at, size) = ((first * std::mem::size_of::<SkinVertex>()) as u64, std::mem::size_of_val(vertices) as u64);
+        let vertices = gpu_skin(vertices);
+        let (at, size) = ((first * std::mem::size_of::<GpuSkinVertex>()) as u64, std::mem::size_of_val(vertices.as_slice()) as u64);
         if at + size <= model.vbuf.size() {
-            self.queue.write_buffer(&model.vbuf, at, bytemuck::cast_slice(vertices));
+            self.queue.write_buffer(&model.vbuf, at, bytemuck::cast_slice(&vertices));
         }
     }
 
@@ -3185,6 +3214,18 @@ mod tests {
         assert_eq!(order(B::VULKAN), [B::VULKAN]);
         assert_eq!(order(B::GL), [B::GL]);
         assert!(order(B::empty()).is_empty());
+    }
+
+    #[test]
+    fn skin_joints_reach_the_gpu_as_32_bit_indices() {
+        let v = SkinVertex { pos: [1.0, 2.0, 3.0], uv: [0.25, 0.5], joints: [0, 7, 159, 160], weights: [0.1, 0.2, 0.3, 0.4], normal: [0.0, 1.0, 0.0], look: [5.0, 6.0, 7.0, 8.0] };
+        let g = gpu_skin(&[v])[0];
+        assert_eq!(g.joints, [0, 7, 159, 160]);
+        assert_eq!((g.pos, g.uv, g.weights, g.normal, g.look), (v.pos, v.uv, v.weights, v.normal, v.look));
+        // (the stride the pipelines' vertex layout declares)
+        assert_eq!(std::mem::size_of::<GpuSkinVertex>(), 80);
+        assert_eq!([std::mem::offset_of!(GpuSkinVertex, joints), std::mem::offset_of!(GpuSkinVertex, weights), std::mem::offset_of!(GpuSkinVertex, look)], [0, 16, 32]);
+        assert_eq!([std::mem::offset_of!(GpuSkinVertex, pos), std::mem::offset_of!(GpuSkinVertex, normal), std::mem::offset_of!(GpuSkinVertex, uv)], [48, 60, 72]);
     }
 
     #[test]
