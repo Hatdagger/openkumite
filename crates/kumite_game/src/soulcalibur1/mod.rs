@@ -85,8 +85,8 @@ mod tests {
         let root = std::env::temp_dir().join("ok_sc1_pack_test");
         let disc = ok_converter_common::disc::Disc::open_path(Path::new(&disc))?;
         kumite_packs::soulcalibur1::convert(&disc, &ok_converter_common::io::StdFs(root.clone()), &|_| ())?;
-        // (group, name, a two-button strike its standing list gives: Seung Mina B+K, Taki A+K)
-        for (group, name, two) in [(1, "Seung Mina", 4 | 8), (2, "Taki", 2 | 8)] {
+        // (group, name, a two-button strike its standing list gives: Seung Mina B+K, Taki A+K, Voldo A+B)
+        for (group, name, two) in [(1, "Seung Mina", 4 | 8), (2, "Taki", 2 | 8), (4, "Voldo", 2 | 4)] {
             let f = Fighter::load(&root, group)?;
             // walks may be None: their motions use the second packing, not read yet
             assert!(f.moves.known && f.moves.guard.is_some(), "{name}: {:?}", f.moves);
