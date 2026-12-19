@@ -6,6 +6,27 @@ pub(super) enum Overlay {
     Standard(Option<hud::beast::Gauge>),
 }
 
+/// What each fighter brings of its own game's HUD.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Own {
+    pub styles: hud::CrossStyles,
+    /// A Tekken 3 fighter's model record and costume (its name picture).
+    pub plates: [Option<(usize, usize)>; 2],
+}
+
+impl Own {
+    pub fn of(root: &Path, picks: [&Choice; 2], arena: Title) -> Self {
+        let plates = picks.map(|c| {
+            (c.title == Title::T3).then(|| {
+                let roster = Roster::load(&super::load::assets(root, Title::T3).join("gamedata"));
+                let (i, costume) = launch::fighter(&roster, &c.name).ok()?;
+                Some((*roster.characters.get(i)?.costumes.get(costume)?, costume))
+            })?
+        });
+        Self { styles: hud::CrossStyles::of(picks.map(|c| c.title), arena), plates }
+    }
+}
+
 impl Overlay {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn name(&self) -> &'static str {
@@ -16,7 +37,7 @@ impl Overlay {
             Self::Standard(_) => "openkumite",
         }
     }
-    pub fn load(ctx: &egui::Context, root: &Path, args: &[String], names: &[String; 2], beast: bool) -> Result<(Self, Option<tekken::sound::SoundData>)> {
+    pub fn load(ctx: &egui::Context, root: &Path, args: &[String], names: &[String; 2], beast: bool, own: &Own) -> Result<(Self, Option<tekken::sound::SoundData>)> {
         // A missing or incomplete optional presentation pack must not prevent
         // a match between fighters from other games.
         let bars = hud::beast::Gauge::load(ctx, &root.join("packs/br3"));
@@ -39,12 +60,20 @@ impl Overlay {
                 .find_map(|p| classic(&p).ok())
         };
         let Some((art, mut data, announcer)) = media else { return Ok((Self::Standard(gauge), None)) };
-        let info = hud::HudInfo { models: [usize::MAX - 1, usize::MAX], names: names.clone(), humans: [true, true], ..Default::default() };
+        let mut info = hud::HudInfo { models: [usize::MAX - 1, usize::MAX], names: names.clone(), humans: [true, true], ..Default::default() };
+        // A Tekken 3 fighter shows its own name picture in its costume's
+        // colours. Everyone else is typeset in the HUD font.
+        for (i, plate) in own.plates.iter().enumerate() {
+            if let Some((model, costume)) = *plate {
+                (info.models[i], info.costumes[i]) = (model, costume);
+            }
+        }
         for (model, name) in info.models.into_iter().zip(names) {
-            data.extra_names.insert(model, name.clone());
+            data.extra_names.entry(model).or_insert_with(|| name.clone());
         }
         let mut hud = hud::Hud::new(data);
         hud.beast = gauge;
+        hud.cross = own.styles;
         hud.reset(&info);
         Ok((Self::Classic(Box::new((hud, art, info))), Some(announcer)))
     }
@@ -182,13 +211,13 @@ fn incomplete_tag_hud_is_optional_unless_requested() -> Result<()> {
     fs::write(tag.join("gamedata/sound.json"), br#"{"dialect":"ttt"}"#)?;
     let ctx = egui::Context::default();
     let names = ["Yoshimitsu".into(), "Kasumi".into()];
-    let (hud, audio) = Overlay::load(&ctx, &root, &[], &names, false)?;
+    let (hud, audio) = Overlay::load(&ctx, &root, &[], &names, false, &Own::default())?;
     assert!(matches!(hud, Overlay::Standard(None)) && audio.is_none());
     let args = ["--hud-assets".into(), nested.to_string_lossy().into_owned()];
-    let err = Overlay::load(&ctx, &root, &args, &names, false).err().context("explicit incomplete HUD path must fail")?;
+    let err = Overlay::load(&ctx, &root, &args, &names, false, &Own::default()).err().context("explicit incomplete HUD path must fail")?;
     assert!(format!("{err:#}").contains("sound.json"));
     fs::write(nested.join("gamedata/sound.json"), b"invalid")?;
-    assert!(matches!(Overlay::load(&ctx, &root, &[], &names, false)?, (Overlay::Standard(None), None)));
+    assert!(matches!(Overlay::load(&ctx, &root, &[], &names, false, &Own::default())?, (Overlay::Standard(None), None)));
     fs::remove_dir_all(root)?;
     Ok(())
 }

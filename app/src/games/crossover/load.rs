@@ -430,12 +430,13 @@ impl Runtime {
         };
 
         let ui = debug::EguiLayer::new(renderer.device(), renderer.overlay_format(), window);
-        let (overlay, announcer) = overlay::Overlay::load(&ui.ctx, root, args, &names, br3)?;
+        let (overlay, announcer) = overlay::Overlay::load(&ui.ctx, root, args, &names, br3, &overlay::Own::of(root, [&lineup.players[0], &lineup.players[1]], title_id))?;
         if let Some(music) = arg(args, "--music") {
             ensure!(music == "t3:jin", "currently supported music override: t3:jin");
             track = announcer.as_ref().and_then(|a| a.music(16)).cloned();
             ensure!(track.is_some(), "T3 Jin Arena music missing from HUD asset pack");
         }
+        let calls = super::announcer::Announcers::load(root, args, [lineup.players[0].title, lineup.players[1].title], title_id)?;
         let t3 = kumite_assets::Assets { root: assets(root, Title::T3) };
         let mut vfx = tekken::vfx::Vfx::new(&tag);
         let mut effect_root = ttt_root;
@@ -546,6 +547,7 @@ impl Runtime {
             skip: false,
             sound_state: Default::default(),
             announcer,
+            calls,
             vf_root: vf4_root,
             se,
             sound_ids,

@@ -19,7 +19,7 @@ mod scenery;
 mod stream;
 use performance::{Cut, Shot};
 pub(super) mod view;
-mod voices;
+pub(crate) mod voices;
 use super::native::{Host, Runtime};
 use crate::menu::Key;
 use anyhow::{Context, Result};
