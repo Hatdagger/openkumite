@@ -264,19 +264,23 @@ impl Sc1Page {
         egui::Rect::from_min_max(egui::pos2(x0 as f32 / p, y0 as f32 / p), egui::pos2(x1 as f32 / p, y1 as f32 / p))
     }
 
-    /// Side `i`'s half on a 640 x 480 screen fitted to `area`: bar `[health, red trail]` (0-1) from the outer edge,
+    /// Side `i`'s half, laid out as the other Cross-fight halves are (a 640 x 448 screen fitted wide to `area`, each
+    /// half kept to its own edge, the centre left to the timer): bar `[health, red trail]` (0-1) from the outer edge,
     /// the name under it on the outer side, a mark per round to win under its inner end.
     fn side(&self, painter: &egui::Painter, area: egui::Rect, i: usize, group: usize, [health, red]: [f32; 2], (wins, rounds, newest): (u32, u32, bool)) {
         use egui::{pos2, Color32, Rect};
-        let k = area.height() / 480.;
-        let x = |lx: f32| area.center().x + (if i == 0 { lx - 320. } else { 320. - lx }) * k;
+        let screen = crate::art::Screen::fit_wide(area);
+        let (r, wide) = (screen.rect, screen.wide);
+        let k = r.height() / 448.;
+        // (x from the side's own edge, as Dead or Alive 2's and the others' halves: clear of any game's timer)
+        let x = |lx: f32| if i == 0 { r.left() - wide + lx * r.width() / 640. } else { r.right() + wide - lx * r.width() / 640. };
         let span = |l0: f32, l1: f32, y0: f32, y1: f32| {
             let (a, b) = (x(l0), x(l1));
-            Rect::from_min_max(pos2(a.min(b), area.top() + y0 * k), pos2(a.max(b), area.top() + y1 * k))
+            Rect::from_min_max(pos2(a.min(b), r.top() + y0 * k), pos2(a.max(b), r.top() + y1 * k))
         };
         let bar = Self::uv(self.bar);
         let piece = |r: Rect, tint: Color32| painter.image(self.tex.id(), r, bar, tint);
-        let (outer, inner, top, bottom) = (40., 290., 36., 46.);
+        let (outer, inner, top, bottom) = (14., 262., 19., 31.);
         let len = inner - outer;
         // track, red trail, health: each the bar piece tinted, the inner end cut back as health falls
         painter.rect_filled(span(outer - 3., inner + 3., top - 3., bottom + 3.), 4. * k, Color32::from_black_alpha(150));

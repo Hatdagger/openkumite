@@ -121,7 +121,8 @@ fn skin(r: &Renderer, c: &Costume, joint: &dyn Fn(u16) -> u16) -> Result<Skinned
     }
     let blend_from = blend_from.unwrap_or(indices.len());
     let texture = r.texture(side as u32, side as u32, &pixels);
-    let mut model = r.skinned(&vertices, &indices, blend_from, [indices.len(); 2], texture);
+    // (the blended strips are ordinary alpha blending: no multiplying or additive layers)
+    let mut model = r.skinned(&vertices, &indices, blend_from, [blend_from; 2], texture);
     r.set_shadow(&mut model, &vertices, &indices[..blend_from]);
     Ok(model)
 }
