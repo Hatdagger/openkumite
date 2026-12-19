@@ -199,4 +199,46 @@ mod tests {
         println!("Sophitia pose {:.1} cm", (y(2) - (y(14) + y(17)) / 2.) * 100.);
         Ok(())
     }
+
+    /// Rock (group 7) from your own disc: `OK_SC1_DISC=/path/disc.cdi cargo test -p kumite_game -- --ignored`.
+    /// His neutral A+K and B+K fall back on his A and B (the game's list has no move of their own there), so he
+    /// has no strike on them; his A+B (mot_Std_AB) swings the axe with the other hand's bone. His walks use the
+    /// first motion packing, so they are read with or without the second-packing work.
+    #[test]
+    #[ignore]
+    fn rock_attacks_from_a_converted_pack() -> Result<()> {
+        let Some(disc) = std::env::var_os("OK_SC1_DISC") else {
+            return Ok(());
+        };
+        let root = std::env::temp_dir().join("ok_sc1_pack_test_f07");
+        let disc = ok_converter_common::disc::Disc::open_path(Path::new(&disc))?;
+        kumite_packs::soulcalibur1::convert(&disc, &ok_converter_common::io::StdFs(root.clone()), &|_| ())?;
+        let f = Fighter::load(&root, 7)?;
+        assert!(f.moves.known && f.moves.guard.is_some() && f.moves.hit.is_some() && f.moves.down.is_some(), "{:?}", f.moves);
+        assert_ne!(f.moves.stance, f.motions[0].index, "the stance comes from the table, not the first motion");
+        assert!(f.moves.walk_forward.is_some() && f.moves.walk_back.is_some(), "{:?}", f.moves);
+        for b in ["a", "b", "k", "a+b"] {
+            let s = f.moves.strikes.iter().find(|s| s.buttons == b).with_context(|| format!("no {b} strike"))?;
+            assert!(f.motion(s.motion).is_some_and(|m| s.live[0] <= s.live[1] && s.live[1] < m.frames.len() as u32), "{s:?}");
+            assert!(s.damage > 0 && [6, 10, 14, 17].contains(&s.bone), "{s:?}");
+        }
+        assert!(!f.moves.strikes.iter().any(|s| s.buttons == "b+k" || s.buttons == "a+k"), "B+K and A+K fall back on B and A");
+        // a two-handed axe: A, B and A+B land with a hand, the kick with a foot
+        for weapon in [2, 4, 2 | 4] {
+            assert!(f.moves.strike(weapon).is_some_and(|s| [6, 10].contains(&s.bone)), "{:?}", f.moves.strikes);
+        }
+        assert!(f.moves.strike(8).is_some_and(|s| [14, 17].contains(&s.bone)), "{:?}", f.moves.strikes);
+        for m in &f.motions {
+            assert!(m.frames.iter().all(|x| x.root.iter().all(|v| v.abs() < 8.)), "motion {} wanders off", m.index);
+        }
+        for w in [f.moves.walk_forward, f.moves.walk_back].into_iter().flatten() {
+            let m = f.motion(w).context("walk")?;
+            let (a, b) = (m.frames[0].root, m.frames[m.frames.len() - 1].root);
+            println!("Rock walk {w}: {} frames, root {a:?} -> {b:?}", m.frames.len());
+        }
+        let w = guest::Guest::load(&root, 7)?.matrices();
+        let y = |b: usize| w[b].w_axis.y;
+        println!("Rock pose {:.1} cm", (y(2) - (y(14) + y(17)) / 2.) * 100.);
+        Ok(())
+    }
 }
