@@ -87,7 +87,7 @@ and update its row.
 | `sc1` | Seung Mina | 162.6 | 162.6 | 117.4 | 5'4", US Dreamcast in-game Museum profile (1ST_READ.BIN); the [US manual][sc1us] gives no heights; SC2 5'4", [Fighter profiles][sc2chars] |
 | `sc1` | Taki | — | 170.2 | 118.1 | SC1 not checked yet; SC2 5'7", [Fighter profiles][sc2chars] |
 | `sc1` | Maxi | — | 172.7 | 126.4 | SC1 not checked yet; SC2 5'8", [Fighter profiles][sc2chars] |
-| `sc1` | Voldo | — | 182.9 | 104.1 | SC1 not checked yet; SC2 6'0", [Fighter profiles][sc2chars] |
+| `sc1` | Voldo | 182.9 | 182.9 | 92.4 | 6', US Dreamcast in-game Museum profile (1ST_READ.BIN); the [US manual][sc1us] gives no heights; SC2 6'0", [Fighter profiles][sc2chars]. His stance is a hunched crouch, hence the lowest pose |
 | `sc1` | Sophitia | — | 167.6 | 123.7 | SC1 not checked yet; SC2 5'6", [Fighter profiles][sc2chars] |
 | `sc1` | Siegfried | — | — | 132.4 | SC1 not checked yet, [PS2 manual][sc2us] |
 | `sc1` | Rock | — | — | 134.8 | SC1 not checked yet, [PS2 manual][sc2us] |

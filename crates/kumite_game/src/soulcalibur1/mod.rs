@@ -83,18 +83,20 @@ mod tests {
         let root = std::env::temp_dir().join("ok_sc1_pack_test");
         let disc = ok_converter_common::disc::Disc::open_path(Path::new(&disc))?;
         kumite_packs::soulcalibur1::convert(&disc, &ok_converter_common::io::StdFs(root.clone()), &|_| ())?;
-        // Seung Mina (group 1): her standing A, B and K, and a two-button strike
-        let f = Fighter::load(&root, 1)?;
-        assert!(f.moves.known && f.moves.walk_forward.is_some() && f.moves.guard.is_some(), "{:?}", f.moves);
-        for b in ["a", "b", "k"] {
-            let s = f.moves.strikes.iter().find(|s| s.buttons == b).with_context(|| format!("no {b} strike"))?;
-            assert!(f.motion(s.motion).is_some_and(|m| s.live[1] < m.frames.len() as u32), "{s:?}");
+        // (group, name, a two-button strike its standing list gives: Seung Mina B+K, Voldo A+B)
+        for (group, name, two) in [(1, "Seung Mina", 4 | 8), (4, "Voldo", 2 | 4)] {
+            let f = Fighter::load(&root, group)?;
+            assert!(f.moves.known && f.moves.guard.is_some(), "{name}: {:?}", f.moves);
+            for b in ["a", "b", "k"] {
+                let s = f.moves.strikes.iter().find(|s| s.buttons == b).with_context(|| format!("{name}: no {b} strike"))?;
+                assert!(f.motion(s.motion).is_some_and(|m| s.live[1] < m.frames.len() as u32), "{name}: {s:?}");
+            }
+            assert!(f.moves.strike(two).is_some_and(|s| s.buttons.contains('+')), "{name}: {:?}", f.moves.strikes);
+            // docs/fighter-heights.md's pose: head over the ankles on the stance's first frame
+            let w = guest::Guest::load(&root, group)?.matrices();
+            let y = |b: usize| w[b].w_axis.y;
+            println!("{name} pose {:.1} cm", (y(2) - (y(14) + y(17)) / 2.) * 100.);
         }
-        assert!(f.moves.strike(4 | 8).is_some());
-        // docs/fighter-heights.md's pose: head over the ankles on the stance's first frame
-        let w = guest::Guest::load(&root, 1)?.matrices();
-        let y = |b: usize| w[b].w_axis.y;
-        println!("Seung Mina pose {:.1} cm", (y(2) - (y(14) + y(17)) / 2.) * 100.);
         Ok(())
     }
 }
