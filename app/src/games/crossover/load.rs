@@ -248,6 +248,13 @@ impl Runtime {
                 ai[n - 1] = true;
             }
         }
+        // Survival's opponents are always the CPU.
+        let survival = survival::Survival::from_args(args)?;
+        ensure!(survival.is_none() || (!group && format.is_none()), "--survival is one fighter against one opponent at a time");
+        ensure!(survival.is_none() || !args.iter().any(|s| s.starts_with("--net-") || matches!(s.as_str(), "--online" | "--signal" | "--host-room")), "--survival plays offline only");
+        if survival.is_some() {
+            ai[1] = true;
+        }
 
         let title_id = lineup.stage.title;
         let stage_name = lineup.stage.name.as_str();
@@ -374,7 +381,7 @@ impl Runtime {
             None
         };
         game.round_frames = number(args, "--round-time", 60)?.clamp(1, 600) * 60;
-        game.rounds = number(args, "--rounds", 2)?.clamp(1, 9);
+        game.rounds = if survival.is_some() { 1 } else { number(args, "--rounds", 2)?.clamp(1, 9) };
         if let Some(s) = arg(args, "--positions") {
             let p = s.split(',').map(str::parse::<f32>).collect::<std::result::Result<Vec<_>, _>>()?;
             ensure!(p.len() == 4 && p.iter().all(|n| n.is_finite()), "--positions x1,z1,x2,z2 (metres)");
@@ -509,6 +516,7 @@ impl Runtime {
             bodies,
             party,
             squad,
+            survival,
             guests,
             doa_stage,
             vf_stage,

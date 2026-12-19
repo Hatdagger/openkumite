@@ -211,6 +211,23 @@ converter’s `refresh_voices` example for an existing pack). VF4 entrance camer
 VF4 converter pack format 10 (or its `export_cameras ELF OUTPUT` example to refresh
 `assets/gameplay/cameras.json`).
 
+## Survival
+
+`--survival` turns a two-fighter launch into a Survival run: your fighter (`--player`) against an endless line of
+CPU opponents, the first one `--opponent`, then fighters drawn from every installed game (one of each before any
+comes back, your own fighter only if nothing else is installed, in a random outfit). Each fight is one round. A win
+brings in the next opponent, and your fighter starts it with the health it won with plus 10% of full health. A loss,
+a double knockout or a lost time-out ends the run, and the screen shows how many opponents you beat and your best
+run (kept in `openkumite_cross_survival_best` beside the save). The count shows under the timer while you fight.
+
+```sh
+openkumite --mode crossover --survival --player ttt:paul --opponent vf4:AKI --stage t4:statue
+```
+
+Each fight is loaded as a fresh launch with the run's state on its command line (`--survival-beaten N`,
+`--survival-health BASIS_POINTS`, `--survival-seed N`), so every opponent's own HUD, sounds and effects load as in a
+normal match. Survival is offline and one against one only.
+
 ## Two-player netplay
 
 ### WebRTC rooms

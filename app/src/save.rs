@@ -32,6 +32,14 @@ pub(crate) fn save_weapon_master(progress: &kumite_game::soulcalibur2::master::P
         write(WEAPON_MASTER, &s);
     }
 }
+/// Cross-fight Survival's best run: the most opponents beaten, as a plain number.
+const CROSS_SURVIVAL: &str = "openkumite_cross_survival_best";
+pub(crate) fn cross_survival_best() -> u32 {
+    read(CROSS_SURVIVAL).and_then(|s| s.trim().parse().ok()).unwrap_or(0)
+}
+pub(crate) fn save_cross_survival_best(beaten: u32) {
+    write(CROSS_SURVIVAL, &beaten.to_string());
+}
 const SC2: &str = "openkumite_save_sc2.json";
 const TOBAL2: &str = "openkumite_save_tobal2.json";
 pub const FILE: &str = "openkumite_save.json";
