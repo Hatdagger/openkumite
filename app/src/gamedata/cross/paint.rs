@@ -292,7 +292,7 @@ impl Menu {
         let pages = total.div_ceil(per);
         let pg = which / per;
         if let Some(g) = list {
-            c.text(top, &short(self.games[g].game).to_string(), LIGHT, top.height() * 0.7, Align2::CENTER_CENTER);
+            c.text(top, short(self.games[g].game), LIGHT, top.height() * 0.7, Align2::CENTER_CENTER);
             c.text(line, "CHOOSE A GAME", DIM, -line.height() * 0.62, Align2::CENTER_CENTER);
         } else {
             let title = self.games[s.game].game;
