@@ -11,8 +11,9 @@ use serde_json::{json, Value};
 /// The disc's product number.
 pub const SERIAL: &str = "T-1401N";
 /// The format this module writes (3: keeps `CINIT.DAT`, whose shared motions hold most of Ivy's moves; 4: move
-/// tables follow the alternate-flag conditions from the game program and list multi-hit strikes' later hits).
-pub const FORMAT: i64 = 4;
+/// tables follow the alternate-flag conditions from the game program and list multi-hit strikes' later hits; 5: the
+/// alternate flags are read from the right character records, which gives Seung Mina her A+B and A+K).
+pub const FORMAT: i64 = 5;
 /// The disc's files the pack keeps (`CINIT.DAT`: the shared motion bank, motion numbers 4096 and up).
 pub const FILES: [&str; 3] = ["HUMAN.DAT", "STAGE.DAT", "CINIT.DAT"];
 
