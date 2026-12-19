@@ -12077,6 +12077,7 @@ Straight into a mode (debugging; past the menus):
   --export-video embu          record --vf4-embu once, with sound. Use --out FILE.mp4 and optionally --size WxH
   --loop                       repeat the VF4 EMBU until Start or Escape
   --mode crossover             mixed matches between games, see docs/crossover.md
+  --training                   with --mode crossover: Training (no clock, rounds or knockouts; Select or R resets)
   --mode NAME                  arcade, vs, practice, time-attack, survival, ball, force, tag-free, tag-teams,
                                tag-arcade, levels; ttt-vs: Tekken Tag's VS (--fighters A,B,C,D: A & C vs B & D);
                                ttt-arcade: Tekken Tag's ARCADE (--player & --opponent the pair)

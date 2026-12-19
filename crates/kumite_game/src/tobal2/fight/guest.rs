@@ -49,6 +49,10 @@ impl Guest {
     pub fn set_health(&mut self, health: i32) {
         self.health = health;
     }
+    /// Cross-fight Training: full health again.
+    pub fn restore_health(&mut self) {
+        self.health = 10000;
+    }
     pub fn reset(&mut self, at: Vec3, other: Vec3) {
         self.actor = self.start.as_ref().clone();
         self.health = 10000;

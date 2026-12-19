@@ -34,6 +34,8 @@ mod result_contact;
 pub(crate) mod retarget;
 pub mod sparring;
 pub mod squad;
+mod training;
+pub use training::Training;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
@@ -137,6 +139,8 @@ pub struct RoundState {
     pub action_camera: Option<ActionCamera>,
     pub air_frames: [u64; 2],
     pub down_frames: [u64; 2],
+    /// Cross-fight Training (None: a normal match).
+    pub training: Option<Training>,
 }
 
 impl Match {
@@ -219,6 +223,7 @@ impl Match {
                 action_camera: None,
                 air_frames: [0; 2],
                 down_frames: [0; 2],
+                training: None,
                 spawn: [Vec3::new(-0.8, floor, 0.0), Vec3::new(0.8, floor, 0.0)],
             },
         };
@@ -299,6 +304,10 @@ impl Match {
         self.state.frame += 1;
         self.state.phase_frame += 1;
         self.state.hits.clear();
+        if self.state.training.is_some_and(|t| t.reset) {
+            self.training_reset();
+            return;
+        }
         // START is a one-frame edge carried by the existing rollback input.
         // Ignore it during preparation, gameplay, knockouts and match over.
         let skip = pads.iter().any(|p| p.start);
@@ -381,6 +390,7 @@ impl Match {
                 {
                     self.state.pose_fade = Some(grapple::Fade { seat: i, frame: 0, pose: self.own_world_pose(i) });
                 }
+                self.training_before_hits();
                 self.resolve();
                 for h in &self.state.hits {
                     if !h.blocked
@@ -403,8 +413,12 @@ impl Match {
                 }
                 self.try_grab();
             }
-            self.state.clock = self.state.clock.saturating_sub(1);
-            if self.state.clock == 0 || self.state.views.iter().any(|v| v.health <= 0) {
+            if self.training() {
+                self.training_after_step();
+            } else {
+                self.state.clock = self.state.clock.saturating_sub(1);
+            }
+            if !self.training() && (self.state.clock == 0 || self.state.views.iter().any(|v| v.health <= 0)) {
                 self.state.winner = match self.state.views[0].health.cmp(&self.state.views[1].health) {
                     std::cmp::Ordering::Greater => Some(0),
                     std::cmp::Ordering::Less => Some(1),

@@ -179,6 +179,10 @@ impl Runtime {
             }
         }
         let group = picks.len() > 2;
+        // Training (the start menu's TRAINING): one fighter against one opponent, offline, with no clock or rounds.
+        let training = args.iter().any(|a| a == "--training");
+        ensure!(!training || !group, "Training is one fighter against one opponent");
+        ensure!(!training || !args.iter().any(|s| s.starts_with("--net-") || matches!(s.as_str(), "--online" | "--signal" | "--host-room")), "Training is offline only");
         let teams = args.iter().any(|s| s == "--teams");
         ensure!(!teams || picks.len() == 4, "--teams needs four players");
         let format = match (args.iter().any(|s| s == "--tag"), args.iter().any(|s| s == "--team-battle")) {
@@ -422,8 +426,9 @@ impl Runtime {
         } else if group {
             Some(Box::new(Party::new(&mut game, extra_fighters, if teams { Rules::Teams } else { Rules::Free })?))
         } else {
+            game.set_training(training);
             game.reset_round();
-            if !args.iter().any(|a| a == "--no-intros") {
+            if !training && !args.iter().any(|a| a == "--no-intros") {
                 game.start_intros();
             }
             None

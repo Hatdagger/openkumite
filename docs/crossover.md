@@ -259,6 +259,30 @@ Each fight is loaded as a fresh launch with the run's state on its command line 
 `--survival-health BASIS_POINTS`, `--survival-seed N`), so every opponent's own HUD, sounds and effects load as in a
 normal match. Survival is offline and one against one only.
 
+
+## Training
+
+Choose **Training** on the start menu, then pick your fighter, an opponent and an arena in the Cross-fight
+picker as usual. Training is one fighter against one opponent, offline. Set the opponent's seat to CPU to
+spar, or leave it human for a standing dummy (or a second player).
+
+There is no clock and there are no rounds, so nobody is knocked out. Hits still land with each game's own
+reactions. The health a combo takes shows on the bar, then refills once the fighter has stood untouched for one
+second. A blow or throw that would knock a fighter out refills that fighter first. A ring-out puts both
+fighters back at the start.
+
+| Action | Controller | Keyboard |
+| --- | --- | --- |
+| Reset both fighters to their round-start places | Select (Back / View; SELECT on touch) | R or F5 |
+| Pause | Start | Space |
+| Leave Training | Home | Escape |
+
+On the command line add `--training` to a two-fighter crossover command:
+
+```sh
+openkumite --assets ROOT --mode crossover --player t4:Paul:1 --opponent vf4:AKI:1 --stage vf4:NOH --ai 2 --training
+```
+
 ## Two-player netplay
 
 ### WebRTC rooms

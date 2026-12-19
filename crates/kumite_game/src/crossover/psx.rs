@@ -69,6 +69,10 @@ impl Guest {
         }
         self.sim.events.clear();
     }
+    /// Training: full health again (the life the crossover keeps for this seat).
+    pub(super) fn restore_health(&mut self) {
+        self.place.health = 10000;
+    }
     pub(super) fn reset(&mut self, spawn: Vec3, other: Vec3) {
         if self.place.age != 0 {
             *self.sim = Match::new(&self.data);

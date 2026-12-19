@@ -181,6 +181,11 @@ impl Match {
     }
 
     pub(super) fn award_ringout(&mut self, loser: usize) {
+        if let Some(t) = &mut self.state.training {
+            // Training has no rounds: a ring-out puts both fighters back at the start, before the next step.
+            t.reset = true;
+            return;
+        }
         self.state.ring_out = Some(loser);
         self.state.ring_outs[loser] += 1;
         self.state.winner = Some(1 - loser);
