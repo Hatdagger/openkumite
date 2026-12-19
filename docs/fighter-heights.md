@@ -95,7 +95,7 @@ at or a little over their profile height from sole to crown: Seung Mina
 | `sc1` | Maxi | 172.7 | 172.7 | 113.5 | SC1 5'8", US Dreamcast in-game Museum profile (1ST_READ.BIN); SC2 5'8", [Fighter profiles][sc2chars] |
 | `sc1` | Voldo | 182.9 | 182.9 | 92.4 | 6', US Dreamcast in-game Museum profile (1ST_READ.BIN); the [US manual][sc1us] gives no heights; SC2 6'0", [Fighter profiles][sc2chars]. His stance is a hunched crouch, hence the lowest pose |
 | `sc1` | Sophitia | 167.6 | 167.6 | 124.1 | SC1 5'6", US Dreamcast in-game Museum profile (1ST_READ.BIN); SC2 5'6", [Fighter profiles][sc2chars] |
-| `sc1` | Siegfried | — | — | 132.4 | SC1 not checked yet, [PS2 manual][sc2us] |
+| `sc1` | Siegfried | 165.1 | — | 132.4 | SC1 5'5", US Dreamcast in-game Museum profile (1ST_READ.BIN); not in SC2 (Nightmare is), [PS2 manual][sc2us] |
 | `sc1` | Rock | — | — | 134.8 | SC1 not checked yet, [PS2 manual][sc2us] |
 | `sc1` | Hwangseong | — | — | 85.1 | SC1 not checked yet, [PS2 manual][sc2us] |
 | `sc1` | Ivy | — | 177.8 | 140.8 | SC1 not checked yet; SC2 5'10", [Fighter profiles][sc2chars] |
