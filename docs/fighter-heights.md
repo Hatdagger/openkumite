@@ -81,11 +81,17 @@ where no table was read. Edge Master and Inferno have no motions of their own an
 stand in their rest pose. Each fighter's work should check its profile
 and update its row.
 
+The SC1 poses sit 3–4 cm under the SC2 ones because the stance is a deep
+crouch, not because of the scale. Upright in the bind pose (1/16000 m per
+unit), the same rigs measure 137–146 cm from ankle to head joint and stand
+at or a little over their profile height from sole to crown: Seung Mina
+174 cm with her hair, Taki 177 cm, Mitsurugi 183 cm, Xianghua 165 cm.
+
 | Pack | Picker | This game | Other game | Pose | Source checked |
 | --- | --- | ---: | ---: | ---: | --- |
 | `sc1` | Mitsurugi | 170.2 | 170.2 | 121.3 | SC1 5'7", US Dreamcast in-game Museum profile (1ST_READ.BIN; the [US manual][sc1us] gives none); SC2 5'7", [PS2 profiles][sc2ps] |
 | `sc1` | Seung Mina | 162.6 | 162.6 | 117.4 | 5'4", US Dreamcast in-game Museum profile (1ST_READ.BIN); the [US manual][sc1us] gives no heights; SC2 5'4", [Fighter profiles][sc2chars] |
-| `sc1` | Taki | — | 170.2 | 118.1 | SC1 not checked yet; SC2 5'7", [Fighter profiles][sc2chars] |
+| `sc1` | Taki | — | 170.2 | 118.1 | US Dreamcast in-game Museum profile (1ST_READ.BIN): weight only (117 lbs), no height; the [US manual][sc1us] gives none; SC2 5'7", [Fighter profiles][sc2chars] |
 | `sc1` | Maxi | — | 172.7 | 126.4 | SC1 not checked yet; SC2 5'8", [Fighter profiles][sc2chars] |
 | `sc1` | Voldo | — | 182.9 | 104.1 | SC1 not checked yet; SC2 6'0", [Fighter profiles][sc2chars] |
 | `sc1` | Sophitia | — | 167.6 | 123.7 | SC1 not checked yet; SC2 5'6", [Fighter profiles][sc2chars] |
