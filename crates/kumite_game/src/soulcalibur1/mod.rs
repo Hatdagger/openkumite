@@ -652,5 +652,4 @@ mod tests {
         println!("Cervantes pose {:.1} cm", (y(2) - (y(14) + y(17)) / 2.) * 100.);
         Ok(())
     }
-
 }
