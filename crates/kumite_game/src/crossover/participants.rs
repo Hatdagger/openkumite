@@ -38,6 +38,7 @@ pub enum Fighter {
     BloodyRoar(Box<br3::Fighter>),
     Soul(Box<crate::soulcalibur2::guest::Guest>),
     Tobal(Box<crate::tobal2::fight::guest::Guest>),
+    Soul1(Box<crate::soulcalibur1::guest::Guest>),
     Psx(Box<psx::Guest>),
 }
 
@@ -82,6 +83,7 @@ impl Fighter {
             Self::Doa(..) => Title::Doa2,
             Self::Soul(_) => Title::Sc2,
             Self::Tobal(_) => Title::Tobal2,
+            Self::Soul1(_) => Title::Tobal2,
             Self::Psx(b) => b.title,
             Self::BloodyRoar(_) => Title::Br3,
         }
@@ -117,6 +119,7 @@ impl Fighter {
             Self::Doa(d, _) => d.next_round(spawn, other),
             Self::Soul(b) => b.reset(spawn, other),
             Self::Tobal(b) => b.reset(spawn, other),
+            Self::Soul1(b) => b.reset(spawn, other),
             Self::Psx(b) => b.reset(spawn, other),
             Self::BloodyRoar(b) => {
                 if first {
@@ -139,6 +142,7 @@ impl Fighter {
             Self::Doa(g, _) => g.step([b.g, b.p, b.k], [b.left, b.right, b.up, b.down], other, axis),
             Self::Soul(g) => g.step(pad, other, axis, phase),
             Self::Tobal(g) => g.step(pad, other, axis, phase),
+            Self::Soul1(g) => g.step(pad, other, axis, phase),
             Self::Psx(g) => g.step(pad, other, axis, phase),
             Self::BloodyRoar(g) => g.step(b, other, axis, phase),
         }
@@ -151,6 +155,7 @@ impl Fighter {
             Self::Doa(g, _) => g.view(),
             Self::Soul(g) => g.view(),
             Self::Tobal(g) => g.view(),
+            Self::Soul1(g) => g.view(),
             Self::Psx(g) => g.view(),
             Self::BloodyRoar(g) => g.view(),
         }
@@ -163,6 +168,7 @@ impl Fighter {
             Self::Doa(g, _) => g.body(),
             Self::Soul(g) => g.body(),
             Self::Tobal(g) => g.body(),
+            Self::Soul1(g) => g.body(),
             Self::Psx(g) => g.body(),
             Self::BloodyRoar(g) => g.body(),
         }
@@ -175,6 +181,7 @@ impl Fighter {
             Self::Doa(g, _) => g.position(),
             Self::Soul(g) => g.position(),
             Self::Tobal(g) => g.position(),
+            Self::Soul1(g) => g.position(),
             Self::Psx(g) => g.place.position,
             Self::BloodyRoar(g) => g.state.position,
         }
@@ -187,6 +194,7 @@ impl Fighter {
             Self::Doa(g, _) => g.shift(delta),
             Self::Soul(g) => g.shift(delta),
             Self::Tobal(g) => g.shift(delta),
+            Self::Soul1(g) => g.shift(delta),
             Self::Psx(g) => g.place.position += delta,
             Self::BloodyRoar(g) => g.state.position += delta,
         }
@@ -208,6 +216,7 @@ impl Fighter {
             Self::Doa(g, _) => g.set_floor(height),
             Self::Soul(g) => g.actor.elevation = height,
             Self::Tobal(g) => g.y = height,
+            Self::Soul1(g) => g.y = height,
             Self::Psx(g) => g.place.position.y = height,
             Self::BloodyRoar(g) => g.state.position.y = height,
         }
@@ -220,6 +229,7 @@ impl Fighter {
             Self::Doa(g, _) => g.connected(),
             Self::Soul(g) => g.connected(h),
             Self::Tobal(g) => g.connected(h),
+            Self::Soul1(g) => g.connected(h),
             Self::Psx(g) => g.connected(h),
             Self::BloodyRoar(g) => g.connected(h),
         }
@@ -232,8 +242,28 @@ impl Fighter {
             Self::Doa(g, _) => g.hit(h, source),
             Self::Soul(g) => g.hit(h, source),
             Self::Tobal(g) => g.hit(h, source),
+            Self::Soul1(g) => g.hit(h, source),
             Self::Psx(g) => g.hit(h),
             Self::BloodyRoar(g) => g.hit(h, source),
+        }
+    }
+    /// Set the remaining health in basis points of full health (10000), in the fighter's own units. A tag or team
+    /// battle carries a member's health past the round reset that brings it in.
+    pub(super) fn set_health(&mut self, health: i32) {
+        let health = health.clamp(0, 10000);
+        match self {
+            Self::Tekken(_, g) => {
+                let f = &mut g.fight.fighters[0];
+                f.health = ((i64::from(health) * i64::from(f.max_health) + 9999) / 10000) as i32;
+            }
+            Self::Tekken4(t) => t.fight.p[0].health = (health * kumite_sim::t4::HEALTH + 9999) / 10000,
+            Self::Virtua(v) => v.fight.f[0].hp = (health * vf4::fight::MAX_HP + 9999) / 10000,
+            Self::Doa(d, _) => d.health = health,
+            Self::Soul(b) => b.set_health(health),
+            Self::Soul1(b) => b.health = health * crate::soulcalibur1::guest::HEALTH / 10000,
+            Self::Tobal(b) => b.set_health(health),
+            Self::Psx(b) => b.set_health(health),
+            Self::BloodyRoar(b) => b.set_health(health),
         }
     }
     pub fn motion(&self) -> String {
@@ -244,6 +274,7 @@ impl Fighter {
             Self::Doa(d, _) => format!("doa2_{:03x}", d.f.sides[0].action),
             Self::Soul(b) => b.motion(),
             Self::Tobal(b) => b.motion(),
+            Self::Soul1(b) => b.motion(),
             Self::Psx(b) => b.motion(),
             Self::BloodyRoar(b) => format!("br3_{}{:03}", if b.beast() { "beast_" } else { "" }, b.motion()),
         }
@@ -264,6 +295,32 @@ impl Match {
             self.arena_vf = None;
         }
         self.reset_round();
+    }
+    /// Put `incoming` in `seat` in place of its fighter, standing where that fighter stood with `health` left, and
+    /// hand the outgoing fighter back (a tag battle's tag). The arena's VF4 state stays where it is: a squad match
+    /// loads its own. The replay restarts, because its frames hold the outgoing fighter's poses.
+    pub fn tag_in(&mut self, seat: usize, mut incoming: Fighter, health: i32) -> Fighter {
+        let at = self.fighters[seat].position();
+        let other = self.fighters[1 - seat].position();
+        incoming.reset(at, other, false);
+        incoming.set_health(health);
+        self.state.presentation_slots[seat] = Default::default();
+        self.state.pose_override[seat] = None;
+        self.state.replay.clear();
+        let out = std::mem::replace(&mut self.fighters[seat], incoming);
+        self.refresh();
+        out
+    }
+    /// Put `incoming` in `seat` between rounds and hand the outgoing fighter back. Unlike [`Self::replace`] the
+    /// arena's VF4 state is left alone; the caller resets the round.
+    pub fn exchange(&mut self, seat: usize, incoming: Fighter) -> Fighter {
+        self.state.presentation_slots[seat] = Default::default();
+        std::mem::replace(&mut self.fighters[seat], incoming)
+    }
+    /// Set a seat's remaining health (basis points) and publish it in its view.
+    pub fn set_health(&mut self, seat: usize, health: i32) {
+        self.fighters[seat].set_health(health);
+        self.refresh();
     }
     pub fn seat(&self, title: Title) -> Option<usize> {
         self.fighters.iter().position(|f| f.title() == title)

@@ -58,6 +58,7 @@ pub fn game_root(root: &Path, game: Game) -> PathBuf {
         Game::Br3 => dir(Part::Br3, root),
         Game::Tobal2 => dir(Part::Tobal2, root),
         Game::Sc2 => dir(Part::Sc2, root),
+        Game::Sc1 => dir(Part::Sc1, root),
         Game::Ttt | Game::T4 => dir(Part::Ttt, root).join(kumite_packs::ASSETS),
         Game::Vf4 => dir(Part::Vf4, root).join(kumite_packs::ASSETS),
         Game::Doa2 => dir(Part::Doa2, root).join(kumite_packs::ASSETS),
@@ -109,6 +110,7 @@ impl State {
             doa2: m(Part::Doa2),
             tobal2: m(Part::Tobal2),
             sc2: m(Part::Sc2),
+            sc1: m(Part::Sc1),
             br1: m(Part::Br1),
             br2: m(Part::Br2),
             br3: m(Part::Br3),
@@ -165,7 +167,7 @@ pub fn activate(root: &Path) -> State {
         Game::T3 if state.inventory.installed => layers(root, &state),
         Game::T3 => Vec::new(),
         Game::Ttt | Game::T4 => ttt_layers(root, &state),
-        Game::Vf4 | Game::Sc2 | Game::Tobal2 | Game::Doa2 | Game::Br1 | Game::Br2 | Game::Br3 => Vec::new(),
+        Game::Vf4 | Game::Sc2 | Game::Sc1 | Game::Tobal2 | Game::Doa2 | Game::Br1 | Game::Br2 | Game::Br3 => Vec::new(),
     };
     kumite_fs::set_layers(&game_root(root, state.game), layers);
     state
@@ -288,7 +290,7 @@ pub fn run(root: &Path, job: &Job, log: &(dyn Fn(&str) + Sync), cancel: &AtomicB
                     ok_tekken4_converter::pack::convert(&ctx, disc.data()?, &skip).inspect_err(|_| drop(remove(&dir(Part::T4, root))))?;
                 }
                 // (its own disc reading: an image, an archive of one or a folder of its files)
-                Part::Sc2 | Part::Tobal2 | Part::Br1 | Part::Br2 | Part::Br3 => {
+                Part::Sc2 | Part::Sc1 | Part::Tobal2 | Part::Br1 | Part::Br2 | Part::Br3 => {
                     let name = from.file_name().and_then(|n| n.to_str()).context("Select a disc image")?;
                     let parent = from.parent().context("Missing disc directory")?;
                     let staging = dir(*part, root).with_extension("part");
@@ -303,6 +305,8 @@ pub fn run(root: &Path, job: &Job, log: &(dyn Fn(&str) + Sync), cancel: &AtomicB
                     let ctx = Ctx { out: &writer, log, jobs };
                     let result = if *part == Part::Sc2 {
                         Disc::open_path_in(from, root, log).and_then(|disc| kumite_packs::soulcalibur2::convert(&disc, &writer, log))
+                    } else if *part == Part::Sc1 {
+                        Disc::open_path_in(from, root, log).and_then(|disc| kumite_packs::soulcalibur1::convert(&disc, &writer, log))
                     } else if *part == Part::Tobal2 {
                         Disc::open_path_in(from, root, log).and_then(|disc| kumite_packs::tobal2::convert(&disc, &writer, log))
                     } else {
@@ -358,8 +362,8 @@ pub fn run(root: &Path, job: &Job, log: &(dyn Fn(&str) + Sync), cancel: &AtomicB
     // (the arcade, Tekken Tag Tournament, Tekken 4, Virtua Fighter 4 and Dead or Alive 2 packs are not installed: nothing of the extras changes with them)
     if matches!(
         job,
-        Job::Convert(Part::Arcade | Part::Ttt | Part::T4 | Part::Vf4 | Part::Sc2 | Part::Tobal2 | Part::Doa2 | Part::Br1 | Part::Br2 | Part::Br3, ..)
-            | Job::Remove(Part::Arcade | Part::Ttt | Part::T4 | Part::Vf4 | Part::Sc2 | Part::Tobal2 | Part::Doa2 | Part::Br1 | Part::Br2 | Part::Br3)
+        Job::Convert(Part::Arcade | Part::Ttt | Part::T4 | Part::Vf4 | Part::Sc2 | Part::Sc1 | Part::Tobal2 | Part::Doa2 | Part::Br1 | Part::Br2 | Part::Br3, ..)
+            | Job::Remove(Part::Arcade | Part::Ttt | Part::T4 | Part::Vf4 | Part::Sc2 | Part::Sc1 | Part::Tobal2 | Part::Doa2 | Part::Br1 | Part::Br2 | Part::Br3)
     ) {
         return Ok(());
     }

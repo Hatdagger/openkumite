@@ -93,44 +93,63 @@ impl Gauge {
     }
 
     pub fn draw(&self, p: &Painter, game: &Match, names: &[String; 2]) {
-        let area = super::play_area(p.ctx());
-        let p = p.with_clip_rect(area);
-        let scale = (area.width() / 640.).min(area.height() / 360.);
-        let origin = area.center_top() - vec2(320., 0.) * scale;
-        let sprite = |x, y, w, h, [u, v, du, dv]: [f32; 4], color| {
-            let dst = Rect::from_min_size(origin + vec2(x, y) * scale, vec2(w, h) * scale);
-            let uv = Rect::from_min_max(pos2(u / 256., v / 256.), pos2((u + du) / 256., (v + dv) / 256.));
-            p.image(self.sheet.id(), dst, uv, color);
-        };
         for (i, name) in names.iter().enumerate() {
-            // Mirror the frame and the cropped texture together. The end
-            // facing the timer stays fixed as damage eats into the outside.
-            let side = |x: f32, y, w: f32, h, u: f32, v, color| {
-                if i == 0 {
-                    sprite(x, y, w, h, [u, v, w, h], color);
-                } else {
-                    sprite(640. - x - w, y, w, h, [u + w, v, -w, h], color);
-                }
-            };
-            side(16., 22., 256., 32., 0., 0., Color32::WHITE);
-            let life = self.life[i];
-            for (value, tint) in [(life.trail, Color32::from_rgb(255, 53, 32)), (life.current as f32, Color32::from_rgb(255, 241, 78))] {
-                let width = (242. * value / 10000.).floor();
-                if width > 0. {
-                    side(265. - width, 26., width, 13., 249. - width, 86., tint);
-                }
+            self.draw_side(p, game, i, name);
+        }
+        self.draw_centre(p, game);
+    }
+
+    /// The 640 x 360 frame the bars are laid out on, centred at the top of the play area.
+    fn frame(&self, p: &Painter) -> (Painter, egui::Pos2, f32) {
+        let area = super::play_area(p.ctx());
+        let scale = (area.width() / 640.).min(area.height() / 360.);
+        (p.with_clip_rect(area), area.center_top() - vec2(320., 0.) * scale, scale)
+    }
+
+    fn sprite(&self, p: &Painter, origin: egui::Pos2, scale: f32, [x, y, w, h]: [f32; 4], [u, v, du, dv]: [f32; 4], color: Color32) {
+        let dst = Rect::from_min_size(origin + vec2(x, y) * scale, vec2(w, h) * scale);
+        let uv = Rect::from_min_max(pos2(u / 256., v / 256.), pos2((u + du) / 256., (v + dv) / 256.));
+        p.image(self.sheet.id(), dst, uv, color);
+    }
+
+    /// One side's frame, life strips, name and round marks. Cross-fight can
+    /// draw the other side in its own fighter's style.
+    pub fn draw_side(&self, p: &Painter, game: &Match, i: usize, name: &str) {
+        let (p, origin, scale) = self.frame(p);
+        let sprite = |rect, uv, color| self.sprite(&p, origin, scale, rect, uv, color);
+        // Mirror the frame and the cropped texture together. The end
+        // facing the timer stays fixed as damage eats into the outside.
+        let side = |x: f32, y, w: f32, h, u: f32, v, color| {
+            if i == 0 {
+                sprite([x, y, w, h], [u, v, w, h], color);
+            } else {
+                sprite([640. - x - w, y, w, h], [u + w, v, -w, h], color);
             }
-            self.name(&p, origin + vec2(if i == 0 { 64. } else { 576. }, 44.) * scale, scale, name);
-            for mark in 0..game.rounds {
-                let dx = 54. + 16. * mark as f32;
-                let u = if mark < game.wins[i] { 192. } else { 160. };
-                sprite(312. + if i == 0 { -dx } else { dx }, 48., 16., 16., [u, 32., 32., 32.], Color32::WHITE);
+        };
+        side(16., 22., 256., 32., 0., 0., Color32::WHITE);
+        let life = self.life[i];
+        for (value, tint) in [(life.trail, Color32::from_rgb(255, 53, 32)), (life.current as f32, Color32::from_rgb(255, 241, 78))] {
+            let width = (242. * value / 10000.).floor();
+            if width > 0. {
+                side(265. - width, 26., width, 13., 249. - width, 86., tint);
             }
         }
-        sprite(272., 12., 96., 48., [160., 208., 96., 48.], Color32::WHITE);
+        self.name(&p, origin + vec2(if i == 0 { 64. } else { 576. }, 44.) * scale, scale, name);
+        for mark in 0..game.rounds {
+            let dx = 54. + 16. * mark as f32;
+            let u = if mark < game.wins[i] { 192. } else { 160. };
+            sprite([312. + if i == 0 { -dx } else { dx }, 48., 16., 16.], [u, 32., 32., 32.], Color32::WHITE);
+        }
+    }
+
+    /// The timer between the bars and the Beast strip.
+    pub fn draw_centre(&self, p: &Painter, game: &Match) {
+        let (p, origin, scale) = self.frame(p);
+        let sprite = |rect, uv, color| self.sprite(&p, origin, scale, rect, uv, color);
+        sprite([272., 12., 96., 48.], [160., 208., 96., 48.], Color32::WHITE);
         let seconds = game.clock.div_ceil(60).min(99);
         for (x, digit) in [(288., seconds / 10), (320., seconds % 10)] {
-            sprite(x, 20., 32., 32., [(digit % 8) as f32 * 32., 120. + (digit / 8) as f32 * 32., 32., 32.], Color32::WHITE);
+            sprite([x, 20., 32., 32.], [(digit % 8) as f32 * 32., 120. + (digit / 8) as f32 * 32., 32., 32.], Color32::WHITE);
         }
         if let Some((seat, fighter)) = game.beast() {
             self.energy(&p, fighter, seat);

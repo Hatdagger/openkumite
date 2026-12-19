@@ -1,6 +1,7 @@
 //! Same row navigation, pointer hit testing and gamepad as the Game data screen.
 //! A page of ten entries keeps large rosters reachable on small windows.
 use super::*;
+pub(crate) mod arcade;
 mod art;
 mod feedback;
 mod paint;
@@ -33,6 +34,9 @@ pub(super) enum Action {
     Delete,
     Clear,
     Connect(bool),
+    /// Arcade: the lost fight again; leave the ladder.
+    Continue,
+    GiveUp,
 }
 
 pub(crate) struct Character {
@@ -50,6 +54,19 @@ struct Seat {
     costume: usize,
     cpu: bool,
 }
+/// Rounds to win (0: endless, a new match each round) and round seconds (0: no limit), in the order START's options cycle them.
+pub(super) const ROUNDS: [u32; 6] = [1, 2, 3, 4, 5, 0];
+pub(super) const TIMES: [u32; 5] = [30, 45, 60, 99, 0];
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Rules {
+    pub rounds: u32,
+    pub seconds: u32,
+}
+impl Default for Rules {
+    fn default() -> Self {
+        Self { rounds: 2, seconds: 60 }
+    }
+}
 const KEYS: &str = "1234567890qwertyuiopasdfghjkl:zxcvbnm.-/";
 pub(super) const COLUMNS: usize = 10;
 
@@ -66,6 +83,17 @@ pub(crate) struct Menu {
     editing_server: Option<bool>,
     room: String,
     signal: String,
+    rules: Rules,
+    /// Consecutive wins per seat this session, shown in the match's lower corners.
+    streak: [u32; MAX],
+    /// Seats whose fighter came from Random: they roll again before each endless round.
+    rolled: [bool; MAX],
+    /// Endless: start the next round as soon as the picker is back.
+    again: bool,
+    /// The seat that won the last finished match (`--last-winner`, 1-based in the flag).
+    last_winner: Option<usize>,
+    /// The Arcade ladder under way (kept across its fights).
+    pub(crate) arcade: Option<arcade::Run>,
 }
 
 impl Menu {
@@ -131,14 +159,49 @@ impl Menu {
         for i in 2..self.count() {
             args.extend([format!("--player{}", i + 1), self.pick(i).to_owned()]);
         }
-        if self.count() == MAX && self.picker.teams {
-            args.push("--teams".into())
+        // (the match's own defaults, 2 rounds of 60 seconds, need no flags)
+        let rounds = if self.rules.rounds == 0 { 1 } else { self.rules.rounds };
+        if rounds != Rules::default().rounds {
+            args.extend(["--rounds".into(), rounds.to_string()]);
+        }
+        if self.rules.seconds != Rules::default().seconds {
+            args.extend(["--round-time".into(), self.rules.seconds.to_string()]);
+        }
+        if self.streak[..self.count()].iter().any(|&n| n > 0) {
+            args.extend(["--streak".into(), self.streak[..self.count()].iter().map(u32::to_string).collect::<Vec<_>>().join(",")]);
+        }
+        if let Some(w) = self.last_winner.filter(|&w| w < self.count()) {
+            args.extend(["--last-winner".into(), (w + 1).to_string()]);
+        }
+        args.extend(self.format().args().iter().map(|&a| a.to_owned()));
+        if self.count() == 3 && self.format().squad() && self.picker.solo_left {
+            args.extend(["--solo".into(), "1".into()]);
         }
         let ai: Vec<_> = self.seats[..self.count()].iter().enumerate().filter(|(_, s)| s.cpu).map(|(i, _)| (i + 1).to_string()).collect();
         if !ai.is_empty() {
             args.extend(["--ai".into(), ai.join(",")]);
         }
         args
+    }
+    /// A match ended (`Some(winner seat)`, `Some(None)` a draw) or was left (`None`). Count the streak;
+    /// in endless mode roll the random seats again and queue the next round.
+    pub(crate) fn finish(&mut self, result: Option<Option<usize>>) {
+        let Some(winner) = result else {
+            self.again = false;
+            return;
+        };
+        self.last_winner = winner;
+        for (i, n) in self.streak.iter_mut().enumerate() {
+            *n = if Some(i) == winner { *n + 1 } else { 0 };
+        }
+        self.again = self.rules.rounds == 0 && self.show_picker();
+        if self.again {
+            for i in 0..self.count() {
+                if self.rolled[i] {
+                    self.reroll(i)
+                }
+            }
+        }
     }
     fn entry(&mut self) -> Option<&mut String> {
         Some(if self.editing_server? { &mut self.signal } else { &mut self.room })
@@ -184,28 +247,43 @@ impl Menu {
         }
         true
     }
-    pub(super) fn prompt(&self) -> &'static str {
+    /// An Arcade run waiting on the picker: after a loss, or cleared.
+    pub(super) fn arcade_waiting(&self) -> Option<&arcade::Run> {
+        self.arcade.as_ref().filter(|a| a.state != arcade::State::Fighting)
+    }
+    pub(super) fn prompt(&self) -> std::borrow::Cow<'static, str> {
+        if let Some(a) = self.arcade_waiting() {
+            return a.prompt().into();
+        }
         if self.games.len() < 2 {
-            "Convert fighters from two different games first."
+            "Convert fighters from two different games first.".into()
         } else if self.stages.is_empty() {
-            "Convert a Tekken Tag, Tekken 4, VF4 or DOA2 arena first."
+            "Convert a Tekken Tag, Tekken 4, VF4 or DOA2 arena first.".into()
         } else if let Some(server) = self.editing_server {
             if server {
-                "Enter the Matchbox server URL. Use wss:// on HTTPS."
+                "Enter the Matchbox server URL. Use wss:// on HTTPS.".into()
             } else {
-                "Enter a shared room code of up to 16 letters or digits."
+                "Enter a shared room code of up to 16 letters or digits.".into()
             }
         } else if self.online {
-            "Choose identical fighters, outfits and arena on both devices. Each player controls one fighter."
+            "Choose identical fighters, outfits and arena on both devices. Each player controls one fighter.".into()
         } else if self.editing.is_some() {
-            "Choose an entry. Selecting the other player's game swaps the fighters."
+            "Choose an entry. Selecting the other player's game swaps the fighters.".into()
         } else {
-            "Choose fighters and an arena. Play locally or join an online room."
+            "Choose fighters and an arena. Play locally or join an online room.".into()
         }
     }
     pub(super) fn rows(&self) -> Vec<Row> {
         let mut rows = Vec::new();
         let mut push = |text: String, act: Action, note: Option<String>| rows.push(Row { text, on: true, act: Act::Cross(act), right: note.map(|s| (s, GOLD)) });
+        if let Some(a) = self.arcade_waiting() {
+            if a.state == arcade::State::Lost {
+                let stage = a.stage().map(|s| s.name.to_uppercase());
+                push("CONTINUE".into(), Action::Continue, stage);
+            }
+            push(if a.state == arcade::State::Lost { "GIVE UP" } else { "DONE" }.into(), Action::GiveUp, None);
+            return rows;
+        }
         if let Some(server) = self.editing_server {
             for c in KEYS.chars() {
                 push(if server { c } else { c.to_ascii_uppercase() }.to_string(), Action::Key(c), None);
@@ -289,8 +367,15 @@ impl Screen {
         self.cross = menu;
         self.go(Page::Cross, None, status);
     }
+    /// A Cross-fight ended (`winner`: the side that won the match; `challenged`: player two had jumped in): an Arcade run's next fight, if it goes on.
+    pub(crate) fn arcade_after(&mut self, winner: Option<usize>, challenged: bool) -> Option<Vec<String>> {
+        self.cross.arcade.as_mut()?.after(winner, challenged)
+    }
     pub(super) fn back_cross(&mut self, status: &Status) {
-        if let Some(server) = self.cross.editing_server.take() {
+        if self.cross.arcade_waiting().is_some() {
+            self.cross.arcade = None;
+            self.go(Page::Cross, None, status);
+        } else if let Some(server) = self.cross.editing_server.take() {
             self.go(Page::Cross, Some(Act::Cross(Action::EditRoom(server))), status);
         } else if self.cross.online {
             self.cross.online = false;
@@ -351,8 +436,27 @@ impl Screen {
             Action::Start | Action::Connect(_) => {
                 let host = if let Action::Connect(host) = a { Some(host) } else { None };
                 if self.cross.ready() {
-                    self.commands.push(Command::PlayCross(self.cross.args(host)));
+                    let mut args = self.cross.args(host);
+                    self.cross.arcade = None;
+                    if host.is_none() {
+                        let m = &self.cross;
+                        let seed = picks::getrandom_seed() as u32;
+                        if let Some(run) = arcade::begin(m.picker.root.as_deref(), &m.games, &m.stages, &args, seed) {
+                            args = run.args().unwrap_or(args);
+                            self.cross.arcade = Some(run);
+                        }
+                    }
+                    self.commands.push(Command::PlayCross(args));
                 }
+            }
+            Action::Continue => {
+                if let Some(args) = self.cross.arcade.as_mut().and_then(arcade::Run::resume) {
+                    self.commands.push(Command::PlayCross(args));
+                }
+            }
+            Action::GiveUp => {
+                self.cross.arcade = None;
+                self.go(Page::Cross, None, status);
             }
         }
     }

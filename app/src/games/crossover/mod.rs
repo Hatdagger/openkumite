@@ -1,6 +1,7 @@
 //! Mixed matches share the launcher window and leave the main game and records unchanged.
 use kumite_game::dead_or_alive::doa2;
 use kumite_game::tekken;
+mod announcer;
 mod br3;
 mod cage;
 mod framing;
@@ -8,11 +9,14 @@ mod load;
 mod network;
 mod preview;
 mod psx;
+mod sc1;
 mod selector;
 pub(crate) use preview::Preview;
-pub(crate) use selector::menu;
+pub(crate) use selector::{menu, rosters};
 mod overlay;
 mod party;
+mod squad;
+mod survival;
 use crate::*;
 use anyhow::{bail, ensure};
 use glam::Vec3;
@@ -131,6 +135,7 @@ use super::soulcalibur2 as sc2;
 enum Body {
     Soul(Box<sc2::view::Player>),
     Tobal(Box<SkinnedModel>),
+    Soul1(Box<SkinnedModel>),
     Tekken(Box<SkinnedModel>),
     Virtua(Box<vf4front::SoloBody>),
     Doa(Box<Doa2Body>),
@@ -150,6 +155,10 @@ struct Runtime {
     sway: [tekken::Cloth; MAX],
     bodies: [Body; 2],
     party: Option<Box<Party>>,
+    /// A tag or team battle: the benched fighters' skins and names.
+    squad: Option<Box<squad::Seats>>,
+    /// A Survival run: its count, carried health and score.
+    survival: Option<survival::Survival>,
     guests: Vec<(Body, String)>,
     doa_stage: Option<cage::Arena>,
     vf_stage: Option<vf4front::Arena>,
@@ -157,6 +166,8 @@ struct Runtime {
     renderer: Renderer,
     ui: debug::EguiLayer,
     names: [String; 2],
+    /// Consecutive wins per seat before this match (`--streak`), from the picker.
+    streak: [u32; MAX],
     stage_name: String,
     ai: [bool; MAX],
     sparring: kumite_game::crossover::sparring::Sparring,
@@ -168,6 +179,8 @@ struct Runtime {
     skip: bool,
     sound_state: tekken::sound::SoundState,
     announcer: Option<tekken::sound::SoundData>,
+    /// The set's announcer for pre-round and result calls.
+    calls: announcer::Announcers,
     vf_root: PathBuf,
     se: serde_json::Value,
     sound_ids: serde_json::Value,
@@ -187,10 +200,26 @@ impl Runtime {
         self.sway = Default::default();
         if let Some(p) = self.party.as_mut() {
             p.restart(&mut self.game)
+        } else if let Some(s) = self.squad.as_mut() {
+            let swaps = s.squad.restart(&mut self.game);
+            self.apply_swaps(swaps);
         } else {
             self.game.rematch();
             self.game.start_intros()
         }
+    }
+    /// Training's reset: both fighters back at the round's start (offline only, between steps).
+    fn training_reset(&mut self) -> bool {
+        if !self.game.training() || self.net.is_some() || self.party.is_some() {
+            return false;
+        }
+        self.game.training_reset();
+        if let Some(stage) = &mut self.doa_stage {
+            stage.restart();
+        }
+        self.sway = Default::default();
+        self.input_frame = 0;
+        true
     }
     fn request_skip(&mut self) -> bool {
         let scene = !self.paused && matches!(self.game.phase, CrossPhase::Intro | CrossPhase::Replay | CrossPhase::Result);
@@ -215,21 +244,34 @@ impl Runtime {
         if self.paused {
             return Ok(false);
         }
+        if let Some(s) = &mut self.survival {
+            s.carry(&mut self.game);
+        }
         let frame = self.input_frame;
         let active = self.game.phase == CrossPhase::Fight;
 
-        let auto: [bool; MAX] = std::array::from_fn(|i| self.ai[i] && self.scripts[i].get(frame).is_none());
+        // A squad's two match seats take the controls, CPU and script of the member that plays each side.
+        let (ai, script) = if let Some(s) = &self.squad {
+            let c = squad::controls(&s.squad, &s.player.map(|p| self.ai[p]));
+            let player = c.map(|(seat, _)| s.player[seat]);
+            pads = std::array::from_fn(|i| if i < 2 { pads[player[i]] } else { Pad::default() });
+            ([c[0].1, c[1].1, false, false], [player[0], player[1], 2, 3])
+        } else {
+            (self.ai, [0, 1, 2, 3])
+        };
+        let auto: [bool; MAX] = std::array::from_fn(|i| ai[i] && self.scripts[script[i]].get(frame).is_none());
         if self.party.is_none() {
             let assisted = std::array::from_fn(|i| self.game.fighters[i].set_cpu(auto[i], active));
             let automated = self.sparring.pads(&self.game, assisted);
             for i in 0..2 {
-                if self.ai[i] {
+                if ai[i] {
                     pads[i] = automated[i]
                 }
             }
         }
         for (i, pad) in pads.iter_mut().enumerate() {
-            if let Some(p) = self.scripts[i].get(frame).or_else(|| if self.ai[i] { None } else { self.scripts[i].last() }) {
+            let script = &self.scripts[script[i]];
+            if let Some(p) = script.get(frame).or_else(|| if ai[i] { None } else { script.last() }) {
                 *pad = *p;
             }
         }
@@ -258,12 +300,18 @@ impl Runtime {
         });
         if let Some(p) = &mut self.party {
             p.step(&mut self.game, pads, auto);
+        } else if let Some(s) = &mut self.squad {
+            let swaps = s.squad.step(&mut self.game, [pads[0], pads[1]], [ai[0], ai[1]]);
+            self.apply_swaps(swaps);
         } else if let Some(net) = &mut self.net {
             if !net.step(&mut self.game, [pads[0], pads[1]])? {
                 return Ok(false);
             }
         } else {
             self.game.step_pads([pads[0], pads[1]]);
+        }
+        if let Some(s) = &mut self.survival {
+            s.carry(&mut self.game);
         }
         self.input_frame += usize::from(active);
         self.preparation_frames += u64::from(phase == CrossPhase::Ready);
@@ -463,38 +511,28 @@ impl Runtime {
             }
         }
         let mut wanted = vec![];
-        // Tag has its own announcer table at the root of its pack.
-        // Reuse it for calls only, never for a Tekken 3 music override.
-        let calls = self.announcer.as_ref().or(self.tag_sound.as_ref());
-        if phase != CrossPhase::Result
-            && g.phase == CrossPhase::Result
-            && g.winner.is_none()
-            && let Some(announcer) = calls
-            && let Some(sound) = announcer.announce(tekken::bout::Announcement::Draw, [true; 2])
-        {
-            audio.sound(&sound);
-            self.sound_count += 1;
+        use announcer::Call;
+        let mut say = |call| {
+            if self.calls.say(audio, call) {
+                self.sound_count += 1;
+            }
+        };
+        if phase != CrossPhase::Result && g.phase == CrossPhase::Result && g.winner.is_none() {
+            say(Call::Draw);
         }
-
-        if phase == CrossPhase::Ready
-            && g.phase == CrossPhase::Fight
-            && let Some(announcer) = calls
-            && let Some(sound) = announcer.announce(tekken::bout::Announcement::Fight, [true; 2])
-        {
-            audio.sound(&sound);
-            self.sound_count += 1;
+        if phase != CrossPhase::Ready && g.phase == CrossPhase::Ready {
+            let round = g.wins.iter().sum::<u32>() + 1;
+            say(Call::Ready { round, last: g.wins.iter().all(|&w| w + 1 >= g.rounds) });
+        }
+        if phase == CrossPhase::Ready && g.phase == CrossPhase::Fight {
+            say(Call::Fight);
         }
         if phase == CrossPhase::Fight && g.phase == CrossPhase::Ko && g.ring_out.is_some() {
             wanted.push(("SE_SYSTEM", 1, 17));
+            say(Call::RingOut);
         }
-        if phase == CrossPhase::Fight
-            && g.phase == CrossPhase::Ko
-            && g.ring_out.is_none()
-            && let Some(announcer) = calls
-            && let Some(sound) = announcer.announce(if self.party.is_some() && g.clock > 0 { tekken::bout::Announcement::Ko } else { g.announcement() }, [true; 2])
-        {
-            audio.sound(&sound);
-            self.sound_count += 1;
+        if phase == CrossPhase::Fight && g.phase == CrossPhase::Ko && g.ring_out.is_none() {
+            say(Call::End(if self.party.is_some() && g.clock > 0 { tekken::bout::Announcement::Ko } else { g.announcement() }));
         }
         let focus = g.intro_focus().or_else(|| g.result_focus());
         for i in 0..n {
@@ -790,6 +828,14 @@ impl Runtime {
                     }
                     models.push(&**m);
                 }
+                (Body::Soul1(m), Fighter::Soul1(f)) => {
+                    let skin = match paired {
+                        Some(world) => f.fighter.rig.skin(world),
+                        None => f.skin(),
+                    };
+                    r.update_bones(m, &skin);
+                    models.push(&**m);
+                }
                 (Body::Psx(b), Fighter::Psx(f)) => models.extend(b.draw(r, f, paired)),
                 (Body::Beast(b), Fighter::BloodyRoar(f)) => models.extend(b.draw(r, f, paired)),
                 (Body::Virtua(b), Fighter::Virtua(v)) => models.extend(b.draw(r, &v.setup, &v.fight, paired)?),
@@ -854,7 +900,20 @@ impl Runtime {
                 party::hud(ctx, game, p, &self.names, &self.guests, self.paused);
             } else {
                 self.overlay.draw(ctx, game, &self.names, self.paused);
+                // (between rounds: the result fades out and the next round fades in over the reset)
+                let fade = game.round_fade();
+                if fade > 0.0 {
+                    let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("crossover_round_fade")));
+                    p.rect_filled(ctx.viewport_rect(), 0.0, egui::Color32::from_black_alpha((fade * 255.0).round() as u8));
+                }
             }
+            if let Some(s) = &self.squad {
+                squad::hud(ctx, game, s);
+            }
+            if let Some(s) = &self.survival {
+                survival::hud(ctx, game, s);
+            }
+            overlay::streaks(ctx, &self.streak, self.party.as_ref().map_or(2, |p| p.count()));
             #[cfg(target_os = "android")]
             if let Some(pads) = controls {
                 crate::games::mobile::draw(pads, ctx, size);
@@ -866,7 +925,7 @@ impl Runtime {
         let (mut alpha, mut add, mut soft, mut sheets) = (vec![], vec![], vec![], vec![]);
         let sprites = self.vfx.sprites();
         let atlas = sprites.iter().filter(|s| s.sheet == 0).copied().collect::<Vec<_>>();
-        effect_quads(&atlas, self.vfx.atlas(), &cam, &mut alpha, &mut add, &mut soft);
+        effect_quads(&atlas, self.vfx.atlas(), self.effect_texture.size(), &cam, &mut alpha, &mut add, &mut soft);
         if let Some(data) = &self.vfx.data {
             let (effect_sheets, effect_root) = (&mut self.effect_sheets, &self.effect_root);
             for (i, (file, cols, rows)) in data.sheets.iter().enumerate() {
@@ -877,7 +936,7 @@ impl Runtime {
                 let texture = effect_sheets.entry(file.clone()).or_insert_with(|| effect_atlas(r, &effect_root.join("pictures/effects").join(file), true));
                 if let Some(texture) = texture {
                     let (mut a, mut b, mut half) = (vec![], vec![], vec![]);
-                    effect_quads(&group, (*cols, *rows), &cam, &mut half, &mut b, &mut a);
+                    effect_quads(&group, (*cols, *rows), texture.size(), &cam, &mut half, &mut b, &mut a);
                     a.extend(half);
                     sheets.push((texture.clone(), a, b, vec![]));
                 }
@@ -942,7 +1001,7 @@ impl Runtime {
             "walls":g.wall_contacts,"sounds":self.sound_count,"voice_events":&self.voice_count[..2+self.guests.len()],
             "ring_outs":g.ring_outs,"throws":g.throws,"effect_frames":self.effect_frames,
             "grapple_camera_frames":self.grapple_camera_frames,"preparation_frames":self.preparation_frames,
-            "hud":self.overlay.name(),"camera_eye":self.eye.to_array(),
+            "hud":self.overlay.name(),"announcer":[self.calls.pre_title.map(|t| t.part().kind()),self.calls.post_title.map(|t| t.part().kind())],"camera_eye":self.eye.to_array(),
             "positions":g.views.each_ref().map(|v|v.position.to_array()),
             "motions":g.fighters.each_ref().map(Fighter::motion)
         });
@@ -974,6 +1033,16 @@ impl Runtime {
                     .map(|i| serde_json::json!({"game":p.fighter(g,i).title().part().kind(),"hp":p.health(g,i),"position":p.view(g,i).position.to_array(),"target":p.targets[i]+1,"out":p.out[i]}))
                     .collect(),
             );
+        }
+        if let Some(s) = &self.squad {
+            let q = &s.squad;
+            report["squad"] = serde_json::json!({
+                "format": format!("{:?}", q.format),
+                "active": q.active.map(|k| k + 1),
+                "bouts": q.bouts.iter().map(|w| w + 1).collect::<Vec<_>>(),
+                "champion": q.champion.map(|w| w + 1),
+                "players": (0..q.count()).filter(|&k| q.fighter(g, k).is_some()).map(|k| serde_json::json!({"player": s.player[k] + 1, "name": s.names[k], "game": q.fighter(g, k).map(|f| f.title().part().kind()), "hp": q.health(g, k), "out": q.out[k]})).collect::<Vec<_>>(),
+            });
         }
         if let Some(p) = arg(args, "--report") {
             std::fs::write(p, serde_json::to_vec_pretty(&report)?)?;
@@ -1050,6 +1119,8 @@ pub fn run(root: PathBuf, args: Vec<String>) -> Result<()> {
     let mut play = Play {
         embedded: false,
         back: false,
+        challenger: args.iter().any(|a| a == "--challenger"),
+        challenged: false,
         root,
         args,
         size: (w, h),
@@ -1076,9 +1147,11 @@ pub fn run(root: PathBuf, args: Vec<String>) -> Result<()> {
 pub(crate) struct Play {
     embedded: bool,
     back: bool,
-    #[cfg(not(target_arch = "wasm32"))]
+    /// An Arcade fight (`--challenger`): a second player's START takes the CPU's fighter over mid-match; and whether
+    /// one did.
+    challenger: bool,
+    challenged: bool,
     root: PathBuf,
-    #[cfg(not(target_arch = "wasm32"))]
     args: Vec<String>,
     #[cfg(not(target_arch = "wasm32"))]
     size: (u32, u32),
@@ -1101,12 +1174,13 @@ impl Play {
         let size = renderer.size().into();
         let run = Runtime::load(&root, &args, renderer, Some(&window))?;
         window.set_title(&format!("OpenKumite · {} vs {} · {}", run.names[0], run.names[1], run.stage_name));
+        let challenger = args.iter().any(|a| a == "--challenger");
         Ok(Self {
             embedded: true,
             back: false,
-            #[cfg(not(target_arch = "wasm32"))]
+            challenger,
+            challenged: false,
             root,
-            #[cfg(not(target_arch = "wasm32"))]
             args,
             #[cfg(not(target_arch = "wasm32"))]
             size,
@@ -1130,14 +1204,55 @@ impl Play {
         std::mem::swap(&mut self.pads, screen.gamepads.get_or_insert_with(crate::gamepad::Gamepads::new));
     }
 
+    /// How the match ended: `Some(winner)` once it is over (`Some(None)` a draw), `None` if it was left early.
+    pub(crate) fn result(&self) -> Option<Option<usize>> {
+        let run = self.run.as_ref()?;
+        if run.game.phase != CrossPhase::Over {
+            return None;
+        }
+        let wins: &[u32] = run.party.as_ref().map_or(&run.game.wins[..], |p| &p.wins[..p.count()]);
+        Some(wins.iter().position(|&w| w >= run.game.rounds))
+    }
     pub(crate) fn leaving(&self) -> bool {
         self.back
+    }
+    /// A second player joined the Arcade fight.
+    pub(crate) fn challenged(&self) -> bool {
+        self.challenged
+    }
+    /// The side that won the match once it is over (None: left early, or a failed launch).
+    pub(crate) fn winner(&self) -> Option<usize> {
+        let g = &self.run.as_ref()?.game;
+        (g.phase == CrossPhase::Over).then_some(())?;
+        (0..2).find(|&i| g.wins[i] >= g.rounds)
     }
     pub(crate) fn leave(&mut self) -> (Option<Arc<Window>>, Option<Renderer>, Option<String>) {
         if let Some(w) = &self.window {
             w.set_title("OpenKumite · Game data");
         }
         (self.window.take(), self.run.take().map(|r| r.renderer), self.error.take().map(|e| format!("{e:#}")))
+    }
+
+    /// Follow a finished Survival fight: load the next one in place, or count down the final score. True once the
+    /// run is over and its score has been shown.
+    fn survive(&mut self, ticks: u32, start: bool) -> Result<bool> {
+        let Some(run) = self.run.as_mut() else { return Ok(false) };
+        let Some(s) = run.survival.as_mut() else { return Ok(false) };
+        if s.ended.is_some() {
+            return Ok((0..ticks).any(|_| s.step_score(start)));
+        }
+        let pool = survival::pool(&self.root);
+        let survival::Next::Fight(args) = s.finish(&run.game, &self.args, &pool) else { return Ok(false) };
+        // (the old fight's sound stops with it, before the next one loads)
+        let old = self.run.take().context("no fight")?;
+        let renderer = old.renderer;
+        let next = Runtime::load(&self.root, &args, renderer, self.window.as_deref())?;
+        if let Some(w) = &self.window {
+            w.set_title(&format!("OpenKumite · Survival {} · {} vs {} · {}", next.survival.as_ref().map_or(0, |s| s.beaten), next.names[0], next.names[1], next.stage_name));
+        }
+        self.args = args;
+        self.run = Some(next);
+        Ok(false)
     }
 
     fn fail(&mut self, el: &ActiveEventLoop, e: anyhow::Error) {
@@ -1242,6 +1357,11 @@ impl ApplicationHandler for Play {
                                         r.pause(!r.paused);
                                     }
                                 }
+                                KeyCode::KeyR | KeyCode::F5 => {
+                                    if let Some(r) = &mut self.run {
+                                        r.training_reset();
+                                    }
+                                }
                                 KeyCode::Enter | KeyCode::NumpadEnter => {
                                     if let Some(r) = &mut self.run {
                                         r.request_skip();
@@ -1276,20 +1396,53 @@ impl ApplicationHandler for Play {
                         down: on(down),
                         left: on(left),
                         right: on(right),
-                        buttons: u8::from(on(b1)) | u8::from(on(b2)) << 1 | u8::from(on(b3)) << 2 | if on(b4) { fourth } else { 0 },
+                        // Y and semicolon tag in a tag battle.
+                        buttons: u8::from(on(b1))
+                            | u8::from(on(b2)) << 1
+                            | u8::from(on(b3)) << 2
+                            | if on(b4) { fourth } else { 0 }
+                            | if on(if i == 0 { KeyY } else { Semicolon }) { kumite_sim::input::TAG } else { 0 },
                         ..Default::default()
                     }
                 });
+                let (mut survival_ticks, mut survival_start) = (0, false);
                 while self.lag >= 1.0 / 60.0 {
                     let controllers = self.pads.frame_pads(&self.controls);
-                    let first =
-                        if run.party.is_some() { 0 } else { run.net.as_ref().filter(|net| net.peer).map_or(usize::from(run.ai[0] && !run.ai[1] && controllers[1].is_none()), network::Network::local) };
+                    // Arcade: a new challenger (P2's START, or right Shift) takes the CPU's side as it stands
+                    if self.challenger
+                        && !self.challenged
+                        && run.party.is_none()
+                        && run.squad.is_none()
+                        && run.net.is_none()
+                        && run.ai[1]
+                        && !run.ai[0]
+                        && (controllers[1].is_some_and(|p| p.start) || self.keys.contains(&KeyCode::ShiftRight))
+                    {
+                        self.challenged = true;
+                        run.ai[1] = false;
+                        run.scripts[1].clear();
+                        log::info!("crossover arcade: player two joins as {}", run.names[1]);
+                        if let Some(w) = &self.window {
+                            w.set_title(&format!("OpenKumite · Arcade · a new challenger: P2 {} vs {} · {}", run.names[1], run.names[0], run.stage_name));
+                        }
+                    }
+                    let first = if run.party.is_some() || run.squad.is_some() {
+                        0
+                    } else {
+                        run.net.as_ref().filter(|net| net.peer).map_or(usize::from(run.ai[0] && !run.ai[1] && controllers[1].is_none()), network::Network::local)
+                    };
                     let pads = std::array::from_fn(|i| {
-                        if i >= 2 + run.guests.len() {
+                        if i >= 2 + run.guests.len() + run.squad.as_ref().map_or(0, |s| s.squad.count() - 2) {
                             return Pad::default();
                         }
                         let mut pad = controllers[i ^ first].unwrap_or_default();
-                        if run.party.as_ref().map_or_else(|| run.game.fighters[i].title(), |p| p.fighter(&run.game, i).title()) == Title::Br3 && pad.buttons & 8 != 0 {
+                        // (a squad seat's controls drive its side's fighter in the match)
+                        let title = if let Some(s) = &run.squad {
+                            run.game.fighters[s.side_of_player(i)].title()
+                        } else {
+                            run.party.as_ref().map_or_else(|| run.game.fighters[i].title(), |p| p.fighter(&run.game, i).title())
+                        };
+                        if title == Title::Br3 && pad.buttons & 8 != 0 {
                             pad.buttons = pad.buttons & !8 | 6;
                         }
                         crate::controls::merge(keys[i], pad)
@@ -1299,6 +1452,13 @@ impl ApplicationHandler for Play {
                         return;
                     }
                     self.lag -= 1.0 / 60.0;
+                    // A Survival win loads the next fight; a loss shows the score, then leaves.
+                    if run.game.phase == CrossPhase::Over && run.survival.is_some() {
+                        survival_ticks += 1;
+                        survival_start |= pads.iter().any(|p| p.start || p.buttons != 0);
+                        self.lag -= 1.0 / 60.0;
+                        continue;
+                    }
                     // Over follows the final KO, replay and result. Hand the
                     // next frame to the picker before drawing a rematch prompt.
                     if self.embedded && run.game.phase == CrossPhase::Over {
@@ -1306,6 +1466,20 @@ impl ApplicationHandler for Play {
                         return;
                     }
                 }
+                if survival_ticks > 0 {
+                    match self.survive(survival_ticks, survival_start) {
+                        Ok(true) if self.embedded => self.back = true,
+                        Ok(true) => el.exit(),
+                        Ok(false) => {}
+                        Err(e) => self.fail(el, e),
+                    }
+                    if self.back || self.error.is_some() {
+                        return;
+                    }
+                }
+                let Some(run) = &mut self.run else {
+                    return;
+                };
                 if let Err(e) = run.draw(
                     self.window.as_deref(),
                     #[cfg(target_os = "android")]
@@ -1344,7 +1518,14 @@ impl ApplicationHandler for Play {
                 a.resume();
             }
         }
-        for (_, _, key) in self.pads.poll(&self.controls) {
+        for (_, button, key) in self.pads.poll(&self.controls) {
+            // Training: SELECT resets the fighters (HOME still leaves).
+            if button == crate::controls::PadButton::Select
+                && let Some(r) = self.run.as_mut()
+                && r.training_reset()
+            {
+                continue;
+            }
             if key == Some(crate::menu::Key::Back) {
                 if self.embedded {
                     self.back = true;

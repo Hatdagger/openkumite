@@ -1,0 +1,533 @@
+//! Soulcalibur (Dreamcast, USA): a Cross-fight participant read from the player's own disc archives (the pack's
+//! `sc1/HUMAN.DAT`) through ok_soulcalibur_dc_converter.
+//!
+//! The converter gives each fighter's skeleton and motions. What each motion is for (stance, walk, guard, each
+//! attack and its live frames) is read from the pack's `sc1/moves/fNN.json`, which the per-fighter work derives
+//! from the disc; without one the fighter stands in its first motion and cannot attack. Nothing here names a
+//! fighter's moves.
+pub mod guest;
+pub mod moves;
+pub mod rig;
+
+use anyhow::{Context, Result};
+use ok_soulcalibur_dc_converter::{fighters, motion::Motion};
+use std::path::Path;
+
+/// The pack folder the disc's archives are kept in.
+pub const DIR: &str = "sc1";
+
+/// A fighter group's slot in `HUMAN.DAT` from its catalog id (`sc1:<group>`).
+pub fn group(id: &str) -> Result<usize> {
+    let g: usize = id.trim().parse().with_context(|| format!("invalid Soulcalibur fighter {id:?}"))?;
+    anyhow::ensure!(fighters::NAMES.get(g).is_some_and(|n| !n.is_empty()), "Soulcalibur fighter {g} has no costumes");
+    Ok(g)
+}
+
+/// A fighter's costume (`slot` 0-3) from the pack: its model and texture pages.
+pub fn costume(root: &Path, group: usize, slot: usize) -> Result<fighters::Costume> {
+    let human = kumite_fs::read(&root.join(DIR).join("HUMAN.DAT")).context("Missing Soulcalibur HUMAN.DAT")?;
+    costume_in(&human, group, slot)
+}
+
+fn costume_in(human: &[u8], group: usize, slot: usize) -> Result<fighters::Costume> {
+    anyhow::ensure!(slot < 4, "Soulcalibur costume {slot} out of range");
+    let entries = ok_soulcalibur_dc_converter::olnk::entries(human)?;
+    let pkg = entries.get(group * fighters::SLOTS + slot).with_context(|| format!("no Soulcalibur fighter {group} costume {slot}"))?;
+    anyhow::ensure!(!pkg.is_empty(), "Soulcalibur fighter {group} has no costume {slot}");
+    fighters::costume(pkg, group, slot)
+}
+
+/// A fighter as read from the pack: its first costume's skeleton and its motions.
+pub struct Fighter {
+    pub group: usize,
+    pub rig: rig::Rig,
+    pub motions: Vec<Motion>,
+    pub moves: moves::Moves,
+}
+
+impl Fighter {
+    pub fn load(root: &Path, group: usize) -> Result<Self> {
+        let human = kumite_fs::read(&root.join(DIR).join("HUMAN.DAT")).context("Missing Soulcalibur HUMAN.DAT")?;
+        let costume = costume_in(&human, group, 0)?;
+        let mut skipped = 0;
+        // (Edge Master and Inferno have no motion slot of their own: they borrow others' motions, which is the
+        // per-fighter work's to map; until then they stand in their rest pose)
+        // the shared motion bank (numbers 4096 and up: most of Ivy's moves); an older pack has none
+        let cinit = kumite_fs::read(&root.join(DIR).join("CINIT.DAT")).ok();
+        let mut motions = fighters::motions_with_shared(&human, cinit.as_deref(), group, &mut |_, _| skipped += 1).unwrap_or_else(|e| {
+            log::info!("Soulcalibur fighter {group}: no motions ({e:#})");
+            Vec::new()
+        });
+        if skipped > 0 {
+            log::info!("Soulcalibur fighter {group}: {skipped} motions not read");
+        }
+        // keyframed motions (walks among them) give the hands and feet; the limbs are solved for this skeleton
+        ok_soulcalibur_dc_converter::reach::solve_all(&mut motions, &costume.model);
+        let moves = moves::Moves::load(root, group, &motions)?;
+        Ok(Self { group, rig: rig::Rig::new(&costume.model), motions, moves })
+    }
+
+    /// Its motion by index in `HUMAN.DAT`'s table (4096 and up: `CINIT.DAT`'s shared bank), if it was read.
+    pub fn motion(&self, index: usize) -> Option<&Motion> {
+        self.motions.iter().find(|m| m.index == index)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Your own disc, converted and read back: `OK_SC1_DISC=/path/disc.cdi cargo test -p kumite_game -- --ignored`.
+    #[test]
+    #[ignore]
+    fn fighters_attack_from_a_converted_pack() -> Result<()> {
+        let Some(disc) = std::env::var_os("OK_SC1_DISC") else {
+            return Ok(());
+        };
+        let root = std::env::temp_dir().join("ok_sc1_pack_test");
+        let disc = ok_converter_common::disc::Disc::open_path(Path::new(&disc))?;
+        kumite_packs::soulcalibur1::convert(&disc, &ok_converter_common::io::StdFs(root.clone()), &|_| ())?;
+        // (group, name, a two-button strike its standing list gives: Seung Mina B+K, Taki A+K, Voldo A+B)
+        for (group, name, two) in [(1, "Seung Mina", 4 | 8), (2, "Taki", 2 | 8), (4, "Voldo", 2 | 4)] {
+            let f = Fighter::load(&root, group)?;
+            // walks may be None: their motions use the second packing, not read yet
+            assert!(f.moves.known && f.moves.guard.is_some(), "{name}: {:?}", f.moves);
+            for b in ["a", "b", "k"] {
+                let s = f.moves.strikes.iter().find(|s| s.buttons == b).with_context(|| format!("{name}: no {b} strike"))?;
+                assert!(f.motion(s.motion).is_some_and(|m| s.live[1] < m.frames.len() as u32), "{name}: {s:?}");
+            }
+            assert!(f.moves.strike(two).is_some_and(|s| s.buttons.contains('+')), "{name}: {:?}", f.moves.strikes);
+            // docs/fighter-heights.md's pose: head over the ankles on the stance's first frame
+            let w = guest::Guest::load(&root, group)?.matrices();
+            let y = |b: usize| w[b].w_axis.y;
+            println!("{name} pose {:.1} cm", (y(2) - (y(14) + y(17)) / 2.) * 100.);
+        }
+        Ok(())
+    }
+
+    /// Mitsurugi (group 0) from your own disc: `OK_SC1_DISC=/path/disc.cdi cargo test -p kumite_game -- --ignored`.
+    /// His walk motions use the second motion packing, which is not read yet, so he walks in his stance.
+    #[test]
+    #[ignore]
+    fn mitsurugi_attacks_from_a_converted_pack() -> Result<()> {
+        let Some(disc) = std::env::var_os("OK_SC1_DISC") else {
+            return Ok(());
+        };
+        let root = std::env::temp_dir().join("ok_sc1_pack_test_f00");
+        let disc = ok_converter_common::disc::Disc::open_path(Path::new(&disc))?;
+        kumite_packs::soulcalibur1::convert(&disc, &ok_converter_common::io::StdFs(root.clone()), &|_| ())?;
+        let f = Fighter::load(&root, 0)?;
+        assert!(f.moves.known && f.moves.guard.is_some() && f.moves.hit.is_some() && f.moves.down.is_some(), "{:?}", f.moves);
+        assert_ne!(f.moves.stance, f.motions[0].index, "the stance comes from the table, not the first motion");
+        for b in ["a", "b", "k", "a+b", "b+k", "a+k"] {
+            let s = f.moves.strikes.iter().find(|s| s.buttons == b).with_context(|| format!("no {b} strike"))?;
+            assert!(f.motion(s.motion).is_some_and(|m| s.live[0] <= s.live[1] && s.live[1] < m.frames.len() as u32), "{s:?}");
+            assert!(s.damage > 0 && [6, 10, 14, 17].contains(&s.bone), "{s:?}");
+        }
+        // kicks hit with a foot, sword strikes with a hand
+        assert!(f.moves.strike(8).is_some_and(|s| [14, 17].contains(&s.bone)));
+        assert!(f.moves.strike(2).is_some_and(|s| [6, 10].contains(&s.bone)));
+        let w = guest::Guest::load(&root, 0)?.matrices();
+        let y = |b: usize| w[b].w_axis.y;
+        println!("Mitsurugi pose {:.1} cm", (y(2) - (y(14) + y(17)) / 2.) * 100.);
+        Ok(())
+    }
+
+    /// Maxi (group 3) from your own disc: `OK_SC1_DISC=/path/disc.cdi cargo test -p kumite_game -- --ignored`.
+    /// His A+K starts a loop-stance change (mot_RUchi_LUchi), not a strike, so it has none; his B+K
+    /// (mot_Just_BK) is the first hit of a nunchaku flurry, 5 damage. His walks use the second (keyframed) motion
+    /// packing: left out until the converter reads it, never read as delta-packed garbage.
+    #[test]
+    #[ignore]
+    fn maxi_attacks_from_a_converted_pack() -> Result<()> {
+        let Some(disc) = std::env::var_os("OK_SC1_DISC") else {
+            return Ok(());
+        };
+        let root = std::env::temp_dir().join("ok_sc1_pack_test_f03");
+        let disc = ok_converter_common::disc::Disc::open_path(Path::new(&disc))?;
+        kumite_packs::soulcalibur1::convert(&disc, &ok_converter_common::io::StdFs(root.clone()), &|_| ())?;
+        let f = Fighter::load(&root, 3)?;
+        assert!(f.moves.known && f.moves.guard.is_some() && f.moves.hit.is_some() && f.moves.down.is_some(), "{:?}", f.moves);
+        assert_ne!(f.moves.stance, f.motions[0].index, "the stance comes from the table, not the first motion");
+        for b in ["a", "b", "k", "a+b", "b+k"] {
+            let s = f.moves.strikes.iter().find(|s| s.buttons == b).with_context(|| format!("no {b} strike"))?;
+            assert!(f.motion(s.motion).is_some_and(|m| s.live[0] <= s.live[1] && s.live[1] < m.frames.len() as u32), "{s:?}");
+            assert!(s.damage > 0 && [6, 10, 14, 17].contains(&s.bone), "{s:?}");
+        }
+        assert!(!f.moves.strikes.iter().any(|s| s.buttons == "a+k"), "A+K changes stance");
+        // the kick hits with a foot, nunchaku strikes with a hand
+        assert!(f.moves.strike(8).is_some_and(|s| [14, 17].contains(&s.bone)));
+        assert!(f.moves.strike(2).is_some_and(|s| [6, 10].contains(&s.bone)));
+        // every motion read stays near the origin (garbage from a misread packing lands metres away)
+        for m in f.motions.iter().filter(|m| m.index < fighters::SHARED) {
+            assert!(m.frames.iter().all(|x| x.root.iter().all(|v| v.abs() < 8.)), "motion {} wanders off", m.index);
+        }
+        let w = guest::Guest::load(&root, 3)?.matrices();
+        let y = |b: usize| w[b].w_axis.y;
+        println!("Maxi pose {:.1} cm", (y(2) - (y(14) + y(17)) / 2.) * 100.);
+        Ok(())
+    }
+
+    /// Sophitia (group 5) from your own disc: `OK_SC1_DISC=/path/disc.cdi cargo test -p kumite_game -- --ignored`.
+    /// Her neutral A+B (mot_Gatk_Catch, an attack-catching parry) and B+K (mot_Std_Sshield, a shield parry) have
+    /// no hit of their own, so she has no strike on them; her A+K (mot_Std_AK) is a kick.
+    #[test]
+    #[ignore]
+    fn sophitia_attacks_from_a_converted_pack() -> Result<()> {
+        let Some(disc) = std::env::var_os("OK_SC1_DISC") else {
+            return Ok(());
+        };
+        let root = std::env::temp_dir().join("ok_sc1_pack_test_f05");
+        let disc = ok_converter_common::disc::Disc::open_path(Path::new(&disc))?;
+        kumite_packs::soulcalibur1::convert(&disc, &ok_converter_common::io::StdFs(root.clone()), &|_| ())?;
+        let f = Fighter::load(&root, 5)?;
+        assert!(f.moves.known && f.moves.guard.is_some() && f.moves.hit.is_some() && f.moves.down.is_some(), "{:?}", f.moves);
+        assert_ne!(f.moves.stance, f.motions[0].index, "the stance comes from the table, not the first motion");
+        // (walks: null until the second motion packing is read, PR 16; not asserted so either order of merging passes)
+        for b in ["a", "b", "k", "a+k"] {
+            let s = f.moves.strikes.iter().find(|s| s.buttons == b).with_context(|| format!("no {b} strike"))?;
+            assert!(f.motion(s.motion).is_some_and(|m| s.live[0] <= s.live[1] && s.live[1] < m.frames.len() as u32), "{s:?}");
+            assert!(s.damage > 0 && [6, 10, 14, 17].contains(&s.bone), "{s:?}");
+        }
+        assert!(!f.moves.strikes.iter().any(|s| s.buttons == "a+b" || s.buttons == "b+k"), "A+B and B+K are parries");
+        // one-handed sword: A and B swing the same hand; the kicks land with a foot
+        let hand = |b: u8| f.moves.strike(b).map(|s| s.bone);
+        assert!(hand(2).is_some_and(|b| [6, 10].contains(&b)) && hand(2) == hand(4), "{:?}", f.moves.strikes);
+        for kick in [8, 2 | 8] {
+            assert!(f.moves.strike(kick).is_some_and(|s| [14, 17].contains(&s.bone)), "{:?}", f.moves.strikes);
+        }
+        for m in f.motions.iter().filter(|m| m.index < fighters::SHARED) {
+            assert!(m.frames.iter().all(|x| x.root.iter().all(|v| v.abs() < 8.)), "motion {} wanders off", m.index);
+        }
+        let w = guest::Guest::load(&root, 5)?.matrices();
+        let y = |b: usize| w[b].w_axis.y;
+        println!("Sophitia pose {:.1} cm", (y(2) - (y(14) + y(17)) / 2.) * 100.);
+        Ok(())
+    }
+
+    /// Siegfried (group 6) from your own disc: `OK_SC1_DISC=/path/disc.cdi cargo test -p kumite_game -- --ignored`.
+    /// His neutral A+B falls back on his A (his own A+B moves need conditions), and his B+K (direction 0, any
+    /// direction) enters the Chief Hold stance (mot_Hld_Up_Start), which has no hit record, so neither is a strike.
+    /// His A+K (mot_Std_AK) is a kick. (Walks are left unchecked: they come with the second motion packing.)
+    #[test]
+    #[ignore]
+    fn siegfried_attacks_from_a_converted_pack() -> Result<()> {
+        let Some(disc) = std::env::var_os("OK_SC1_DISC") else {
+            return Ok(());
+        };
+        let root = std::env::temp_dir().join("ok_sc1_pack_test_f06");
+        let disc = ok_converter_common::disc::Disc::open_path(Path::new(&disc))?;
+        kumite_packs::soulcalibur1::convert(&disc, &ok_converter_common::io::StdFs(root.clone()), &|_| ())?;
+        let f = Fighter::load(&root, 6)?;
+        assert!(f.moves.known && f.moves.guard.is_some() && f.moves.hit.is_some() && f.moves.down.is_some(), "{:?}", f.moves);
+        for b in ["a", "b", "k", "a+k"] {
+            let s = f.moves.strikes.iter().find(|s| s.buttons == b).with_context(|| format!("no {b} strike"))?;
+            assert!(f.motion(s.motion).is_some_and(|m| s.live[0] <= s.live[1] && s.live[1] < m.frames.len() as u32), "{s:?}");
+            assert!(s.damage > 0 && [6, 10, 14, 17].contains(&s.bone), "{s:?}");
+        }
+        assert!(!f.moves.strikes.iter().any(|s| s.buttons == "a+b" || s.buttons == "b+k"), "{:?}", f.moves.strikes);
+        // the kicks hit with a foot, zweihander strikes with a hand
+        assert!(f.moves.strike(8).is_some_and(|s| [14, 17].contains(&s.bone)));
+        assert!(f.moves.strike(2 | 8).is_some_and(|s| [14, 17].contains(&s.bone)));
+        assert!(f.moves.strike(2).is_some_and(|s| [6, 10].contains(&s.bone)));
+        for m in f.motions.iter().filter(|m| m.index < fighters::SHARED) {
+            assert!(m.frames.iter().all(|x| x.root.iter().all(|v| v.abs() < 8.)), "motion {} wanders off", m.index);
+        }
+        let w = guest::Guest::load(&root, 6)?.matrices();
+        let y = |b: usize| w[b].w_axis.y;
+        println!("Siegfried pose {:.1} cm", (y(2) - (y(14) + y(17)) / 2.) * 100.);
+        Ok(())
+    }
+
+    /// Rock (group 7) from your own disc: `OK_SC1_DISC=/path/disc.cdi cargo test -p kumite_game -- --ignored`.
+    /// His neutral A+K and B+K fall back on his A and B (the game's list has no move of their own there), so he
+    /// has no strike on them; his A+B (mot_Std_AB) swings the axe with the other hand's bone. His walks use the
+    /// first motion packing, so they are read with or without the second-packing work.
+    #[test]
+    #[ignore]
+    fn rock_attacks_from_a_converted_pack() -> Result<()> {
+        let Some(disc) = std::env::var_os("OK_SC1_DISC") else {
+            return Ok(());
+        };
+        let root = std::env::temp_dir().join("ok_sc1_pack_test_f07");
+        let disc = ok_converter_common::disc::Disc::open_path(Path::new(&disc))?;
+        kumite_packs::soulcalibur1::convert(&disc, &ok_converter_common::io::StdFs(root.clone()), &|_| ())?;
+        let f = Fighter::load(&root, 7)?;
+        assert!(f.moves.known && f.moves.guard.is_some() && f.moves.hit.is_some() && f.moves.down.is_some(), "{:?}", f.moves);
+        assert_ne!(f.moves.stance, f.motions[0].index, "the stance comes from the table, not the first motion");
+        assert!(f.moves.walk_forward.is_some() && f.moves.walk_back.is_some(), "{:?}", f.moves);
+        for b in ["a", "b", "k", "a+b"] {
+            let s = f.moves.strikes.iter().find(|s| s.buttons == b).with_context(|| format!("no {b} strike"))?;
+            assert!(f.motion(s.motion).is_some_and(|m| s.live[0] <= s.live[1] && s.live[1] < m.frames.len() as u32), "{s:?}");
+            assert!(s.damage > 0 && [6, 10, 14, 17].contains(&s.bone), "{s:?}");
+        }
+        assert!(!f.moves.strikes.iter().any(|s| s.buttons == "b+k" || s.buttons == "a+k"), "B+K and A+K fall back on B and A");
+        // a two-handed axe: A, B and A+B land with a hand, the kick with a foot
+        for weapon in [2, 4, 2 | 4] {
+            assert!(f.moves.strike(weapon).is_some_and(|s| [6, 10].contains(&s.bone)), "{:?}", f.moves.strikes);
+        }
+        assert!(f.moves.strike(8).is_some_and(|s| [14, 17].contains(&s.bone)), "{:?}", f.moves.strikes);
+        for m in f.motions.iter().filter(|m| m.index < fighters::SHARED) {
+            assert!(m.frames.iter().all(|x| x.root.iter().all(|v| v.abs() < 8.)), "motion {} wanders off", m.index);
+        }
+        for w in [f.moves.walk_forward, f.moves.walk_back].into_iter().flatten() {
+            let m = f.motion(w).context("walk")?;
+            let (a, b) = (m.frames[0].root, m.frames[m.frames.len() - 1].root);
+            println!("Rock walk {w}: {} frames, root {a:?} -> {b:?}", m.frames.len());
+        }
+        let w = guest::Guest::load(&root, 7)?.matrices();
+        let y = |b: usize| w[b].w_axis.y;
+        println!("Rock pose {:.1} cm", (y(2) - (y(14) + y(17)) / 2.) * 100.);
+        Ok(())
+    }
+
+    /// Hwangseong (group 8, HWANG in the voice-test list, "Hwang Sung Kyung" in his Museum profile) from your own
+    /// disc: `OK_SC1_DISC=/path/disc.cdi cargo test -p kumite_game -- --ignored`. His neutral A+B, B+K and A+K
+    /// fall back on his A and B (his own A+B and A+K, mot_Std_ABsub / mot_Std_AKsub, need a condition), so only
+    /// A, B and K are strikes. His walks use the first motion packing, so they are read with or without the walks
+    /// change; the test leaves them unchecked.
+    #[test]
+    #[ignore]
+    fn hwangseong_attacks_from_a_converted_pack() -> Result<()> {
+        let Some(disc) = std::env::var_os("OK_SC1_DISC") else {
+            return Ok(());
+        };
+        let root = std::env::temp_dir().join("ok_sc1_pack_test_f08");
+        let disc = ok_converter_common::disc::Disc::open_path(Path::new(&disc))?;
+        kumite_packs::soulcalibur1::convert(&disc, &ok_converter_common::io::StdFs(root.clone()), &|_| ())?;
+        let f = Fighter::load(&root, 8)?;
+        assert!(f.moves.known && f.moves.guard.is_some() && f.moves.hit.is_some() && f.moves.down.is_some(), "{:?}", f.moves);
+        for b in ["a", "b", "k"] {
+            let s = f.moves.strikes.iter().find(|s| s.buttons == b).with_context(|| format!("no {b} strike"))?;
+            assert!(f.motion(s.motion).is_some_and(|m| s.live[0] <= s.live[1] && s.live[1] < m.frames.len() as u32), "{s:?}");
+            assert!(s.damage > 0 && [6, 10, 14, 17].contains(&s.bone), "{s:?}");
+        }
+        assert_eq!(f.moves.strikes.len(), 5, "his A+B and A+K need the alternate flag (read since the move-conditions change): {:?}", f.moves.strikes);
+        // the kick hits with a foot, the Chinese blade with a hand
+        assert!(f.moves.strike(8).is_some_and(|s| [14, 17].contains(&s.bone)));
+        assert!(f.moves.strike(2).is_some_and(|s| [6, 10].contains(&s.bone)));
+        for m in f.motions.iter().filter(|m| m.index < fighters::SHARED) {
+            assert!(m.frames.iter().all(|x| x.root.iter().all(|v| v.abs() < 8.)), "motion {} wanders off", m.index);
+        }
+        let w = guest::Guest::load(&root, 8)?.matrices();
+        let y = |b: usize| w[b].w_axis.y;
+        println!("Hwangseong pose {:.1} cm", (y(2) - (y(14) + y(17)) / 2.) * 100.);
+        Ok(())
+    }
+
+    /// Kilik (group 11, KILIK in the voice-test list, 5' 6" in his Museum profile) from your own disc:
+    /// `OK_SC1_DISC=/path/disc.cdi cargo test -p kumite_game -- --ignored`. All six presses are strikes from his
+    /// standing list: A, B, K and his own A+B (mot_Std_AB, the first hit of a five-hit rod flurry), B+K (mot_Std_BK,
+    /// a slow 50-damage overhead) and A+K (mot_Std_AK, the first of two hits). His walks use the first motion
+    /// packing, so they are read with or without the walks change.
+    #[test]
+    #[ignore]
+    fn kilik_attacks_from_a_converted_pack() -> Result<()> {
+        let Some(disc) = std::env::var_os("OK_SC1_DISC") else {
+            return Ok(());
+        };
+        let root = std::env::temp_dir().join("ok_sc1_pack_test_f11");
+        let disc = ok_converter_common::disc::Disc::open_path(Path::new(&disc))?;
+        kumite_packs::soulcalibur1::convert(&disc, &ok_converter_common::io::StdFs(root.clone()), &|_| ())?;
+        let f = Fighter::load(&root, 11)?;
+        assert!(f.moves.known && f.moves.guard.is_some() && f.moves.hit.is_some() && f.moves.down.is_some(), "{:?}", f.moves);
+        assert!(f.moves.walk_forward.is_some() && f.moves.walk_back.is_some(), "{:?}", f.moves);
+        for b in ["a", "b", "k", "a+b", "b+k", "a+k"] {
+            let s = f.moves.strikes.iter().find(|s| s.buttons == b).with_context(|| format!("no {b} strike"))?;
+            assert!(f.motion(s.motion).is_some_and(|m| s.live[0] <= s.live[1] && s.live[1] < m.frames.len() as u32), "{s:?}");
+            assert!(s.damage > 0 && [6, 10, 14, 17].contains(&s.bone), "{s:?}");
+        }
+        assert_eq!(f.moves.strikes.len(), 6, "{:?}", f.moves.strikes);
+        // the kick hits with a foot, every other strike with the rod in a hand
+        for s in &f.moves.strikes {
+            assert_eq!([14, 17].contains(&s.bone), s.buttons == "k", "{s:?}");
+        }
+        for m in f.motions.iter().filter(|m| m.index < fighters::SHARED) {
+            assert!(m.frames.iter().all(|x| x.root.iter().all(|v| v.abs() < 8.)), "motion {} wanders off", m.index);
+        }
+        let w = guest::Guest::load(&root, 11)?.matrices();
+        let y = |b: usize| w[b].w_axis.y;
+        println!("Kilik pose {:.1} cm", (y(2) - (y(14) + y(17)) / 2.) * 100.);
+        Ok(())
+    }
+
+    /// Ivy (group 10) from your own disc: `OK_SC1_DISC=/path/disc.cdi cargo test -p kumite_game -- --ignored`.
+    /// Most of her moves, her standing A, B and K among them, use motions of the shared bank in `CINIT.DAT`
+    /// (numbers 4096 and up). Her neutral A+B falls back on A; her B+K and A+K need conditions, so she has no
+    /// two-button strike. Her walks use the second motion packing (read with PR 16; not asserted either way).
+    #[test]
+    #[ignore]
+    fn ivy_attacks_from_a_converted_pack() -> Result<()> {
+        let Some(disc) = std::env::var_os("OK_SC1_DISC") else {
+            return Ok(());
+        };
+        let root = std::env::temp_dir().join("ok_sc1_pack_test_f10");
+        let disc = ok_converter_common::disc::Disc::open_path(Path::new(&disc))?;
+        kumite_packs::soulcalibur1::convert(&disc, &ok_converter_common::io::StdFs(root.clone()), &|_| ())?;
+        let f = Fighter::load(&root, 10)?;
+        assert!(f.moves.known && f.moves.guard.is_some() && f.moves.hit.is_some() && f.moves.down.is_some(), "{:?}", f.moves);
+        assert_ne!(f.moves.stance, f.motions[0].index, "the stance comes from the table, not the first motion");
+        for b in ["a", "b", "k"] {
+            let s = f.moves.strikes.iter().find(|s| s.buttons == b).with_context(|| format!("no {b} strike"))?;
+            assert!(s.motion >= fighters::SHARED, "{b} comes from the shared bank: {s:?}");
+            assert!(f.motion(s.motion).is_some_and(|m| s.live[0] <= s.live[1] && s.live[1] < m.frames.len() as u32), "{s:?}");
+            assert!(s.damage > 0 && [6, 10, 14, 17].contains(&s.bone), "{s:?}");
+        }
+        assert_eq!(f.moves.strikes.len(), 3, "{:?}", f.moves.strikes);
+        // the snake sword's A and B land with a hand, the kick with a foot
+        for weapon in [2, 4] {
+            assert!(f.moves.strike(weapon).is_some_and(|s| [6, 10].contains(&s.bone)), "{:?}", f.moves.strikes);
+        }
+        assert!(f.moves.strike(8).is_some_and(|s| [14, 17].contains(&s.bone)), "{:?}", f.moves.strikes);
+        // (own motions only: the shared bank's throws and ring-out falls do travel that far)
+        for m in f.motions.iter().filter(|m| m.index < fighters::SHARED) {
+            assert!(m.frames.iter().all(|x| x.root.iter().all(|v| v.abs() < 8.)), "motion {} wanders off", m.index);
+        }
+        let w = guest::Guest::load(&root, 10)?.matrices();
+        let y = |b: usize| w[b].w_axis.y;
+        println!("Ivy pose {:.1} cm", (y(2) - (y(14) + y(17)) / 2.) * 100.);
+        Ok(())
+    }
+
+    /// Lizardman (group 13) from your own disc: `OK_SC1_DISC=/path/disc.cdi cargo test -p kumite_game -- --ignored`.
+    /// His Museum profile gives his style as Gyulkus ("Rapid Ares Style"), Sophitia's: his hit records repeat hers
+    /// (A 13, B 16, K 16, A+K 38) on motions of his own. B+K is the shield parry (mot_Std_Sshield, no hit) and A+B
+    /// falls back on A (he has no attack-catch), so neither is a strike. Walks: second motion packing (PR 16).
+    #[test]
+    #[ignore]
+    fn lizardman_attacks_from_a_converted_pack() -> Result<()> {
+        let Some(disc) = std::env::var_os("OK_SC1_DISC") else {
+            return Ok(());
+        };
+        let root = std::env::temp_dir().join("ok_sc1_pack_test_f13");
+        let disc = ok_converter_common::disc::Disc::open_path(Path::new(&disc))?;
+        kumite_packs::soulcalibur1::convert(&disc, &ok_converter_common::io::StdFs(root.clone()), &|_| ())?;
+        let f = Fighter::load(&root, 13)?;
+        assert!(f.moves.known && f.moves.guard.is_some() && f.moves.hit.is_some() && f.moves.down.is_some(), "{:?}", f.moves);
+        assert_ne!(f.moves.stance, f.motions[0].index, "the stance comes from the table, not the first motion");
+        for b in ["a", "b", "k", "a+k"] {
+            let s = f.moves.strikes.iter().find(|s| s.buttons == b).with_context(|| format!("no {b} strike"))?;
+            assert!(s.motion < fighters::SHARED, "{b} is his own motion: {s:?}");
+            assert!(f.motion(s.motion).is_some_and(|m| s.live[0] <= s.live[1] && s.live[1] < m.frames.len() as u32), "{s:?}");
+            assert!(s.damage > 0 && [6, 10, 14, 17].contains(&s.bone), "{s:?}");
+        }
+        assert_eq!(f.moves.strikes.len(), 4, "A+B falls back on A, B+K is the shield parry: {:?}", f.moves.strikes);
+        // sword in one hand: A and B swing the same hand; the kicks land with a foot
+        let hand = |b: u8| f.moves.strike(b).map(|s| s.bone);
+        assert!(hand(2).is_some_and(|b| [6, 10].contains(&b)) && hand(2) == hand(4), "{:?}", f.moves.strikes);
+        for kick in [8, 2 | 8] {
+            assert!(f.moves.strike(kick).is_some_and(|s| [14, 17].contains(&s.bone)), "{:?}", f.moves.strikes);
+        }
+        // (own motions only: the shared bank's throws and ring-out falls do travel that far)
+        for m in f.motions.iter().filter(|m| m.index < fighters::SHARED) {
+            assert!(m.frames.iter().all(|x| x.root.iter().all(|v| v.abs() < 8.)), "motion {} wanders off", m.index);
+        }
+        let w = guest::Guest::load(&root, 13)?.matrices();
+        let y = |b: usize| w[b].w_axis.y;
+        println!("Lizardman pose {:.1} cm", (y(2) - (y(14) + y(17)) / 2.) * 100.);
+        Ok(())
+    }
+
+    /// Xianghua (group 12, XIANGHUA in the roster after KILIK, 5' 0" in her Museum profile) from your own disc:
+    /// `OK_SC1_DISC=/path/disc.cdi cargo test -p kumite_game -- --ignored`. A, B and K strike from her standing
+    /// list. Her own A+B (mot_Std_AB) and A+K (mot_Std_AK, no hit record) need condition 0xAF, which is
+    /// not decoded yet, so neutral A+B and A+K fall back on her A and B+K on her B (dropped as repeats).
+    #[test]
+    #[ignore]
+    fn xianghua_attacks_from_a_converted_pack() -> Result<()> {
+        let Some(disc) = std::env::var_os("OK_SC1_DISC") else {
+            return Ok(());
+        };
+        let root = std::env::temp_dir().join("ok_sc1_pack_test_f12");
+        let disc = ok_converter_common::disc::Disc::open_path(Path::new(&disc))?;
+        kumite_packs::soulcalibur1::convert(&disc, &ok_converter_common::io::StdFs(root.clone()), &|_| ())?;
+        let f = Fighter::load(&root, 12)?;
+        assert!(f.moves.known && f.moves.guard.is_some() && f.moves.hit.is_some() && f.moves.down.is_some(), "{:?}", f.moves);
+        assert!(f.moves.walk_forward.is_some() && f.moves.walk_back.is_some(), "{:?}", f.moves);
+        // her walks use the first motion packing, so they load with or without the walks change
+        for w in [f.moves.walk_forward, f.moves.walk_back].into_iter().flatten() {
+            assert!(f.motion(w).is_some_and(|m| !m.frames.is_empty()), "walk motion {w} is not read");
+        }
+        for b in ["a", "b", "k"] {
+            let s = f.moves.strikes.iter().find(|s| s.buttons == b).with_context(|| format!("no {b} strike"))?;
+            assert!(f.motion(s.motion).is_some_and(|m| s.live[0] <= s.live[1] && s.live[1] < m.frames.len() as u32), "{s:?}");
+            assert!(s.damage > 0 && [6, 10, 14, 17].contains(&s.bone), "{s:?}");
+        }
+        assert_eq!(f.moves.strikes.len(), 4, "her A+B needs the alternate flag (read since the move-conditions change): {:?}", f.moves.strikes);
+        // the kick hits with a foot, her sword strikes with a hand
+        for s in &f.moves.strikes {
+            assert_eq!([14, 17].contains(&s.bone), s.buttons == "k", "{s:?}");
+        }
+        for m in &f.motions {
+            assert!(m.index >= 4096 || m.frames.iter().all(|x| x.root.iter().all(|v| v.abs() < 8.)), "motion {} wanders off", m.index);
+        }
+        let w = guest::Guest::load(&root, 12)?.matrices();
+        let y = |b: usize| w[b].w_axis.y;
+        println!("Xianghua pose {:.1} cm", (y(2) - (y(14) + y(17)) / 2.) * 100.);
+        Ok(())
+    }
+
+    /// Nightmare (group 16, NIGHTMARE in the voice-test list after YOSHIMITSU, "Azure Nightmare", 5' 6" in his
+    /// Museum profile) from your own disc: `OK_SC1_DISC=/path/disc.cdi cargo test -p kumite_game -- --ignored`.
+    /// In this game he fights in Siegfried's style: his hit records and standing list match Siegfried's (group 6)
+    /// on his own motions, so A, B, K and A+K strike, neutral A+B falls back on his A (his mot_Std_AB needs a
+    /// condition) and B+K enters the Chief Hold stance (mot_Hld_Up_Start, no hit record). Walks are left unchecked:
+    /// they come with the second motion packing.
+    #[test]
+    #[ignore]
+    fn nightmare_attacks_from_a_converted_pack() -> Result<()> {
+        let Some(disc) = std::env::var_os("OK_SC1_DISC") else {
+            return Ok(());
+        };
+        let root = std::env::temp_dir().join("ok_sc1_pack_test_f16");
+        let disc = ok_converter_common::disc::Disc::open_path(Path::new(&disc))?;
+        kumite_packs::soulcalibur1::convert(&disc, &ok_converter_common::io::StdFs(root.clone()), &|_| ())?;
+        let f = Fighter::load(&root, 16)?;
+        assert!(f.moves.known && f.moves.guard.is_some() && f.moves.hit.is_some() && f.moves.down.is_some(), "{:?}", f.moves);
+        for b in ["a", "b", "k", "a+k"] {
+            let s = f.moves.strikes.iter().find(|s| s.buttons == b).with_context(|| format!("no {b} strike"))?;
+            assert!(f.motion(s.motion).is_some_and(|m| s.live[0] <= s.live[1] && s.live[1] < m.frames.len() as u32), "{s:?}");
+            assert!(s.damage > 0 && [6, 10, 14, 17].contains(&s.bone), "{s:?}");
+        }
+        assert_eq!(f.moves.strikes.len(), 4, "{:?}", f.moves.strikes);
+        // the kicks (K and A+K) hit with a foot, Soul Edge strikes with a hand
+        for s in &f.moves.strikes {
+            assert_eq!([14, 17].contains(&s.bone), s.buttons.contains('k'), "{s:?}");
+        }
+        for m in &f.motions {
+            assert!(m.index >= 4096 || m.frames.iter().all(|x| x.root.iter().all(|v| v.abs() < 8.)), "motion {} wanders off", m.index);
+        }
+        let w = guest::Guest::load(&root, 16)?.matrices();
+        let y = |b: usize| w[b].w_axis.y;
+        println!("Nightmare pose {:.1} cm", (y(2) - (y(14) + y(17)) / 2.) * 100.);
+        Ok(())
+    }
+
+    /// The alternate-flag conditions and multi-hit strikes, from your own disc:
+    /// `OK_SC1_DISC=/path/disc.cdi cargo test -p kumite_game -- --ignored`. Hwangseong takes the "sub" versions of
+    /// the two-button moves he shares with Seung Mina, who does not; Xianghua and Astaroth get two-button strikes
+    /// that test the flag; Kilik's A+B hits five times and Maxi's B+K twice.
+    #[test]
+    #[ignore]
+    fn conditioned_and_multi_hit_strikes_from_a_converted_pack() -> Result<()> {
+        let Some(disc) = std::env::var_os("OK_SC1_DISC") else {
+            return Ok(());
+        };
+        let root = std::env::temp_dir().join("ok_sc1_pack_test_conditions");
+        let disc = ok_converter_common::disc::Disc::open_path(Path::new(&disc))?;
+        kumite_packs::soulcalibur1::convert(&disc, &ok_converter_common::io::StdFs(root.clone()), &|_| ())?;
+        let moves = |g: usize| Fighter::load(&root, g).map(|f| f.moves);
+        let on = |m: &moves::Moves, b: &str| m.strikes.iter().find(|s| s.buttons == b).cloned();
+        let (mina, hwang) = (moves(1)?, moves(8)?);
+        assert!(on(&mina, "a+b").is_none(), "{:?}", mina.strikes);
+        assert!(on(&hwang, "a+b").is_some_and(|s| s.then.len() == 1) && on(&hwang, "a+k").is_some(), "{:?}", hwang.strikes);
+        assert!(on(&moves(12)?, "a+b").is_some_and(|s| s.damage == 20), "Xianghua's A+B");
+        assert!(on(&moves(17)?, "b+k").is_some(), "Astaroth's B+K");
+        let ab = on(&moves(11)?, "a+b").context("Kilik's A+B")?;
+        let hits: Vec<_> = ab.hits().collect();
+        assert_eq!(hits.len(), 5, "{ab:?}");
+        assert!(hits.windows(2).all(|w| w[0].live[1] < w[1].live[0]), "{ab:?}");
+        assert!(on(&moves(3)?, "b+k").is_some_and(|s| s.then.len() == 1), "Maxi's B+K flurry");
+        Ok(())
+    }
+}

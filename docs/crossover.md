@@ -73,6 +73,37 @@ sound events and exact PS1 lighting are still missing. Local party matches
 and two-player rollback use the shared Cross-fight rules. For online
 four-player Tobal games, use [Multiplayer](tobal2.md#multiplayer).
 
+## Each game's HUD and announcer
+
+In a duel, each side's life bar, name and round marks come from its fighter's game when that game's HUD art is installed. Tekken 3 and Tekken Tag fighters use Tekken 3's bars and name pictures, and Bloody Roar 3 fighters use BR3's. The timer follows the arena's game. Other games keep the shared bars for now.
+
+One announcer speaks for the whole match. It comes from the game of the player leading the set: the higher win streak, or on a tie the last winner, or else player one. If that game has no announcer here, the other fighter's game, the arena's game and then Tekken 3 or Tag are tried. Tekken 3, Tekken Tag, Dead or Alive 2 and Soulcalibur II announcers are supported. Each call cuts off the previous one, so two announcers never overlap.
+
+```sh
+openkumite --mode crossover --player sc2:TAKI --opponent doa2:kasumi --streak 0,2 --last-winner 2
+openkumite --mode crossover --player t3:paul --opponent br3:BAK --announcer-calls doa2 --announcer-results t3
+```
+
+`--streak a,b` and `--last-winner 1|2` describe the set so far. `--announcer-calls` locks the game for the round and FIGHT calls and `--announcer-results` for the K.O., time and draw calls. `auto` follows the set.
+
+## Arcade
+
+Choose **Arcade** on the start menu, then pick your fighter in the Cross-fight picker and press **Fight**.
+You face seven CPU fighters drawn in turn from every installed game, then a boss: True Ogre, Unknown,
+Jinpachi, Dural, Tengu, Uranus or Kohryu, Udan or Inferno, from another game than yours when one is installed.
+Locked fighters can still appear as opponents. Each opponent fights in an arena of its own game, or a random
+installed arena when its game has none. Match options such as `--rounds` carry over to every fight.
+
+A win loads the next fight straight away. After a loss, or after **Escape**, the picker offers **Continue**
+to retry the same fight, or **Give up**. Beating the boss shows the clear and how many continues you used.
+
+A second local player can jump in during any Arcade fight. Press **Start** on the second controller, or
+right **Shift** on the keyboard, and player two takes over the CPU fighter where it stands. If player two
+wins, player one may continue from the same stage.
+
+The command line takes the same flag. For example, `openkumite --mode crossover --player t4:Paul:1 --arcade`
+is what the menu launches. The fighters' own endings are not played yet.
+
 ## Local play
 
 Choose **Cross-fight** on the Game data screen or launch the picker directly on desktop
@@ -131,6 +162,44 @@ Tied leaders draw. Group matches use a shared camera, individual life and Beast 
 and a group result screen. The two-player mode retains cinematic intros, replays and victory poses.
 For multiplayer gameplay, bring a gamepad for each player beyond the two keyboard controls.
 
+### Tag battle and team battle
+
+With three or four players, the mode button cycles **Free for all**, **2 vs 2** (four players only),
+**Tag · Tekken rule**, **Tag · DOA rule** and **Team battle**. These pair P1 with P3 against P2 with P4,
+but only one fighter per side is on the stage at a time. The partners wait under their side's life bar.
+
+Press the tag button to swap in your partner: **R1** on a controller, **Y** for P1 and **;** (semicolon)
+for P2 on the keyboard. You can tag only while your fighter is free to act, not while attacking, airborne,
+down, in a throw or within 20 frames of being hit, and not again for 45 frames. The partner comes in where
+you stood with the health it left with. A fighter on the bench slowly gets back half the damage it took in
+its last turn. A CPU side tags out when its fighter drops below 40% and the partner has at least 30% more.
+
+- **Tekken rule** (Tekken Tag Tournament): a knockout of either fighter loses the round.
+- **DOA rule** (Dead or Alive 2's tag battle): when a fighter is knocked out, the partner comes straight in
+  and the round goes on. A side loses the round once both of its fighters are down. A ring-out still ends it.
+
+With either rule, time up compares each side's health summed over both fighters. Every round starts again
+from P1 and P2 at full health.
+
+In a **team battle**, each bout is one round. The loser's fighter is out and its partner comes in. The
+winner stays in with the health it had left plus 10%. The side with the last fighter standing wins. A drawn
+bout is fought again.
+
+**One against two.** With three players, one side fights alone. P3 partners P1 by default; choose
+**P3 partners P2** in the menu to leave P1 alone instead. The lone fighter takes two thirds of the damage of
+each hit, close to Tekken Tag Tournament's lone final boss, who gets 1.5 times a tag fighter's life.
+
+A human member plays their own fighter. If the other member of a side is a CPU seat, the human plays
+both fighters, as in Tekken Tag's single player. Only a side with no human is played by the CPU. These modes
+are local only. On the command line, add `--tag` (with `--tag-rule doa` for the DOA rule) or
+`--team-battle`. With three players, `--solo 1` leaves P1 alone.
+
+```sh
+openkumite --assets ROOT --mode crossover \
+  --player t4:Yoshimitsu:1 --opponent br3:BAK:1 \
+  --player3 ttt:7:1 --player4 vf4:AKI:1 --tag --tag-rule doa --ai 2,3,4 --stage vf4:NOH
+```
+
 The local command line accepts the exact fighter and outfit identifiers from the picker.
 Add `--player3` for three fighters and `--player4` for four. Add `--teams` for 2 vs 2.
 For example, this starts a match with two CPU players.
@@ -172,6 +241,47 @@ T4 voice fixes require converter pack format 13 (or the
 converter’s `refresh_voices` example for an existing pack). VF4 entrance cameras require
 VF4 converter pack format 10 (or its `export_cameras ELF OUTPUT` example to refresh
 `assets/gameplay/cameras.json`).
+
+## Survival
+
+`--survival` turns a two-fighter launch into a Survival run: your fighter (`--player`) against an endless line of
+CPU opponents, the first one `--opponent`, then fighters drawn from every installed game (one of each before any
+comes back, your own fighter only if nothing else is installed, in a random outfit). Each fight is one round. A win
+brings in the next opponent, and your fighter starts it with the health it won with plus 10% of full health. A loss,
+a double knockout or a lost time-out ends the run, and the screen shows how many opponents you beat and your best
+run (kept in `openkumite_cross_survival_best` beside the save). The count shows under the timer while you fight.
+
+```sh
+openkumite --mode crossover --survival --player ttt:paul --opponent vf4:AKI --stage t4:statue
+```
+
+Each fight is loaded as a fresh launch with the run's state on its command line (`--survival-beaten N`,
+`--survival-health BASIS_POINTS`, `--survival-seed N`), so every opponent's own HUD, sounds and effects load as in a
+normal match. Survival is offline and one against one only.
+
+
+## Training
+
+Choose **Training** on the start menu, then pick your fighter, an opponent and an arena in the Cross-fight
+picker as usual. Training is one fighter against one opponent, offline. Set the opponent's seat to CPU to
+spar, or leave it human for a standing dummy (or a second player).
+
+There is no clock and there are no rounds, so nobody is knocked out. Hits still land with each game's own
+reactions. The health a combo takes shows on the bar, then refills once the fighter has stood untouched for one
+second. A blow or throw that would knock a fighter out refills that fighter first. A ring-out puts both
+fighters back at the start.
+
+| Action | Controller | Keyboard |
+| --- | --- | --- |
+| Reset both fighters to their round-start places | Select (Back / View; SELECT on touch) | R or F5 |
+| Pause | Start | Space |
+| Leave Training | Home | Escape |
+
+On the command line add `--training` to a two-fighter crossover command:
+
+```sh
+openkumite --assets ROOT --mode crossover --player t4:Paul:1 --opponent vf4:AKI:1 --stage vf4:NOH --ai 2 --training
+```
 
 ## Two-player netplay
 

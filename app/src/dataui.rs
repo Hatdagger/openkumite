@@ -68,6 +68,8 @@ pub fn needed(part: Part, input: &Path) -> u64 {
         Part::Doa2 => 1_500_000_000,
         Part::Tobal2 => 4_000_000,
         Part::Sc2 => 1_200_000_000,
+        // (HUMAN.DAT, STAGE.DAT and CINIT.DAT; and the disc image unpacked from an archive)
+        Part::Sc1 => 150_000_000,
         Part::Br1 | Part::Br2 => 1_500_000_000,
         Part::Br3 => 3_000_000_000,
     };
@@ -214,6 +216,7 @@ impl Jobs {
                         Part::Br1 | Part::Br2 | Part::Br3 => &format!("{} is converted.", p.name()),
                         Part::Tobal2 => "Tobal 2 is ready to play.",
                         Part::Sc2 => "Soulcalibur II prototype is ready.",
+                        Part::Sc1 => "Soulcalibur is converted: its fighters join Cross-fight.",
                         Part::Doa2 => &format!("Dead or Alive 2 Hardcore{} is converted.", crate::gamedata::stage_note(*p)),
                     };
                     (true, false, note(*p).map_or(done.to_string(), |n| format!("{done} {n}")))

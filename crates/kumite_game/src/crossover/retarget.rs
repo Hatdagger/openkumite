@@ -287,6 +287,40 @@ impl Rig {
         .to_vec();
         Self { slots: Default::default(), order: order(&parent), parent, units: 1., bind, kind, torso_driver: None }
     }
+    /// Soulcalibur (Dreamcast): two roots, the upper body's (0: waist, chest, head, arms) and the legs' (11); its
+    /// other bones (weapon, hair, cloth) are not retargeted. Which arm is the fighter's left is a guess.
+    pub fn soul1(b: &crate::soulcalibur1::guest::Guest) -> Self {
+        use Joint::*;
+        let rig = &b.fighter.rig;
+        let parent: Vec<_> = rig.bones.iter().map(|b| b.parent).collect();
+        let bind = rig.pose(None, Vec3::ZERO, 0.);
+        let mut kind = vec![None; parent.len()];
+        for (i, j) in [
+            (0, Waist),
+            (1, Chest),
+            (2, Head),
+            (3, CollarL),
+            (4, ArmL),
+            (5, ElbowL),
+            (6, HandL),
+            (7, CollarR),
+            (8, ArmR),
+            (9, ElbowR),
+            (10, HandR),
+            (11, Hips),
+            (12, ThighL),
+            (13, KneeL),
+            (14, FootL),
+            (15, ThighR),
+            (16, KneeR),
+            (17, FootR),
+        ] {
+            if let Some(k) = kind.get_mut(i) {
+                *k = Some(j);
+            }
+        }
+        Self { slots: Default::default(), order: order(&parent), parent, units: 1., bind, kind, torso_driver: None }
+    }
     pub fn tobal(b: &crate::tobal2::fight::guest::Guest) -> Self {
         use Joint::*;
         let units = crate::tobal2::fight::guest::UNIT;

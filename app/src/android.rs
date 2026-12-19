@@ -40,6 +40,7 @@ fn android_main(android: AndroidApp) {
     // (a copy cut off when the process ended: nothing copies it now)
     let _ = std::fs::remove_dir_all(files.join("assets.part"));
     let _ = std::fs::remove_dir_all(files.join("import.part"));
+    crate::update::cleanup();
     let mut root = Root { now: Now::Data(Box::new(Data::new(&files, None, None))), android: android.clone(), suspended: true, files };
     let data = root.files.join("assets");
     let state = crate::packs::activate(&data);
@@ -184,10 +185,14 @@ impl Root {
                 }
             }
             Now::Cross(game, menu) if game.leaving() && !game.suspended => {
+                let (winner, challenged) = (game.winner(), game.challenged());
+                menu.finish(game.result());
                 let (window, renderer, message) = game.leave();
                 let mut d = Data::new(&self.files, window, renderer);
                 game.return_pads(&mut d.screen);
                 d.screen.open_cross(std::mem::take(menu.as_mut()), &d.jobs.status(CAN));
+                // (an Arcade win: the ladder's next fight, launched on the next switch)
+                d.cross = d.screen.arcade_after(winner.filter(|_| message.is_none()), challenged);
                 d.jobs.message = message;
                 self.now = Now::Data(Box::new(d));
             }
@@ -196,6 +201,8 @@ impl Root {
                 match crate::crossover::Play::launch(self.files.join("assets"), args, window, renderer, &mut d.screen.gamepads) {
                     Ok(play) => self.now = Now::Cross(Box::new(play), Box::new(d.screen.take_cross())),
                     Err(e) => {
+                        // (an Arcade fight that failed waits on CONTINUE)
+                        d.screen.arcade_after(None, false);
                         d.set_message(format!("Cross-fight could not start. {e:#}"));
                         d.resumed(event_loop);
                     }
@@ -312,12 +319,13 @@ struct Import {
 }
 
 /// What the activity's picker picks (OpenKumiteActivity.java's).
+const PICK_CONVERTED: i32 = 0;
 const PICK_ZIP: i32 = 1;
 const PICK_DISC: i32 = 2;
 const PICK_GAME: i32 = 3;
 
 /// What Android can do on the Game data screen: folders picked (the system's picker), a .zip imported.
-const CAN: Abilities = Abilities { quit: false, folders: true, copy: false, drop: false, import: Some("IMPORT A .ZIP") };
+const CAN: Abilities = Abilities { quit: false, folders: true, copy: false, drop: false, import: Some("IMPORT A .ZIP"), import_folder: Some("IMPORT GAME DATA FOLDER") };
 
 impl Data {
     fn new(files: &Path, window: Option<Arc<Window>>, renderer: Option<Renderer>) -> Self {
@@ -392,19 +400,29 @@ impl Data {
         }
     }
 
-    /// Keep an existing converted folder or convert the copied source files and remove the temporary copy.
+    /// Keep the converted games copied (another device's game data folder, or one game's: transfer.rs) or convert the
+    /// copied source files, and remove the temporary copy.
     fn copied(&mut self, files: &Path) {
         let part = self.picking.take();
         let copy = files.join("assets.part");
-        if crate::assetdir::conversion_in(&copy).is_ok() {
-            match keep(files) {
-                Ok(()) => {
-                    log::info!("a converted game copied and checked");
+        let found = crate::transfer::parts_in(&copy);
+        if !found.is_empty() {
+            let kept = crate::transfer::merge(&found, &files.join("assets"));
+            let _ = std::fs::remove_dir_all(&copy);
+            match kept {
+                Ok(parts) => {
+                    log::info!("converted games copied: {parts:?}");
                     self.jobs = Jobs::new(&files.join("assets"));
-                    self.set_message("The converted game is kept.".into());
+                    let names: Vec<&str> = parts.iter().map(|p| p.name()).collect();
+                    self.set_message(format!("Brought over: {}.", names.join(", ")));
                 }
-                Err(e) => self.set_message(format!("{e:#}")),
+                Err(e) => self.set_message(format!("The game data could not be kept: {e:#}")),
             }
+            return;
+        }
+        if part.is_some_and(|(_, picker)| picker == PICK_CONVERTED) {
+            let _ = std::fs::remove_dir_all(&copy);
+            self.set_message("That folder holds no converted game. Choose the game data folder (the one with packs/ in it) or a game's folder in packs/.".into());
             return;
         }
         let Some((part, picker)) = part else {
@@ -474,6 +492,10 @@ impl Data {
                     self.picking = Some((fallback, PICK_ZIP));
                     Some(PICK_ZIP)
                 }
+                Some(Command::ImportFolder) => {
+                    self.picking = Some((self.jobs.state.game.part(), PICK_CONVERTED));
+                    Some(PICK_CONVERTED)
+                }
                 Some(Command::Cross) if !self.jobs.busy() => {
                     self.screen.open_cross(crate::crossover::menu(&files.join("assets")), &status);
                     None
@@ -494,27 +516,6 @@ impl Data {
             }
         }
     }
-}
-
-/// The copy in assets.part, a converted game (its manifest.json and format checked, as the desktop's), made the Tekken
-/// 3 pack kept, over the one before (its packs kept: installed again over it); else removed, and why.
-fn keep(files: &Path) -> anyhow::Result<()> {
-    let part = files.join("assets.part");
-    let kept = (|| {
-        let found = crate::assetdir::conversion_in(&part)?;
-        let assets = files.join("assets");
-        let packs = assets.join(crate::packs::PACKS);
-        if packs.is_dir() {
-            std::fs::rename(&packs, found.join(crate::packs::PACKS))?;
-        }
-        if assets.exists() {
-            std::fs::remove_dir_all(&assets)?;
-        }
-        std::fs::rename(&found, &assets)?;
-        anyhow::Ok(())
-    })();
-    let _ = std::fs::remove_dir_all(&part);
-    kept
 }
 
 /// The copy as the activity tells it (None: it could not be asked).
@@ -539,4 +540,25 @@ fn java<T>(android: &AndroidApp, f: impl FnOnce(&mut jni::Env, &JObject) -> jni:
         f(env, &activity)
     });
     out.map_err(|e| log::error!("JNI: {e}")).ok()
+}
+
+/// An APK handed to the system's installer (update.rs; OpenKumiteActivity.installApk): Android asks to allow installs
+/// from OpenKumite the first time, then whether to update.
+pub fn install_apk(apk: &Path) -> anyhow::Result<()> {
+    let android = kumite_assets::console::platform::android::app().ok_or_else(|| anyhow::anyhow!("no activity"))?;
+    let path = apk.to_string_lossy().into_owned();
+    java(&android, |env, a| {
+        let s = env.new_string(&path)?;
+        env.call_method(a, jni_str!("installApk"), jni_sig!("(Ljava/lang/String;)V"), &[JValue::Object(&s)]).map(|_| ())
+    })
+    .ok_or_else(|| anyhow::anyhow!("the installer did not open"))
+}
+
+/// A web page in the system's browser.
+pub fn open_url(url: &str) {
+    let Some(android) = kumite_assets::console::platform::android::app() else { return };
+    java(&android, |env, a| {
+        let s = env.new_string(url)?;
+        env.call_method(a, jni_str!("openUrl"), jni_sig!("(Ljava/lang/String;)V"), &[JValue::Object(&s)]).map(|_| ())
+    });
 }

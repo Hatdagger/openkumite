@@ -66,7 +66,14 @@ struct Globals {
 @group(0) @binding(0) var<uniform> g: Globals;
 @group(1) @binding(0) var tex: texture_2d<f32>;
 @group(1) @binding(1) var samp: sampler;
-@group(2) @binding(0) var<uniform> bones: array<mat4x4<f32>, 161>;
+// The skinning matrices (MAX_BONES, column by column: 4 a bone). Read as vectors and built into matrices (`bone`):
+// Adreno's Vulkan driver (a Galaxy Tab S7's 650) misread an array of matrices indexed by the vertex's joints,
+// pulling the fighters' parts towards the wrong bones.
+@group(2) @binding(0) var<uniform> bones: array<vec4<f32>, 644>;
+fn bone(i: u32) -> mat4x4<f32> {
+    let k = min(i, 160u) * 4u;
+    return mat4x4<f32>(bones[k], bones[k + 1u], bones[k + 2u], bones[k + 3u]);
+}
 struct ModelLight {
     ambient: vec4<f32>, // w: override enabled
     lights: array<vec4<f32>, 6>, // toward, colour for each light
@@ -100,8 +107,8 @@ struct VsOut {
 fn vs_skinned(@location(0) pos: vec3<f32>, @location(1) uv: vec2<f32>,
               @location(2) joints: vec4<u32>, @location(3) weights: vec4<f32>, @location(4) normal: vec3<f32>,
               @location(5) look: vec4<f32>) -> VsOut {
-    let skin = weights.x * bones[joints.x] + weights.y * bones[joints.y]
-             + weights.z * bones[joints.z] + weights.w * bones[joints.w];
+    let skin = weights.x * bone(joints.x) + weights.y * bone(joints.y)
+             + weights.z * bone(joints.z) + weights.w * bone(joints.w);
     let p = (skin * vec4(pos, 1.0)).xyz;
     var o: VsOut;
     o.clip = g.view_proj * vec4(p, 1.0);
@@ -138,7 +145,7 @@ fn vs_skinned(@location(0) pos: vec3<f32>, @location(1) uv: vec2<f32>,
 
 // The way to the eye from the fighter's root (VU0 word 11: the eye less player +0x590, normalised).
 fn ttt_to_eye() -> vec3<f32> {
-    return normalize(g.eye.xyz - bones[0][3].xyz);
+    return normalize(g.eye.xyz - bones[3].xyz);
 }
 
 // A Tekken Tag fighter's vertex colour (128 = 1), by its lighting `look.y`: 0 the ambient and three lights on its
@@ -177,7 +184,7 @@ fn ttt_light(o: VsOut, look: vec4<f32>) -> vec3<f32> {
     let hit = g.hit_colour.rgb * max(0.0, dot(n, normalize(g.hit_pos.xyz - o.world + vec3(0.0, 0.0001, 0.0))));
     // (light 2 the model's own when its last bone's y.w is set: an ending's actor, 0x353448)
     var l2 = mat2x4<f32>(g.lights[2], g.lights[3]);
-    if (bones[160][1].w > 0.5) { l2 = mat2x4<f32>(bones[160][0], bones[160][1]); }
+    if (bones[641].w > 0.5) { l2 = mat2x4<f32>(bones[640], bones[641]); }
     let l = g.ambient.rgb + g.key_color.rgb * (max(0.0, dot(n, g.light_dir.xyz)) + s)
         + g.lights[1].rgb * max(0.0, dot(n, g.lights[0].xyz)) + l2[1].rgb * max(0.0, dot(n, l2[0].xyz));
     return min(l, cap) + hit;
@@ -236,8 +243,8 @@ fn vs_shadow(@location(0) pos: vec3<f32>, @location(1) uv: vec2<f32>,
 
 // A shadow mesh's vertex skinned and moved along the light onto the floor's plane.
 fn shadow_vertex(pos: vec3<f32>, uv: vec2<f32>, joints: vec4<u32>, weights: vec4<f32>) -> VsOut {
-    let skin = weights.x * bones[joints.x] + weights.y * bones[joints.y]
-             + weights.z * bones[joints.z] + weights.w * bones[joints.w];
+    let skin = weights.x * bone(joints.x) + weights.y * bone(joints.y)
+             + weights.z * bone(joints.z) + weights.w * bone(joints.w);
     var p = (skin * vec4(pos, 1.0)).xyz;
     let h = p.y - g.shadow.z;
     let shadow = select(g.shadow.xy, model_light.shadow.xy, model_light.shadow.w > 0.5);

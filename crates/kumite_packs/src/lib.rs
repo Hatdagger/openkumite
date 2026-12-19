@@ -16,6 +16,7 @@ use ok_converter_common::io::{Ctx, Layered, Sub, Vfs};
 use serde_json::{json, Value};
 
 pub use kumite_catalog::{Game, Part};
+pub mod soulcalibur1;
 pub mod soulcalibur2;
 pub mod tobal2;
 
@@ -41,6 +42,7 @@ impl Pack for Part {
         // Full gallery and Beast exports identify their discs by serial.
         let correct_disc = match self {
             Part::Tobal2 => m["disc"] == "SLPM-86033",
+            Part::Sc1 => m["disc"] == soulcalibur1::SERIAL,
             Part::Br1 => m["game"] == "Bloody Roar (USA) SCUS-94199",
             Part::Br2 => m["game"] == "Bloody Roar II (USA) SCUS-94424",
             Part::Br3 => matches!(m["game"].as_str(), Some("Bloody Roar 3 (USA) SLUS-20212" | "Bloody Roar 3 (Europe) SLES-50203")),
@@ -61,6 +63,7 @@ impl Pack for Part {
             Part::Vf4 => ok_vf4_converter::pack::FORMAT,
             Part::Doa2 => kumite_catalog::DOA2_FORMAT,
             Part::Tobal2 | Part::Sc2 => 1,
+            Part::Sc1 => soulcalibur1::FORMAT,
             Part::Br1 => 4,
             Part::Br2 => 3,
             Part::Br3 => 2,
@@ -93,7 +96,7 @@ impl Pack for Part {
             Part::T2 => &ok_tekken2_converter::pack::OPTIONAL,
             Part::Ttt => &ok_tekken_tag_converter::pack::OPTIONAL,
             Part::T4 => &ok_tekken4_converter::pack::OPTIONAL,
-            Part::Cs | Part::Arcade | Part::Vf4 | Part::Sc2 | Part::Tobal2 | Part::Doa2 | Part::Br1 | Part::Br2 | Part::Br3 => &[],
+            Part::Cs | Part::Arcade | Part::Vf4 | Part::Sc2 | Part::Sc1 | Part::Tobal2 | Part::Doa2 | Part::Br1 | Part::Br2 | Part::Br3 => &[],
         }
     }
 
@@ -127,7 +130,7 @@ fn optional_of(part: Part, path: &str) -> Option<&'static str> {
         Part::T2 => ok_tekken2_converter::pack::optional(path),
         Part::Ttt => path.strip_prefix("assets/").and_then(ok_tekken_tag_converter::pack::optional),
         Part::T4 => path.strip_prefix("assets/").and_then(ok_tekken4_converter::pack::optional),
-        Part::Cs | Part::Arcade | Part::Vf4 | Part::Sc2 | Part::Tobal2 | Part::Doa2 | Part::Br1 | Part::Br2 | Part::Br3 => None,
+        Part::Cs | Part::Arcade | Part::Vf4 | Part::Sc2 | Part::Sc1 | Part::Tobal2 | Part::Doa2 | Part::Br1 | Part::Br2 | Part::Br3 => None,
     }
 }
 
@@ -141,6 +144,7 @@ pub fn pack_state(part: Part, pack: &dyn Vfs, manifest: Option<&Value>) -> PackS
     let complete = match part {
         Part::T3 => readable(m),
         Part::Sc2 => soulcalibur2::complete(m, pack),
+        Part::Sc1 => soulcalibur1::complete(m, pack),
         Part::Tobal2 => {
             m["disc"] == "SLPM-86033"
                 && m["format"] == 1
@@ -189,6 +193,7 @@ pub struct Manifests {
     pub doa2: Option<Value>,
     pub tobal2: Option<Value>,
     pub sc2: Option<Value>,
+    pub sc1: Option<Value>,
     pub br1: Option<Value>,
     pub br2: Option<Value>,
     pub br3: Option<Value>,
@@ -207,6 +212,7 @@ impl Manifests {
             Part::Doa2 => self.doa2.as_ref(),
             Part::Tobal2 => self.tobal2.as_ref(),
             Part::Sc2 => self.sc2.as_ref(),
+            Part::Sc1 => self.sc1.as_ref(),
             Part::Br1 => self.br1.as_ref(),
             Part::Br2 => self.br2.as_ref(),
             Part::Br3 => self.br3.as_ref(),
@@ -250,7 +256,7 @@ pub fn install(base: &dyn Vfs, packs: &[(Part, &dyn Vfs)], extras: &dyn Vfs, log
         match part {
             Part::T2 => m.t2 = man,
             Part::Cs => m.cs = man,
-            Part::T3 | Part::Arcade | Part::Ttt | Part::T4 | Part::Vf4 | Part::Sc2 | Part::Tobal2 | Part::Doa2 | Part::Br1 | Part::Br2 | Part::Br3 => {}
+            Part::T3 | Part::Arcade | Part::Ttt | Part::T4 | Part::Vf4 | Part::Sc2 | Part::Sc1 | Part::Tobal2 | Part::Doa2 | Part::Br1 | Part::Br2 | Part::Br3 => {}
         }
     }
     let Some(t3) = m.t3.clone() else { return Ok(()) };
@@ -282,7 +288,7 @@ pub fn install(base: &dyn Vfs, packs: &[(Part, &dyn Vfs)], extras: &dyn Vfs, log
                 ok_tekken2_converter::pack::install(&ctx, p).context("Tekken 2")?;
                 installed.insert("t2".into(), man["source"].clone());
             }
-            Part::T3 | Part::Arcade | Part::Ttt | Part::T4 | Part::Vf4 | Part::Sc2 | Part::Tobal2 | Part::Doa2 | Part::Br1 | Part::Br2 | Part::Br3 => {}
+            Part::T3 | Part::Arcade | Part::Ttt | Part::T4 | Part::Vf4 | Part::Sc2 | Part::Sc1 | Part::Tobal2 | Part::Doa2 | Part::Br1 | Part::Br2 | Part::Br3 => {}
         }
     }
     // the base manifest with installed extras and their sources;
@@ -349,6 +355,7 @@ mod tests {
             (Part::Doa2, "doa2"),
             (Part::Tobal2, "tobal2"),
             (Part::Sc2, "sc2"),
+            (Part::Sc1, "sc1"),
         ] {
             assert_eq!(part.kind(), kind);
         }

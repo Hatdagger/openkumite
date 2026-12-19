@@ -111,6 +111,13 @@ impl Fighter {
         Ok(fighter)
     }
 
+    /// Training: full health again, in the adapter and the native task's lost life.
+    pub(super) fn restore_health(&mut self) {
+        self.state.health = 10000;
+        if let Some(rt) = &mut self.runtime {
+            rt.restore_health(10000);
+        }
+    }
     pub(super) fn reset(&mut self, position: Vec3, other: Vec3) {
         self.start_round(position, other, false, READY, false);
     }
@@ -203,6 +210,10 @@ impl Fighter {
         self.state.previous = self.joints();
     }
 
+    /// Remaining health in basis points (a tag or team battle's carried health).
+    pub(super) fn set_health(&mut self, health: i32) {
+        self.state.health = health;
+    }
     pub(super) fn release(&mut self, victim: &View) {
         self.partner(victim);
         if victim.down && self.beast() && self.energy() == EXHAUSTED {
@@ -496,11 +507,15 @@ impl Fighter {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
-    fn performer(code: &str) -> Fighter {
+    pub(in crate::crossover) fn performer(code: &str) -> Fighter {
         Fighter::scenes(code, [vec![], vec![]], |_, _| Ok((0..160).map(|i| Pose { slots: [Vec3::new(0., 1., i as f32 / 100.); 21], skin: vec![] }).collect())).unwrap()
+    }
+    /// A fighter's health, for tests elsewhere in the crossover.
+    pub(in crate::crossover) fn set_health(f: &mut Fighter, health: i32) {
+        f.state.health = health;
     }
 
     #[test]

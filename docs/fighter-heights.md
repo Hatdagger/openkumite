@@ -69,6 +69,47 @@ The guest adapter uses the same skeleton across a fighter’s costumes.
 | `sc2` | BERSERKER | — | — | 144.8 | No profile, [PS2 manual][sc2us] |
 | `sc2` | HEIHACHI | 177.8 | — | 128.6 | 5'10", [Fighter profiles][sc2chars] |
 
+
+## Soulcalibur (Dreamcast)
+
+No Soulcalibur profile has been checked yet: the **Other game** column
+repeats the Soulcalibur II profile where there is one. Names are the
+converter's working labels, still to be confirmed per fighter. The pose
+is the first frame of the fighter's stance (`stance` in its move table,
+read from the disc's `mot_Std_Kamae` action), or of its first motion
+where no table was read. Edge Master and Inferno have no motions of their own and
+stand in their rest pose. Each fighter's work should check its profile
+and update its row.
+
+The SC1 poses sit 3–4 cm under the SC2 ones because the stance is a deep
+crouch, not because of the scale. Upright in the bind pose (1/16000 m per
+unit), the same rigs measure 137–146 cm from ankle to head joint and stand
+at or a little over their profile height from sole to crown: Seung Mina
+174 cm with her hair, Taki 177 cm, Mitsurugi 183 cm, Xianghua 165 cm.
+
+| Pack | Picker | This game | Other game | Pose | Source checked |
+| --- | --- | ---: | ---: | ---: | --- |
+| `sc1` | Mitsurugi | 170.2 | 170.2 | 121.3 | SC1 5'7", US Dreamcast in-game Museum profile (1ST_READ.BIN; the [US manual][sc1us] gives none); SC2 5'7", [PS2 profiles][sc2ps] |
+| `sc1` | Seung Mina | 162.6 | 162.6 | 117.4 | 5'4", US Dreamcast in-game Museum profile (1ST_READ.BIN); the [US manual][sc1us] gives no heights; SC2 5'4", [Fighter profiles][sc2chars] |
+| `sc1` | Taki | — | 170.2 | 118.1 | US Dreamcast in-game Museum profile (1ST_READ.BIN): weight only (117 lbs), no height; the [US manual][sc1us] gives none; SC2 5'7", [Fighter profiles][sc2chars] |
+| `sc1` | Maxi | 172.7 | 172.7 | 113.5 | SC1 5'8", US Dreamcast in-game Museum profile (1ST_READ.BIN); SC2 5'8", [Fighter profiles][sc2chars] |
+| `sc1` | Voldo | 182.9 | 182.9 | 92.4 | 6', US Dreamcast in-game Museum profile (1ST_READ.BIN); the [US manual][sc1us] gives no heights; SC2 6'0", [Fighter profiles][sc2chars]. His stance is a hunched crouch, hence the lowest pose |
+| `sc1` | Sophitia | 167.6 | 167.6 | 124.1 | SC1 5'6", US Dreamcast in-game Museum profile (1ST_READ.BIN); SC2 5'6", [Fighter profiles][sc2chars] |
+| `sc1` | Siegfried | 165.1 | — | 132.4 | SC1 5'5", US Dreamcast in-game Museum profile (1ST_READ.BIN); not in SC2 (Nightmare is), [PS2 manual][sc2us] |
+| `sc1` | Rock | 175.3 | — | 128.2 | SC1 5'9", US Dreamcast in-game Museum profile (1ST_READ.BIN); no SC2 profile, [PS2 manual][sc2us] |
+| `sc1` | Hwangseong | 170.2 | — | 132.0 | SC1 5'7", US Dreamcast in-game Museum profile (1ST_READ.BIN, "Hwang Sung Kyung"); not in SC2, [PS2 manual][sc2us] |
+| `sc1` | Ivy | 177.8 | 177.8 | 142.9 | SC1 5'10", US Dreamcast in-game Museum profile (1ST_READ.BIN); SC2 5'10", [Fighter profiles][sc2chars] |
+| `sc1` | Kilik | 167.6 | 167.6 | 122.1 | SC1 5'6", US Dreamcast in-game Museum profile (1ST_READ.BIN); SC2 5'6", [Fighter profiles][sc2chars] |
+| `sc1` | Xianghua | 152.4 | 152.4 | 118.9 | SC1 5'0", US Dreamcast in-game Museum profile (1ST_READ.BIN); SC2 5'0", [Fighter profiles][sc2chars] |
+| `sc1` | Lizardman | 180.3 | — | 126.5 | SC1 5'11", US Dreamcast in-game Museum profile (1ST_READ.BIN); no SC2 profile, [PS2 manual][sc2us] |
+| `sc1` | Yoshimitsu | — | — | 120.3 | SC1 not checked yet, [PS2 manual][sc2us] |
+| `sc1` | Edge Master | — | — | 150.4 | SC1 not checked yet, [PS2 manual][sc2us] |
+| `sc1` | Nightmare | 167.6 | 167.6 | 132.4 | SC1 5'6", US Dreamcast in-game Museum profile (1ST_READ.BIN, "Azure Nightmare"); SC2 5'6", [Fighter profiles][sc2chars] |
+| `sc1` | Astaroth | — | 193.0 | 152.4 | SC1 not checked yet; SC2 6'4", [Fighter profiles][sc2chars] |
+| `sc1` | Inferno | — | — | 155.7 | SC1 not checked yet, [PS2 manual][sc2us] |
+| `sc1` | Cervantes | — | 177.8 | 121.3 | SC1 not checked yet; SC2 5'10", [Fighter profiles][sc2chars] |
+
+[sc1us]: https://archive.org/download/SEGADreamcastManuals_201812/Soul%20Calibur%20%28USA%29_text.pdf
 [sc2us]: https://www.videogamemanual.com/PS2/Soul%20Calibur%20II%20%28USA%29.pdf
 [sc2chars]: https://www.gamespot.com/articles/soul-calibur-ii-fighter-profiles/1100-6071848/
 [sc2ps]: https://gamefaqs.gamespot.com/ps2/471044-soulcalibur2/faqs/25662

@@ -104,7 +104,7 @@ impl Match {
                 let roll = d.f.cam.e470 as i16 as f32 * std::f32::consts::TAU / 65536.;
                 ActionCamera { eye, target, fov, roll, weight: 1. }
             }
-            Fighter::Soul(_) | Fighter::Tobal(_) => {
+            Fighter::Soul(_) | Fighter::Tobal(_) | Fighter::Soul1(_) => {
                 self.state.action_camera = None;
                 return;
             }

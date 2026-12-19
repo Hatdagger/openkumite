@@ -52,6 +52,15 @@ mod datascreen;
 mod dataui;
 mod debug;
 mod demo;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+mod export;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+mod portable;
+// (Android's imports; the desktops' export is tested against it)
+#[cfg(any(target_os = "android", test))]
+mod transfer;
+#[cfg(not(target_arch = "wasm32"))]
+mod update;
 #[cfg(not(target_arch = "wasm32"))]
 use kumite_net::direct;
 mod files;
@@ -8492,20 +8501,22 @@ impl App {
         if let (Some(v), true) =
             (self.vfx.as_ref(), self.fight.is_some() || self.embu.is_some() || self.tag.is_some() || self.bowl.is_some() || self.ttt_ending.as_ref().is_some_and(|e| e.scene.is_some()))
         {
+            // (the arena's effect sheet's size: the quads' texture coordinates keep half a texel inside their cells)
+            let scene_texels = self.scene.as_ref().and_then(|s| s.effects.as_deref()).map_or((1, 1), kumite_render::Texture::size);
             // (Tekken Tag's dust: blended at its texture's alpha, as the arenas' soft particles)
             let (atlas, mut others): (Vec<_>, Vec<_>) = v.sprites().into_iter().partition(|s| s.sheet == 0);
             let arena_grid = if let Some(fx) = self.embu.as_ref().and_then(|run| run.tag_stage.as_ref()).and_then(|stage| stage.effects.as_deref()) {
                 if !atlas.is_empty() {
                     let (mut half, mut add, mut alpha) = (Vec::new(), Vec::new(), Vec::new());
-                    effect_quads(&atlas, v.atlas(), &cam, &mut half, &mut add, &mut alpha);
+                    effect_quads(&atlas, v.atlas(), fx.moves.size(), &cam, &mut half, &mut add, &mut alpha);
                     alpha.extend(half);
                     sheets.push((fx.moves.clone(), alpha, add, Vec::new()));
                 }
                 let grid = fx.arena.atlas();
-                effect_quads(&fx.arena.sprites(), grid, &cam, &mut p_alpha, &mut p_add, &mut soft_alpha);
+                effect_quads(&fx.arena.sprites(), grid, scene_texels, &cam, &mut p_alpha, &mut p_add, &mut soft_alpha);
                 grid
             } else {
-                effect_quads(&atlas, v.atlas(), &cam, &mut p_alpha, &mut p_add, &mut soft_alpha);
+                effect_quads(&atlas, v.atlas(), scene_texels, &cam, &mut p_alpha, &mut p_add, &mut soft_alpha);
                 v.atlas()
             };
             // (Tekken Tag's characters' own sheets, filtered as the PS2 does; Tekken 2's sparks' as the PS1's cells)
@@ -8522,9 +8533,9 @@ impl App {
                 let group: Vec<_> = others.iter().filter(|s| s.sheet == id).copied().collect();
                 // (Tekken 3's half-blended gas on Tekken 3's sheet: at its colour's alpha, a half)
                 let mut half = Vec::new();
-                effect_quads(&group, (*cols, *rows), &cam, &mut half, &mut b, &mut a);
+                effect_quads(&group, (*cols, *rows), t.size(), &cam, &mut half, &mut b, &mut a);
                 a.extend(half);
-                ribbon_quads(v.ribbons.iter().filter(|b| b.sheet == id), (*cols, *rows), &cam, &mut b);
+                ribbon_quads(v.ribbons.iter().filter(|b| b.sheet == id), (*cols, *rows), t.size(), &cam, &mut b);
                 sheets.push((t, a, b, Vec::new()));
             }
             // (the arena's weather where its stage is drawn)
@@ -8545,7 +8556,7 @@ impl App {
                 let mut behind: Vec<_> = moved.filter(|s| (s.pos - cam.eye).dot(forward) >= far).collect();
                 // (the snow: its own VU1 program, in front of the fighters too)
                 behind.extend(w.snow(cam.eye, forward));
-                effect_quads(&behind, arena_grid, &cam, &mut soft_alpha, &mut soft_add, &mut Vec::new());
+                effect_quads(&behind, arena_grid, scene_texels, &cam, &mut soft_alpha, &mut soft_add, &mut Vec::new());
             }
         }
         // Tekken 4's hits, guards and the moves' sparks ([`kumite_game::tekken::t4::fx`])
@@ -8570,9 +8581,9 @@ impl App {
                     under.push((texture.clone(), quads));
                     mist_quads(&before, grid, &cam, &mut alpha);
                 }
-                effect_quads(&sprites, grid, &cam, &mut Vec::new(), &mut add, &mut alpha);
+                effect_quads(&sprites, grid, texture.size(), &cam, &mut Vec::new(), &mut add, &mut alpha);
                 let mut sub = Vec::new();
-                effect_quads(&taken, grid, &cam, &mut Vec::new(), &mut sub, &mut Vec::new());
+                effect_quads(&taken, grid, texture.size(), &cam, &mut Vec::new(), &mut sub, &mut Vec::new());
                 sheets.push((texture.clone(), alpha, add, sub));
             }
         }
@@ -10258,8 +10269,28 @@ fn sky_backdrop(cam: &Camera, scene: &Scene) -> Vec<(Arc<kumite_render::Texture>
     out
 }
 
+/// A sheet cell's texture coordinates (u0, u1, v0, v1), half a texel in from its edges: at the edges a smooth (or
+/// mipmapped) filter would otherwise blend in the next cell's texels, or wrap round to the sheet's far side, and draw
+/// lines along the sprite's sides (most plainly on the large knockdown dust).
+fn cell_uv(cell: u32, (cols, rows): (u32, u32), (w, h): (u32, u32)) -> [f32; 4] {
+    let (cols, rows) = (cols.max(1), rows.max(1));
+    let (cw, ch) = (1.0 / cols as f32, 1.0 / rows as f32);
+    let (u0, v0) = ((cell % cols) as f32 * cw, (cell / cols) as f32 * ch);
+    // (never past the cell's middle: a cell narrower than a texel samples its centre)
+    let (du, dv) = ((0.5 / w.max(1) as f32).min(cw * 0.5), (0.5 / h.max(1) as f32).min(ch * 0.5));
+    [u0 + du, u0 + cw - du, v0 + dv, v0 + ch - dv]
+}
+
 /// Effect sprites as triangles: camera-facing quads, or quads flat on the floor (turned by their angle).
-fn effect_quads(sprites: &[tekken::vfx::Sprite], (cols, rows): (u32, u32), cam: &Camera, alpha: &mut Vec<StaticVertex>, add: &mut Vec<StaticVertex>, blend: &mut Vec<StaticVertex>) {
+fn effect_quads(
+    sprites: &[tekken::vfx::Sprite],
+    (cols, rows): (u32, u32),
+    texels: (u32, u32),
+    cam: &Camera,
+    alpha: &mut Vec<StaticVertex>,
+    add: &mut Vec<StaticVertex>,
+    blend: &mut Vec<StaticVertex>,
+) {
     use kumite_game::tekken::vfx::Blend;
     let forward = (cam.target - cam.eye).normalize_or_zero();
     let right = forward.cross(glam::Vec3::Y).normalize_or_zero();
@@ -10273,9 +10304,7 @@ fn effect_quads(sprites: &[tekken::vfx::Sprite], (cols, rows): (u32, u32), cam: 
         let k = if depth > s.nearer + 0.1 { (depth - s.nearer) / depth } else { 1.0 };
         let pos = cam.eye + (s.pos - cam.eye) * k;
         let h = s.size * 0.5 * k;
-        let (cx, cy) = ((s.cell % cols) as f32, (s.cell / cols) as f32);
-        let (mut u0, v0) = (cx / cols as f32, cy / rows as f32);
-        let (mut u1, v1) = (u0 + 1.0 / cols as f32, v0 + 1.0 / rows as f32);
+        let [mut u0, mut u1, v0, v1] = cell_uv(s.cell, (cols, rows), texels);
         if s.mirror {
             std::mem::swap(&mut u0, &mut u1);
         }
@@ -10320,12 +10349,11 @@ fn mist_quads(sprites: &[tekken::t4::fx::MistSprite], (cols, rows): (u32, u32), 
 }
 
 /// Strips along segments (Devil's beam), as wide across the picture as their half width each side, added.
-fn ribbon_quads<'a>(ribbons: impl Iterator<Item = &'a tekken::vfx::Ribbon>, (cols, rows): (u32, u32), cam: &Camera, add: &mut Vec<StaticVertex>) {
+fn ribbon_quads<'a>(ribbons: impl Iterator<Item = &'a tekken::vfx::Ribbon>, grid: (u32, u32), texels: (u32, u32), cam: &Camera, add: &mut Vec<StaticVertex>) {
     for b in ribbons {
         // across the segment as the eye sees it
         let side = (b.to - b.from).cross(cam.eye - (b.from + b.to) * 0.5).normalize_or_zero() * b.half;
-        let (u0, v0) = ((b.cell % cols) as f32 / cols as f32, (b.cell / cols) as f32 / rows as f32);
-        let (u1, v1) = (u0 + 1.0 / cols as f32, v0 + 1.0 / rows as f32);
+        let [u0, u1, v0, v1] = cell_uv(b.cell, grid, texels);
         let corner = |p: glam::Vec3, u: f32, v: f32| StaticVertex { pos: p.to_array(), uv: [u, v], color: [b.level, b.level, b.level, 1.0], cell: [0.0; 4], normal: [0.0; 4] };
         let q = [corner(b.from - side, u0, v0), corner(b.to - side, u1, v0), corner(b.from + side, u0, v1), corner(b.to + side, u1, v1)];
         add.extend([q[0], q[2], q[1], q[1], q[2], q[3]]);
@@ -11924,6 +11952,7 @@ pub fn main() -> Result<()> {
     )
     .init();
     let args: Vec<String> = std::env::args().collect();
+    update::cleanup();
     // (--help needs no assets)
     let help = args.iter().skip(1).any(|a| a == "--help" || a == "-h");
     if help {
@@ -11934,14 +11963,16 @@ pub fn main() -> Result<()> {
         if args.iter().any(|s| matches!(s.as_str(), "--frames" | "--shot")) {
             return games::soulcalibur2::headless(&dir, &args);
         }
-        let data = env("OPENKUMITE_ASSETS").map(std::path::PathBuf::from).or_else(|| assetdir::user_place(&env, std::env::consts::OS)).unwrap_or_else(|| dir.clone());
+        let data =
+            env("OPENKUMITE_ASSETS").map(std::path::PathBuf::from).or_else(|| assetdir::user_place(&env, std::env::consts::OS, std::env::current_exe().ok().as_deref())).unwrap_or_else(|| dir.clone());
         return run(kumite_catalog::Game::Sc2, data, dir, args);
     }
     if let Some(dir) = args.windows(2).find(|pair| pair[0] == "--tobal2").map(|pair| std::path::PathBuf::from(&pair[1])) {
         if args.iter().any(|s| matches!(s.as_str(), "--frames" | "--shot")) {
             return games::tobal2::headless(&dir, &args);
         }
-        let data = env("OPENKUMITE_ASSETS").map(std::path::PathBuf::from).or_else(|| assetdir::user_place(&env, std::env::consts::OS)).unwrap_or_else(|| dir.clone());
+        let data =
+            env("OPENKUMITE_ASSETS").map(std::path::PathBuf::from).or_else(|| assetdir::user_place(&env, std::env::consts::OS, std::env::current_exe().ok().as_deref())).unwrap_or_else(|| dir.clone());
         return run(kumite_catalog::Game::Tobal2, data, dir, args);
     }
     let found = assetdir::find(&args, &env, std::env::current_exe().ok().as_deref(), std::env::consts::OS);
@@ -11953,7 +11984,7 @@ pub fn main() -> Result<()> {
     let root = match found {
         Ok(root) => root,
         Err(e) if batch || given => return Err(e),
-        Err(e) => assetdir::user_place(&env, std::env::consts::OS).ok_or(e)?,
+        Err(e) => assetdir::user_place(&env, std::env::consts::OS, std::env::current_exe().ok().as_deref()).ok_or(e)?,
     };
     #[cfg(not(target_os = "android"))]
     if args.windows(2).any(|a| a == ["--mode", "crossover"]) {
@@ -12021,7 +12052,9 @@ the executable; macOS: the .app's Contents/Resources/assets, ~/Library/Applicati
 Windows: %APPDATA%\\OpenKumite\\assets; Linux: $XDG_DATA_HOME/openkumite/assets (~/.local/share), then
 $XDG_DATA_DIRS' (/usr/local/share, /usr/share); the repository's assets/. Settings and records are kept in
 openkumite_save.json in the system's folder for application data (macOS: ~/Library/Application Support/OpenKumite;
-Windows: %APPDATA%\\OpenKumite; Linux: ~/.local/share/openkumite; OPENKUMITE_SAVE_DIR overrides it);
+Windows: %APPDATA%\\OpenKumite; Linux: ~/.local/share/openkumite; OPENKUMITE_SAVE_DIR overrides it).
+Portable: with a file named portable.txt beside the executable (Game data: MAKE PORTABLE), the game data is
+assets/ and the save save/ in the executable's folder, so the folder can be carried to another computer;
 graphics options given here apply over the saved ones for this run.
 
   --assets DIR                 the converted assets' folder
@@ -12065,6 +12098,7 @@ Straight into a mode (debugging; past the menus):
   --export-video embu          record --vf4-embu once, with sound. Use --out FILE.mp4 and optionally --size WxH
   --loop                       repeat the VF4 EMBU until Start or Escape
   --mode crossover             mixed matches between games, see docs/crossover.md
+  --training                   with --mode crossover: Training (no clock, rounds or knockouts; Select or R resets)
   --mode NAME                  arcade, vs, practice, time-attack, survival, ball, force, tag-free, tag-teams,
                                tag-arcade, levels; ttt-vs: Tekken Tag's VS (--fighters A,B,C,D: A & C vs B & D);
                                ttt-arcade: Tekken Tag's ARCADE (--player & --opponent the pair)
@@ -12733,6 +12767,19 @@ fn run(game: kumite_catalog::Game, data: std::path::PathBuf, root: std::path::Pa
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn effect_cells_keep_half_a_texel_inside() {
+        // a 4 x 2 sheet of 32-texel cells: cell 5 is column 1, row 1
+        let [u0, u1, v0, v1] = super::cell_uv(5, (4, 2), (128, 64));
+        let e = 1e-6;
+        assert!((u0 - (32.5 / 128.0)).abs() < e && (u1 - (63.5 / 128.0)).abs() < e);
+        assert!((v0 - (32.5 / 64.0)).abs() < e && (v1 - (63.5 / 64.0)).abs() < e);
+        // the first column never reaches u = 0 (where a repeating sampler wraps to the sheet's far side)
+        assert!(super::cell_uv(0, (4, 2), (128, 64))[0] > 0.0);
+        // a placeholder texel: its centre
+        assert_eq!(super::cell_uv(0, (1, 1), (1, 1)), [0.5, 0.5, 0.5, 0.5]);
+    }
     #[test]
     fn t4_force_keeps_out_of_order_controllers_on_their_own_seats() {
         use super::t4_force_join_order;

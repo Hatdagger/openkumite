@@ -33,6 +33,9 @@ mod result;
 mod result_contact;
 pub(crate) mod retarget;
 pub mod sparring;
+pub mod squad;
+mod training;
+pub use training::Training;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
@@ -122,6 +125,9 @@ pub struct RoundState {
     ko_move_frames: u32,
     after_replay: Option<[Presentation; 2]>,
     result_frames: u32,
+    /// Result steps left before the winner's victory motion would end: its last frame is held from then on until the
+    /// next round (u32::MAX: keep stepping, for a pose of unknown length or one that holds itself).
+    victory_steps: u32,
     result_pair: Option<(retarget::Rig, retarget::Rig)>,
     result_contact: Option<result_contact::ContactPose>,
     timeout_loser_frames: u32,
@@ -133,6 +139,8 @@ pub struct RoundState {
     pub action_camera: Option<ActionCamera>,
     pub air_frames: [u64; 2],
     pub down_frames: [u64; 2],
+    /// Cross-fight Training (None: a normal match).
+    pub training: Option<Training>,
 }
 
 impl Match {
@@ -203,6 +211,7 @@ impl Match {
                 after_replay: None,
 
                 result_frames: 180,
+                victory_steps: u32::MAX,
                 result_pair: None,
                 result_contact: None,
                 timeout_loser_frames: 0,
@@ -214,6 +223,7 @@ impl Match {
                 action_camera: None,
                 air_frames: [0; 2],
                 down_frames: [0; 2],
+                training: None,
                 spawn: [Vec3::new(-0.8, floor, 0.0), Vec3::new(0.8, floor, 0.0)],
             },
         };
@@ -294,6 +304,10 @@ impl Match {
         self.state.frame += 1;
         self.state.phase_frame += 1;
         self.state.hits.clear();
+        if self.state.training.is_some_and(|t| t.reset) {
+            self.training_reset();
+            return;
+        }
         // START is a one-frame edge carried by the existing rollback input.
         // Ignore it during preparation, gameplay, knockouts and match over.
         let skip = pads.iter().any(|p| p.start);
@@ -376,6 +390,7 @@ impl Match {
                 {
                     self.state.pose_fade = Some(grapple::Fade { seat: i, frame: 0, pose: self.own_world_pose(i) });
                 }
+                self.training_before_hits();
                 self.resolve();
                 for h in &self.state.hits {
                     if !h.blocked
@@ -398,8 +413,12 @@ impl Match {
                 }
                 self.try_grab();
             }
-            self.state.clock = self.state.clock.saturating_sub(1);
-            if self.state.clock == 0 || self.state.views.iter().any(|v| v.health <= 0) {
+            if self.training() {
+                self.training_after_step();
+            } else {
+                self.state.clock = self.state.clock.saturating_sub(1);
+            }
+            if !self.training() && (self.state.clock == 0 || self.state.views.iter().any(|v| v.health <= 0)) {
                 self.state.winner = match self.state.views[0].health.cmp(&self.state.views[1].health) {
                     std::cmp::Ordering::Greater => Some(0),
                     std::cmp::Ordering::Less => Some(1),

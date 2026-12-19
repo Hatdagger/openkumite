@@ -86,6 +86,8 @@ pub struct Abilities {
     pub drop: bool,
     /// An extra row, platform's own (Android: a .zip; the browser: a converted folder).
     pub import: Option<&'static str>,
+    /// A row for another device's converted game data folder (Android: the system's folder picker).
+    pub import_folder: Option<&'static str>,
 }
 
 /// The game data as the host knows it.
@@ -160,6 +162,12 @@ pub enum Command {
     Play,
     Quit,
     Import,
+    /// Bring over a converted game data folder (another device's): [`Abilities::import_folder`].
+    ImportFolder,
+    /// Keep the game data and the save beside the program from now on (crate::portable).
+    Portable,
+    /// Write the converted games into one .zip for another device (crate::export).
+    Export,
     /// Copy this text (the log) where the platform can.
     Copy(String),
     /// Make this game the main one (then start it, when it can).
@@ -191,6 +199,14 @@ enum Act {
     Play,
     Quit,
     Import,
+    ImportFolder,
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    Update,
+    // (the desktops' rows)
+    #[cfg_attr(any(target_arch = "wasm32", target_os = "android"), allow(dead_code))]
+    Portable,
+    #[cfg_attr(any(target_arch = "wasm32", target_os = "android"), allow(dead_code))]
+    Export,
     Cancel,
     Details,
     Copy,
@@ -263,6 +279,7 @@ fn part_about(p: Part) -> &'static str {
         Part::Br2 => "PlayStation, USA (SCUS-94424). Optional fighters and stages from Bloody Roar if installed.",
         Part::Br3 => "PlayStation 2, USA (SLUS-20212) or Europe (SLES-50203). Local multiplayer.",
         Part::Sc2 => "PlayStation 2, USA (SLUS-20643). Native prototype. Choose an ISO or a 7z archive of your disc.",
+        Part::Sc1 => "Dreamcast, USA (T-1401N). Its fighters join Cross-fight. Choose the disc image (.cdi or .gdi), or a 7z archive of it.",
         Part::Tobal2 => "PlayStation, Japan (SLPM-86033). Tournament, VS, Quest and multiplayer. Choose the disc CUE with its BIN beside it.",
         Part::Doa2 => "PlayStation 2, USA (SLUS-20071) or Japan (SLPS-25026).",
     }
@@ -298,7 +315,7 @@ pub fn optional(p: Part) -> &'static [(&'static str, &'static str, u64)] {
         Part::T2 => &[("endings", "ENDING MOVIES", 267_000_000), ("music", "MUSIC", 668_000_000)],
         Part::Ttt => &[("endings", "ENDINGS", 178_000_000), ("opening", "OPENING MOVIE", 89_000_000), ("movies", "ARCADE MOVIE", 30_000_000), ("music", "MUSIC", 209_000_000)],
         Part::T4 => &[("music", "MUSIC", 230_000_000), ("movies", "MOVIES", 2_000_000_000)],
-        Part::Cs | Part::Arcade | Part::Vf4 | Part::Sc2 | Part::Tobal2 | Part::Doa2 | Part::Br1 | Part::Br2 | Part::Br3 => &[],
+        Part::Cs | Part::Arcade | Part::Vf4 | Part::Sc2 | Part::Sc1 | Part::Tobal2 | Part::Doa2 | Part::Br1 | Part::Br2 | Part::Br3 => &[],
     }
 }
 
@@ -772,6 +789,13 @@ impl Screen {
             Act::Play => self.commands.push(Command::Play),
             Act::Quit => self.commands.push(Command::Quit),
             Act::Import => self.commands.push(Command::Import),
+            Act::ImportFolder => self.commands.push(Command::ImportFolder),
+            #[cfg(not(target_arch = "wasm32"))]
+            Act::Update => crate::update::press(),
+            #[cfg(target_arch = "wasm32")]
+            Act::Update => {}
+            Act::Portable => self.commands.push(Command::Portable),
+            Act::Export => self.commands.push(Command::Export),
             Act::Cancel => self.commands.push(Command::Cancel),
             Act::Details => {
                 self.log = !self.log;
@@ -892,9 +916,24 @@ impl Screen {
                 if let Some(label) = status.can.import {
                     v.push(row(label, !busy && !picking && !status.loading, Act::Import));
                 }
+                if let Some(label) = status.can.import_folder {
+                    v.push(row(label, !busy && !picking && !status.loading, Act::ImportFolder));
+                }
                 let unlock = if crate::save::unlock_all_characters() { "ON" } else { "OFF" };
                 v.push(row(&format!("UNLOCK ALL CHARACTERS    {unlock}"), !busy && !picking && !status.loading, Act::UnlockCharacters));
                 v.push(row("CROSS-FIGHT", !busy && !picking && !status.loading, Act::Cross(cross::Action::Open)));
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    let (text, note, on) = crate::update::view();
+                    v.push(Row { text, on: on && !busy, act: Act::Update, right: Some((note, GREY)) });
+                }
+                #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+                {
+                    let (text, note, on) = crate::export::view();
+                    v.push(Row { text, on: on && !busy && !picking && !status.loading, act: Act::Export, right: Some((note, GREY)) });
+                    let (text, note, on) = crate::portable::view();
+                    v.push(Row { text, on: on && !busy && !picking, act: Act::Portable, right: Some((note, GREY)) });
+                }
                 v.push(row("PLAY", status.decision(status.main).playable() && !busy && !status.loading, Act::Play));
                 if status.can.quit {
                     v.push(row("QUIT", !busy, Act::Quit));
@@ -1088,7 +1127,7 @@ impl Screen {
                     }
                 }
                 Page::Cross => {
-                    say(&painter, &mut y, self.cross.prompt(), small, GREY);
+                    say(&painter, &mut y, &self.cross.prompt(), small, GREY);
                     if let Some(input) = self.cross.input() {
                         say(&painter, &mut y, &input, small, GOLD);
                     }

@@ -80,6 +80,10 @@ impl Guest {
             ai.level = self.level;
         }
     }
+    /// Training: full health again (the life the crossover keeps for this seat).
+    pub(super) fn restore_health(&mut self) {
+        self.place.health = 10000;
+    }
     pub(super) fn reset(&mut self, spawn: Vec3, other: Vec3) {
         if self.place.age != 0 {
             *self.sim = Match::new(&self.data);
@@ -233,6 +237,10 @@ impl Guest {
         }
     }
 
+    /// Remaining health in basis points (a tag or team battle's carried health).
+    pub(super) fn set_health(&mut self, health: i32) {
+        self.place.health = health;
+    }
     pub(super) fn release(&mut self, v: &View) {
         self.partner(v);
         let state = if v.down { 0x67 } else { 1 };

@@ -42,11 +42,13 @@ pub enum Part {
     Br3,
     Tobal2,
     Sc2,
+    /// Soulcalibur (Dreamcast, USA T-1401N): its fighters and stages for Cross-fight, a pack read as it is.
+    Sc1,
 }
 
 impl Part {
     /// Stable order of the Game data rows.
-    pub const ALL: [Part; 13] = [Part::T3, Part::T2, Part::Cs, Part::Arcade, Part::Ttt, Part::T4, Part::Vf4, Part::Doa2, Part::Br1, Part::Br2, Part::Br3, Part::Tobal2, Part::Sc2];
+    pub const ALL: [Part; 14] = [Part::T3, Part::T2, Part::Cs, Part::Arcade, Part::Ttt, Part::T4, Part::Vf4, Part::Doa2, Part::Br1, Part::Br2, Part::Br3, Part::Tobal2, Part::Sc2, Part::Sc1];
     /// The packs with an `assets/` folder the game reads as it is, the first first.
     pub const LAYERED: [Part; 3] = [Part::T2, Part::Cs, Part::Arcade];
     /// The packs in installation order, Counter-Strike first and then Tekken 2.
@@ -66,6 +68,7 @@ impl Part {
             Part::Br3 => "Bloody Roar 3",
             Part::Tobal2 => "Tobal 2",
             Part::Sc2 => "Soulcalibur II",
+            Part::Sc1 => "Soulcalibur",
             Part::Doa2 => "Dead or Alive 2 Hardcore",
         }
     }
@@ -90,6 +93,7 @@ impl Part {
             Part::Doa2 => "doa2",
             Part::Tobal2 => "tobal2",
             Part::Sc2 => "sc2",
+            Part::Sc1 => "sc1",
         }
     }
 }
@@ -121,6 +125,8 @@ pub enum Game {
     Br3,
     Tobal2,
     Sc2,
+    /// Soulcalibur (Dreamcast): Cross-fight only, so not in the launcher's list.
+    Sc1,
 }
 
 impl Game {
@@ -134,12 +140,12 @@ impl Game {
             Self::Vf4 => Family::VirtuaFighter,
             Self::Doa2 => Family::DeadOrAlive,
             Self::Tobal2 => Family::Tobal,
-            Self::Sc2 => Family::Soulcalibur,
+            Self::Sc2 | Self::Sc1 => Family::Soulcalibur,
         }
     }
 
     pub fn from_part(part: Part) -> Option<Self> {
-        Self::ALL.into_iter().find(|game| game.part() == part)
+        Self::ALL.into_iter().chain([Self::Sc1]).find(|game| game.part() == part)
     }
 
     /// Older saves can have no selection or an unrecognized ID.
@@ -157,6 +163,7 @@ impl Game {
             Game::Doa2 => Part::Doa2,
             Game::Tobal2 => Part::Tobal2,
             Game::Sc2 => Part::Sc2,
+            Game::Sc1 => Part::Sc1,
             Game::Br1 => Part::Br1,
             Game::Br2 => Part::Br2,
             Game::Br3 => Part::Br3,

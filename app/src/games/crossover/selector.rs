@@ -12,6 +12,12 @@ pub(crate) fn menu(root: &Path) -> Menu {
 }
 
 fn roster_menu(root: &Path, all: bool) -> Menu {
+    let (games, stages) = rosters(root, all);
+    Menu::new(games, stages).with_art(root)
+}
+
+/// The installed games' fighters and the arenas (`all`: the locked fighters too), the picker's order.
+pub(crate) fn rosters(root: &Path, all: bool) -> (Vec<Selection>, Vec<(String, String)>) {
     let mut games = Vec::new();
     let mut stages = Vec::new();
     let (tag_stage, t4_earned) = if all { (0, 0) } else { crate::save::Records::cross_tekken_unlocks() };
@@ -42,6 +48,13 @@ fn roster_menu(root: &Path, all: bool) -> Menu {
                     if kumite_fs::exists(&dir.join(format!("olk/3-{number}.bin"))) {
                         stages.push((format!("SOULCALIBUR II · {number}"), format!("{id}:{number}")));
                     }
+                }
+            }
+            Title::Sc1 => {
+                // (the costumes a fighter has: HUMAN.DAT's slots 0-3; read when a fighter loads)
+                let Ok(have) = sc1::costumes(&dir) else { continue };
+                for (group, name) in ok_soulcalibur_dc_converter::fighters::NAMES.iter().enumerate().filter(|(_, n)| !n.is_empty()) {
+                    add(name, (1..=4).filter(|&n| have.get(group).is_some_and(|h| h[n - 1])).map(|n| format!("{id}:{group}:{n}")).collect());
                 }
             }
             Title::Tobal2 => {
@@ -160,7 +173,7 @@ fn roster_menu(root: &Path, all: bool) -> Menu {
     // Show a mix of installed games on the first page.
     let featured = ["vf4:NOH", "t4:205", "ttt:1", "vf4:GDN", "doa2:stage44", "t4:204", "vf4:CAS", "ttt:6", "t4:203", "vf4:SUI"];
     stages.sort_by_key(|s| featured.iter().position(|&id| id == s.1).unwrap_or(featured.len()));
-    Menu::new(games, stages).with_art(root)
+    (games, stages)
 }
 
 #[test]

@@ -1,5 +1,6 @@
 //! Resolve assets for a fighter or stage once. No hidden Tag or VF controller.
 use super::*;
+use kumite_game::crossover::squad::{Format, Squad};
 
 pub(super) fn load_scene(renderer: &Renderer, base: &Path, id: usize) -> Scene {
     let gd = base.join("gamedata");
@@ -39,6 +40,18 @@ impl Loader<'_> {
                 let guest = kumite_game::soulcalibur2::guest::Guest::load(&dir, id)?;
                 let skin = sc2::view::Player::load_guest(renderer, &dir, &guest.actor, outfit - 1)?;
                 Ok((Fighter::Soul(Box::new(guest)), Body::Soul(Box::new(skin)), names[id].clone()))
+            }
+            Title::Sc1 => {
+                let (who, outfit) = name.split_once(':').unwrap_or((name, "1"));
+                let names = ok_soulcalibur_dc_converter::fighters::NAMES;
+                let group = match who.parse::<usize>() {
+                    Ok(g) => kumite_game::soulcalibur1::group(&g.to_string())?,
+                    Err(_) => names.iter().position(|n| !n.is_empty() && norm(n) == norm(who)).context("unknown Soulcalibur fighter")?,
+                };
+                let slot = outfit.parse::<usize>().ok().filter(|n| (1..=4).contains(n)).context("unknown Soulcalibur costume")? - 1;
+                let guest = kumite_game::soulcalibur1::guest::Guest::load(&dir, group)?;
+                let model = sc1::skin(renderer, &kumite_game::soulcalibur1::costume(&dir, group, slot)?)?;
+                Ok((Fighter::Soul1(Box::new(guest)), Body::Soul1(Box::new(model)), names[group].to_uppercase()))
             }
             Title::Tobal2 => {
                 use kumite_game::tobal2::fight::{catalog, guest::Guest, Pick};
@@ -161,7 +174,7 @@ pub(super) fn assets(root: &Path, title: Title) -> PathBuf {
     if !cfg!(target_arch = "wasm32") && title == Title::T3 && !kumite_fs::exists(&p.join("assets/gamedata/roster.json")) && kumite_fs::exists(&root.join("gamedata/roster.json")) {
         return root.to_owned();
     }
-    if matches!(title, Title::Br1 | Title::Br2 | Title::Br3 | Title::Tobal2 | Title::Sc2) {
+    if matches!(title, Title::Br1 | Title::Br2 | Title::Br3 | Title::Tobal2 | Title::Sc2 | Title::Sc1) {
         p
     } else {
         p.join("assets")
@@ -188,8 +201,31 @@ impl Runtime {
             }
         }
         let group = picks.len() > 2;
+        // Training (the start menu's TRAINING): one fighter against one opponent, offline, with no clock or rounds.
+        let training = args.iter().any(|a| a == "--training");
+        ensure!(!training || !group, "Training is one fighter against one opponent");
+        ensure!(!training || !args.iter().any(|s| s.starts_with("--net-") || matches!(s.as_str(), "--online" | "--signal" | "--host-room")), "Training is offline only");
         let teams = args.iter().any(|s| s == "--teams");
         ensure!(!teams || picks.len() == 4, "--teams needs four players");
+        let format = match (args.iter().any(|s| s == "--tag"), args.iter().any(|s| s == "--team-battle")) {
+            (true, true) => bail!("choose --tag or --team-battle"),
+            (true, false) => match arg(args, "--tag-rule").as_deref() {
+                None | Some("tekken") => Some(Format::Tag),
+                Some("doa") => Some(Format::Relay),
+                Some(other) => bail!("--tag-rule is tekken or doa, not {other}"),
+            },
+            (false, true) => Some(Format::Team),
+            (false, false) => None,
+        };
+        ensure!(format.is_none() || picks.len() >= 3, "--tag and --team-battle need three or four players (P1 and P3 against P2 and P4)");
+        // With three players, P3 partners P1 and P2 fights alone, unless --solo 1 leaves P1 alone.
+        let solo_left = match arg(args, "--solo").as_deref() {
+            None | Some("2") => false,
+            Some("1") => true,
+            Some(other) => bail!("--solo is 1 or 2, not {other}"),
+        };
+        ensure!(!solo_left || (format.is_some() && picks.len() == 3), "--solo 1 needs a tag or team battle with three players");
+        ensure!(format.is_none() || !teams, "--teams is a free 2 vs 2; leave it off for a tag or team battle");
         ensure!(!group || !args.iter().any(|s| s.starts_with("--net-") || matches!(s.as_str(), "--online" | "--signal" | "--host-room")), "online Cross-fight requires two fighters");
         let br3 = picks.iter().any(|p| p.title == Title::Br3);
         let doa_root = assets(root, Title::Doa2);
@@ -237,6 +273,13 @@ impl Runtime {
                 ensure!((1..=picks.len()).contains(&n), "--ai needs an active player");
                 ai[n - 1] = true;
             }
+        }
+        // Survival's opponents are always the CPU.
+        let survival = survival::Survival::from_args(args)?;
+        ensure!(survival.is_none() || (!group && format.is_none()), "--survival is one fighter against one opponent at a time");
+        ensure!(survival.is_none() || !args.iter().any(|s| s.starts_with("--net-") || matches!(s.as_str(), "--online" | "--signal" | "--host-room")), "--survival plays offline only");
+        if survival.is_some() {
+            ai[1] = true;
         }
         // CPU against CPU (every active seat the AI's): each game's CPU at its hardest difficulty
         let hardest = ai[..picks.len()].iter().all(|&a| a);
@@ -366,8 +409,12 @@ impl Runtime {
         } else {
             None
         };
-        game.round_frames = number(args, "--round-time", 60)?.clamp(1, 600) * 60;
-        game.rounds = number(args, "--rounds", 2)?.clamp(1, 9);
+        // (0: no time limit, the clock the other modes use for infinity)
+        game.round_frames = match number(args, "--round-time", 60)? {
+            0 => u32::MAX / 2,
+            n => n.clamp(1, 600) * 60,
+        };
+        game.rounds = if survival.is_some() { 1 } else { number(args, "--rounds", 2)?.clamp(1, 9) };
         if let Some(s) = arg(args, "--positions") {
             let p = s.split(',').map(str::parse::<f32>).collect::<std::result::Result<Vec<_>, _>>()?;
             ensure!(p.len() == 4 && p.iter().all(|n| n.is_finite()), "--positions x1,z1,x2,z2 (metres)");
@@ -393,23 +440,33 @@ impl Runtime {
         }
         game.spawn = positions;
         ensure!(game.spawn.iter().all(|&p| p.distance_squared(game.cage_position(p)) < 1e-8), "spawn lies outside the DOA2 boundary");
-        let party = if group {
+        let mut squad = None;
+        let party = if let Some(format) = format {
+            let mut extra = extra_fighters.into_iter();
+            let (a, b) = (extra.next(), extra.next());
+            let partners = if solo_left { [None, a] } else { [a, b] };
+            let s = Squad::new(&mut game, partners, format, !args.iter().any(|a| a == "--no-intros"))?;
+            squad = Some(Box::new(squad::Seats::new(s, std::mem::take(&mut guests), &names, solo_left)));
+            None
+        } else if group {
             Some(Box::new(Party::new(&mut game, extra_fighters, if teams { Rules::Teams } else { Rules::Free })?))
         } else {
+            game.set_training(training);
             game.reset_round();
-            if !args.iter().any(|a| a == "--no-intros") {
+            if !training && !args.iter().any(|a| a == "--no-intros") {
                 game.start_intros();
             }
             None
         };
 
         let ui = debug::EguiLayer::new(renderer.device(), renderer.overlay_format(), window);
-        let (overlay, announcer) = overlay::Overlay::load(&ui.ctx, root, args, &names, br3)?;
+        let (overlay, announcer) = overlay::Overlay::load(&ui.ctx, root, args, &names, br3, &overlay::Own::of(root, [&lineup.players[0], &lineup.players[1]], title_id))?;
         if let Some(music) = arg(args, "--music") {
             ensure!(music == "t3:jin", "currently supported music override: t3:jin");
             track = announcer.as_ref().and_then(|a| a.music(16)).cloned();
             ensure!(track.is_some(), "T3 Jin Arena music missing from HUD asset pack");
         }
+        let calls = super::announcer::Announcers::load(root, args, [lineup.players[0].title, lineup.players[1].title], title_id)?;
         let t3 = kumite_assets::Assets { root: assets(root, Title::T3) };
         let mut vfx = tekken::vfx::Vfx::new(&tag);
         let mut effect_root = ttt_root;
@@ -493,6 +550,8 @@ impl Runtime {
             game,
             bodies,
             party,
+            squad,
+            survival,
             guests,
             doa_stage,
             vf_stage,
@@ -500,6 +559,13 @@ impl Runtime {
             renderer,
             ui,
             names,
+            streak: {
+                let mut streak = [0; MAX];
+                for (n, s) in streak.iter_mut().zip(arg(args, "--streak").unwrap_or_default().split(',')) {
+                    *n = s.parse().unwrap_or(0)
+                }
+                streak
+            },
             stage_name: title,
             ai,
             sparring,
@@ -511,6 +577,7 @@ impl Runtime {
             skip: false,
             sound_state: Default::default(),
             announcer,
+            calls,
             vf_root: vf4_root,
             se,
             sound_ids,

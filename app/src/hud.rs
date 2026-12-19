@@ -29,6 +29,71 @@ pub(crate) fn play_area(ctx: &egui::Context) -> egui::Rect {
     rect
 }
 
+/// A game whose fight HUD Cross-fight can draw.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CrossStyle {
+    Tekken3,
+    Br3,
+}
+
+/// Cross-fight: the style of each side's bar, name and round marks and of
+/// the timer. None keeps the match's shared style.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CrossStyles {
+    pub sides: [Option<CrossStyle>; 2],
+    pub centre: Option<CrossStyle>,
+}
+
+impl CrossStyles {
+    /// Each side follows its fighter's game, the timer the arena's.
+    pub fn of(fighters: [kumite_game::crossover::Title; 2], arena: kumite_game::crossover::Title) -> Self {
+        use kumite_game::crossover::Title;
+        let style = |t| match t {
+            Title::T3 | Title::Ttt => Some(CrossStyle::Tekken3),
+            Title::Br3 => Some(CrossStyle::Br3),
+            _ => None,
+        };
+        Self { sides: fighters.map(style), centre: style(arena) }
+    }
+
+    /// The style drawn for a part: its own where the art is loaded, else the
+    /// match's shared one (BR3's bars whenever they are loaded).
+    pub fn pick(own: Option<CrossStyle>, br3: bool) -> CrossStyle {
+        match own {
+            Some(CrossStyle::Br3) if !br3 => CrossStyle::Tekken3,
+            Some(s) => s,
+            None if br3 => CrossStyle::Br3,
+            None => CrossStyle::Tekken3,
+        }
+    }
+}
+
+#[cfg(test)]
+mod cross_tests {
+    use super::{CrossStyle, CrossStyles};
+    use kumite_game::crossover::Title;
+
+    #[test]
+    fn each_side_keeps_its_own_game() {
+        let s = CrossStyles::of([Title::T3, Title::Br3], Title::Doa2);
+        assert_eq!(s.sides, [Some(CrossStyle::Tekken3), Some(CrossStyle::Br3)]);
+        assert_eq!(s.centre, None);
+        assert_eq!(CrossStyles::pick(s.sides[0], true), CrossStyle::Tekken3);
+        assert_eq!(CrossStyles::pick(s.sides[1], true), CrossStyle::Br3);
+        // (the timer of a DOA2 arena keeps the shared style)
+        assert_eq!(CrossStyles::pick(s.centre, true), CrossStyle::Br3);
+        assert_eq!(CrossStyles::pick(s.centre, false), CrossStyle::Tekken3);
+    }
+
+    #[test]
+    fn missing_art_falls_back_to_the_shared_style() {
+        let s = CrossStyles::of([Title::Vf4, Title::Br3], Title::Br3);
+        assert_eq!(CrossStyles::pick(s.sides[0], true), CrossStyle::Br3);
+        assert_eq!(CrossStyles::pick(s.sides[1], false), CrossStyle::Tekken3);
+        assert_eq!(CrossStyles::pick(s.centre, true), CrossStyle::Br3);
+    }
+}
+
 /// Who plays and how the fight is shown.
 #[derive(Clone, Debug, Default)]
 pub struct HudInfo {
@@ -400,6 +465,8 @@ impl HudData {
 pub struct Hud {
     pub data: HudData,
     pub beast: Option<beast::Gauge>,
+    /// Cross-fight: whose game draws each side's half of the HUD, and the timer.
+    pub cross: CrossStyles,
     /// Tekken Tag with Tekken 3's HUD in its extras (`Art::t3`): its layout for Tekken 3's modes, the names in its
     /// font on its plates.
     pub t3: Option<HudData>,
@@ -445,7 +512,7 @@ struct BallHud {
 
 impl Hud {
     pub fn new(data: HudData) -> Self {
-        Self { data, beast: None, t3: None, state: HudState::default(), view_proj: None }
+        Self { data, beast: None, cross: CrossStyles::default(), t3: None, state: HudState::default(), view_proj: None }
     }
 
     /// Step the active health bars once per match tick.
@@ -459,7 +526,6 @@ impl Hud {
         }
         if let Some(gauge) = &mut self.beast {
             gauge.step(game);
-            return;
         }
         for i in 0..2 {
             let target = (game.views[i].health * self.data.bar_w + 9999) / 10000;
@@ -506,20 +572,27 @@ impl Hud {
             return;
         }
         let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::unique("crossover_hud"))).with_clip_rect(v.clip());
-        if let Some(gauge) = &self.beast {
-            gauge.draw(&painter, game, &info.names);
-        } else {
-            for i in 0..2 {
-                draw_bar(d, &painter, &v, art, d.bar_xy[i], i, self.state.shown[i], self.state.trail[i]);
-                name_plate(d, &painter, &v, art, info.models[i], info.costumes[i], d.name_x[i], d.name_y, i == 1);
-                for k in 0..game.rounds {
-                    let newest = k + 1 == game.wins[i] && self.state.wins_at_start[i] != game.wins[i];
-                    let won = k < game.wins[i] && (!newest || self.state.frame & 0x10 != 0);
-                    let t = Tex { page: d.bar_page, bpp: 4, u: d.gem_uv[0], v: d.gem_uv[1], clut: Some(d.gem_cluts[usize::from(!won)]) };
-                    art.sprite(&painter, &v, &["exe"], &t, d.gem_size[0], d.gem_size[1], d.gem_x[i] + d.gem_step[i] * k as f32, d.gem_y, Color32::WHITE);
+        // Each half comes from its own fighter's game where that art is
+        // installed; the rest keep the match's shared style.
+        let style = |s| CrossStyles::pick(s, self.beast.is_some());
+        for i in 0..2 {
+            match (style(self.cross.sides[i]), &self.beast) {
+                (CrossStyle::Br3, Some(gauge)) => gauge.draw_side(&painter, game, i, &info.names[i]),
+                _ => {
+                    draw_bar(d, &painter, &v, art, d.bar_xy[i], i, self.state.shown[i], self.state.trail[i]);
+                    name_plate(d, &painter, &v, art, info.models[i], info.costumes[i], d.name_x[i], d.name_y, i == 1);
+                    for k in 0..game.rounds {
+                        let newest = k + 1 == game.wins[i] && self.state.wins_at_start[i] != game.wins[i];
+                        let won = k < game.wins[i] && (!newest || self.state.frame & 0x10 != 0);
+                        let t = Tex { page: d.bar_page, bpp: 4, u: d.gem_uv[0], v: d.gem_uv[1], clut: Some(d.gem_cluts[usize::from(!won)]) };
+                        art.sprite(&painter, &v, &["exe"], &t, d.gem_size[0], d.gem_size[1], d.gem_x[i] + d.gem_step[i] * k as f32, d.gem_y, Color32::WHITE);
+                    }
                 }
             }
-            timer(d, &painter, &v, art, game.clock);
+        }
+        match (style(self.cross.centre), &self.beast) {
+            (CrossStyle::Br3, Some(gauge)) => gauge.draw_centre(&painter, game),
+            _ => timer(d, &painter, &v, art, game.clock),
         }
         // VF4 stages can place foreground geometry in front of the camera.
         if !game.vf4_walls && game.doa2_cage.is_none() {

@@ -3,7 +3,9 @@ package io.github.openkumite;
 import android.app.NativeActivity;
 import android.content.ActivityNotFoundException;
 import android.content.ContentResolver;
+import android.app.PendingIntent;
 import android.content.Intent;
+import android.content.pm.PackageInstaller;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
@@ -11,6 +13,8 @@ import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
 import android.provider.OpenableColumns;
 import android.view.View;
+import android.widget.Toast;
+import java.io.FileInputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.FilterInputStream;
@@ -146,10 +150,8 @@ public class OpenKumiteActivity extends NativeActivity {
         if (what == CONVERTED) {
             base = null;
             for (Object[] f : all) {
-                String p = (String) f[1];
-                if ((p.equals("manifest.json") || p.endsWith("/manifest.json")) && (base == null || p.length() - p.replace("/", "").length() < base.length() - base.replace("/", "").length())) {
-                    base = p.substring(0, p.length() - "manifest.json".length());
-                }
+                String b = convertedBase((String) f[1]);
+                if (b != null && (base == null || depth(b) < depth(base))) base = b;
             }
             if (base == null) throw new IOException("That folder has no manifest.json. Choose the converted game folder or open Game data to convert your disc image.");
         }
@@ -182,6 +184,88 @@ public class OpenKumiteActivity extends NativeActivity {
                 copy(in, to, buf, true);
             }
         }
+    }
+
+    /** Where a converted game data folder starts, by one of its files: the folder of a manifest.json, or for a pack's
+     *  (packs/<kind>/manifest.json, Soulcalibur II's packs/sc2/sc2.json) the folder that holds packs/, so a desktop's
+     *  whole game data folder (its Tekken 3 pack and its packs/, or packs/ alone) comes over as it is. */
+    private static String convertedBase(String p) {
+        String[] parts = p.split("/");
+        int n = parts.length;
+        if (n >= 3 && parts[n - 3].equals("packs") && (parts[n - 1].equals("manifest.json") || parts[n - 1].equals("sc2.json"))) {
+            StringBuilder b = new StringBuilder();
+            for (int i = 0; i < n - 3; i++) b.append(parts[i]).append('/');
+            return b.toString();
+        }
+        if (parts[n - 1].equals("manifest.json")) return p.substring(0, p.length() - "manifest.json".length());
+        return null;
+    }
+
+    private static int depth(String path) {
+        return path.length() - path.replace("/", "").length();
+    }
+
+    /** From the game (any thread): an update's APK given to the system's installer (update.rs). Android asks to allow
+     *  installs from this app the first time, then whether to update; it installs only an APK signed by the same key. */
+    public void installApk(final String path) {
+        new Thread(() -> {
+            try {
+                PackageInstaller pi = getPackageManager().getPackageInstaller();
+                PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+                params.setAppPackageName(getPackageName());
+                int id = pi.createSession(params);
+                try (PackageInstaller.Session session = pi.openSession(id)) {
+                    File apk = new File(path);
+                    try (InputStream in = new FileInputStream(apk); OutputStream out = session.openWrite("openkumite.apk", 0, apk.length())) {
+                        byte[] buf = new byte[1 << 20];
+                        for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+                        session.fsync(out);
+                    }
+                    Intent back = new Intent(this, OpenKumiteActivity.class).setAction(INSTALLED);
+                    int flags = PendingIntent.FLAG_UPDATE_CURRENT | (android.os.Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
+                    session.commit(PendingIntent.getActivity(this, 0, back, flags).getIntentSender());
+                }
+            } catch (Exception e) {
+                toast("The update could not be installed: " + e.getMessage());
+            }
+        }, "update").start();
+    }
+
+    private static final String INSTALLED = "io.github.openkumite.INSTALLED";
+
+    /** The installer's answer: its question to the player shown, or why it failed. */
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (intent == null || !INSTALLED.equals(intent.getAction())) return;
+        int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
+        if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            Intent ask = intent.getParcelableExtra(Intent.EXTRA_INTENT);
+            if (ask != null) {
+                ask.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(ask);
+            }
+        } else if (status != PackageInstaller.STATUS_SUCCESS) {
+            String m = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
+            toast(status == PackageInstaller.STATUS_FAILURE_CONFLICT || status == PackageInstaller.STATUS_FAILURE_INCOMPATIBLE
+                ? "This update is signed by another key than the installed game: uninstall it once, then install the update."
+                : "The update was not installed" + (m != null ? ": " + m : "."));
+        }
+    }
+
+    /** From the game: a web page in the browser. */
+    public void openUrl(final String url) {
+        runOnUiThread(() -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+            } catch (ActivityNotFoundException e) {
+                toast("No browser to open " + url);
+            }
+        });
+    }
+
+    private void toast(final String m) {
+        runOnUiThread(() -> Toast.makeText(this, m, Toast.LENGTH_LONG).show());
     }
 
     /** The files under document `doc` of `tree` (document id, path, size). */

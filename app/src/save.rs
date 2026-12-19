@@ -2,7 +2,8 @@
 //! Survival, Force), what is unlocked and played, and the settings (DIFFICULTY, graphics, controls).
 //! Natively a JSON file in the system's folder for application data ([`save_dir`]: on macOS
 //! `~/Library/Application Support/OpenKumite`, on Windows `%APPDATA%\OpenKumite`, elsewhere
-//! `$XDG_DATA_HOME/openkumite` or `~/.local/share/openkumite`; `OPENKUMITE_SAVE_DIR` overrides it), in a browser the
+//! `$XDG_DATA_HOME/openkumite` or `~/.local/share/openkumite`; a portable program's `save/` beside it, assetdir::PORTABLE;
+//! `OPENKUMITE_SAVE_DIR` overrides it), in a browser the
 //! page's local storage.
 //!
 //! A save never leaves a broken file behind: natively the new text goes to a temporary file, flushed to the disk,
@@ -31,6 +32,14 @@ pub(crate) fn save_weapon_master(progress: &kumite_game::soulcalibur2::master::P
     if let Ok(s) = serde_json::to_string(progress) {
         write(WEAPON_MASTER, &s);
     }
+}
+/// Cross-fight Survival's best run: the most opponents beaten, as a plain number.
+const CROSS_SURVIVAL: &str = "openkumite_cross_survival_best";
+pub(crate) fn cross_survival_best() -> u32 {
+    read(CROSS_SURVIVAL).and_then(|s| s.trim().parse().ok()).unwrap_or(0)
+}
+pub(crate) fn save_cross_survival_best(beaten: u32) {
+    write(CROSS_SURVIVAL, &beaten.to_string());
 }
 const SC2: &str = "openkumite_save_sc2.json";
 const TOBAL2: &str = "openkumite_save_tobal2.json";
@@ -386,7 +395,19 @@ pub fn save_dir() -> std::path::PathBuf {
     if let Some(dir) = kumite_assets::console::platform::android::files_dir() {
         return dir;
     }
-    env_dir("OPENKUMITE_SAVE_DIR").or_else(|| system_dir("OpenKumite", "openkumite")).unwrap_or_else(|| ".".into())
+    env_dir("OPENKUMITE_SAVE_DIR").or_else(portable_save).or_else(system_save).unwrap_or_else(|| ".".into())
+}
+
+/// A portable program's save: `save/` beside it (assetdir::PORTABLE).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn portable_save() -> Option<std::path::PathBuf> {
+    crate::assetdir::portable_dir(std::env::current_exe().ok().as_deref()).map(|d| d.join("save"))
+}
+
+/// The save's per-user folder (the system's folder for application data).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn system_save() -> Option<std::path::PathBuf> {
+    system_dir("OpenKumite", "openkumite")
 }
 
 #[cfg(not(target_arch = "wasm32"))]
