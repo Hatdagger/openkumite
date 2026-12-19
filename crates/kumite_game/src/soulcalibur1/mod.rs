@@ -503,4 +503,32 @@ mod tests {
         Ok(())
     }
 
+    /// The alternate-flag conditions and multi-hit strikes, from your own disc:
+    /// `OK_SC1_DISC=/path/disc.cdi cargo test -p kumite_game -- --ignored`. Hwangseong takes the "sub" versions of
+    /// the two-button moves he shares with Seung Mina, who does not; Xianghua and Astaroth get two-button strikes
+    /// that test the flag; Kilik's A+B hits five times and Maxi's B+K twice.
+    #[test]
+    #[ignore]
+    fn conditioned_and_multi_hit_strikes_from_a_converted_pack() -> Result<()> {
+        let Some(disc) = std::env::var_os("OK_SC1_DISC") else {
+            return Ok(());
+        };
+        let root = std::env::temp_dir().join("ok_sc1_pack_test_conditions");
+        let disc = ok_converter_common::disc::Disc::open_path(Path::new(&disc))?;
+        kumite_packs::soulcalibur1::convert(&disc, &ok_converter_common::io::StdFs(root.clone()), &|_| ())?;
+        let moves = |g: usize| Fighter::load(&root, g).map(|f| f.moves);
+        let on = |m: &moves::Moves, b: &str| m.strikes.iter().find(|s| s.buttons == b).cloned();
+        let (mina, hwang) = (moves(1)?, moves(8)?);
+        assert!(on(&mina, "a+b").is_none(), "{:?}", mina.strikes);
+        assert!(on(&hwang, "a+b").is_some_and(|s| s.then.len() == 1) && on(&hwang, "a+k").is_some(), "{:?}", hwang.strikes);
+        assert!(on(&moves(12)?, "a+b").is_some_and(|s| s.damage == 20), "Xianghua's A+B");
+        assert!(on(&moves(17)?, "b+k").is_some(), "Astaroth's B+K");
+        let ab = on(&moves(11)?, "a+b").context("Kilik's A+B")?;
+        let hits: Vec<_> = ab.hits().collect();
+        assert_eq!(hits.len(), 5, "{ab:?}");
+        assert!(hits.windows(2).all(|w| w[0].live[1] < w[1].live[0]), "{ab:?}");
+        assert!(on(&moves(3)?, "b+k").is_some_and(|s| s.then.len() == 1), "Maxi's B+K flurry");
+        Ok(())
+    }
+
 }

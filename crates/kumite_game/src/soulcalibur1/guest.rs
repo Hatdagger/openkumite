@@ -1,6 +1,9 @@
 //! One Soulcalibur controller for the shared match, in metres (the game's unit is about one). A small native
 //! state machine over the fighter's motions; what each motion is for comes from its move table.
-use super::{moves::Strike, Fighter};
+use super::{
+    moves::{Hit, Strike},
+    Fighter,
+};
 use crate::crossover::Phase as Round;
 use anyhow::Result;
 use glam::{Mat4, Vec3};
@@ -143,6 +146,10 @@ impl Guest {
             self.yaw = to.x.atan2(to.z);
         }
         self.frame += 1;
+        // each hit of a multi-hit strike can land once
+        if self.strike().is_some_and(|s| s.hits().skip(1).any(|h| h.live[0] == self.frame)) {
+            self.connected = false;
+        }
         let done = self.frame >= self.frames();
         match self.state {
             State::Strike(_) | State::Hit(_) if !done => {
@@ -203,9 +210,9 @@ impl Guest {
         }
         let head = get(HEAD);
         hurt.push(Sweep { from: head, to: head, radius: 0.15 });
-        let attack = self.strike().filter(|s| !self.connected && (s.live[0]..=s.live[1]).contains(&self.frame)).map(|s| {
-            let tip = get(s.bone);
-            self.attack(s, vec![Sweep { from: prev(s.bone), to: tip, radius: 0.12 }])
+        let attack = self.live_hit().filter(|_| !self.connected).map(|h| {
+            let tip = get(h.bone);
+            self.attack(&h, vec![Sweep { from: prev(h.bone), to: tip, radius: 0.12 }])
         });
         View {
             position: self.position(),
@@ -220,7 +227,11 @@ impl Guest {
             ..Default::default()
         }
     }
-    fn attack(&self, s: &Strike, volumes: Vec<Sweep>) -> Attack {
+    /// The strike's hit that can land on this frame, if any.
+    fn live_hit(&self) -> Option<Hit> {
+        self.strike()?.hits().find(|h| (h.live[0]..=h.live[1]).contains(&self.frame))
+    }
+    fn attack(&self, s: &Hit, volumes: Vec<Sweep>) -> Attack {
         let damage = (s.damage * HEALTH / 240).max(1);
         Attack {
             name: self.motion(),
