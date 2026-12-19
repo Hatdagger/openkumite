@@ -203,6 +203,10 @@ impl Fighter {
         self.state.previous = self.joints();
     }
 
+    /// Remaining health in basis points (a tag or team battle's carried health).
+    pub(super) fn set_health(&mut self, health: i32) {
+        self.state.health = health;
+    }
     pub(super) fn release(&mut self, victim: &View) {
         self.partner(victim);
         if victim.down && self.beast() && self.energy() == EXHAUSTED {

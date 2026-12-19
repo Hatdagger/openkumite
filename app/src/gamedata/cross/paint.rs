@@ -211,10 +211,10 @@ impl Menu {
         if self.picker.phase == Phase::Fighters {
             c.hit(control, i, Op::Cpu)
         }
-        if count == 4 && self.picker.teams {
+        if let Some(team) = self.team_of(i) {
             let tag = rect(strip, 0.65, 0., 0.35, 1.);
             c.fill(tag, Color32::from_black_alpha(190));
-            c.title(tag.shrink(2.), if i.is_multiple_of(2) { "TEAM A" } else { "TEAM B" }, color)
+            c.title(tag.shrink(2.), if team == 0 { "TEAM A" } else { "TEAM B" }, color)
         }
         let name = label(&self.fighter(s).label);
         let nr = if wide { rect(panel, 0., 0.15, 1., 0.41) } else { rect(panel, 0., 0.555, 1., 0.19) };
@@ -432,8 +432,8 @@ impl Menu {
             for n in 2..=4 {
                 c.button(grid(counts, n - 2, 3, 1), &format!("{n}P"), 0, Op::Count(n), if self.count() == n { GOLD } else { PANEL })
             }
-            if self.count() == 4 && !thin {
-                c.button(rect(r, 0.68, 0.22, 0.10, 0.56), if self.picker.teams { "2 VS 2" } else { "FREE FOR ALL" }, 0, Op::Teams, PANEL)
+            if self.count() >= 3 && !thin {
+                c.button(rect(r, 0.68, 0.22, 0.10, 0.56), self.format().label(), 0, Op::Teams, PANEL)
             }
         }
         c.button(rect(r, if thin { 0.87 } else { 0.925 }, 0.22, if thin { 0.11 } else { 0.056 }, 0.56), "MENU", 0, Op::Settings, PANEL)
@@ -441,7 +441,14 @@ impl Menu {
     fn footer(&self, c: &mut Canvas, r: Rect) {
         c.fill(r, INK);
         let thin = r.aspect_ratio() < 12.;
-        let tag = if self.count() == 4 && self.picker.teams {
+        let format = self.format();
+        let tag = if self.count() == 3 && format.squad() {
+            if self.picker.solo_left {
+                "P1   VS   P2 + P3"
+            } else {
+                "P1 + P3   VS   P2"
+            }
+        } else if self.count() == 4 && format.paired() {
             "P1 + P3   VS   P2 + P4"
         } else if self.count() < 4 {
             "START   Join player"

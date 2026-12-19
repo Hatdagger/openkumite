@@ -48,6 +48,14 @@ impl Overlay {
         hud.reset(&info);
         Ok((Self::Classic(Box::new((hud, art, info))), Some(announcer)))
     }
+    /// A tag or team battle changed a seat's fighter: name its plate after the new one.
+    pub fn rename(&mut self, seat: usize, name: &str) {
+        if let Self::Classic(c) = self {
+            let (hud, _, info) = &mut **c;
+            info.names[seat] = name.to_owned();
+            hud.data.extra_names.insert(info.models[seat], name.to_owned());
+        }
+    }
     pub fn step(&mut self, g: &Match) {
         match self {
             Self::Classic(c) => c.0.crossover_step(g),

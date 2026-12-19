@@ -236,6 +236,24 @@ impl Fighter {
             Self::BloodyRoar(g) => g.hit(h, source),
         }
     }
+    /// Set the remaining health in basis points of full health (10000), in the fighter's own units. A tag or team
+    /// battle carries a member's health past the round reset that brings it in.
+    pub(super) fn set_health(&mut self, health: i32) {
+        let health = health.clamp(0, 10000);
+        match self {
+            Self::Tekken(_, g) => {
+                let f = &mut g.fight.fighters[0];
+                f.health = ((i64::from(health) * i64::from(f.max_health) + 9999) / 10000) as i32;
+            }
+            Self::Tekken4(t) => t.fight.p[0].health = (health * kumite_sim::t4::HEALTH + 9999) / 10000,
+            Self::Virtua(v) => v.fight.f[0].hp = (health * vf4::fight::MAX_HP + 9999) / 10000,
+            Self::Doa(d, _) => d.health = health,
+            Self::Soul(b) => b.set_health(health),
+            Self::Tobal(b) => b.set_health(health),
+            Self::Psx(b) => b.set_health(health),
+            Self::BloodyRoar(b) => b.set_health(health),
+        }
+    }
     pub fn motion(&self) -> String {
         match self {
             Self::Tekken(_, g) => g.fight.fighters[0].animation(&g.fight.data).0.to_string(),
@@ -264,6 +282,32 @@ impl Match {
             self.arena_vf = None;
         }
         self.reset_round();
+    }
+    /// Put `incoming` in `seat` in place of its fighter, standing where that fighter stood with `health` left, and
+    /// hand the outgoing fighter back (a tag battle's tag). The arena's VF4 state stays where it is: a squad match
+    /// loads its own. The replay restarts, because its frames hold the outgoing fighter's poses.
+    pub fn tag_in(&mut self, seat: usize, mut incoming: Fighter, health: i32) -> Fighter {
+        let at = self.fighters[seat].position();
+        let other = self.fighters[1 - seat].position();
+        incoming.reset(at, other, false);
+        incoming.set_health(health);
+        self.state.presentation_slots[seat] = Default::default();
+        self.state.pose_override[seat] = None;
+        self.state.replay.clear();
+        let out = std::mem::replace(&mut self.fighters[seat], incoming);
+        self.refresh();
+        out
+    }
+    /// Put `incoming` in `seat` between rounds and hand the outgoing fighter back. Unlike [`Self::replace`] the
+    /// arena's VF4 state is left alone; the caller resets the round.
+    pub fn exchange(&mut self, seat: usize, incoming: Fighter) -> Fighter {
+        self.state.presentation_slots[seat] = Default::default();
+        std::mem::replace(&mut self.fighters[seat], incoming)
+    }
+    /// Set a seat's remaining health (basis points) and publish it in its view.
+    pub fn set_health(&mut self, seat: usize, health: i32) {
+        self.fighters[seat].set_health(health);
+        self.refresh();
     }
     pub fn seat(&self, title: Title) -> Option<usize> {
         self.fighters.iter().position(|f| f.title() == title)

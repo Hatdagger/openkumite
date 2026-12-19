@@ -49,6 +49,10 @@ impl Guest {
         let clips = if winner { &actor.style.victories } else { &actor.style.entrances };
         clips.first().map_or(60, |c| c.ticks as u32)
     }
+    /// Remaining health in basis points (a tag or team battle's carried health).
+    pub fn set_health(&mut self, health: i32) {
+        self.health = health;
+    }
     pub fn reset(&mut self, at: Vec3, other: Vec3) {
         self.actor = self.start.as_ref().clone();
         self.health = 10000;
