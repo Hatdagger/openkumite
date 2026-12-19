@@ -2915,6 +2915,7 @@ dependencies = [
  "log",
  "ok_converter_common",
  "ok_soulcalibur2_converter",
+ "ok_soulcalibur_dc_converter",
  "ok_tobal2_converter",
  "ok_vf4_converter",
  "png",

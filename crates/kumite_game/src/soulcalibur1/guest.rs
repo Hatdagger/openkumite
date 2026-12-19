@@ -1,0 +1,240 @@
+//! One Soulcalibur controller for the shared match, in metres (the game's unit is about one). A small native
+//! state machine over the fighter's motions; what each motion is for comes from its move table.
+use super::{moves::Strike, Fighter};
+use crate::crossover::Phase as Round;
+use anyhow::Result;
+use glam::{Mat4, Vec3};
+use kumite_sim::{
+    crossover::{Attack, Contact, Level, Sweep, View},
+    input::Pad,
+};
+use std::{path::Path, sync::Arc};
+
+/// Life in the shared basis points.
+pub const HEALTH: i32 = 10000;
+/// Walking speed, metres a frame.
+const WALK: f32 = 0.025;
+/// Bone indices of the driven skeleton used for the body and head volumes (hips, chest, head).
+const HIPS: usize = 0;
+const CHEST: usize = 1;
+const HEAD: usize = 2;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum State {
+    Stand,
+    Walk(f32),
+    Guard,
+    Strike(usize),
+    Hit(u32),
+}
+
+#[derive(Clone)]
+pub struct Guest {
+    pub fighter: Arc<Fighter>,
+    pub at: Vec3,
+    pub y: f32,
+    /// facing, radians about +Y (0 faces +Z)
+    pub yaw: f32,
+    pub state: State,
+    /// the motion playing and its frame
+    pub motion: usize,
+    pub frame: u32,
+    pub health: i32,
+    pub connected: bool,
+    previous: Vec<Vec3>,
+    pub tick: u32,
+}
+
+impl Guest {
+    pub fn load(root: &Path, group: usize) -> Result<Self> {
+        let fighter = Arc::new(Fighter::load(root, group)?);
+        let stance = fighter.moves.stance;
+        let mut g = Self { fighter, at: Vec3::ZERO, y: 0., yaw: 0., state: State::Stand, motion: stance, frame: 0, health: HEALTH, connected: false, previous: Vec::new(), tick: 0 };
+        g.previous = g.points();
+        Ok(g)
+    }
+    pub fn position(&self) -> Vec3 {
+        self.at + Vec3::Y * self.y
+    }
+    pub fn shift(&mut self, d: Vec3) {
+        self.at += d.with_y(0.);
+        self.y += d.y;
+    }
+    fn forward(&self) -> Vec3 {
+        Vec3::new(self.yaw.sin(), 0., self.yaw.cos())
+    }
+    pub fn pose(&mut self, at: Vec3, forward: Vec3, _winner: bool) {
+        self.at = at.with_y(0.);
+        self.y = at.y;
+        let f = forward.with_y(0.).normalize_or(Vec3::Z);
+        self.yaw = f.x.atan2(f.z);
+        self.previous = self.points();
+    }
+    pub fn reset(&mut self, at: Vec3, other: Vec3) {
+        self.health = HEALTH;
+        self.tick = 0;
+        self.play(self.fighter.moves.stance, State::Stand);
+        self.pose(at, other - at, false);
+    }
+    fn play(&mut self, motion: usize, state: State) {
+        if self.motion != motion || state != self.state {
+            self.frame = 0;
+        }
+        self.motion = motion;
+        self.state = state;
+        self.connected = false;
+    }
+    fn frames(&self) -> u32 {
+        self.fighter.motion(self.motion).map_or(1, |m| m.frames.len().max(1) as u32)
+    }
+    /// The bones' world matrices now.
+    pub fn matrices(&self) -> Vec<Mat4> {
+        let frame = self.fighter.motion(self.motion).and_then(|m| m.frames.get((self.frame as usize).min(m.frames.len().saturating_sub(1))));
+        self.fighter.rig.pose(frame, self.position(), self.yaw)
+    }
+    /// Skinning matrices now.
+    pub fn skin(&self) -> Vec<Mat4> {
+        self.fighter.rig.skin(&self.matrices())
+    }
+    fn points(&self) -> Vec<Vec3> {
+        self.matrices().iter().map(|m| m.w_axis.truncate()).collect()
+    }
+    fn strike(&self) -> Option<&Strike> {
+        match self.state {
+            State::Strike(i) => self.fighter.moves.strikes.get(i),
+            _ => None,
+        }
+    }
+    pub fn step(&mut self, pad: Pad, other: &View, axis: Vec3, phase: Round) {
+        self.tick = self.tick.wrapping_add(1);
+        self.previous = self.points();
+        let moves = self.fighter.moves.clone();
+        if matches!(phase, Round::Intro | Round::Ready | Round::Result | Round::Over) {
+            self.play(moves.stance, State::Stand);
+            self.frame = (self.frame + 1) % self.frames();
+            return;
+        }
+        // face the opponent while free
+        let to = (other.position - self.position()).with_y(0.);
+        let free = matches!(self.state, State::Stand | State::Walk(_) | State::Guard);
+        if free && to.length_squared() > 1e-6 {
+            self.yaw = to.x.atan2(to.z);
+        }
+        self.frame += 1;
+        let done = self.frame >= self.frames();
+        match self.state {
+            State::Strike(_) | State::Hit(_) if !done => {
+                if let State::Hit(n) = self.state {
+                    self.state = State::Hit(n.saturating_sub(1));
+                }
+                return;
+            }
+            _ => {}
+        }
+        if self.health == 0 {
+            if let Some(d) = moves.down {
+                self.play(d, State::Hit(u32::MAX));
+            }
+            self.frame = self.frame.min(self.frames().saturating_sub(1));
+            return;
+        }
+        // input, sides by the screen axis
+        let right = axis.with_y(0.).normalize_or(Vec3::X);
+        let toward = if to.dot(right) >= 0. { pad.right } else { pad.left };
+        let away = if to.dot(right) >= 0. { pad.left } else { pad.right };
+        let buttons = pad.buttons;
+        if let Some(i) = moves.strike(buttons & 0b1110).and_then(|s| moves.strikes.iter().position(|x| x == s)) {
+            self.play(moves.strikes[i].motion, State::Strike(i));
+        } else if buttons & 1 != 0 {
+            self.play(moves.guard.unwrap_or(moves.stance), State::Guard);
+        } else if toward || away {
+            let dir = if toward { 1. } else { -1. };
+            let walk = if toward { moves.walk_forward } else { moves.walk_back };
+            self.play(walk.unwrap_or(moves.stance), State::Walk(dir));
+            self.at += self.forward() * WALK * dir;
+        } else {
+            self.play(moves.stance, State::Stand);
+        }
+        if self.frame >= self.frames() {
+            self.frame = 0;
+        }
+    }
+    pub fn body(&self) -> Vec<Sweep> {
+        let p = self.position() + Vec3::Y * 0.9;
+        vec![Sweep { from: p, to: p, radius: 0.3 }]
+    }
+    pub fn free(&self) -> bool {
+        matches!(self.state, State::Stand | State::Walk(_) | State::Guard)
+    }
+    pub fn view(&self) -> View {
+        let pts = self.points();
+        let get = |i: usize| pts.get(i).copied().unwrap_or(self.position());
+        let prev = |i: usize| self.previous.get(i).copied().unwrap_or(get(i));
+        let mut hurt = Vec::new();
+        for (a, b, r) in [(HIPS, CHEST, 0.26), (CHEST, HEAD, 0.2)] {
+            hurt.extend(Sweep { from: prev(a), to: get(a), radius: r }.along(Sweep { from: prev(b), to: get(b), radius: r }));
+        }
+        let head = get(HEAD);
+        hurt.push(Sweep { from: head, to: head, radius: 0.15 });
+        let attack = self.strike().filter(|s| !self.connected && (s.live[0]..=s.live[1]).contains(&self.frame)).map(|s| {
+            let tip = get(s.bone);
+            self.attack(s, vec![Sweep { from: prev(s.bone), to: tip, radius: 0.12 }])
+        });
+        View {
+            position: self.position(),
+            forward: self.forward(),
+            health: self.health,
+            guard: self.state == State::Guard,
+            down: self.health == 0,
+            attacking: matches!(self.state, State::Strike(_)),
+            hurt,
+            attack,
+            head: Some(head),
+            ..Default::default()
+        }
+    }
+    fn attack(&self, s: &Strike, volumes: Vec<Sweep>) -> Attack {
+        let damage = (s.damage * HEALTH / 240).max(1);
+        Attack {
+            name: self.motion(),
+            level: match s.level.as_str() {
+                "high" => Level::High,
+                "low" => Level::Low,
+                _ => Level::Mid,
+            },
+            damage,
+            native_damage: s.damage,
+            impulses: None,
+            turn: None,
+            limb: 0,
+            kick: None,
+            stun: 16,
+            knockdown: false,
+            counter_knockdown: false,
+            rise: None,
+            counter_stun: 20,
+            guard_stun: 6,
+            counter_damage: damage * 3 / 2,
+            unblockable: false,
+            volumes,
+        }
+    }
+    pub fn motion(&self) -> String {
+        format!("sc1_{}_{}", self.fighter.group, self.motion)
+    }
+    pub fn connected(&mut self, _: &Contact) {
+        self.connected = true;
+    }
+    pub fn hit(&mut self, h: &Contact, source: &View) {
+        let d = (self.position() - source.position).with_y(0.).normalize_or_zero();
+        self.shift(d * if h.blocked { 0.1 } else { 0.25 });
+        if !h.blocked {
+            self.health = (self.health - h.attack.damage).max(0);
+            let stun = h.attack.stun.clamp(6, 75);
+            self.play(self.fighter.moves.hit.unwrap_or(self.fighter.moves.stance), State::Hit(stun));
+        }
+    }
+    pub fn release(&mut self, v: &View) {
+        self.pose(v.position, v.forward, false);
+    }
+}
