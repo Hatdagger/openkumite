@@ -78,6 +78,11 @@ ok_tekken_tag_converter = { git = "https://github.com/openkumite/ok_tekken_tag_c
 ok_tekken4_converter = { git = "https://github.com/openkumite/ok_tekken4_converter", rev = "2b482b1699627d45a1b68109a3c9683e38741816" }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 fs4 = "1"
+# UPDATE on the Game data screen (update.rs): GitHub's releases, the download checked against SHA256SUMS
+ureq = { version = "3", features = ["json"] }
+sha2 = "0.10"
+# the update's .zip (Windows), EXPORT FOR ANDROID's .zip of the game data (export.rs)
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 # desktops: gamepads (Android's come as key events: gamepad_android.rs), the file dialogs
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies]

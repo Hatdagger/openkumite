@@ -52,6 +52,15 @@ mod datascreen;
 mod dataui;
 mod debug;
 mod demo;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+mod export;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+mod portable;
+// (Android's imports; the desktops' export is tested against it)
+#[cfg(any(target_os = "android", test))]
+mod transfer;
+#[cfg(not(target_arch = "wasm32"))]
+mod update;
 #[cfg(not(target_arch = "wasm32"))]
 use kumite_net::direct;
 mod files;
@@ -11922,6 +11931,7 @@ pub fn main() -> Result<()> {
     )
     .init();
     let args: Vec<String> = std::env::args().collect();
+    update::cleanup();
     // (--help needs no assets)
     let help = args.iter().skip(1).any(|a| a == "--help" || a == "-h");
     if help {
@@ -11932,14 +11942,16 @@ pub fn main() -> Result<()> {
         if args.iter().any(|s| matches!(s.as_str(), "--frames" | "--shot")) {
             return games::soulcalibur2::headless(&dir, &args);
         }
-        let data = env("OPENKUMITE_ASSETS").map(std::path::PathBuf::from).or_else(|| assetdir::user_place(&env, std::env::consts::OS)).unwrap_or_else(|| dir.clone());
+        let data =
+            env("OPENKUMITE_ASSETS").map(std::path::PathBuf::from).or_else(|| assetdir::user_place(&env, std::env::consts::OS, std::env::current_exe().ok().as_deref())).unwrap_or_else(|| dir.clone());
         return run(kumite_catalog::Game::Sc2, data, dir, args);
     }
     if let Some(dir) = args.windows(2).find(|pair| pair[0] == "--tobal2").map(|pair| std::path::PathBuf::from(&pair[1])) {
         if args.iter().any(|s| matches!(s.as_str(), "--frames" | "--shot")) {
             return games::tobal2::headless(&dir, &args);
         }
-        let data = env("OPENKUMITE_ASSETS").map(std::path::PathBuf::from).or_else(|| assetdir::user_place(&env, std::env::consts::OS)).unwrap_or_else(|| dir.clone());
+        let data =
+            env("OPENKUMITE_ASSETS").map(std::path::PathBuf::from).or_else(|| assetdir::user_place(&env, std::env::consts::OS, std::env::current_exe().ok().as_deref())).unwrap_or_else(|| dir.clone());
         return run(kumite_catalog::Game::Tobal2, data, dir, args);
     }
     let found = assetdir::find(&args, &env, std::env::current_exe().ok().as_deref(), std::env::consts::OS);
@@ -11951,7 +11963,7 @@ pub fn main() -> Result<()> {
     let root = match found {
         Ok(root) => root,
         Err(e) if batch || given => return Err(e),
-        Err(e) => assetdir::user_place(&env, std::env::consts::OS).ok_or(e)?,
+        Err(e) => assetdir::user_place(&env, std::env::consts::OS, std::env::current_exe().ok().as_deref()).ok_or(e)?,
     };
     #[cfg(not(target_os = "android"))]
     if args.windows(2).any(|a| a == ["--mode", "crossover"]) {
@@ -12019,7 +12031,9 @@ the executable; macOS: the .app's Contents/Resources/assets, ~/Library/Applicati
 Windows: %APPDATA%\\OpenKumite\\assets; Linux: $XDG_DATA_HOME/openkumite/assets (~/.local/share), then
 $XDG_DATA_DIRS' (/usr/local/share, /usr/share); the repository's assets/. Settings and records are kept in
 openkumite_save.json in the system's folder for application data (macOS: ~/Library/Application Support/OpenKumite;
-Windows: %APPDATA%\\OpenKumite; Linux: ~/.local/share/openkumite; OPENKUMITE_SAVE_DIR overrides it);
+Windows: %APPDATA%\\OpenKumite; Linux: ~/.local/share/openkumite; OPENKUMITE_SAVE_DIR overrides it).
+Portable: with a file named portable.txt beside the executable (Game data: MAKE PORTABLE), the game data is
+assets/ and the save save/ in the executable's folder, so the folder can be carried to another computer;
 graphics options given here apply over the saved ones for this run.
 
   --assets DIR                 the converted assets' folder

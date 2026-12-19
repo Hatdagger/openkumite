@@ -208,7 +208,7 @@ struct Data {
 
 /// What the desktops can do on the Game data screen.
 #[cfg(not(target_arch = "wasm32"))]
-const CAN: Abilities = Abilities { quit: true, folders: false, copy: true, drop: true, import: None };
+const CAN: Abilities = Abilities { quit: true, folders: false, copy: true, drop: true, import: None, import_folder: None };
 
 impl Data {
     fn new(root: &Path, window: Option<Arc<Window>>, renderer: Option<Renderer>) -> Self {
@@ -399,6 +399,10 @@ impl Data {
                 Some(Command::PlayCross(args)) if !self.host.busy() => self.cross = Some(args),
                 Some(Command::Play) if self.host.playable() && !self.host.busy() => self.play = true,
                 Some(Command::Quit) if !self.host.busy() => event_loop.exit(),
+                #[cfg(not(target_arch = "wasm32"))]
+                Some(Command::Portable) if !self.host.busy() => crate::portable::press(&self.root),
+                #[cfg(not(target_arch = "wasm32"))]
+                Some(Command::Export) if !self.host.busy() => crate::export::press(&self.root),
                 _ => {}
             }
         }
