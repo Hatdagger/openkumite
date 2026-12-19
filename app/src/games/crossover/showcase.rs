@@ -29,6 +29,8 @@ pub(crate) struct Showcase {
     tick: u64,
     /// Body steps are reset after a new pose.
     fresh: [bool; 2],
+    /// Where each pose's skeleton stood on its first frame (x, z): a pose that walks is drawn back onto it.
+    anchor: [Option<Vec3>; 2],
 }
 
 /// Where the two portrait boxes are, as fractions of the screen: (centre x, centre y, height).
@@ -78,6 +80,7 @@ impl Showcase {
             lag: 0.0,
             tick: 0,
             fresh: [true; 2],
+            anchor: [None; 2],
         };
         for i in 0..2 {
             s.pose(i);
@@ -87,6 +90,7 @@ impl Showcase {
 
     /// Back to the first frame of `seat`'s victory pose.
     fn pose(&mut self, seat: usize) {
+        self.anchor[seat] = None;
         let n = self.game.showcase_pose(seat);
         self.motion[seat] = n.min(LONGEST);
         self.left[seat] = 0;
@@ -199,7 +203,14 @@ impl Showcase {
     }
 
     fn draw(&mut self, r: &mut Renderer, ui: &mut dyn kumite_render::Overlay, cam: Camera) -> Result<()> {
-        let poses = [0, 1].map(|i| self.game.showcase_world_pose(i));
+        let mut poses = [0, 1].map(|i| self.game.showcase_world_pose(i));
+        // Some victories travel (Zack runs off): keep each fighter in its own box.
+        for (pose, anchor) in poses.iter_mut().zip(&mut self.anchor) {
+            if let Some(at) = centre(pose) {
+                let shift = anchor.get_or_insert(at).with_y(0.0) - at.with_y(0.0);
+                pin(pose, shift);
+            }
+        }
         for (i, body) in self.bodies.iter_mut().enumerate() {
             match (body, &self.game.fighters[i]) {
                 (Body::Soul(b), Fighter::Soul(guest)) => b.prepare_guest(r, guest, Some(&poses[i]))?,
@@ -246,9 +257,33 @@ impl Showcase {
     }
 }
 
+/// The middle of a pose's placed bones (hidden ones, of zero scale, left out).
+fn centre(pose: &[glam::Mat4]) -> Option<Vec3> {
+    let placed: Vec<Vec3> = pose.iter().filter(|m| m.x_axis != glam::Vec4::ZERO).map(|m| m.w_axis.truncate()).collect();
+    (!placed.is_empty()).then(|| placed.iter().sum::<Vec3>() / placed.len() as f32)
+}
+/// Move a pose's placed bones by `shift`.
+fn pin(pose: &mut [glam::Mat4], shift: Vec3) {
+    for m in pose.iter_mut().filter(|m| m.x_axis != glam::Vec4::ZERO) {
+        *m = glam::Mat4::from_translation(shift) * *m;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_travelling_pose_is_drawn_back_on_its_first_spot() {
+        let at = |x: f32, z: f32| vec![glam::Mat4::from_translation(Vec3::new(x, 1.0, z)), glam::Mat4::from_translation(Vec3::new(x, 0.2, z + 0.1)), glam::Mat4::ZERO];
+        let start = centre(&at(-0.8, 0.0)).unwrap();
+        let mut ran = at(1.5, 0.4);
+        let now = centre(&ran).unwrap();
+        pin(&mut ran, start.with_y(0.0) - now.with_y(0.0));
+        let back = centre(&ran).unwrap();
+        assert!((back - start).length() < 1e-5, "{back} {start}");
+        // (heights stay: a jump still jumps) and hidden bones stay hidden
+        assert!((ran[0].w_axis.y - 1.0).abs() < 1e-6 && ran[2] == glam::Mat4::ZERO);
+    }
     #[test]
     fn camera_puts_each_fighter_in_its_box() {
         let boxes = [[0.35, 0.5, 0.82], [0.65, 0.5, 0.82]];
