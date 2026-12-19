@@ -107,7 +107,10 @@ The command line takes the same flag. For example, `openkumite --mode crossover 
 is what the menu launches.
 
 After the boss, a Tekken 3, Tekken Tag or Soulcalibur II champion plays their own arcade ending from
-their game, with its staff roll or closing movie, then returns to the Arcade clear. Skipping the ending
+their game, with its staff roll or closing movie, then returns to the Arcade clear. A Soulcalibur (Dreamcast)
+champion's ending plays in the picker: the game's illustrations, with its pages of text fading in over them.
+Press **Confirm** to turn a page, or **Back** to skip. A Soulcalibur pack converted before this change has
+no endings. Convert Soulcalibur again to add them (`KENDING.DAT`). Skipping the ending
 returns early. Fighters from the other games go straight to the clear, because OpenKumite does not
 play their endings yet. A browser also goes straight to the clear.
 
