@@ -138,7 +138,7 @@ use super::soulcalibur2 as sc2;
 enum Body {
     Soul(Box<sc2::view::Player>),
     Tobal(Box<SkinnedModel>),
-    Soul1(Box<SkinnedModel>),
+    Soul1(Box<sc1::Body>),
     Tekken(Box<SkinnedModel>),
     Virtua(Box<vf4front::SoloBody>),
     Doa(Box<Doa2Body>),
@@ -834,13 +834,12 @@ impl Runtime {
                     }
                     models.push(&**m);
                 }
-                (Body::Soul1(m), Fighter::Soul1(f)) => {
-                    let skin = match paired {
-                        Some(world) => f.fighter.rig.skin(world),
-                        None => f.skin(),
-                    };
-                    r.update_bones(m, &skin);
-                    models.push(&**m);
+                (Body::Soul1(b), Fighter::Soul1(f)) => {
+                    match paired {
+                        Some(world) => b.pose(r, &f.fighter.rig, world),
+                        None => b.pose(r, &f.fighter.rig, &f.matrices()),
+                    }
+                    models.extend(b.models());
                 }
                 (Body::Psx(b), Fighter::Psx(f)) => models.extend(b.draw(r, f, paired)),
                 (Body::Beast(b), Fighter::BloodyRoar(f)) => models.extend(b.draw(r, f, paired)),

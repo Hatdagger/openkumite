@@ -225,13 +225,13 @@ impl Showcase {
             match (body, &self.game.fighters[i]) {
                 (Body::Doa(b), Fighter::Doa(d, _)) => models.extend(b.draw(r, d, paired, cam.light.as_ref())),
                 (Body::Soul(b), Fighter::Soul(_)) => b.meshes(&mut souls),
-                (Body::Tobal(m), Fighter::Tobal(_)) | (Body::Soul1(m), Fighter::Soul1(_)) => {
-                    let skin = match &self.game.fighters[i] {
-                        Fighter::Soul1(f) => f.fighter.rig.skin(&poses[i]),
-                        _ => poses[i].clone(),
-                    };
-                    r.update_bones(m, &skin);
+                (Body::Tobal(m), Fighter::Tobal(_)) => {
+                    r.update_bones(m, &poses[i]);
                     models.push(&**m);
+                }
+                (Body::Soul1(b), Fighter::Soul1(f)) => {
+                    b.pose(r, &f.fighter.rig, &poses[i]);
+                    models.extend(b.models());
                 }
                 (Body::Psx(b), Fighter::Psx(f)) => models.extend(b.draw(r, f, paired)),
                 (Body::Beast(b), Fighter::BloodyRoar(f)) => models.extend(b.draw(r, f, paired)),

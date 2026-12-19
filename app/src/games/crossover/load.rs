@@ -50,8 +50,12 @@ impl Loader<'_> {
                 };
                 let slot = outfit.parse::<usize>().ok().filter(|n| (1..=4).contains(n)).context("unknown Soulcalibur costume")? - 1;
                 let guest = kumite_game::soulcalibur1::guest::Guest::load(&dir, group)?;
-                let model = sc1::skin(renderer, &kumite_game::soulcalibur1::costume(&dir, group, slot)?)?;
-                Ok((Fighter::Soul1(Box::new(guest)), Body::Soul1(Box::new(model)), names[group].to_uppercase()))
+                let weapon = kumite_game::soulcalibur1::weapon(&dir, group).unwrap_or_else(|e| {
+                    log::warn!("Soulcalibur fighter {group}: no weapon ({e:#})");
+                    None
+                });
+                let body = sc1::Body::load(renderer, &kumite_game::soulcalibur1::costume(&dir, group, slot)?, weapon.as_ref())?;
+                Ok((Fighter::Soul1(Box::new(guest)), Body::Soul1(Box::new(body)), names[group].to_uppercase()))
             }
             Title::Tobal2 => {
                 use kumite_game::tobal2::fight::{catalog, guest::Guest, Pick};

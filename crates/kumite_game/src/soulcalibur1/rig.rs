@@ -27,9 +27,11 @@ pub fn to_glam(m: &Mat) -> Mat4 {
     Mat4::from_cols_array_2d(m)
 }
 
-fn local(rotation: [i16; 3], position: Vec3) -> Mat4 {
+/// A bone's matrix in its parent's axes. Motion frames turn their bones in another axis order than the model's own
+/// rest pose (see `model::motion_rotation`).
+fn local(rotation: [i16; 3], position: Vec3, motion: bool) -> Mat4 {
     let [x, y, z] = rotation;
-    let r = to_glam(&model::rotation(x, y, z));
+    let r = to_glam(&if motion { model::motion_rotation(x, y, z) } else { model::rotation(x, y, z) });
     Mat4::from_translation(position) * r
 }
 
@@ -46,12 +48,12 @@ impl Rig {
         let place = Mat4::from_translation(at) * Mat4::from_rotation_y(yaw);
         let mut world: Vec<Mat4> = Vec::with_capacity(self.bones.len());
         for (i, b) in self.bones.iter().enumerate() {
-            let (rotation, position) = match (frame, b.parent) {
-                (Some(f), None) if i < BONES => (f.rotations[i], Vec3::from_array(f.root)),
-                (Some(f), _) if i < BONES => (f.rotations[i], b.position),
-                _ => (b.rotation, b.position),
+            let (rotation, position, motion) = match (frame, b.parent) {
+                (Some(f), None) if i < BONES => (f.rotations[i], Vec3::from_array(f.root), true),
+                (Some(f), _) if i < BONES => (f.rotations[i], b.position, true),
+                _ => (b.rotation, b.position, false),
             };
-            let l = local(rotation, position);
+            let l = local(rotation, position, motion);
             world.push(match b.parent {
                 Some(p) => world[p] * l,
                 None => place * l,
