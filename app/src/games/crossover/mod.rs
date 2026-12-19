@@ -16,6 +16,7 @@ pub(crate) use preview::Preview;
 pub(crate) use selector::{menu, rosters};
 pub(crate) use showcase::{Boxes, Showcase};
 mod overlay;
+mod own_hud;
 mod party;
 mod squad;
 mod survival;
@@ -187,6 +188,8 @@ struct Runtime {
     se: serde_json::Value,
     sound_ids: serde_json::Value,
     overlay: overlay::Overlay,
+    /// DOA2's and VF4's own halves of the HUD.
+    own_hud: own_hud::OwnHud,
     vfx: tekken::vfx::Vfx,
     effect_texture: Arc<kumite_render::Texture>,
     eye: Vec3,
@@ -336,6 +339,7 @@ impl Runtime {
         let landed = vf_was.is_some_and(|(i, air, down)| (air && !self.game.views[i].air) || (!down && self.game.views[i].down));
         if self.party.is_none() {
             self.overlay.step(&self.game);
+            self.own_hud.step(&self.game);
         }
         self.effects(landed);
         self.sounds(phase, before, gauge);
@@ -902,6 +906,7 @@ impl Runtime {
                 party::hud(ctx, game, p, &self.names, &self.guests, self.paused);
             } else {
                 self.overlay.draw(ctx, game, &self.names, self.paused);
+                self.own_hud.draw(ctx, game);
                 // (between rounds: the result fades out and the next round fades in over the reset)
                 let fade = game.round_fade();
                 if fade > 0.0 {

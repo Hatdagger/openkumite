@@ -92,13 +92,6 @@ impl Gauge {
         }
     }
 
-    pub fn draw(&self, p: &Painter, game: &Match, names: &[String; 2]) {
-        for (i, name) in names.iter().enumerate() {
-            self.draw_side(p, game, i, name);
-        }
-        self.draw_centre(p, game);
-    }
-
     /// The 640 x 360 frame the bars are laid out on, centred at the top of the play area.
     fn frame(&self, p: &Painter) -> (Painter, egui::Pos2, f32) {
         let area = super::play_area(p.ctx());

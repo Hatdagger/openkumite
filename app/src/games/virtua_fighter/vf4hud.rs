@@ -282,6 +282,121 @@ impl Hud {
         }
     }
 
+    /// Cross-fight: one frame of the trails from the shared match's health (0..10000 a side).
+    pub fn cross_step(&mut self, health: [i32; 2]) {
+        for (t, h) in self.trail.iter_mut().zip(health) {
+            t.step((h.clamp(0, 10000) as f32 * MAX_HP as f32 / 10000.0).round(), 0);
+        }
+    }
+
+    /// Cross-fight: the console's halves for the sides in `sides` (bar, face, name and win marks) and, with
+    /// `centre`, its middle (timer and lens). A side alone is cut where its half of the console meets the timer.
+    pub fn draw_cross(&mut self, ctx: &egui::Context, sides: [bool; 2], centre: bool, health: [i32; 2], wins: [u32; 2], rounds: u32, time: u32) {
+        let screen = crate::art::Screen::fit(ctx.content_rect()).rect;
+        let window = crate::hud::play_area(ctx);
+        let wide_room = self.wide_room(ctx);
+        let at = |x: f32, y: f32| pos2(screen.left() + x * screen.width() / 512.0, screen.top() + y * screen.height() / 448.0);
+        // (each half's clip: from its window edge to where the timer's box starts)
+        let half = |i: usize| {
+            let cut = |x: f32| at(x, 0.0).x + side(screen, wide_room, x);
+            if i == 0 {
+                Rect::from_min_max(window.left_top(), pos2(cut(205.0), window.bottom()))
+            } else {
+                Rect::from_min_max(pos2(cut(307.0), window.top()), window.right_bottom())
+            }
+        };
+        let clip = match (sides, centre) {
+            (_, true) | ([true, true], _) => window,
+            ([true, false], _) => half(0),
+            ([false, true], _) => half(1),
+            _ => return,
+        };
+        let painter = ctx.layer_painter(egui::LayerId::background()).with_clip_rect(clip);
+        let put = |hud: &mut Self, file: &str, uv: [f32; 4], xy: [f32; 4], alpha: f32| {
+            let Some(t) = hud.texture(ctx, file) else { return };
+            let [w, h] = t.resolution().map(|s| s.max(1) as f32);
+            let rect = Rect::from_two_pos(at(xy[0], xy[1]), at(xy[2], xy[3])).translate(egui::vec2(side(screen, wide_room, (xy[0] + xy[2]) / 2.0), 0.0));
+            let (mut u0, mut v0, mut u1, mut v1) = (uv[0] / w, uv[1] / h, uv[2] / w, uv[3] / h);
+            if xy[0] > xy[2] {
+                (u0, u1) = (u1, u0);
+            }
+            if xy[1] > xy[3] {
+                (v0, v1) = (v1, v0);
+            }
+            let mut mesh = egui::Mesh::with_texture(t.id());
+            mesh.add_rect_with_uv(rect, Rect::from_min_max(pos2(u0, v0), pos2(u1, v1)), Color32::from_white_alpha((alpha * 255.0) as u8));
+            painter.add(egui::Shape::mesh(mesh));
+        };
+        let frame = |hud: &mut Self, l: usize, f: usize, c: (f32, f32), sx: f32| {
+            for (file, uv, xy) in hud.cels("dsp_ingame_1evo", l, f, c, sx, |_| true) {
+                put(hud, &file, uv, xy, 1.0);
+            }
+        };
+        // the life bars as `draw` lays them out (200 pixels for full health)
+        let (black, bar) = ("ui/dsp_ingame_1evo/gam_con_black.png", "ui/dsp_ingame_1evo/gam_con_bar.png");
+        for i in (0..2).filter(|&i| sides[i]) {
+            let px = |v: f32| (200.0 * v / MAX_HP as f32) as i32 as f32;
+            let hp = health[i].clamp(0, 10000) as f32 * MAX_HP as f32 / 10000.0;
+            let life = if hp > 0.0 && hp < 1.0 { 1.0 } else { px(hp) };
+            let t = self.trail[i];
+            let (hit, combo) = (px(t.hit), px(t.combo));
+            let (top, bottom) = (38.0, 51.0);
+            put(self, black, [0.0, 0.0, 1.0, 13.0], if i == 0 { [22.0, 36.0, 224.0, 51.0] } else { [291.0, 36.0, 493.0, 51.0] }, 1.0);
+            let fade = 1.0 - 0.7 * t.since as f32 / 30.0;
+            if i == 0 {
+                let left = 222.0 - life;
+                put(self, bar, [8.0, 0.0, 9.0, 13.0], [left - combo, top, left + 1.0, bottom], 1.0);
+                put(self, bar, [16.0, 0.0, 17.0, 13.0], [left - hit, top, left + 1.0, bottom], fade);
+                put(self, bar, [0.0, 0.0, 1.0, 13.0], [left, top, left + life + 2.0, bottom], 1.0);
+            } else {
+                let right = 292.0 + life;
+                put(self, bar, [8.0, 0.0, 9.0, 13.0], [right - 1.0, top, right + combo, bottom], 1.0);
+                put(self, bar, [16.0, 0.0, 17.0, 13.0], [right - 1.0, top, right + hit, bottom], fade);
+                put(self, bar, [0.0, 0.0, 1.0, 13.0], [290.0, top, right, bottom], 1.0);
+            }
+        }
+        frame(self, 1, 0, (256.0, 224.0), 1.0);
+        if sides[0] {
+            frame(self, 1, 2, (32.0, 32.0), 21.0);
+        }
+        if sides[1] {
+            frame(self, 1, 2, (312.0, 32.0), 21.0);
+        }
+        if centre {
+            let t = time as i32;
+            let (sec, cs) = ((t / 60).min(99), t % 60 * 100 / 60);
+            let (tens, units) = (sec / 10, sec % 10);
+            let units_frame = if tens == 0 && units < 4 { units + 22 } else { units + 11 };
+            if sec >= 10 {
+                frame(self, 9, (tens + 11) as usize, (235.0, 27.0), 1.0);
+            }
+            frame(self, 9, units_frame as usize, (if sec >= 10 { 248.0 } else { 243.0 }, 27.0), 1.0);
+            frame(self, 9, (cs / 10) as usize, (248.0, 57.0), 1.0);
+            frame(self, 9, (cs % 10) as usize, (256.0, 57.0), 1.0);
+            frame(self, 1, 3, (256.0, 224.0), 1.0);
+        }
+        // the win marks' slots exist for one to five rounds to win (layout 6 frames 0..4)
+        let rounds = rounds.clamp(1, 5) as usize;
+        frame(self, 6, rounds - 1, (256.0, 224.0), 1.0);
+        for i in 0..rounds {
+            for (s, x) in [(0, 207.0 - 15.0 * i as f32), (1, 307.0 + 15.0 * i as f32)] {
+                if sides[s] {
+                    let won = wins[s] as usize > i;
+                    frame(self, if won { 8 } else { 6 }, if won { 0 } else { 5 }, (x, 68.0), 1.0);
+                }
+            }
+        }
+        let faces = self.faces;
+        for (s, l, f, c) in [(0, 2, faces[0], (8.0, 54.0)), (1, 3, faces[1], (392.0, 54.0))] {
+            if !sides[s] {
+                continue;
+            }
+            for (file, uv, xy) in self.face_cel(l, f, c).into_iter().chain(self.cels("dsp_ingame_1evo", l, f, c, 1.0, |_| true)) {
+                put(self, &file, uv, xy, 1.0);
+            }
+        }
+    }
+
     /// Console_InGame_Update 0x2561a0: gourd and earned drink count.
     /// Command Training hides Dural's counter and moves Shun's below its panel.
     pub fn draw_drinks(&mut self, ctx: &egui::Context, fight: &Fight, command: bool) {

@@ -460,7 +460,16 @@ impl Runtime {
         };
 
         let ui = debug::EguiLayer::new(renderer.device(), renderer.overlay_format(), window);
-        let (overlay, announcer) = overlay::Overlay::load(&ui.ctx, root, args, &names, br3, &overlay::Own::of(root, [&lineup.players[0], &lineup.players[1]], title_id))?;
+        let mut own = overlay::Own::of(root, [&lineup.players[0], &lineup.players[1]], title_id, &game);
+        // (DOA2's and VF4's halves need their packs; without one that part keeps the shared style)
+        // (tag and group fights swap or add fighters: one shared style)
+        let own_hud = if party.is_some() || squad.is_some() {
+            own.styles = Default::default();
+            own_hud::OwnHud::default()
+        } else {
+            own_hud::OwnHud::load(root, &mut own)
+        };
+        let (overlay, announcer) = overlay::Overlay::load(&ui.ctx, root, args, &names, br3, &own)?;
         if let Some(music) = arg(args, "--music") {
             ensure!(music == "t3:jin", "currently supported music override: t3:jin");
             track = announcer.as_ref().and_then(|a| a.music(16)).cloned();
@@ -582,6 +591,7 @@ impl Runtime {
             se,
             sound_ids,
             overlay,
+            own_hud,
             vfx,
             effect_texture,
             eye: Vec3::new(0.0, 1.5, 4.5),

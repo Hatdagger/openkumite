@@ -3,7 +3,7 @@ use super::*;
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect};
 pub(super) enum Overlay {
     Classic(Box<(hud::Hud, art::Art, hud::HudInfo)>),
-    Standard(Option<hud::beast::Gauge>),
+    Standard(Option<hud::beast::Gauge>, hud::CrossStyles),
 }
 
 /// What each fighter brings of its own game's HUD.
@@ -12,10 +12,14 @@ pub(super) struct Own {
     pub styles: hud::CrossStyles,
     /// A Tekken 3 fighter's model record and costume (its name picture).
     pub plates: [Option<(usize, usize)>; 2],
+    /// A DOA2 fighter's character (its portrait and name pictures).
+    pub doa2_chr: [Option<u8>; 2],
+    /// A VF4 fighter's character id (its face and name).
+    pub vf4_char: [Option<usize>; 2],
 }
 
 impl Own {
-    pub fn of(root: &Path, picks: [&Choice; 2], arena: Title) -> Self {
+    pub fn of(root: &Path, picks: [&Choice; 2], arena: Title, game: &Match) -> Self {
         let plates = picks.map(|c| {
             (c.title == Title::T3).then(|| {
                 let roster = Roster::load(&super::load::assets(root, Title::T3).join("gamedata"));
@@ -23,7 +27,12 @@ impl Own {
                 Some((*roster.characters.get(i)?.costumes.get(costume)?, costume))
             })?
         });
-        Self { styles: hud::CrossStyles::of(picks.map(|c| c.title), arena), plates }
+        let doa2_chr = picks.map(|c| {
+            let who = c.name.split(':').next().unwrap_or_default();
+            (c.title == Title::Doa2).then(|| doa2play::ROSTER.iter().find(|r| norm(r.0) == norm(who) || norm(r.3) == norm(who)).map(|r| r.2))?
+        });
+        let vf4_char = [0, 1].map(|i| if let Fighter::Virtua(v) = &game.fighters[i] { v.setup.fighters.first().map(|f| f.char_id) } else { None });
+        Self { styles: hud::CrossStyles::of(picks.map(|c| c.title), arena), plates, doa2_chr, vf4_char }
     }
 }
 
@@ -32,9 +41,9 @@ impl Overlay {
     pub fn name(&self) -> &'static str {
         match self {
             Self::Classic(c) if c.0.beast.is_some() => "br3",
-            Self::Standard(Some(_)) => "br3",
+            Self::Standard(Some(_), _) => "br3",
             Self::Classic(_) => "tekken3",
-            Self::Standard(_) => "openkumite",
+            Self::Standard(..) => "openkumite",
         }
     }
     pub fn load(ctx: &egui::Context, root: &Path, args: &[String], names: &[String; 2], beast: bool, own: &Own) -> Result<(Self, Option<tekken::sound::SoundData>)> {
@@ -59,7 +68,7 @@ impl Overlay {
                 .filter(|p| kumite_fs::exists(&p.join("gamedata/screens.json")))
                 .find_map(|p| classic(&p).ok())
         };
-        let Some((art, mut data, announcer)) = media else { return Ok((Self::Standard(gauge), None)) };
+        let Some((art, mut data, announcer)) = media else { return Ok((Self::Standard(gauge, own.styles), None)) };
         let mut info = hud::HudInfo { models: [usize::MAX - 1, usize::MAX], names: names.clone(), humans: [true, true], ..Default::default() };
         // A Tekken 3 fighter shows its own name picture in its costume's
         // colours. Everyone else is typeset in the HUD font.
@@ -88,8 +97,8 @@ impl Overlay {
     pub fn step(&mut self, g: &Match) {
         match self {
             Self::Classic(c) => c.0.crossover_step(g),
-            Self::Standard(Some(gauge)) => gauge.step(g),
-            Self::Standard(None) => {}
+            Self::Standard(Some(gauge), _) => gauge.step(g),
+            Self::Standard(None, _) => {}
         }
     }
     pub fn draw(&self, ctx: &egui::Context, g: &Match, names: &[String; 2], paused: bool) {
@@ -121,10 +130,11 @@ impl Overlay {
         if g.training() {
             training_banner(ctx, paused);
         }
-        let gauge = match self {
+        let (gauge, styles) = match self {
             Self::Classic(c) => return c.0.crossover_draw(ctx, &c.1, g, &c.2, paused),
-            Self::Standard(gauge) => gauge,
+            Self::Standard(gauge, styles) => (gauge, styles),
         };
+        let own = |s| hud::CrossStyles::external(s);
         let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("cross_hud")));
         let area = crate::hud::play_area(ctx);
         let scale = (area.width() / 640.).min(area.height() / 360.);
@@ -138,9 +148,14 @@ impl Overlay {
         };
         if !matches!(g.phase, CrossPhase::Intro | CrossPhase::Result | CrossPhase::Over | CrossPhase::Replay) {
             if let Some(gauge) = gauge {
-                gauge.draw(&p, g, names);
+                for (i, name) in names.iter().enumerate().filter(|(i, _)| !own(styles.sides[*i])) {
+                    gauge.draw_side(&p, g, i, name);
+                }
+                if !own(styles.centre) {
+                    gauge.draw_centre(&p, g);
+                }
             } else {
-                for (i, name) in names.iter().enumerate() {
+                for (i, name) in names.iter().enumerate().filter(|(i, _)| !own(styles.sides[*i])) {
                     let sign = if i == 0 { -1. } else { 1. };
                     let edge = pos2(mid + sign * 30. * scale, y);
                     let width = (area.width() * 0.5 - 56. * scale).max(0.);
@@ -154,7 +169,7 @@ impl Overlay {
                         p.circle_filled(pos, 3.8 * scale, if w < g.wins[i] { Color32::GOLD } else { Color32::from_black_alpha(170) });
                     }
                 }
-                if !g.training() {
+                if !g.training() && !own(styles.centre) {
                     let clock = if g.clock > 100 * 60 { "--".into() } else { g.clock.div_ceil(60).to_string() };
                     label(pos2(mid, y + 6. * scale), Align2::CENTER_CENTER, &clock, 24.);
                 }
@@ -239,12 +254,12 @@ fn incomplete_tag_hud_is_optional_unless_requested() -> Result<()> {
     let ctx = egui::Context::default();
     let names = ["Yoshimitsu".into(), "Kasumi".into()];
     let (hud, audio) = Overlay::load(&ctx, &root, &[], &names, false, &Own::default())?;
-    assert!(matches!(hud, Overlay::Standard(None)) && audio.is_none());
+    assert!(matches!(hud, Overlay::Standard(None, _)) && audio.is_none());
     let args = ["--hud-assets".into(), nested.to_string_lossy().into_owned()];
     let err = Overlay::load(&ctx, &root, &args, &names, false, &Own::default()).err().context("explicit incomplete HUD path must fail")?;
     assert!(format!("{err:#}").contains("sound.json"));
     fs::write(nested.join("gamedata/sound.json"), b"invalid")?;
-    assert!(matches!(Overlay::load(&ctx, &root, &[], &names, false, &Own::default())?, (Overlay::Standard(None), None)));
+    assert!(matches!(Overlay::load(&ctx, &root, &[], &names, false, &Own::default())?, (Overlay::Standard(None, _), None)));
     fs::remove_dir_all(root)?;
     Ok(())
 }

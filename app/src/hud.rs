@@ -34,6 +34,9 @@ pub(crate) fn play_area(ctx: &egui::Context) -> egui::Rect {
 pub enum CrossStyle {
     Tekken3,
     Br3,
+    /// Drawn by Cross-fight's own overlay from those games' HUD packs.
+    Doa2,
+    Vf4,
 }
 
 /// Cross-fight: the style of each side's bar, name and round marks and of
@@ -51,6 +54,8 @@ impl CrossStyles {
         let style = |t| match t {
             Title::T3 | Title::Ttt => Some(CrossStyle::Tekken3),
             Title::Br3 => Some(CrossStyle::Br3),
+            Title::Doa2 => Some(CrossStyle::Doa2),
+            Title::Vf4 => Some(CrossStyle::Vf4),
             _ => None,
         };
         Self { sides: fighters.map(style), centre: style(arena) }
@@ -58,6 +63,11 @@ impl CrossStyles {
 
     /// The style drawn for a part: its own where the art is loaded, else the
     /// match's shared one (BR3's bars whenever they are loaded).
+    /// A part another drawer paints: this HUD leaves it out.
+    pub fn external(own: Option<CrossStyle>) -> bool {
+        matches!(own, Some(CrossStyle::Doa2 | CrossStyle::Vf4))
+    }
+
     pub fn pick(own: Option<CrossStyle>, br3: bool) -> CrossStyle {
         match own {
             Some(CrossStyle::Br3) if !br3 => CrossStyle::Tekken3,
@@ -75,22 +85,29 @@ mod cross_tests {
 
     #[test]
     fn each_side_keeps_its_own_game() {
-        let s = CrossStyles::of([Title::T3, Title::Br3], Title::Doa2);
+        let s = CrossStyles::of([Title::T3, Title::Br3], Title::T4);
         assert_eq!(s.sides, [Some(CrossStyle::Tekken3), Some(CrossStyle::Br3)]);
         assert_eq!(s.centre, None);
         assert_eq!(CrossStyles::pick(s.sides[0], true), CrossStyle::Tekken3);
         assert_eq!(CrossStyles::pick(s.sides[1], true), CrossStyle::Br3);
-        // (the timer of a DOA2 arena keeps the shared style)
+        // (the timer of a Tekken 4 arena keeps the shared style)
         assert_eq!(CrossStyles::pick(s.centre, true), CrossStyle::Br3);
         assert_eq!(CrossStyles::pick(s.centre, false), CrossStyle::Tekken3);
     }
 
     #[test]
     fn missing_art_falls_back_to_the_shared_style() {
-        let s = CrossStyles::of([Title::Vf4, Title::Br3], Title::Br3);
+        let s = CrossStyles::of([Title::Sc2, Title::Br3], Title::Br3);
         assert_eq!(CrossStyles::pick(s.sides[0], true), CrossStyle::Br3);
         assert_eq!(CrossStyles::pick(s.sides[1], false), CrossStyle::Tekken3);
         assert_eq!(CrossStyles::pick(s.centre, true), CrossStyle::Br3);
+    }
+
+    #[test]
+    fn doa2_and_vf4_parts_are_drawn_elsewhere() {
+        let s = CrossStyles::of([Title::Doa2, Title::Vf4], Title::Doa2);
+        assert!(s.sides.iter().all(|&p| CrossStyles::external(p)) && CrossStyles::external(s.centre));
+        assert!(!CrossStyles::external(None) && !CrossStyles::external(Some(CrossStyle::Br3)));
     }
 }
 
@@ -575,7 +592,7 @@ impl Hud {
         // Each half comes from its own fighter's game where that art is
         // installed; the rest keep the match's shared style.
         let style = |s| CrossStyles::pick(s, self.beast.is_some());
-        for i in 0..2 {
+        for i in (0..2).filter(|&i| !CrossStyles::external(self.cross.sides[i])) {
             match (style(self.cross.sides[i]), &self.beast) {
                 (CrossStyle::Br3, Some(gauge)) => gauge.draw_side(&painter, game, i, &info.names[i]),
                 _ => {
@@ -591,6 +608,7 @@ impl Hud {
             }
         }
         match (style(self.cross.centre), &self.beast) {
+            _ if CrossStyles::external(self.cross.centre) => {}
             (CrossStyle::Br3, Some(gauge)) => gauge.draw_centre(&painter, game),
             _ => timer(d, &painter, &v, art, game.clock),
         }

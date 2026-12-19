@@ -623,3 +623,65 @@ mod tests {
         assert_eq!(replay[0].1, 389.0);
     }
 }
+
+/// Cross-fight: side `p`'s half of the VS HUD (0x249518 and 0x24A908 without the combo flash) from the shared match:
+/// its health and the red of the last damage as parts of the bar (0..1), its rounds won of `rounds` and whether its
+/// newest win blinks off this frame. The fighter's portrait and name are `Pic::Fighter(p, ..)`.
+pub fn cross_side(p: usize, health: f32, damage: f32, wins: u32, rounds: u32, blink_off: bool) -> Vec<Sprite> {
+    let edge = if p == 0 { Edge::Left } else { Edge::Right };
+    let (x0, y0) = (if p == 0 { 6.0f32 } else { 634.0 }, 12.0f32);
+    let end = if p == 0 { x0 + 262.0 } else { x0 - 262.0 };
+    let (health, damage) = (health.clamp(0.0, 1.0), damage.clamp(0.0, 1.0));
+    let bar = |id: u16, x: f32, anchor: u8, sx: f32| Sprite { pic: Pic::Id(id), x, y: 2.0 * (y0 + 0.5), layer: 7, anchor, sx, sy: 1.0, alpha: 1.0, edge };
+    let mut out = Vec::new();
+    if damage > health {
+        let x = if p == 0 { end - 260.0 * health } else { end + 260.0 * health };
+        out.push(bar(253, x.trunc(), if p == 0 { 2 } else { 0 }, 260.0 * (damage - health) / 4.0));
+    }
+    out.push(bar(252, end, if p == 0 { 2 } else { 0 }, 260.0 * health / 4.0 + if p == 0 { 0.125 } else { 0.0 }));
+    out.push(Sprite { pic: Pic::Id(249), x: x0, y: 2.0 * y0, layer: 7, anchor: if p == 0 { 0 } else { 2 }, sx: 1.0, sy: 1.0, alpha: 1.0, edge });
+    let field = |v: f32| 2.0 * (v * 224.0 / 480.0);
+    let (x, anchor) = if p == 0 { (76.0, 0) } else { (564.0, 2) };
+    out.push(Sprite { pic: Pic::Fighter(p, 1), x, y: field(40.0), layer: 5, anchor, sx: 1.0, sy: 1.0, alpha: 1.0, edge });
+    let (x, sx) = if p == 0 { (x0 - 1.0, 1.0) } else { (x0, -1.0) };
+    out.push(Sprite { pic: Pic::Fighter(p, 0), x, y: field(41.0), layer: 6, anchor: 0, sx, sy: 1.0, alpha: 1.0, edge });
+    let x = if p == 0 { x } else { x + 1.0 };
+    out.push(Sprite { pic: Pic::Id(250), x, y: field(41.0) - 1.0, layer: 6, anchor: 0, sx, sy: 1.0, alpha: 1.0, edge });
+    if rounds >= 2 {
+        let (step, base) = if p == 0 { (-20, 0xF5) } else { (20, 0x17B) };
+        for i in 0..rounds as i32 {
+            let x = (i * step + base + 8) as f32;
+            let at = |id: u16, layer: u8| Sprite { pic: Pic::Id(id), x, y: 50.0, layer, anchor: 0x11, sx: 1.0, sy: 1.0, alpha: 1.0, edge };
+            out.push(at(254, 4));
+            if i < wins as i32 && !(blink_off && i + 1 == wins as i32) {
+                out.push(at(255, 5));
+            }
+        }
+    }
+    out
+}
+
+/// Cross-fight: the timer (0x24A708) at `frames` left, 99 with no limit.
+pub fn cross_timer(frames: Option<u32>) -> Vec<Sprite> {
+    let (s, h) = frames.map_or((99, 99), |f| ((f / 60).min(99) as u16, (f % 60 * 100 / 60) as u16));
+    let at = |id: u16, x: f32, y: f32| Sprite { pic: Pic::Id(id), x, y, layer: 5, anchor: 0, sx: 1.0, sy: 1.0, alpha: 1.0, edge: Edge::Centre };
+    vec![at(227 + s / 10 % 10, 276.0, 20.0), at(227 + s % 10, 304.0, 20.0), at(237 + h / 10 % 10, 332.0, 32.0), at(237 + h % 10, 348.0, 32.0), at(247, 332.0, 24.0), at(248, 356.0, 24.0)]
+}
+
+#[cfg(test)]
+mod cross_tests {
+    use super::*;
+
+    #[test]
+    fn cross_side_mirrors_p2_and_marks_rounds() {
+        let a = cross_side(0, 0.5, 0.75, 1, 2, false);
+        let b = cross_side(1, 0.5, 0.75, 1, 2, false);
+        let bar = |v: &[Sprite]| *v.iter().find(|s| s.pic == Pic::Id(252)).unwrap();
+        assert_eq!((bar(&a).x, bar(&a).anchor, bar(&b).x, bar(&b).anchor), (268.0, 2, 372.0, 0));
+        assert_eq!(bar(&b).sx, 32.5);
+        assert_eq!(a.iter().filter(|s| s.pic == Pic::Id(253)).count(), 1);
+        assert_eq!(a.iter().filter(|s| s.pic == Pic::Id(255)).count(), 1);
+        assert_eq!(cross_side(0, 0.5, 0.75, 1, 2, true).iter().filter(|s| s.pic == Pic::Id(255)).count(), 0);
+        assert_eq!(cross_timer(Some(61 * 60 + 30)).first().unwrap().pic, Pic::Id(233));
+    }
+}
