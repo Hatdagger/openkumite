@@ -7,7 +7,8 @@
 //! ```
 //!
 //! `buttons`: `a`, `b`, `k` or a `+` join of them (horizontal, vertical, kick: Cross-fight's punch, kick and fourth
-//! button); `live`: the first and last frames that can hit; `bone`: the driven bone whose end is the hitting point.
+//! button); `live`: the first and last frames that can hit; `bone`: the driven bone whose end is the hitting point;
+//! `then` (optional): the strike's later hits on the same motion, each `{"live", "damage", "level", "bone"}`.
 use anyhow::{Context, Result};
 use ok_soulcalibur_dc_converter::motion::Motion;
 use serde::Deserialize;
@@ -23,6 +24,27 @@ pub struct Strike {
     pub level: String,
     #[serde(default)]
     pub bone: usize,
+    /// later hits of a strike that hits more than once, in order
+    #[serde(default)]
+    pub then: Vec<Hit>,
+}
+
+/// One hit of a strike: when it can land, how hard, how high and with which bone.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct Hit {
+    pub live: [u32; 2],
+    pub damage: i32,
+    #[serde(default = "mid")]
+    pub level: String,
+    #[serde(default)]
+    pub bone: usize,
+}
+
+impl Strike {
+    /// Every hit of the strike, the first one first.
+    pub fn hits(&self) -> impl Iterator<Item = Hit> + '_ {
+        std::iter::once(Hit { live: self.live, damage: self.damage, level: self.level.clone(), bone: self.bone }).chain(self.then.iter().cloned())
+    }
 }
 fn mid() -> String {
     "mid".into()
@@ -82,8 +104,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn later_hits_follow_the_first() -> Result<()> {
+        let s: Strike = serde_json::from_str(
+            r#"{"buttons": "a+b", "motion": 3, "live": [5, 6], "damage": 10, "level": "high", "bone": 6,
+                "then": [{"live": [9, 11], "damage": 4, "bone": 10}]}"#,
+        )?;
+        let hits: Vec<_> = s.hits().map(|h| (h.live, h.damage, h.level, h.bone)).collect();
+        assert_eq!(hits, vec![([5, 6], 10, "high".into(), 6), ([9, 11], 4, "mid".into(), 10)]);
+        let old: Strike = serde_json::from_str(r#"{"buttons": "a", "motion": 1, "live": [1, 2], "damage": 1}"#)?;
+        assert_eq!(old.hits().count(), 1);
+        Ok(())
+    }
+
+    #[test]
     fn strikes_by_buttons() {
-        let s = |b: &str, m| Strike { buttons: b.into(), motion: m, live: [1, 2], damage: 1, level: mid(), bone: 0 };
+        let s = |b: &str, m| Strike { buttons: b.into(), motion: m, live: [1, 2], damage: 1, level: mid(), bone: 0, then: Vec::new() };
         let moves = Moves { strikes: vec![s("a", 1), s("b", 2), s("a+b", 3)], ..Default::default() };
         assert_eq!(moves.strike(2).map(|s| s.motion), Some(1));
         assert_eq!(moves.strike(6).map(|s| s.motion), Some(3));
