@@ -35,4 +35,5 @@ unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 # the converters' repositories (ok_converter_common, ok_tekken3_converter, ok_tekken2_converter, ok_hl_cs_converter,
 # ok_tekken3_arcade_converter, ok_tekken_tag_converter)
-allow-org = { github = ["openkumite"] }
+# and, until they move upstream, the fork's: ok_soulcalibur_dc_converter and ok_converter_common's Dreamcast images
+allow-org = { github = ["openkumite", "Hatdagger"] }
