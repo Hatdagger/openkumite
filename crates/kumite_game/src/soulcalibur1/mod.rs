@@ -68,3 +68,33 @@ impl Fighter {
         self.motions.iter().find(|m| m.index == index)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Your own disc, converted and read back: `OK_SC1_DISC=/path/disc.cdi cargo test -p kumite_game -- --ignored`.
+    #[test]
+    #[ignore]
+    fn fighters_attack_from_a_converted_pack() -> Result<()> {
+        let Some(disc) = std::env::var_os("OK_SC1_DISC") else {
+            return Ok(());
+        };
+        let root = std::env::temp_dir().join("ok_sc1_pack_test");
+        let disc = ok_converter_common::disc::Disc::open_path(Path::new(&disc))?;
+        kumite_packs::soulcalibur1::convert(&disc, &ok_converter_common::io::StdFs(root.clone()), &|_| ())?;
+        // Seung Mina (group 1): her standing A, B and K, and a two-button strike
+        let f = Fighter::load(&root, 1)?;
+        assert!(f.moves.known && f.moves.walk_forward.is_some() && f.moves.guard.is_some(), "{:?}", f.moves);
+        for b in ["a", "b", "k"] {
+            let s = f.moves.strikes.iter().find(|s| s.buttons == b).with_context(|| format!("no {b} strike"))?;
+            assert!(f.motion(s.motion).is_some_and(|m| s.live[1] < m.frames.len() as u32), "{s:?}");
+        }
+        assert!(f.moves.strike(4 | 8).is_some());
+        // docs/fighter-heights.md's pose: head over the ankles on the stance's first frame
+        let w = guest::Guest::load(&root, 1)?.matrices();
+        let y = |b: usize| w[b].w_axis.y;
+        println!("Seung Mina pose {:.1} cm", (y(2) - (y(14) + y(17)) / 2.) * 100.);
+        Ok(())
+    }
+}

@@ -1,5 +1,6 @@
 //! Soulcalibur (Dreamcast, USA): the pack keeps the disc's fighter and stage archives as they are; the game reads
-//! them through ok_soulcalibur_dc_converter.
+//! them through ok_soulcalibur_dc_converter. Each fighter's move table (`sc1/moves/fNN.json`: what its motions are
+//! for) is read from the disc's own action tables at conversion.
 use anyhow::{Context, Result};
 use ok_converter_common::{
     disc::{Disc, Iso},
@@ -10,7 +11,7 @@ use serde_json::{json, Value};
 /// The disc's product number.
 pub const SERIAL: &str = "T-1401N";
 /// The format this module writes.
-pub const FORMAT: i64 = 1;
+pub const FORMAT: i64 = 2;
 /// The disc's files the pack keeps.
 pub const FILES: [&str; 2] = ["HUMAN.DAT", "STAGE.DAT"];
 
@@ -23,9 +24,31 @@ pub fn convert(disc: &Disc, out: &dyn Vfs, log: &dyn Fn(&str)) -> Result<()> {
         let data = iso.read_file(lba, size)?;
         // check the archive reads before keeping it
         ok_soulcalibur_dc_converter::olnk::entries(&data).with_context(|| format!("{name} does not read"))?;
+        if name == "HUMAN.DAT" {
+            moves(&data, out, log)?;
+        }
         out.write(&format!("sc1/{name}"), &data)?;
     }
     out.write("manifest.json", &serde_json::to_vec_pretty(&json!({"format": FORMAT, "pack": "sc1", "disc": SERIAL}))?)?;
+    Ok(())
+}
+
+/// Each fighter's `sc1/moves/fNN.json` from `HUMAN.DAT`. A fighter whose motions or tables do not read gets none
+/// (it then only stands).
+fn moves(human: &[u8], out: &dyn Vfs, log: &dyn Fn(&str)) -> Result<()> {
+    use ok_soulcalibur_dc_converter::{fighters, moves};
+    let mut n = 0;
+    for (f, name) in fighters::NAMES.iter().enumerate().filter(|(_, n)| !n.is_empty()) {
+        let table = fighters::motions(human, f, &mut |_, _| ()).and_then(|motions| moves::moves(human, f, &motions));
+        match table {
+            Ok(m) => {
+                out.write(&format!("sc1/moves/f{f:02}.json"), m.json().as_bytes())?;
+                n += 1;
+            }
+            Err(e) => log(&format!("{name}: no move table ({e:#})")),
+        }
+    }
+    log(&format!("move tables for {n} fighters"));
     Ok(())
 }
 
