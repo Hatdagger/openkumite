@@ -165,4 +165,41 @@ mod tests {
         println!("Maxi pose {:.1} cm", (y(2) - (y(14) + y(17)) / 2.) * 100.);
         Ok(())
     }
+
+    /// Sophitia (group 5) from your own disc: `OK_SC1_DISC=/path/disc.cdi cargo test -p kumite_game -- --ignored`.
+    /// Her neutral A+B (mot_Gatk_Catch, an attack-catching parry) and B+K (mot_Std_Sshield, a shield parry) have
+    /// no hit of their own, so she has no strike on them; her A+K (mot_Std_AK) is a kick.
+    #[test]
+    #[ignore]
+    fn sophitia_attacks_from_a_converted_pack() -> Result<()> {
+        let Some(disc) = std::env::var_os("OK_SC1_DISC") else {
+            return Ok(());
+        };
+        let root = std::env::temp_dir().join("ok_sc1_pack_test_f05");
+        let disc = ok_converter_common::disc::Disc::open_path(Path::new(&disc))?;
+        kumite_packs::soulcalibur1::convert(&disc, &ok_converter_common::io::StdFs(root.clone()), &|_| ())?;
+        let f = Fighter::load(&root, 5)?;
+        assert!(f.moves.known && f.moves.guard.is_some() && f.moves.hit.is_some() && f.moves.down.is_some(), "{:?}", f.moves);
+        assert_ne!(f.moves.stance, f.motions[0].index, "the stance comes from the table, not the first motion");
+        // (walks: null until the second motion packing is read, PR 16; not asserted so either order of merging passes)
+        for b in ["a", "b", "k", "a+k"] {
+            let s = f.moves.strikes.iter().find(|s| s.buttons == b).with_context(|| format!("no {b} strike"))?;
+            assert!(f.motion(s.motion).is_some_and(|m| s.live[0] <= s.live[1] && s.live[1] < m.frames.len() as u32), "{s:?}");
+            assert!(s.damage > 0 && [6, 10, 14, 17].contains(&s.bone), "{s:?}");
+        }
+        assert!(!f.moves.strikes.iter().any(|s| s.buttons == "a+b" || s.buttons == "b+k"), "A+B and B+K are parries");
+        // one-handed sword: A and B swing the same hand; the kicks land with a foot
+        let hand = |b: u8| f.moves.strike(b).map(|s| s.bone);
+        assert!(hand(2).is_some_and(|b| [6, 10].contains(&b)) && hand(2) == hand(4), "{:?}", f.moves.strikes);
+        for kick in [8, 2 | 8] {
+            assert!(f.moves.strike(kick).is_some_and(|s| [14, 17].contains(&s.bone)), "{:?}", f.moves.strikes);
+        }
+        for m in &f.motions {
+            assert!(m.frames.iter().all(|x| x.root.iter().all(|v| v.abs() < 8.)), "motion {} wanders off", m.index);
+        }
+        let w = guest::Guest::load(&root, 5)?.matrices();
+        let y = |b: usize| w[b].w_axis.y;
+        println!("Sophitia pose {:.1} cm", (y(2) - (y(14) + y(17)) / 2.) * 100.);
+        Ok(())
+    }
 }
