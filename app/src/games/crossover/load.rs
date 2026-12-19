@@ -39,6 +39,18 @@ impl Loader<'_> {
                 let skin = sc2::view::Player::load_guest(renderer, &dir, &guest.actor, outfit - 1)?;
                 Ok((Fighter::Soul(Box::new(guest)), Body::Soul(Box::new(skin)), names[id].clone()))
             }
+            Title::Sc1 => {
+                let (who, outfit) = name.split_once(':').unwrap_or((name, "1"));
+                let names = ok_soulcalibur_dc_converter::fighters::NAMES;
+                let group = match who.parse::<usize>() {
+                    Ok(g) => kumite_game::soulcalibur1::group(&g.to_string())?,
+                    Err(_) => names.iter().position(|n| !n.is_empty() && norm(n) == norm(who)).context("unknown Soulcalibur fighter")?,
+                };
+                let slot = outfit.parse::<usize>().ok().filter(|n| (1..=4).contains(n)).context("unknown Soulcalibur costume")? - 1;
+                let guest = kumite_game::soulcalibur1::guest::Guest::load(&dir, group)?;
+                let model = sc1::skin(renderer, &kumite_game::soulcalibur1::costume(&dir, group, slot)?)?;
+                Ok((Fighter::Soul1(Box::new(guest)), Body::Soul1(Box::new(model)), names[group].to_uppercase()))
+            }
             Title::Tobal2 => {
                 use kumite_game::tobal2::fight::{catalog, guest::Guest, Pick};
                 let (who, outfit) = name.split_once(':').unwrap_or((name, "1"));
@@ -152,7 +164,7 @@ pub(super) fn assets(root: &Path, title: Title) -> PathBuf {
     if !cfg!(target_arch = "wasm32") && title == Title::T3 && !kumite_fs::exists(&p.join("assets/gamedata/roster.json")) && kumite_fs::exists(&root.join("gamedata/roster.json")) {
         return root.to_owned();
     }
-    if matches!(title, Title::Br1 | Title::Br2 | Title::Br3 | Title::Tobal2 | Title::Sc2) {
+    if matches!(title, Title::Br1 | Title::Br2 | Title::Br3 | Title::Tobal2 | Title::Sc2 | Title::Sc1) {
         p
     } else {
         p.join("assets")

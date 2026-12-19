@@ -13,6 +13,7 @@ postcard.workspace = true
 image.workspace = true
 ok_vf4_converter.workspace = true
 ok_soulcalibur2_converter.workspace = true
+ok_soulcalibur_dc_converter.workspace = true
 ok_tobal2_converter.workspace = true
 libm.workspace = true
 kumite_fs.workspace = true

@@ -50,6 +50,13 @@ pub(crate) fn rosters(root: &Path, all: bool) -> (Vec<Selection>, Vec<(String, S
                     }
                 }
             }
+            Title::Sc1 => {
+                // (the costumes a fighter has: HUMAN.DAT's slots 0-3; read when a fighter loads)
+                let Ok(have) = sc1::costumes(&dir) else { continue };
+                for (group, name) in ok_soulcalibur_dc_converter::fighters::NAMES.iter().enumerate().filter(|(_, n)| !n.is_empty()) {
+                    add(name, (1..=4).filter(|&n| have.get(group).is_some_and(|h| h[n - 1])).map(|n| format!("{id}:{group}:{n}")).collect());
+                }
+            }
             Title::Tobal2 => {
                 let Ok(roster) = kumite_game::tobal2::fight::catalog(&dir) else { continue };
                 let progress = crate::save::Records::load_tobal2().tobal2.unwrap_or_default();

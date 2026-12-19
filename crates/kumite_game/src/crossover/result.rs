@@ -77,7 +77,7 @@ impl Match {
             if let Some(w) = self.state.winner {
                 let loser = 1 - w;
                 self.state.timeout_loser_frames = match &mut self.fighters[loser] {
-                    Fighter::Soul(_) | Fighter::Tobal(_) => 90,
+                    Fighter::Soul(_) | Fighter::Tobal(_) | Fighter::Soul1(_) => 90,
                     Fighter::Psx(_) => 90,
                     Fighter::BloodyRoar(b) => {
                         b.stance();
@@ -148,6 +148,10 @@ impl Match {
                 let n = v.fight.crossover_victory(&v.setup, self.state.wins[w] as usize);
                 (n.clamp(180, 600), n)
             }
+            Fighter::Soul1(b) => {
+                b.pose(origin, self.state.screen_right.cross(Vec3::Y), true);
+                (60, u32::MAX)
+            }
             Fighter::Tekken4(t) => {
                 let (frames, paired) = t.crossover_victory(&self.state.views[1 - w]);
                 if paired && let Some(target) = other.rig(0) {
@@ -203,7 +207,7 @@ impl Match {
                 (n.iter().position(|n| n.name == "bone_012"), n.iter().position(|n| n.name == "bone_001"))
             }
             Fighter::Tekken(_, t) => (Some(t.bodies[0].root), Some(t.bodies[0].chest)),
-            Fighter::Soul(_) | Fighter::Tobal(_) | Fighter::Psx(_) | Fighter::BloodyRoar(_) => (None, None),
+            Fighter::Soul(_) | Fighter::Tobal(_) | Fighter::Soul1(_) | Fighter::Psx(_) | Fighter::BloodyRoar(_) => (None, None),
         };
         let point = |slot: Option<usize>, height| slot.and_then(|s| pose.get(s)).map_or(self.state.views[seat].position + Vec3::Y * height, |m| m.w_axis.truncate());
         let floor = Vec3::Y * self.state.spawn[seat].y;
@@ -233,6 +237,7 @@ impl Match {
         match &mut self.fighters[seat] {
             Fighter::Soul(b) => b.step(Pad::default(), other, self.state.screen_right, Phase::Result),
             Fighter::Tobal(b) => b.step(Pad::default(), other, self.state.screen_right, Phase::Result),
+            Fighter::Soul1(b) => b.step(Pad::default(), other, self.state.screen_right, Phase::Result),
             Fighter::Psx(b) => b.step(Pad::default(), other, self.state.screen_right, Phase::Result),
             Fighter::BloodyRoar(b) => b.pose_step(),
             Fighter::Doa(d, _) => d.pose_step(other),

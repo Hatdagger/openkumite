@@ -7,7 +7,8 @@ use kumite_catalog::Part;
 /// Only games with a Cross-fight controller are valid in the picker,
 /// in command-line lineups or in peer selections.
 pub fn titles() -> impl Iterator<Item = Title> {
-    Title::ALL.into_iter()
+    // (Soulcalibur's fighters play only here: it is not in the launcher's list)
+    Title::ALL.into_iter().chain([Title::Sc1])
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -1,0 +1,70 @@
+//! Soulcalibur (Dreamcast, USA): a Cross-fight participant read from the player's own disc archives (the pack's
+//! `sc1/HUMAN.DAT`) through ok_soulcalibur_dc_converter.
+//!
+//! The converter gives each fighter's skeleton and motions. What each motion is for (stance, walk, guard, each
+//! attack and its live frames) is read from the pack's `sc1/moves/fNN.json`, which the per-fighter work derives
+//! from the disc; without one the fighter stands in its first motion and cannot attack. Nothing here names a
+//! fighter's moves.
+pub mod guest;
+pub mod moves;
+pub mod rig;
+
+use anyhow::{Context, Result};
+use ok_soulcalibur_dc_converter::{fighters, motion::Motion};
+use std::path::Path;
+
+/// The pack folder the disc's archives are kept in.
+pub const DIR: &str = "sc1";
+
+/// A fighter group's slot in `HUMAN.DAT` from its catalog id (`sc1:<group>`).
+pub fn group(id: &str) -> Result<usize> {
+    let g: usize = id.trim().parse().with_context(|| format!("invalid Soulcalibur fighter {id:?}"))?;
+    anyhow::ensure!(fighters::NAMES.get(g).is_some_and(|n| !n.is_empty()), "Soulcalibur fighter {g} has no costumes");
+    Ok(g)
+}
+
+/// A fighter's costume (`slot` 0-3) from the pack: its model and texture pages.
+pub fn costume(root: &Path, group: usize, slot: usize) -> Result<fighters::Costume> {
+    let human = kumite_fs::read(&root.join(DIR).join("HUMAN.DAT")).context("Missing Soulcalibur HUMAN.DAT")?;
+    costume_in(&human, group, slot)
+}
+
+fn costume_in(human: &[u8], group: usize, slot: usize) -> Result<fighters::Costume> {
+    anyhow::ensure!(slot < 4, "Soulcalibur costume {slot} out of range");
+    let entries = ok_soulcalibur_dc_converter::olnk::entries(human)?;
+    let pkg = entries.get(group * fighters::SLOTS + slot).with_context(|| format!("no Soulcalibur fighter {group} costume {slot}"))?;
+    anyhow::ensure!(!pkg.is_empty(), "Soulcalibur fighter {group} has no costume {slot}");
+    fighters::costume(pkg, group, slot)
+}
+
+/// A fighter as read from the pack: its first costume's skeleton and its motions.
+pub struct Fighter {
+    pub group: usize,
+    pub rig: rig::Rig,
+    pub motions: Vec<Motion>,
+    pub moves: moves::Moves,
+}
+
+impl Fighter {
+    pub fn load(root: &Path, group: usize) -> Result<Self> {
+        let human = kumite_fs::read(&root.join(DIR).join("HUMAN.DAT")).context("Missing Soulcalibur HUMAN.DAT")?;
+        let costume = costume_in(&human, group, 0)?;
+        let mut skipped = 0;
+        // (Edge Master and Inferno have no motion slot of their own: they borrow others' motions, which is the
+        // per-fighter work's to map; until then they stand in their rest pose)
+        let motions = fighters::motions(&human, group, &mut |_, _| skipped += 1).unwrap_or_else(|e| {
+            log::info!("Soulcalibur fighter {group}: no motions ({e:#})");
+            Vec::new()
+        });
+        if skipped > 0 {
+            log::info!("Soulcalibur fighter {group}: {skipped} motions not read");
+        }
+        let moves = moves::Moves::load(root, group, &motions)?;
+        Ok(Self { group, rig: rig::Rig::new(&costume.model), motions, moves })
+    }
+
+    /// Its motion by index in `HUMAN.DAT`'s table, if it was read.
+    pub fn motion(&self, index: usize) -> Option<&Motion> {
+        self.motions.iter().find(|m| m.index == index)
+    }
+}

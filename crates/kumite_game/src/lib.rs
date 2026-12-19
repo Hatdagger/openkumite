@@ -9,5 +9,6 @@ pub mod tekken;
 pub mod virtua_fighter {
     pub mod vf4;
 }
+pub mod soulcalibur1;
 pub mod soulcalibur2;
 pub mod tobal2;

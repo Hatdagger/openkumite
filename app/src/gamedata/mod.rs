@@ -279,6 +279,7 @@ fn part_about(p: Part) -> &'static str {
         Part::Br2 => "PlayStation, USA (SCUS-94424). Optional fighters and stages from Bloody Roar if installed.",
         Part::Br3 => "PlayStation 2, USA (SLUS-20212) or Europe (SLES-50203). Local multiplayer.",
         Part::Sc2 => "PlayStation 2, USA (SLUS-20643). Native prototype. Choose an ISO or a 7z archive of your disc.",
+        Part::Sc1 => "Dreamcast, USA (T-1401N). Its fighters join Cross-fight. Choose the disc image (.cdi or .gdi), or a 7z archive of it.",
         Part::Tobal2 => "PlayStation, Japan (SLPM-86033). Tournament, VS, Quest and multiplayer. Choose the disc CUE with its BIN beside it.",
         Part::Doa2 => "PlayStation 2, USA (SLUS-20071) or Japan (SLPS-25026).",
     }
@@ -314,7 +315,7 @@ pub fn optional(p: Part) -> &'static [(&'static str, &'static str, u64)] {
         Part::T2 => &[("endings", "ENDING MOVIES", 267_000_000), ("music", "MUSIC", 668_000_000)],
         Part::Ttt => &[("endings", "ENDINGS", 178_000_000), ("opening", "OPENING MOVIE", 89_000_000), ("movies", "ARCADE MOVIE", 30_000_000), ("music", "MUSIC", 209_000_000)],
         Part::T4 => &[("music", "MUSIC", 230_000_000), ("movies", "MOVIES", 2_000_000_000)],
-        Part::Cs | Part::Arcade | Part::Vf4 | Part::Sc2 | Part::Tobal2 | Part::Doa2 | Part::Br1 | Part::Br2 | Part::Br3 => &[],
+        Part::Cs | Part::Arcade | Part::Vf4 | Part::Sc2 | Part::Sc1 | Part::Tobal2 | Part::Doa2 | Part::Br1 | Part::Br2 | Part::Br3 => &[],
     }
 }
 
