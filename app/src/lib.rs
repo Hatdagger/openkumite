@@ -950,6 +950,8 @@ struct App {
     suspended: bool,
     /// The Game data screen asked for (its button on the title and the main menu; a browser's is the page's).
     game_data: bool,
+    /// Cross-fight Arcade's champion (`--arcade-ending`): back to the Game data screen once the ending is over.
+    ending_return: bool,
     /// What the Game data screen says when it opens (a fight that did not load).
     data_message: Option<String>,
     /// Free-camera drag: last cursor position while the left button is held.
@@ -2769,6 +2771,13 @@ impl App {
 
     /// One fixed 60 Hz logic step.
     fn step(&mut self) {
+        // Cross-fight Arcade's ending over (the staff roll done, or back on a front end): its picker again
+        if self.ending_return && self.ttt_ending.is_none() && (self.open_records.is_some() || matches!(self.screen, Some(Screen::Title { .. } | Screen::Ttt(_) | Screen::Records(_) | Screen::Menu(_))))
+        {
+            self.ending_return = false;
+            self.game_data = true;
+            return;
+        }
         let thunder = self.step_arena(self.game_paused() || self.ending_hold > 0);
         // (arena 4's thunder, 0x374D30)
         if let (Some(audio), Some(sound)) = (self.audio.as_mut(), self.sound.as_ref()) {
@@ -6116,6 +6125,33 @@ impl App {
             self.scene = None;
             self.screen = Some(Screen::Title { frame: menu::WHITE_HOLD, difficulty: menu::difficulty() });
         }
+    }
+
+    /// Cross-fight Arcade's champion `id` in the game's `costume`: Tekken Tag's ending scene then its staff roll, or
+    /// Tekken 3's ending movie then its staff roll (the arcade clear's, without its records); the title where the
+    /// game has none.
+    fn start_arcade_ending(&mut self, id: usize, costume: usize) {
+        if let Some(data) = self.roster.ttt.as_ref().and_then(|d| d.endings.clone()) {
+            match data.pick(&[(id, costume)], 0) {
+                Some((e, costume)) => self.start_ttt_ending(e, costume, true, ttt::Page::Title),
+                None => self.screen = Some(Screen::title()),
+            }
+            return;
+        }
+        self.screen = Some(match self.roster.theater.clone() {
+            Some(t) => {
+                let m =
+                    t.ending(id, costume, self.records.alternate).and_then(|p| t.params(p)).and_then(|p| movie::Movie::with(&self.assets.root, &p).map_err(|e| log::warn!("ending movie: {e:#}")).ok());
+                match m {
+                    Some(mut m) => {
+                        m.wait = menu::ENDING_BLACK;
+                        Screen::Movie(Box::new(m), menu::AfterMovie::Credits)
+                    }
+                    None => Screen::StaffRoll(Box::new(theater::StaffRoll::new(t))),
+                }
+            }
+            None => Screen::title(),
+        });
     }
 
     /// Tekken Tag's movie `file` (video/NN.avi), then `after`; where it does not load, the front end stays.
@@ -12480,6 +12516,7 @@ fn new_tekken(title: kumite_catalog::Game, root: std::path::PathBuf, args: Vec<S
         audio: None,
         suspended: false,
         game_data: false,
+        ending_return: false,
         data_message: None,
         assets,
         models,
@@ -12627,6 +12664,17 @@ fn new_tekken(title: kumite_catalog::Game, root: std::path::PathBuf, args: Vec<S
         app.screen = None;
         app.arcade_from(level.max(1) - 1, player, difficulty);
     }
+    // `--arcade-ending ID:COSTUME` (Cross-fight Arcade's champion: the roster id, the 1-based costume of its list):
+    // the fighter's arcade ending, its staff roll, then back to the Game data screen
+    if let Some(v) = arg("--arcade-ending") {
+        let (id, n) = v.split_once(':').unwrap_or((&v, "1"));
+        let id: usize = id.parse().context("--arcade-ending ID:COSTUME")?;
+        let n = n.parse::<usize>().unwrap_or(1).max(1);
+        let costume = app.roster.characters.iter().find(|c| c.id == id).and_then(|c| c.costumes.get(n - 1)).and_then(|r| app.roster.costume_of.get(r)).copied().unwrap_or(0);
+        app.screen = None;
+        app.ending_return = true;
+        app.start_arcade_ending(id, costume);
+    }
     app.hash_every = arg("--hash-log").and_then(|n| n.parse().ok());
     app.round_time = arg("--round-time").and_then(|n| n.parse().ok());
     app.rounds = arg("--rounds").and_then(|n| n.parse().ok());
@@ -12699,6 +12747,7 @@ fn new_tekken(title: kumite_catalog::Game, root: std::path::PathBuf, args: Vec<S
     if app.embu.is_none()
         && !sandbox
         && arg("--arcade").is_none()
+        && arg("--arcade-ending").is_none()
         && arg("--shot").is_none()
         && app.pending_launch.is_none()
         && arg("--online").is_none()

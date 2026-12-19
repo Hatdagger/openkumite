@@ -102,7 +102,12 @@ right **Shift** on the keyboard, and player two takes over the CPU fighter where
 wins, player one may continue from the same stage.
 
 The command line takes the same flag. For example, `openkumite --mode crossover --player t4:Paul:1 --arcade`
-is what the menu launches. The fighters' own endings are not played yet.
+is what the menu launches.
+
+After the boss, a Tekken 3, Tekken Tag or Soulcalibur II champion plays their own arcade ending from
+their game, with its staff roll or closing movie, then returns to the Arcade clear. Skipping the ending
+returns early. Fighters from the other games go straight to the clear, because OpenKumite does not
+play their endings yet. A browser also goes straight to the clear.
 
 ## Local play
 

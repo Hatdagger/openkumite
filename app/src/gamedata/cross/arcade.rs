@@ -79,6 +79,8 @@ pub struct Run {
     pub index: usize,
     pub continues: u32,
     pub state: State,
+    /// The champion's ending was handed out ([`Run::ending`]).
+    ending_shown: bool,
     /// Player two jumped into the last fight and won it.
     pub challenger_won: bool,
     /// Options carried into every fight (`--rounds N`, `--round-time N`, ...).
@@ -153,7 +155,7 @@ impl Run {
             // (no boss installed: the last opponent closes the ladder)
             last.boss = true;
         }
-        Self { player: player.into(), player_name, ladder, index: 0, continues: 0, state: State::Fighting, challenger_won: false, extra }
+        Self { player: player.into(), player_name, ladder, index: 0, continues: 0, state: State::Fighting, ending_shown: false, challenger_won: false, extra }
     }
 
     pub fn stage(&self) -> Option<&Stage> {
@@ -197,6 +199,18 @@ impl Run {
         self.args()
     }
 
+    /// Once cleared, the champion's own ending: its game and that game's command line (`--arcade-ending` with the
+    /// choice's fighter and costume), where the game plays one (Tekken 3, Tekken Tag, Soulcalibur II). Given once.
+    pub fn ending(&mut self) -> Option<(kumite_catalog::Game, Vec<String>)> {
+        if self.state != State::Cleared || self.ending_shown {
+            return None;
+        }
+        self.ending_shown = true;
+        let game = ending_game(kind(&self.player))?;
+        let (_, fighter) = self.player.split_once(':')?;
+        Some((game, ["openkumite", "--arcade-ending", fighter].map(String::from).into()))
+    }
+
     /// The picker's line while the run waits.
     pub fn prompt(&self) -> String {
         let count = self.ladder.len();
@@ -214,6 +228,20 @@ impl Run {
             (_, Some(s)) => format!("Lost to {} at stage {} of {count}. Continue?", s.name, self.index + 1),
             _ => "Arcade".into(),
         }
+    }
+}
+
+/// The games whose arcade endings play on their own (a browser: none yet, its page starts each game afresh).
+fn ending_game(kind: &str) -> Option<kumite_catalog::Game> {
+    use kumite_catalog::Game;
+    if cfg!(target_arch = "wasm32") {
+        return None;
+    }
+    match kind {
+        "t3" => Some(Game::T3),
+        "ttt" => Some(Game::Ttt),
+        "sc2" => Some(Game::Sc2),
+        _ => None,
     }
 }
 
@@ -322,6 +350,14 @@ mod tests {
         assert_eq!(run.state, State::Cleared);
         assert_eq!(run.prompt(), "Arcade clear! Akira beat all 8 opponents with 3 continues.");
         assert!(run.resume().is_none());
+        // a VF4 champion: no ending of its own yet; a Soulcalibur II one's, once
+        assert!(run.ending().is_none());
+        let mut sc2 = Run::new("sc2:taki:2", &games(), &arenas(), vec![], 1);
+        assert!(sc2.ending().is_none(), "not before the clear");
+        sc2.state = State::Cleared;
+        sc2.ending_shown = false;
+        assert_eq!(sc2.ending(), Some((Game::Sc2, vec!["openkumite".into(), "--arcade-ending".into(), "taki:2".into()])));
+        assert!(sc2.ending().is_none());
     }
 
     #[test]

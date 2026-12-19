@@ -371,6 +371,10 @@ impl Screen {
     pub(crate) fn arcade_after(&mut self, winner: Option<usize>, challenged: bool) -> Option<Vec<String>> {
         self.cross.arcade.as_mut()?.after(winner, challenged)
     }
+    /// An Arcade run just cleared: its champion's ending (the game, its command line), once.
+    pub(crate) fn arcade_ending(&mut self) -> Option<(kumite_catalog::Game, Vec<String>)> {
+        self.cross.arcade.as_mut()?.ending()
+    }
     pub(super) fn back_cross(&mut self, status: &Status) {
         if self.cross.arcade_waiting().is_some() {
             self.cross.arcade = None;
