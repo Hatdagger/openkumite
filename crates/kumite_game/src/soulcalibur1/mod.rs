@@ -118,6 +118,11 @@ mod tests {
         // where the game has Mitsurugi wear his pieces: the blade in the right hand (slot 8), the sheath on the hips (13)
         let mounts = weapon::mounts(&root, 0).context("no weapon mounts")?;
         assert_eq!(mounts.iter().map(|m| m.slot).collect::<Vec<_>>(), [Some(8), Some(13)]);
+        // and his strings: A, A and B, B
+        let m = Fighter::load(&root, 0)?;
+        for b in [1, 2] {
+            assert!(m.moves.strike(b).is_some_and(|s| moves::pick(&s.next, b).is_some()), "{:?}", m.moves.strikes);
+        }
         // (group, name, a two-button strike its standing list gives: Seung Mina B+K, Taki A+K, Voldo A+B)
         for (group, name, two) in [(1, "Seung Mina", 2 | 4), (2, "Taki", 1 | 4), (4, "Voldo", 1 | 2)] {
             let f = Fighter::load(&root, group)?;

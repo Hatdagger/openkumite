@@ -14,8 +14,8 @@ pub const SERIAL: &str = "T-1401N";
 /// tables follow the alternate-flag conditions from the game program and list multi-hit strikes' later hits; 5: the
 /// alternate flags are read from the right character records, which gives Seung Mina her A+B and A+K; 6: hitting
 /// bones are picked with the motions' own rotation order; 7: `sc1/mounts.json`, where each fighter wears its weapon
-/// pieces, from the game program).
-pub const FORMAT: i64 = 7;
+/// pieces, from the game program; 8: each strike lists the strikes a press during it chains into).
+pub const FORMAT: i64 = 8;
 /// The disc's files the pack keeps (`CINIT.DAT`: the shared motion bank, motion numbers 4096 and up).
 pub const FILES: [&str; 3] = ["HUMAN.DAT", "STAGE.DAT", "CINIT.DAT"];
 /// The disc's files the pack keeps when they are there, not needed to play (`KENDING.DAT`: the arcade endings'

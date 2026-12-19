@@ -54,6 +54,12 @@ pub struct Guest {
     pub picks: Vec<usize>,
     /// whether the next round needs a new lender (it has fought since the last draw)
     due: bool,
+    /// the strings followed from the strike that started this one (indexes into each strike's `next`)
+    pub chain: Vec<usize>,
+    /// a string's next strike, pressed during this one: it starts when this one's last hit is over
+    pub queued: Option<usize>,
+    /// the buttons held last step (a string takes fresh presses only)
+    pub held: u8,
 }
 
 impl Guest {
@@ -78,6 +84,9 @@ impl Guest {
             connected: false,
             previous: Vec::new(),
             tick: 0,
+            chain: Vec::new(),
+            queued: None,
+            held: 0,
             lenders,
             picks: Vec::new(),
             due: true,
@@ -130,6 +139,10 @@ impl Guest {
         if self.motion != motion || state != self.state {
             self.frame = 0;
         }
+        if !matches!(state, State::Strike(_)) {
+            self.chain.clear();
+            self.queued = None;
+        }
         self.motion = motion;
         self.state = state;
         self.connected = false;
@@ -176,7 +189,7 @@ impl Guest {
     }
     fn strike(&self) -> Option<&Strike> {
         match self.state {
-            State::Strike(i) => self.fighter.moves.strikes.get(i),
+            State::Strike(i) => self.chain.iter().try_fold(self.fighter.moves.strikes.get(i)?, |s, &k| s.next.get(k)),
             _ => None,
         }
     }
@@ -201,6 +214,27 @@ impl Guest {
         if self.strike().is_some_and(|s| s.hits().skip(1).any(|h| h.live[0] == self.frame)) {
             self.connected = false;
         }
+        let pressed = pad.buttons & !self.held & 0b0111;
+        self.held = pad.buttons;
+        // a string: a fresh press during a strike picks its follow-up, which starts once this strike's hits are over
+        let string = self.strike().map(|s| {
+            let pick = (pressed != 0).then(|| super::moves::pick(&s.next, pressed)).flatten().and_then(|n| s.next.iter().position(|x| x == n));
+            (pick, s.hits().map(|h| h.live[1]).max().unwrap_or(0), s.next.iter().map(|n| n.motion).collect::<Vec<_>>())
+        });
+        if let Some((pick, over, motions)) = string {
+            if pick.is_some() {
+                self.queued = pick;
+            }
+            if let Some(k) = self.queued.filter(|_| self.frame > over && self.health > 0) {
+                let motion = motions[k];
+                self.queued = None;
+                self.chain.push(k);
+                self.motion = motion;
+                self.frame = 0;
+                self.connected = false;
+                return;
+            }
+        }
         let done = self.frame >= self.frames();
         match self.state {
             State::Strike(_) | State::Hit(_) if !done => {
@@ -224,6 +258,8 @@ impl Guest {
         let away = if to.dot(right) >= 0. { pad.left } else { pad.right };
         let buttons = pad.buttons;
         if let Some(i) = moves.strike(buttons & 0b0111).and_then(|s| moves.strikes.iter().position(|x| x == s)) {
+            self.chain.clear();
+            self.queued = None;
             self.play(moves.strikes[i].motion, State::Strike(i));
         } else if buttons & super::moves::GUARD != 0 {
             self.play(moves.guard.unwrap_or(moves.stance), State::Guard);
