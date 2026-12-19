@@ -41,7 +41,7 @@ kumite_packs = { path = "crates/kumite_packs" }
 ok_vf4_converter = { git = "https://github.com/openkumite/ok_vf4_converter", rev = "8ef28f7830bd010a96452c1d5f06fc62dabc32ff" }
 ok_soulcalibur2_converter = { git = "https://github.com/openkumite/ok_soulcalibur2_converter", rev = "ab727fe883df82b34cdee41993fe4f6596ed9552", default-features = false }
 ok_tobal2_converter = { git = "https://github.com/openkumite/ok_tobal2_converter", rev = "faa143570c96b5003357228fa7af6e25c5db1c06", default-features = false }
-ok_soulcalibur_dc_converter = { git = "https://github.com/Hatdagger/ok_soulcalibur_dc_converter", rev = "37e354b666311f92a4200d3a3380951441e192ee", default-features = false }
+ok_soulcalibur_dc_converter = { git = "https://github.com/Hatdagger/ok_soulcalibur_dc_converter", rev = "05050b406a6e3783db39c7dacd83fd9be523da0c", default-features = false }
 anyhow = "1"
 log = "0.4"
 env_logger = "0.11"
