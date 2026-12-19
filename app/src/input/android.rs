@@ -51,6 +51,8 @@ pub struct Gamepads {
     tapped: [Pad; PORTS],
     /// The sidestep buttons, per player.
     steps: [Step; PORTS],
+    /// The player each pad plays (Versus's side select).
+    pub(crate) seats: super::Seats,
 }
 
 impl Gamepads {
@@ -59,7 +61,7 @@ impl Gamepads {
         let settings = std::fs::read_to_string(touch_file()).map(|t| Settings::from_json(&t)).unwrap_or_default();
         let mut touch = TouchPad::default();
         touch.settings = settings;
-        Self { pads: Vec::new(), touch, pressed: Vec::new(), tapped: [Pad::default(); PORTS], steps: [Step::default(); PORTS] }
+        Self { pads: Vec::new(), touch, pressed: Vec::new(), tapped: [Pad::default(); PORTS], steps: [Step::default(); PORTS], seats: Default::default() }
     }
 
     /// The touch controls' settings saved on this device (the app's internal folder).
@@ -139,7 +141,7 @@ impl Gamepads {
             .filter(|&(p, _)| p < PORTS)
             .map(|(p, b)| {
                 self.tapped[p] = merge(self.tapped[p], controls.pad(p).pad(std::iter::once(b), (0.0, 0.0)).0);
-                (p, b, raw_menu_key(b))
+                (self.seats.player(p), b, raw_menu_key(b))
             })
             .collect()
     }
@@ -150,7 +152,7 @@ impl Gamepads {
 
     /// Each player's gamepad: the buttons held now (None: no pad).
     pub fn held(&self) -> [Option<Vec<PadButton>>; PORTS] {
-        std::array::from_fn(|p| self.pads.get(p).map(|(_, h)| h.clone()))
+        self.seats.by_player(std::array::from_fn(|p| self.pads.get(p).map(|(_, h)| h.clone())))
     }
 
     /// Current pad of each player who has a gamepad, up to four (taps since the last call included).
@@ -161,7 +163,7 @@ impl Gamepads {
             out[player] = Some(self.steps[player].apply(merge(state, self.tapped[player]), steps));
         }
         self.tapped = [Pad::default(); PORTS];
-        out
+        self.seats.by_player(out)
     }
 }
 

@@ -49,6 +49,8 @@ pub struct Gamepads {
     steps: [Step; PORTS],
     /// Rumble: each player's motors as last set (large, small), and when they were last sent.
     rumble: [(u8, f32, Option<web_time::Instant>); PORTS],
+    /// The player each pad plays (Versus's side select).
+    pub(crate) seats: super::Seats,
 }
 
 /// While a level lasts it is sent again this often (each effect plays a little longer, so it never gaps).
@@ -106,7 +108,15 @@ pub fn show_target(on: bool) {
 
 impl Gamepads {
     pub fn new() -> Self {
-        Self { hats: Default::default(), order: Vec::new(), last: Default::default(), tapped: [Pad::default(); PORTS], steps: [Step::default(); PORTS], rumble: [(0, 0.0, None); PORTS] }
+        Self {
+            hats: Default::default(),
+            order: Vec::new(),
+            last: Default::default(),
+            tapped: [Pad::default(); PORTS],
+            steps: [Step::default(); PORTS],
+            rumble: [(0, 0.0, None); PORTS],
+            seats: Default::default(),
+        }
     }
 
     /// The buttons pressed since the last poll (player, button, its menu key); taps latched for the next step.
@@ -136,7 +146,7 @@ impl Gamepads {
             for &b in &state.held {
                 if !self.last[player].held.contains(&b) {
                     let layout = controls.pad(player);
-                    out.push((player, b, raw_menu_key(b)));
+                    out.push((self.seats.player(player), b, raw_menu_key(b)));
                     self.tapped[player] = merge(self.tapped[player], layout.pad(std::iter::once(b), (0.0, 0.0)).0);
                 }
             }
@@ -149,6 +159,7 @@ impl Gamepads {
     /// through the pad's `vibrationActuator` ("dual-rumble": the strong and the weak motor).
     pub fn rumble(&mut self, p: usize, large: u8, small: f32) {
         use js_sys::{Function, Object, Reflect};
+        let p = self.seats.raw(p);
         let Some(&index) = self.order.get(p) else { return };
         let r = &mut self.rumble[p];
         let on = large > 0 || small > 0.0;
@@ -206,7 +217,7 @@ impl Gamepads {
     /// Each player's gamepad: the buttons held as last read (None: no pad).
     pub fn held(&self) -> [Option<Vec<PadButton>>; PORTS] {
         let now = read(&mut self.hats.borrow_mut());
-        std::array::from_fn(|p| self.order.get(p).and_then(|i| now.iter().find(|(x, _)| x == i)).map(|(_, s)| s.held.clone()))
+        self.seats.by_player(std::array::from_fn(|p| self.order.get(p).and_then(|i| now.iter().find(|(x, _)| x == i)).map(|(_, s)| s.held.clone())))
     }
 
     /// Current pad of each player who has a gamepad, up to four (taps since the last call included).
@@ -220,6 +231,6 @@ impl Gamepads {
             }
         }
         self.tapped = [Pad::default(); PORTS];
-        out
+        self.seats.by_player(out)
     }
 }
