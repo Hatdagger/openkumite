@@ -40,6 +40,8 @@ pub enum CrossStyle {
     Br2,
     /// Tekken Tag's own bar, plate and lamps.
     Ttt,
+    /// Soulcalibur's (Dreamcast) bar piece and name lettering.
+    Sc1,
 }
 
 /// Cross-fight: the style of each side's bar, name and round marks and of
@@ -64,16 +66,18 @@ impl CrossStyles {
             Title::Doa2 => Some(CrossStyle::Doa2),
             Title::Vf4 => Some(CrossStyle::Vf4),
             Title::Br2 => Some(CrossStyle::Br2),
+            Title::Sc1 => Some(CrossStyle::Sc1),
             _ => None,
         };
-        Self { sides: fighters.map(style), centre: style(arena), calls: [None; 2] }
+        // (Soulcalibur's timer is not read from its disc: its arenas keep the shared one)
+        Self { sides: fighters.map(style), centre: style(arena).filter(|&s| s != CrossStyle::Sc1), calls: [None; 2] }
     }
 
     /// The style drawn for a part: its own where the art is loaded, else the
     /// match's shared one (BR3's bars whenever they are loaded).
     /// A part another drawer paints: this HUD leaves it out.
     pub fn external(own: Option<CrossStyle>) -> bool {
-        matches!(own, Some(CrossStyle::Doa2 | CrossStyle::Vf4 | CrossStyle::Br2 | CrossStyle::Ttt))
+        matches!(own, Some(CrossStyle::Doa2 | CrossStyle::Vf4 | CrossStyle::Br2 | CrossStyle::Ttt | CrossStyle::Sc1))
     }
 
     pub fn pick(own: Option<CrossStyle>, br3: bool) -> CrossStyle {
@@ -117,6 +121,14 @@ mod cross_tests {
         let s = CrossStyles::of([Title::Doa2, Title::Vf4], Title::Doa2);
         assert!(s.sides.iter().all(|&p| CrossStyles::external(p)) && CrossStyles::external(s.centre));
         assert!(!CrossStyles::external(None) && !CrossStyles::external(Some(CrossStyle::Br3)));
+    }
+
+    #[test]
+    fn soulcalibur_sides_are_its_own_but_its_arena_keeps_the_shared_timer() {
+        let s = CrossStyles::of([Title::Sc1, Title::T3], Title::Sc1);
+        assert_eq!(s.sides, [Some(CrossStyle::Sc1), Some(CrossStyle::Tekken3)]);
+        assert_eq!(s.centre, None);
+        assert!(CrossStyles::external(s.sides[0]));
     }
 }
 

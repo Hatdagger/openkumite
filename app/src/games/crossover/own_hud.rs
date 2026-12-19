@@ -131,6 +131,8 @@ pub(super) struct OwnHud {
     /// Bloody Roar 2's halves and their painter.
     br2: RefCell<[br2_hud::CrossSide; 2]>,
     prims: PrimPainter,
+    /// Soulcalibur's (Dreamcast) name page.
+    sc1: Option<Sc1Page>,
     /// The rounds each side had won when this round started (the newest blinks).
     wins_at_start: [u32; 2],
     frame: u32,
@@ -150,11 +152,13 @@ impl OwnHud {
         let doa2 = wants(CrossStyle::Doa2).then(|| doa2hud::Hud::load(&load::assets(root, Title::Doa2), own.doa2_chr.map(|c| c.unwrap_or(0)))).flatten();
         let vf4 = wants(CrossStyle::Vf4).then(|| vf4hud::Hud::load(&load::assets(root, Title::Vf4), own.vf4_char.map(|c| c.unwrap_or(0)), false)).flatten();
         let ttt = wants(CrossStyle::Ttt).then(|| tag_art(ctx, root)).flatten();
+        let sc1 = wants(CrossStyle::Sc1).then(|| Sc1Page::load(ctx, root)).flatten();
         let loaded = |s: Option<CrossStyle>| match s {
             // (without Tag's own pictures: Tekken 3's, as before)
             Some(CrossStyle::Ttt) if ttt.is_none() => Some(CrossStyle::Tekken3),
             Some(CrossStyle::Doa2) if doa2.is_none() => None,
             Some(CrossStyle::Vf4) if vf4.is_none() => None,
+            Some(CrossStyle::Sc1) if sc1.is_none() => None,
             // (the HUD pages come with a Bloody Roar 2 fighter's data)
             Some(CrossStyle::Br2) if !own.br2_vram => None,
             s => s,
@@ -165,7 +169,7 @@ impl OwnHud {
             s => s,
         };
         own.styles = CrossStyles { sides: own.styles.sides.map(loaded), centre: loaded(own.styles.centre), calls: own.styles.calls.map(call) };
-        Self { styles: own.styles, doa2: doa2.map(RefCell::new), vf4: vf4.map(RefCell::new), ttt, ..Default::default() }
+        Self { styles: own.styles, doa2: doa2.map(RefCell::new), vf4: vf4.map(RefCell::new), ttt, sc1, ..Default::default() }
     }
 
     pub fn step(&mut self, g: &Match) {
@@ -218,12 +222,82 @@ impl OwnHud {
                 crate::ttt::cross_timer(&painter, &v, art, d, (g.clock <= 100 * 60).then(|| g.clock / 60));
             }
         }
+        if let Some(page) = &self.sc1 {
+            let painter = ctx.layer_painter(egui::LayerId::background()).with_clip_rect(crate::hud::play_area(ctx));
+            for i in (0..2).filter(|&i| s.sides[i] == Some(CrossStyle::Sc1)) {
+                let Fighter::Soul1(f) = &g.fighters[i] else { continue };
+                let newest = g.wins[i] != self.wins_at_start[i] && self.frame & 8 != 0;
+                page.side(&painter, crate::hud::play_area(ctx), i, f.fighter.group, [g.views[i].health as f32 / 10000., self.red[i].red / 10000.], (g.wins[i], g.rounds, newest));
+            }
+        }
         if s.sides.contains(&Some(CrossStyle::Br2)) || s.centre == Some(CrossStyle::Br2) {
             self.draw_br2(ctx, g);
         }
         if let Some(hud) = &self.vf4 {
             let sides = [0, 1].map(|i| s.sides[i] == Some(CrossStyle::Vf4));
             hud.borrow_mut().draw_cross(ctx, sides, s.centre == Some(CrossStyle::Vf4), g.views.each_ref().map(|v| v.health), g.wins, g.rounds, g.clock.min(99 * 60 + 59));
+        }
+    }
+}
+
+/// Soulcalibur's (Dreamcast) in-fight name page from the pack's CINIT.DAT: each fighter's name lettering and the
+/// rounded bar piece. The game draws its bars' frames with untextured polygons, which are not read from the disc:
+/// this builds the half from the bar piece (gold over a dark track, the red trail behind) at the top of the screen.
+struct Sc1Page {
+    tex: egui::TextureHandle,
+    names: HashMap<usize, [usize; 4]>,
+    bar: [usize; 4],
+}
+
+impl Sc1Page {
+    fn load(ctx: &egui::Context, root: &Path) -> Option<Self> {
+        use kumite_game::soulcalibur1::common;
+        let page = common::cinit(&load::assets(root, Title::Sc1)).and_then(|d| common::name_page(&d)).map_err(|e| log::warn!("Soulcalibur HUD: {e:#}")).ok()?;
+        let bar = common::bar_box(&page)?;
+        let names = (0..ok_soulcalibur_dc_converter::fighters::NAMES.len()).filter_map(|g| Some((g, common::name_box(&page, g)?))).collect();
+        let image = egui::ColorImage::from_rgba_unmultiplied([common::PAGE; 2], &page);
+        Some(Self { tex: ctx.load_texture("sc1_names", image, egui::TextureOptions::LINEAR), names, bar })
+    }
+
+    fn uv([x0, y0, x1, y1]: [usize; 4]) -> egui::Rect {
+        let p = kumite_game::soulcalibur1::common::PAGE as f32;
+        egui::Rect::from_min_max(egui::pos2(x0 as f32 / p, y0 as f32 / p), egui::pos2(x1 as f32 / p, y1 as f32 / p))
+    }
+
+    /// Side `i`'s half on a 640 x 480 screen fitted to `area`: bar `[health, red trail]` (0-1) from the outer edge,
+    /// the name under it on the outer side, a mark per round to win under its inner end.
+    fn side(&self, painter: &egui::Painter, area: egui::Rect, i: usize, group: usize, [health, red]: [f32; 2], (wins, rounds, newest): (u32, u32, bool)) {
+        use egui::{pos2, Color32, Rect};
+        let k = area.height() / 480.;
+        let x = |lx: f32| area.center().x + (if i == 0 { lx - 320. } else { 320. - lx }) * k;
+        let span = |l0: f32, l1: f32, y0: f32, y1: f32| {
+            let (a, b) = (x(l0), x(l1));
+            Rect::from_min_max(pos2(a.min(b), area.top() + y0 * k), pos2(a.max(b), area.top() + y1 * k))
+        };
+        let bar = Self::uv(self.bar);
+        let piece = |r: Rect, tint: Color32| painter.image(self.tex.id(), r, bar, tint);
+        let (outer, inner, top, bottom) = (40., 290., 36., 46.);
+        let len = inner - outer;
+        // track, red trail, health: each the bar piece tinted, the inner end cut back as health falls
+        painter.rect_filled(span(outer - 3., inner + 3., top - 3., bottom + 3.), 4. * k, Color32::from_black_alpha(150));
+        piece(span(outer, inner, top, bottom), Color32::from_rgb(70, 60, 50));
+        let red = red.clamp(0., 1.).max(health);
+        if red > 0. {
+            piece(span(outer, outer + len * red, top, bottom), Color32::from_rgb(220, 40, 30));
+        }
+        if health > 0. {
+            let low = health < 0.25;
+            piece(span(outer, outer + len * health.clamp(0., 1.), top, bottom), if low { Color32::from_rgb(255, 120, 40) } else { Color32::from_rgb(255, 210, 60) });
+        }
+        if let Some(&n) = self.names.get(&group) {
+            let h = 18.;
+            let w = h * (n[2] - n[0]) as f32 / (n[3] - n[1]).max(1) as f32;
+            painter.image(self.tex.id(), span(outer, outer + w, bottom + 5., bottom + 5. + h), Self::uv(n), Color32::WHITE);
+        }
+        for r in 0..rounds.min(5) {
+            let won = r < wins && !(newest && r + 1 == wins);
+            let at = inner - 14. - 18. * r as f32;
+            piece(span(at, at + 14., bottom + 7., bottom + 15.), if won { Color32::from_rgb(255, 210, 60) } else { Color32::from_rgb(70, 60, 50) });
         }
     }
 }
