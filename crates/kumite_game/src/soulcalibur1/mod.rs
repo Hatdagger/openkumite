@@ -313,4 +313,40 @@ mod tests {
         Ok(())
     }
 
+    /// Kilik (group 11, KILIK in the voice-test list, 5' 6" in his Museum profile) from your own disc:
+    /// `OK_SC1_DISC=/path/disc.cdi cargo test -p kumite_game -- --ignored`. All six presses are strikes from his
+    /// standing list: A, B, K and his own A+B (mot_Std_AB, the first hit of a five-hit rod flurry), B+K (mot_Std_BK,
+    /// a slow 50-damage overhead) and A+K (mot_Std_AK, the first of two hits). His walks use the first motion
+    /// packing, so they are read with or without the walks change.
+    #[test]
+    #[ignore]
+    fn kilik_attacks_from_a_converted_pack() -> Result<()> {
+        let Some(disc) = std::env::var_os("OK_SC1_DISC") else {
+            return Ok(());
+        };
+        let root = std::env::temp_dir().join("ok_sc1_pack_test_f11");
+        let disc = ok_converter_common::disc::Disc::open_path(Path::new(&disc))?;
+        kumite_packs::soulcalibur1::convert(&disc, &ok_converter_common::io::StdFs(root.clone()), &|_| ())?;
+        let f = Fighter::load(&root, 11)?;
+        assert!(f.moves.known && f.moves.guard.is_some() && f.moves.hit.is_some() && f.moves.down.is_some(), "{:?}", f.moves);
+        assert!(f.moves.walk_forward.is_some() && f.moves.walk_back.is_some(), "{:?}", f.moves);
+        for b in ["a", "b", "k", "a+b", "b+k", "a+k"] {
+            let s = f.moves.strikes.iter().find(|s| s.buttons == b).with_context(|| format!("no {b} strike"))?;
+            assert!(f.motion(s.motion).is_some_and(|m| s.live[0] <= s.live[1] && s.live[1] < m.frames.len() as u32), "{s:?}");
+            assert!(s.damage > 0 && [6, 10, 14, 17].contains(&s.bone), "{s:?}");
+        }
+        assert_eq!(f.moves.strikes.len(), 6, "{:?}", f.moves.strikes);
+        // the kick hits with a foot, every other strike with the rod in a hand
+        for s in &f.moves.strikes {
+            assert_eq!([14, 17].contains(&s.bone), s.buttons == "k", "{s:?}");
+        }
+        for m in &f.motions {
+            assert!(m.frames.iter().all(|x| x.root.iter().all(|v| v.abs() < 8.)), "motion {} wanders off", m.index);
+        }
+        let w = guest::Guest::load(&root, 11)?.matrices();
+        let y = |b: usize| w[b].w_axis.y;
+        println!("Kilik pose {:.1} cm", (y(2) - (y(14) + y(17)) / 2.) * 100.);
+        Ok(())
+    }
+
 }
