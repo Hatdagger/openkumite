@@ -8490,20 +8490,22 @@ impl App {
         if let (Some(v), true) =
             (self.vfx.as_ref(), self.fight.is_some() || self.embu.is_some() || self.tag.is_some() || self.bowl.is_some() || self.ttt_ending.as_ref().is_some_and(|e| e.scene.is_some()))
         {
+            // (the arena's effect sheet's size: the quads' texture coordinates keep half a texel inside their cells)
+            let scene_texels = self.scene.as_ref().and_then(|s| s.effects.as_deref()).map_or((1, 1), kumite_render::Texture::size);
             // (Tekken Tag's dust: blended at its texture's alpha, as the arenas' soft particles)
             let (atlas, mut others): (Vec<_>, Vec<_>) = v.sprites().into_iter().partition(|s| s.sheet == 0);
             let arena_grid = if let Some(fx) = self.embu.as_ref().and_then(|run| run.tag_stage.as_ref()).and_then(|stage| stage.effects.as_deref()) {
                 if !atlas.is_empty() {
                     let (mut half, mut add, mut alpha) = (Vec::new(), Vec::new(), Vec::new());
-                    effect_quads(&atlas, v.atlas(), &cam, &mut half, &mut add, &mut alpha);
+                    effect_quads(&atlas, v.atlas(), fx.moves.size(), &cam, &mut half, &mut add, &mut alpha);
                     alpha.extend(half);
                     sheets.push((fx.moves.clone(), alpha, add, Vec::new()));
                 }
                 let grid = fx.arena.atlas();
-                effect_quads(&fx.arena.sprites(), grid, &cam, &mut p_alpha, &mut p_add, &mut soft_alpha);
+                effect_quads(&fx.arena.sprites(), grid, scene_texels, &cam, &mut p_alpha, &mut p_add, &mut soft_alpha);
                 grid
             } else {
-                effect_quads(&atlas, v.atlas(), &cam, &mut p_alpha, &mut p_add, &mut soft_alpha);
+                effect_quads(&atlas, v.atlas(), scene_texels, &cam, &mut p_alpha, &mut p_add, &mut soft_alpha);
                 v.atlas()
             };
             // (Tekken Tag's characters' own sheets, filtered as the PS2 does; Tekken 2's sparks' as the PS1's cells)
@@ -8520,9 +8522,9 @@ impl App {
                 let group: Vec<_> = others.iter().filter(|s| s.sheet == id).copied().collect();
                 // (Tekken 3's half-blended gas on Tekken 3's sheet: at its colour's alpha, a half)
                 let mut half = Vec::new();
-                effect_quads(&group, (*cols, *rows), &cam, &mut half, &mut b, &mut a);
+                effect_quads(&group, (*cols, *rows), t.size(), &cam, &mut half, &mut b, &mut a);
                 a.extend(half);
-                ribbon_quads(v.ribbons.iter().filter(|b| b.sheet == id), (*cols, *rows), &cam, &mut b);
+                ribbon_quads(v.ribbons.iter().filter(|b| b.sheet == id), (*cols, *rows), t.size(), &cam, &mut b);
                 sheets.push((t, a, b, Vec::new()));
             }
             // (the arena's weather where its stage is drawn)
@@ -8543,7 +8545,7 @@ impl App {
                 let mut behind: Vec<_> = moved.filter(|s| (s.pos - cam.eye).dot(forward) >= far).collect();
                 // (the snow: its own VU1 program, in front of the fighters too)
                 behind.extend(w.snow(cam.eye, forward));
-                effect_quads(&behind, arena_grid, &cam, &mut soft_alpha, &mut soft_add, &mut Vec::new());
+                effect_quads(&behind, arena_grid, scene_texels, &cam, &mut soft_alpha, &mut soft_add, &mut Vec::new());
             }
         }
         // Tekken 4's hits, guards and the moves' sparks ([`kumite_game::tekken::t4::fx`])
@@ -8568,9 +8570,9 @@ impl App {
                     under.push((texture.clone(), quads));
                     mist_quads(&before, grid, &cam, &mut alpha);
                 }
-                effect_quads(&sprites, grid, &cam, &mut Vec::new(), &mut add, &mut alpha);
+                effect_quads(&sprites, grid, texture.size(), &cam, &mut Vec::new(), &mut add, &mut alpha);
                 let mut sub = Vec::new();
-                effect_quads(&taken, grid, &cam, &mut Vec::new(), &mut sub, &mut Vec::new());
+                effect_quads(&taken, grid, texture.size(), &cam, &mut Vec::new(), &mut sub, &mut Vec::new());
                 sheets.push((texture.clone(), alpha, add, sub));
             }
         }
@@ -10256,8 +10258,28 @@ fn sky_backdrop(cam: &Camera, scene: &Scene) -> Vec<(Arc<kumite_render::Texture>
     out
 }
 
+/// A sheet cell's texture coordinates (u0, u1, v0, v1), half a texel in from its edges: at the edges a smooth (or
+/// mipmapped) filter would otherwise blend in the next cell's texels, or wrap round to the sheet's far side, and draw
+/// lines along the sprite's sides (most plainly on the large knockdown dust).
+fn cell_uv(cell: u32, (cols, rows): (u32, u32), (w, h): (u32, u32)) -> [f32; 4] {
+    let (cols, rows) = (cols.max(1), rows.max(1));
+    let (cw, ch) = (1.0 / cols as f32, 1.0 / rows as f32);
+    let (u0, v0) = ((cell % cols) as f32 * cw, (cell / cols) as f32 * ch);
+    // (never past the cell's middle: a cell narrower than a texel samples its centre)
+    let (du, dv) = ((0.5 / w.max(1) as f32).min(cw * 0.5), (0.5 / h.max(1) as f32).min(ch * 0.5));
+    [u0 + du, u0 + cw - du, v0 + dv, v0 + ch - dv]
+}
+
 /// Effect sprites as triangles: camera-facing quads, or quads flat on the floor (turned by their angle).
-fn effect_quads(sprites: &[tekken::vfx::Sprite], (cols, rows): (u32, u32), cam: &Camera, alpha: &mut Vec<StaticVertex>, add: &mut Vec<StaticVertex>, blend: &mut Vec<StaticVertex>) {
+fn effect_quads(
+    sprites: &[tekken::vfx::Sprite],
+    (cols, rows): (u32, u32),
+    texels: (u32, u32),
+    cam: &Camera,
+    alpha: &mut Vec<StaticVertex>,
+    add: &mut Vec<StaticVertex>,
+    blend: &mut Vec<StaticVertex>,
+) {
     use kumite_game::tekken::vfx::Blend;
     let forward = (cam.target - cam.eye).normalize_or_zero();
     let right = forward.cross(glam::Vec3::Y).normalize_or_zero();
@@ -10271,9 +10293,7 @@ fn effect_quads(sprites: &[tekken::vfx::Sprite], (cols, rows): (u32, u32), cam: 
         let k = if depth > s.nearer + 0.1 { (depth - s.nearer) / depth } else { 1.0 };
         let pos = cam.eye + (s.pos - cam.eye) * k;
         let h = s.size * 0.5 * k;
-        let (cx, cy) = ((s.cell % cols) as f32, (s.cell / cols) as f32);
-        let (mut u0, v0) = (cx / cols as f32, cy / rows as f32);
-        let (mut u1, v1) = (u0 + 1.0 / cols as f32, v0 + 1.0 / rows as f32);
+        let [mut u0, mut u1, v0, v1] = cell_uv(s.cell, (cols, rows), texels);
         if s.mirror {
             std::mem::swap(&mut u0, &mut u1);
         }
@@ -10318,12 +10338,11 @@ fn mist_quads(sprites: &[tekken::t4::fx::MistSprite], (cols, rows): (u32, u32), 
 }
 
 /// Strips along segments (Devil's beam), as wide across the picture as their half width each side, added.
-fn ribbon_quads<'a>(ribbons: impl Iterator<Item = &'a tekken::vfx::Ribbon>, (cols, rows): (u32, u32), cam: &Camera, add: &mut Vec<StaticVertex>) {
+fn ribbon_quads<'a>(ribbons: impl Iterator<Item = &'a tekken::vfx::Ribbon>, grid: (u32, u32), texels: (u32, u32), cam: &Camera, add: &mut Vec<StaticVertex>) {
     for b in ribbons {
         // across the segment as the eye sees it
         let side = (b.to - b.from).cross(cam.eye - (b.from + b.to) * 0.5).normalize_or_zero() * b.half;
-        let (u0, v0) = ((b.cell % cols) as f32 / cols as f32, (b.cell / cols) as f32 / rows as f32);
-        let (u1, v1) = (u0 + 1.0 / cols as f32, v0 + 1.0 / rows as f32);
+        let [u0, u1, v0, v1] = cell_uv(b.cell, grid, texels);
         let corner = |p: glam::Vec3, u: f32, v: f32| StaticVertex { pos: p.to_array(), uv: [u, v], color: [b.level, b.level, b.level, 1.0], cell: [0.0; 4], normal: [0.0; 4] };
         let q = [corner(b.from - side, u0, v0), corner(b.to - side, u1, v0), corner(b.from + side, u0, v1), corner(b.to + side, u1, v1)];
         add.extend([q[0], q[2], q[1], q[1], q[2], q[3]]);
@@ -12731,6 +12750,19 @@ fn run(game: kumite_catalog::Game, data: std::path::PathBuf, root: std::path::Pa
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn effect_cells_keep_half_a_texel_inside() {
+        // a 4 x 2 sheet of 32-texel cells: cell 5 is column 1, row 1
+        let [u0, u1, v0, v1] = super::cell_uv(5, (4, 2), (128, 64));
+        let e = 1e-6;
+        assert!((u0 - (32.5 / 128.0)).abs() < e && (u1 - (63.5 / 128.0)).abs() < e);
+        assert!((v0 - (32.5 / 64.0)).abs() < e && (v1 - (63.5 / 64.0)).abs() < e);
+        // the first column never reaches u = 0 (where a repeating sampler wraps to the sheet's far side)
+        assert!(super::cell_uv(0, (4, 2), (128, 64))[0] > 0.0);
+        // a placeholder texel: its centre
+        assert_eq!(super::cell_uv(0, (1, 1), (1, 1)), [0.5, 0.5, 0.5, 0.5]);
+    }
     #[test]
     fn t4_force_keeps_out_of_order_controllers_on_their_own_seats() {
         use super::t4_force_join_order;

@@ -465,6 +465,12 @@ impl Texture {
             _ => &self.bind_group_filtered,
         }
     }
+
+    /// Its size in texels (width, height).
+    pub fn size(&self) -> (u32, u32) {
+        let s = self.texture.size();
+        (s.width, s.height)
+    }
 }
 
 /// How frames are drawn (the OPTION menu's GRAPHICS, or the command line).

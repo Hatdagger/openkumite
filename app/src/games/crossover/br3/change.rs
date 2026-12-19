@@ -122,7 +122,7 @@ impl Change {
                 });
             }
             let mut vertices = vec![];
-            super::super::effect_quads(&arcs, (4, 2), cam, &mut vec![], &mut vec![], &mut vertices);
+            super::super::effect_quads(&arcs, (4, 2), self.arcs.size(), cam, &mut vec![], &mut vec![], &mut vertices);
             sheets.push((self.arcs.clone(), vertices, vec![], vec![]));
         }
     }
