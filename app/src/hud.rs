@@ -48,6 +48,9 @@ pub enum CrossStyle {
 pub struct CrossStyles {
     pub sides: [Option<CrossStyle>; 2],
     pub centre: Option<CrossStyle>,
+    /// The game drawing the round calls (ROUND, READY, FIGHT) and the results (K.O., TIME UP, DRAW) when it is
+    /// not this HUD's: the announcer's.
+    pub calls: [Option<CrossStyle>; 2],
 }
 
 impl CrossStyles {
@@ -63,7 +66,7 @@ impl CrossStyles {
             Title::Br2 => Some(CrossStyle::Br2),
             _ => None,
         };
-        Self { sides: fighters.map(style), centre: style(arena) }
+        Self { sides: fighters.map(style), centre: style(arena), calls: [None; 2] }
     }
 
     /// The style drawn for a part: its own where the art is loaded, else the
@@ -626,7 +629,11 @@ impl Hud {
             return;
         }
         let painter = overlay;
+        let [own_calls, own_results] = self.cross.calls.map(|c| c.is_some());
         match game.phase {
+            Phase::Ready | Phase::Fight if own_calls => {}
+            Phase::Ko if own_results => {}
+            Phase::Result | Phase::Over if own_results && game.winner.is_none() => {}
             Phase::Ready if game.phase_frame < 30 => {
                 if game.wins.iter().all(|&w| w + 1 >= game.rounds) {
                     d.final_round.draw(&painter, &v, art);

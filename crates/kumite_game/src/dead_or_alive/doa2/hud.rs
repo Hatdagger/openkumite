@@ -668,6 +668,27 @@ pub fn cross_timer(frames: Option<u32>) -> Vec<Sprite> {
     vec![at(227 + s / 10 % 10, 276.0, 20.0), at(227 + s % 10, 304.0, 20.0), at(237 + h / 10 % 10, 332.0, 32.0), at(237 + h % 10, 348.0, 32.0), at(247, 332.0, 24.0), at(248, 356.0, 24.0)]
 }
 
+/// Cross-fight: message `msg` ([64E4F1]'s codes: 4 GET READY, 0x14 FIGHT !!, 5 K.O., 0xE GREAT, 7 TIME UP, 0xC DOUBLE
+/// K.O., 0xB DRAW) at full size as 0x24D760 draws it, `w` the sprites' widths (1/16 pixels).
+pub fn cross_message(msg: u8, w: &dyn Fn(u16) -> i32) -> Vec<Sprite> {
+    let pic = |id: u16| {
+        let wide = (w(id) / 16) as f32 * 2.0;
+        let sx = if wide > 640.0 { 2.0 * 640.0 / wide } else { 2.0 };
+        Sprite { pic: Pic::Id(id), x: 320.0, y: 224.0, layer: 8, anchor: 0x11, sx, sy: 2.0, alpha: BRIGHT, edge: Edge::Centre }
+    };
+    let mut out = Vec::new();
+    match msg {
+        5 => out.push(pic(379)),
+        0xE => out.push(pic(380)),
+        m => {
+            if let Some(s) = text(m) {
+                big(&mut out, s, (0x8000, 0x8000), 0x11, 1.0, Edge::Centre, w);
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod cross_tests {
     use super::*;
@@ -683,5 +704,7 @@ mod cross_tests {
         assert_eq!(a.iter().filter(|s| s.pic == Pic::Id(255)).count(), 1);
         assert_eq!(cross_side(0, 0.5, 0.75, 1, 2, true).iter().filter(|s| s.pic == Pic::Id(255)).count(), 0);
         assert_eq!(cross_timer(Some(61 * 60 + 30)).first().unwrap().pic, Pic::Id(233));
+        assert_eq!(cross_message(5, &|_| 0).first().unwrap().pic, Pic::Id(379));
+        assert_eq!(cross_message(0x14, &|_| 432).len(), 7);
     }
 }

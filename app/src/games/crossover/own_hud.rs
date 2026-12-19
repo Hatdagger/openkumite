@@ -139,8 +139,14 @@ pub(super) struct OwnHud {
 impl OwnHud {
     /// Load the packs the styles in `own` need. A part whose pack is
     /// missing falls back to the shared HUD (its style cleared in `own`).
-    pub fn load(ctx: &egui::Context, root: &Path, own: &mut overlay::Own) -> Self {
-        let wants = |style| own.styles.sides.contains(&Some(style)) || own.styles.centre == Some(style);
+    pub fn load(ctx: &egui::Context, root: &Path, own: &mut overlay::Own, announcers: [Option<Title>; 2]) -> Self {
+        // (the round calls' and results' texts follow their announcer's game, where this draws that game's)
+        own.styles.calls = announcers.map(|t| match t {
+            Some(Title::Ttt) => Some(CrossStyle::Ttt),
+            Some(Title::Doa2) => Some(CrossStyle::Doa2),
+            _ => None,
+        });
+        let wants = |style| own.styles.sides.contains(&Some(style)) || own.styles.centre == Some(style) || own.styles.calls.contains(&Some(style));
         let doa2 = wants(CrossStyle::Doa2).then(|| doa2hud::Hud::load(&load::assets(root, Title::Doa2), own.doa2_chr.map(|c| c.unwrap_or(0)))).flatten();
         let vf4 = wants(CrossStyle::Vf4).then(|| vf4hud::Hud::load(&load::assets(root, Title::Vf4), own.vf4_char.map(|c| c.unwrap_or(0)), false)).flatten();
         let ttt = wants(CrossStyle::Ttt).then(|| tag_art(ctx, root)).flatten();
@@ -153,7 +159,12 @@ impl OwnHud {
             Some(CrossStyle::Br2) if !own.br2_vram => None,
             s => s,
         };
-        own.styles = CrossStyles { sides: own.styles.sides.map(loaded), centre: loaded(own.styles.centre) };
+        let call = |s: Option<CrossStyle>| match s {
+            Some(CrossStyle::Ttt) if ttt.is_none() => None,
+            Some(CrossStyle::Doa2) if doa2.is_none() => None,
+            s => s,
+        };
+        own.styles = CrossStyles { sides: own.styles.sides.map(loaded), centre: loaded(own.styles.centre), calls: own.styles.calls.map(call) };
         Self { styles: own.styles, doa2: doa2.map(RefCell::new), vf4: vf4.map(RefCell::new), ttt, ..Default::default() }
     }
 
@@ -172,7 +183,10 @@ impl OwnHud {
     }
 
     /// Draw this match's own parts (two-player fights, while the bars show).
-    pub fn draw(&self, ctx: &egui::Context, g: &Match) {
+    pub fn draw(&self, ctx: &egui::Context, g: &Match, paused: bool) {
+        if !paused {
+            self.draw_calls(ctx, g);
+        }
         if !matches!(g.phase, CrossPhase::Fight | CrossPhase::Ready | CrossPhase::Ko) || g.training() {
             return;
         }
@@ -222,7 +236,80 @@ fn tag_art(ctx: &egui::Context, root: &Path) -> Option<(Arc<crate::ttt::Data>, c
     Some((data, crate::art::Art::load(ctx, &dir)))
 }
 
+/// The call or result shown this frame, as the shared HUD times them: ROUND n (or the final round) for the
+/// Ready phase's first 30 frames then READY, FIGHT for 25 frames, the K.O.'s kind, DRAW.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Shown {
+    Round(u32),
+    FinalRound,
+    Ready,
+    Fight,
+    End(kumite_game::tekken::bout::Announcement),
+    RingOut,
+    Draw,
+}
+
+fn shown(g: &Match) -> Option<Shown> {
+    if g.training() {
+        return None;
+    }
+    Some(match g.phase {
+        CrossPhase::Ready if g.phase_frame < 30 && g.wins.iter().all(|&w| w + 1 >= g.rounds) => Shown::FinalRound,
+        CrossPhase::Ready if g.phase_frame < 30 => Shown::Round(g.wins.iter().sum::<u32>() + 1),
+        CrossPhase::Ready => Shown::Ready,
+        CrossPhase::Fight if g.phase_frame < 25 => Shown::Fight,
+        CrossPhase::Ko if g.ring_out.is_some() => Shown::RingOut,
+        CrossPhase::Ko => Shown::End(g.announcement()),
+        CrossPhase::Result | CrossPhase::Over if g.winner.is_none() => Shown::Draw,
+        _ => return None,
+    })
+}
+
 impl OwnHud {
+    fn draw_calls(&self, ctx: &egui::Context, g: &Match) {
+        use kumite_game::tekken::bout::Announcement as A;
+        let Some(now) = shown(g) else { return };
+        let pre = matches!(now, Shown::Round(_) | Shown::FinalRound | Shown::Ready | Shown::Fight);
+        let Some(style) = self.styles.calls[usize::from(!pre)] else { return };
+        match style {
+            CrossStyle::Ttt => {
+                let Some((d, art)) = &self.ttt else { return };
+                let v = crate::art::Screen::fit_wide(ctx.content_rect());
+                let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("cross_calls")));
+                // (Tag has no FIGHT or RING OUT banner: the announcer says them)
+                let (key, n) = match now {
+                    Shown::Round(n) => ("round", n),
+                    Shown::FinalRound => ("round", g.wins.iter().sum::<u32>() + 1),
+                    Shown::Ready => ("ready", 0),
+                    Shown::End(A::TimeUp) => ("time_up", 0),
+                    Shown::End(A::Perfect) => ("perfect", 0),
+                    Shown::End(A::DoubleKo) => ("double_ko", 0),
+                    Shown::End(_) | Shown::RingOut => ("ko", 0),
+                    Shown::Draw => ("draw", 0),
+                    Shown::Fight => return,
+                };
+                crate::ttt::cross_banner(&painter, &v, art, d, key, n);
+            }
+            CrossStyle::Doa2 => {
+                let Some(hud) = &self.doa2 else { return };
+                let mut hud = hud.borrow_mut();
+                let widths = hud.widths();
+                let msg = match now {
+                    Shown::Round(_) | Shown::FinalRound | Shown::Ready => 4,
+                    Shown::Fight => 0x14,
+                    Shown::End(A::DoubleKo) => 0xC,
+                    Shown::End(A::Perfect) => 0xE,
+                    Shown::End(A::TimeUp) => 7,
+                    Shown::End(_) | Shown::RingOut => 5,
+                    Shown::Draw => 0xB,
+                };
+                let sprites = doa2_hud::cross_message(msg, &|id| widths.get(usize::from(id)).copied().unwrap_or(0));
+                hud.draw(ctx, &sprites);
+            }
+            _ => {}
+        }
+    }
+
     fn draw_br2(&self, ctx: &egui::Context, g: &Match) {
         let guest = |i: usize| match &g.fighters[i] {
             Fighter::Psx(b) if b.title == Title::Br2 => Some(&**b),

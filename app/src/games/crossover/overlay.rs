@@ -186,10 +186,14 @@ impl Overlay {
                 }
             }
         }
+        let [own_calls, own_results] = styles.calls.map(|c| c.is_some());
         let call = if paused {
             "PAUSE".into()
         } else {
             match g.phase {
+                CrossPhase::Ready | CrossPhase::Fight if own_calls => String::new(),
+                CrossPhase::Ko if own_results => String::new(),
+                CrossPhase::Result | CrossPhase::Over if own_results && g.winner.is_none() => String::new(),
                 CrossPhase::Ready => "READY".into(),
                 CrossPhase::Fight if g.phase_frame < 25 && !g.training() => "FIGHT".into(),
                 CrossPhase::Ko if g.clock == 0 => "TIME UP".into(),

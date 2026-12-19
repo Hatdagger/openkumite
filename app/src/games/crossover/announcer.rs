@@ -132,9 +132,7 @@ pub(super) struct Announcers {
     /// The voice for pre-round calls and for result calls.
     pre: Option<Voice>,
     post: Option<Voice>,
-    #[cfg(not(target_arch = "wasm32"))]
     pub pre_title: Option<Title>,
-    #[cfg(not(target_arch = "wasm32"))]
     pub post_title: Option<Title>,
 }
 
@@ -169,14 +167,7 @@ impl Announcers {
         let pre = pick(lock(args, "--announcer-calls")?);
         let post = pick(lock(args, "--announcer-results")?);
         log::info!("crossover announcer: calls {:?}, results {:?}", pre.as_ref().map(|p| p.0), post.as_ref().map(|p| p.0));
-        Ok(Self {
-            #[cfg(not(target_arch = "wasm32"))]
-            pre_title: pre.as_ref().map(|p| p.0),
-            #[cfg(not(target_arch = "wasm32"))]
-            post_title: post.as_ref().map(|p| p.0),
-            pre: pre.map(|p| p.1),
-            post: post.map(|p| p.1),
-        })
+        Ok(Self { pre_title: pre.as_ref().map(|p| p.0), post_title: post.as_ref().map(|p| p.0), pre: pre.map(|p| p.1), post: post.map(|p| p.1) })
     }
 
     /// Say `call`, cutting off any call still playing. True when it spoke.

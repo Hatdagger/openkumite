@@ -906,7 +906,7 @@ impl Runtime {
                 party::hud(ctx, game, p, &self.names, &self.guests, self.paused);
             } else {
                 self.overlay.draw(ctx, game, &self.names, self.paused);
-                self.own_hud.draw(ctx, game);
+                self.own_hud.draw(ctx, game, self.paused);
                 // (between rounds: the result fades out and the next round fades in over the reset)
                 let fade = game.round_fade();
                 if fade > 0.0 {
