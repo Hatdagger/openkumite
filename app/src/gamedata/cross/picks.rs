@@ -184,7 +184,7 @@ impl Menu {
         self
     }
     pub(super) fn show_picker(&self) -> bool {
-        self.ready() && self.picker.root.is_some() && !self.picker.list && !self.online && self.arcade_waiting().is_none()
+        self.story.is_some() || (self.ready() && self.picker.root.is_some() && !self.picker.list && !self.online && self.arcade_waiting().is_none())
     }
     pub(in crate::gamedata) fn pointer_event(&mut self, event: &WindowEvent, scale: f32, mouse: Option<Pos2>) -> bool {
         let (id, p, action) = match event {
@@ -722,6 +722,22 @@ impl Screen {
         self.hits.clear();
         self.drops.clear();
         self.pressed = None;
+        // an Arcade champion's Soulcalibur ending: Confirm turns the page, Back or Exit ends it
+        if let Some(story) = &mut self.cross.story {
+            let mut on = true;
+            for (_, op) in std::mem::take(&mut self.cross.picker.inputs) {
+                match op {
+                    Op::Confirm => on &= story.next(),
+                    Op::Back | Op::Exit => on = false,
+                    _ => {}
+                }
+            }
+            if !on || !story.frame(ctx) {
+                self.cross.story = None;
+                self.go(Page::Cross, None, status);
+            }
+            return;
+        }
         if std::mem::take(&mut self.cross.again) && self.visual_cross() {
             self.select_cross(Action::Start, status);
             return;

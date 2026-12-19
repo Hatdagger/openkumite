@@ -6,6 +6,7 @@ mod art;
 mod feedback;
 mod paint;
 mod picks;
+pub(crate) mod story;
 use picks::{Op, Phase, Picker, MAX};
 
 // Controller cycling, pointer hit targets and stage matching share the same order.
@@ -118,6 +119,8 @@ pub(crate) struct Menu {
     last_winner: Option<usize>,
     /// The Arcade ladder under way (kept across its fights).
     pub(crate) arcade: Option<arcade::Run>,
+    /// A Soulcalibur (Dreamcast) Arcade champion's ending, playing.
+    pub(crate) story: Option<story::Story>,
 }
 
 impl Menu {
@@ -401,8 +404,16 @@ impl Screen {
         self.cross.arcade.as_mut()?.after(winner, challenged)
     }
     /// An Arcade run just cleared: its champion's ending (the game, its command line), once.
+    /// A Soulcalibur (Dreamcast) champion's ending plays here instead (once the picker shows).
     pub(crate) fn arcade_ending(&mut self) -> Option<(kumite_catalog::Game, Vec<String>)> {
-        self.cross.arcade.as_mut()?.ending()
+        match self.cross.arcade.as_mut()?.ending()? {
+            arcade::Finale::Game(game, args) => Some((game, args)),
+            arcade::Finale::Soulcalibur(group) => {
+                let dir = self.cross.picker.root.as_ref()?.join("packs").join(Part::Sc1.kind());
+                self.cross.story = story::Story::load(&dir, group);
+                None
+            }
+        }
     }
     pub(super) fn back_cross(&mut self, status: &Status) {
         if self.cross.arcade_waiting().is_some() {

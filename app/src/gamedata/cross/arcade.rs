@@ -60,6 +60,16 @@ pub struct Stage {
     pub boss: bool,
 }
 
+/// A champion's own ending.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Finale {
+    /// Played by the fighter's game (Tekken 3, Tekken Tag, Soulcalibur II) with its command line
+    /// (`--arcade-ending FIGHTER:COSTUME`).
+    Game(kumite_catalog::Game, Vec<String>),
+    /// Soulcalibur (Dreamcast): fighter group N's illustrated ending, in the picker's window ([`super::story`]).
+    Soulcalibur(usize),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
     /// A fight of the ladder is on.
@@ -199,16 +209,18 @@ impl Run {
         self.args()
     }
 
-    /// Once cleared, the champion's own ending: its game and that game's command line (`--arcade-ending` with the
-    /// choice's fighter and costume), where the game plays one (Tekken 3, Tekken Tag, Soulcalibur II). Given once.
-    pub fn ending(&mut self) -> Option<(kumite_catalog::Game, Vec<String>)> {
+    /// Once cleared, the champion's own ending, where its game has one: given once.
+    pub fn ending(&mut self) -> Option<Finale> {
         if self.state != State::Cleared || self.ending_shown {
             return None;
         }
         self.ending_shown = true;
-        let game = ending_game(kind(&self.player))?;
-        let (_, fighter) = self.player.split_once(':')?;
-        Some((game, ["openkumite", "--arcade-ending", fighter].map(String::from).into()))
+        let (kind, fighter) = self.player.split_once(':')?;
+        if kind == "sc1" {
+            return Some(Finale::Soulcalibur(fighter.split(':').next()?.parse().ok()?));
+        }
+        let game = ending_game(kind)?;
+        Some(Finale::Game(game, ["openkumite", "--arcade-ending", fighter].map(String::from).into()))
     }
 
     /// The picker's line while the run waits.
@@ -231,7 +243,7 @@ impl Run {
     }
 }
 
-/// The games whose arcade endings play on their own (a browser: none yet, its page starts each game afresh).
+/// The games whose arcade endings play in their own game (a browser: none yet, its page starts each game afresh).
 fn ending_game(kind: &str) -> Option<kumite_catalog::Game> {
     use kumite_catalog::Game;
     if cfg!(target_arch = "wasm32") {
@@ -356,8 +368,12 @@ mod tests {
         assert!(sc2.ending().is_none(), "not before the clear");
         sc2.state = State::Cleared;
         sc2.ending_shown = false;
-        assert_eq!(sc2.ending(), Some((Game::Sc2, vec!["openkumite".into(), "--arcade-ending".into(), "taki:2".into()])));
+        assert_eq!(sc2.ending(), Some(Finale::Game(Game::Sc2, vec!["openkumite".into(), "--arcade-ending".into(), "taki:2".into()])));
         assert!(sc2.ending().is_none());
+        // a Soulcalibur (Dreamcast) champion's: its group's illustrated ending
+        let mut sc1 = Run::new("sc1:12:3", &games(), &arenas(), vec![], 1);
+        sc1.state = State::Cleared;
+        assert_eq!(sc1.ending(), Some(Finale::Soulcalibur(12)));
     }
 
     #[test]

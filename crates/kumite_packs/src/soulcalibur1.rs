@@ -16,6 +16,9 @@ pub const SERIAL: &str = "T-1401N";
 pub const FORMAT: i64 = 5;
 /// The disc's files the pack keeps (`CINIT.DAT`: the shared motion bank, motion numbers 4096 and up).
 pub const FILES: [&str; 3] = ["HUMAN.DAT", "STAGE.DAT", "CINIT.DAT"];
+/// The disc's files the pack keeps when they are there, not needed to play (`KENDING.DAT`: the arcade endings'
+/// illustrations and text, for Cross-fight Arcade).
+pub const OPTIONAL: [&str; 1] = ["KENDING.DAT"];
 
 pub fn convert(disc: &Disc, out: &dyn Vfs, log: &dyn Fn(&str)) -> Result<()> {
     let mut iso = Iso::open(disc.data()?)?;
@@ -33,6 +36,18 @@ pub fn convert(disc: &Disc, out: &dyn Vfs, log: &dyn Fn(&str)) -> Result<()> {
         // check the archive reads before keeping it
         ok_soulcalibur_dc_converter::olnk::entries(&data).with_context(|| format!("{name} does not read"))?;
         files.push(data);
+    }
+    for name in OPTIONAL {
+        let Some((lba, size)) = iso.find(name) else {
+            log(&format!("no {name}: left out"));
+            continue;
+        };
+        log(&format!("{name} ({} KiB)", size / 1024));
+        let data = iso.read_file(lba, size)?;
+        match ok_soulcalibur_dc_converter::olnk::entries(&data) {
+            Ok(_) => out.write(&format!("sc1/{name}"), &data)?,
+            Err(e) => log(&format!("{name} does not read, left out: {e:#}")),
+        }
     }
     moves(&files[0], &files[2], &alternates, out, log)?;
     for (name, data) in FILES.iter().zip(&files) {
