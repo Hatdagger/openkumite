@@ -126,6 +126,8 @@ pub(super) struct OwnHud {
     doa2: Option<RefCell<doa2hud::Hud>>,
     vf4: Option<RefCell<vf4hud::Hud>>,
     red: [Red; 2],
+    /// Tekken Tag's front-end data and pictures.
+    ttt: Option<(Arc<crate::ttt::Data>, crate::art::Art)>,
     /// Bloody Roar 2's halves and their painter.
     br2: RefCell<[br2_hud::CrossSide; 2]>,
     prims: PrimPainter,
@@ -137,11 +139,14 @@ pub(super) struct OwnHud {
 impl OwnHud {
     /// Load the packs the styles in `own` need. A part whose pack is
     /// missing falls back to the shared HUD (its style cleared in `own`).
-    pub fn load(root: &Path, own: &mut overlay::Own) -> Self {
+    pub fn load(ctx: &egui::Context, root: &Path, own: &mut overlay::Own) -> Self {
         let wants = |style| own.styles.sides.contains(&Some(style)) || own.styles.centre == Some(style);
         let doa2 = wants(CrossStyle::Doa2).then(|| doa2hud::Hud::load(&load::assets(root, Title::Doa2), own.doa2_chr.map(|c| c.unwrap_or(0)))).flatten();
         let vf4 = wants(CrossStyle::Vf4).then(|| vf4hud::Hud::load(&load::assets(root, Title::Vf4), own.vf4_char.map(|c| c.unwrap_or(0)), false)).flatten();
+        let ttt = wants(CrossStyle::Ttt).then(|| tag_art(ctx, root)).flatten();
         let loaded = |s: Option<CrossStyle>| match s {
+            // (without Tag's own pictures: Tekken 3's, as before)
+            Some(CrossStyle::Ttt) if ttt.is_none() => Some(CrossStyle::Tekken3),
             Some(CrossStyle::Doa2) if doa2.is_none() => None,
             Some(CrossStyle::Vf4) if vf4.is_none() => None,
             // (the HUD pages come with a Bloody Roar 2 fighter's data)
@@ -149,7 +154,7 @@ impl OwnHud {
             s => s,
         };
         own.styles = CrossStyles { sides: own.styles.sides.map(loaded), centre: loaded(own.styles.centre) };
-        Self { styles: own.styles, doa2: doa2.map(RefCell::new), vf4: vf4.map(RefCell::new), ..Default::default() }
+        Self { styles: own.styles, doa2: doa2.map(RefCell::new), vf4: vf4.map(RefCell::new), ttt, ..Default::default() }
     }
 
     pub fn step(&mut self, g: &Match) {
@@ -185,6 +190,20 @@ impl OwnHud {
                 hud.borrow_mut().draw(ctx, &sprites);
             }
         }
+        if let Some((d, art)) = &self.ttt {
+            let v = crate::art::Screen::fit_wide(ctx.content_rect());
+            let painter = ctx.layer_painter(egui::LayerId::background()).with_clip_rect(v.clip());
+            for i in (0..2).filter(|&i| s.sides[i] == Some(CrossStyle::Ttt)) {
+                let Fighter::Tekken(_, t) = &g.fighters[i] else { continue };
+                let character = t.fight.fighters[0].character.unwrap_or(0).max(0) as usize;
+                let body = d.body(t.bodies[0].model_record, character);
+                let blink = g.wins[i] != self.wins_at_start[i] && self.frame / 11 % 2 == 1;
+                crate::ttt::cross_side(&painter, &v, art, d, i, [g.views[i].health, self.red[i].red as i32, 10000], body, (g.wins[i], g.rounds, blink));
+            }
+            if s.centre == Some(CrossStyle::Ttt) {
+                crate::ttt::cross_timer(&painter, &v, art, d, (g.clock <= 100 * 60).then(|| g.clock / 60));
+            }
+        }
         if s.sides.contains(&Some(CrossStyle::Br2)) || s.centre == Some(CrossStyle::Br2) {
             self.draw_br2(ctx, g);
         }
@@ -193,6 +212,14 @@ impl OwnHud {
             hud.borrow_mut().draw_cross(ctx, sides, s.centre == Some(CrossStyle::Vf4), g.views.each_ref().map(|v| v.health), g.wins, g.rounds, g.clock.min(99 * 60 + 59));
         }
     }
+}
+
+/// Tekken Tag's HUD data (its roster's front end) and pictures, None without them.
+fn tag_art(ctx: &egui::Context, root: &Path) -> Option<(Arc<crate::ttt::Data>, crate::art::Art)> {
+    let dir = load::assets(root, Title::Ttt);
+    let roster: serde_json::Value = serde_json::from_slice(&kumite_fs::read(&dir.join("gamedata/roster.json")).ok()?).ok()?;
+    let data = crate::ttt::Data::load(&roster, &serde_json::Value::Null, &serde_json::json!({}), None, vec![], None, false, &serde_json::Value::Null)?;
+    Some((data, crate::art::Art::load(ctx, &dir)))
 }
 
 impl OwnHud {

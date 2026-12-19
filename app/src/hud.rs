@@ -38,6 +38,8 @@ pub enum CrossStyle {
     Doa2,
     Vf4,
     Br2,
+    /// Tekken Tag's own bar, plate and lamps.
+    Ttt,
 }
 
 /// Cross-fight: the style of each side's bar, name and round marks and of
@@ -53,7 +55,8 @@ impl CrossStyles {
     pub fn of(fighters: [kumite_game::crossover::Title; 2], arena: kumite_game::crossover::Title) -> Self {
         use kumite_game::crossover::Title;
         let style = |t| match t {
-            Title::T3 | Title::Ttt => Some(CrossStyle::Tekken3),
+            Title::T3 => Some(CrossStyle::Tekken3),
+            Title::Ttt => Some(CrossStyle::Ttt),
             Title::Br3 => Some(CrossStyle::Br3),
             Title::Doa2 => Some(CrossStyle::Doa2),
             Title::Vf4 => Some(CrossStyle::Vf4),
@@ -67,7 +70,7 @@ impl CrossStyles {
     /// match's shared one (BR3's bars whenever they are loaded).
     /// A part another drawer paints: this HUD leaves it out.
     pub fn external(own: Option<CrossStyle>) -> bool {
-        matches!(own, Some(CrossStyle::Doa2 | CrossStyle::Vf4 | CrossStyle::Br2))
+        matches!(own, Some(CrossStyle::Doa2 | CrossStyle::Vf4 | CrossStyle::Br2 | CrossStyle::Ttt))
     }
 
     pub fn pick(own: Option<CrossStyle>, br3: bool) -> CrossStyle {
@@ -107,6 +110,7 @@ mod cross_tests {
 
     #[test]
     fn doa2_and_vf4_parts_are_drawn_elsewhere() {
+        assert_eq!(CrossStyles::of([Title::Ttt, Title::Br2], Title::T3).sides, [Some(CrossStyle::Ttt), Some(CrossStyle::Br2)]);
         let s = CrossStyles::of([Title::Doa2, Title::Vf4], Title::Doa2);
         assert!(s.sides.iter().all(|&p| CrossStyles::external(p)) && CrossStyles::external(s.centre));
         assert!(!CrossStyles::external(None) && !CrossStyles::external(Some(CrossStyle::Br3)));

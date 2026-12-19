@@ -5285,6 +5285,53 @@ pub fn hud(painter: &egui::Painter, v: &View, art: &Art, d: &Data, bout: &Bout, 
     }
 }
 
+/// Cross-fight: side `i`'s half of the fight HUD for one fighter (no partner bar): the bar from its inner end (health,
+/// the `trail` of what it lost, empty; all of 0..`max`), the name plate of body `body` on its streak and the round
+/// lamps (`wins` of `rounds`, 8 higher without a partner; `blink_off`: the newest win's dark frame).
+#[allow(clippy::too_many_arguments)]
+pub fn cross_side(painter: &egui::Painter, v: &View, art: &Art, d: &Data, i: usize, [health, trail, max]: [i32; 3], body: usize, (wins, rounds, blink_off): (u32, u32, bool)) {
+    let h = &d.raw["hud"];
+    let b = &h["bars"];
+    let (bx, by, bw, bh, cap) = ([num(&b["x"][0]), num(&b["x"][1])], num(&b["y"]), num(&b["w"]), num(&b["h"]), num(&b["cap_w"]));
+    let strip = |k: usize| h["strips"][k].as_str().unwrap_or_default().to_string();
+    let level = num(&b["levels"][1]);
+    let inner = if i == 0 { bx[0] + bw } else { bx[1] };
+    let plate = &h["plates"][body];
+    let (px, py) = (num(&h["plate_x"][i]), num(&h["plate_y"]));
+    let streak = h["streaks"][int(&plate["streak"])].as_str().unwrap_or_default();
+    image(painter, v, art, streak, [px, py, num(&h["streak_size"][0]), num(&h["streak_size"][1])], additive(Color32::WHITE));
+    sprite(painter, v, art, plate["picture"].as_str().unwrap_or_default(), px, py, Color32::WHITE);
+    let w = |x: i32| bw * x.max(0) as f32 / max.max(1) as f32;
+    let (wh, wt) = (w(health), w(trail - health));
+    let part = |s: usize, from: f32, to: f32| {
+        let (a, z) = (from.clamp(0.0, bw), to.clamp(0.0, bw));
+        if z > a {
+            let x = if i == 0 { inner - z } else { inner + a };
+            lit(painter, v, art, &strip(s), [x, by, z - a, bh], level);
+        }
+    };
+    let (left, right) = if i == 0 { (inner - bw, inner) } else { (inner, inner + bw) };
+    lit(painter, v, art, &strip(3), [left - cap, by, cap, bh], level);
+    lit(painter, v, art, &strip(4), [right, by, cap, bh], level);
+    part(2, wh, bw);
+    part(0, 0.0, wh);
+    part(1, wh, wh + wt);
+    let l = &h["lamps"];
+    if rounds >= 2 {
+        let y = num(&l["y"]) + num(&l["solo_dy"]);
+        for k in 0..rounds {
+            let x = if i == 0 { num(&l["x"][0]) - num(&l["dx"]) * k as f32 } else { num(&l["x"][1]) + num(&l["dx"]) * k as f32 };
+            let on = k < wins && !(blink_off && k + 1 == wins);
+            sprite(painter, v, art, l[if on { "lit" } else { "unlit" }].as_str().unwrap_or_default(), x, y, Color32::WHITE);
+        }
+    }
+}
+
+/// Cross-fight: Tekken Tag's timer (`secs` left; None: INFINITY).
+pub fn cross_timer(painter: &egui::Painter, v: &View, art: &Art, d: &Data, secs: Option<u32>) {
+    timer(painter, v, art, &d.raw["hud"], secs);
+}
+
 /// The timer's seconds (0x3C6738), the tens 39 left of the ones; None: INFINITY.
 fn timer(painter: &egui::Painter, v: &View, art: &Art, h: &Value, secs: Option<u32>) {
     let t = &h["timer"];

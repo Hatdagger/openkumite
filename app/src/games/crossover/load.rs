@@ -467,7 +467,7 @@ impl Runtime {
             own.styles = Default::default();
             own_hud::OwnHud::default()
         } else {
-            own_hud::OwnHud::load(root, &mut own)
+            own_hud::OwnHud::load(&ui.ctx, root, &mut own)
         };
         let (overlay, announcer) = overlay::Overlay::load(&ui.ctx, root, args, &names, br3, &own)?;
         if let Some(music) = arg(args, "--music") {
