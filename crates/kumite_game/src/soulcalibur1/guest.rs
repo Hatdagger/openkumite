@@ -8,11 +8,12 @@ use kumite_sim::{
     crossover::{Attack, Contact, Level, Sweep, View},
     input::Pad,
 };
+use ok_soulcalibur_dc_converter::motion::Frame;
 use std::{path::Path, sync::Arc};
 
 /// Life in the shared basis points.
 pub const HEALTH: i32 = 10000;
-/// Walking speed, metres a frame.
+/// Walking speed, metres a frame, for a walk motion that carries no travel of its own.
 const WALK: f32 = 0.025;
 /// Bone indices of the driven skeleton used for the body and head volumes (hips, chest, head).
 const HIPS: usize = 0;
@@ -87,10 +88,31 @@ impl Guest {
     fn frames(&self) -> u32 {
         self.fighter.motion(self.motion).map_or(1, |m| m.frames.len().max(1) as u32)
     }
+    fn frame_at(&self, n: u32) -> Option<&Frame> {
+        self.fighter.motion(self.motion).and_then(|m| m.frames.get((n as usize).min(m.frames.len().saturating_sub(1))))
+    }
+    /// How far the motion's root travels along the ground from frame `n - 1` to frame `n`, in the fighter's own
+    /// axes. While walking that travel moves `at` instead, so the body stays over it.
+    fn travel(&self, n: u32) -> Vec3 {
+        match (n.checked_sub(1).and_then(|p| self.frame_at(p)), self.frame_at(n)) {
+            (Some(a), Some(b)) if n < self.frames() => (Vec3::from_array(b.root) - Vec3::from_array(a.root)).with_y(0.),
+            _ => Vec3::ZERO,
+        }
+    }
     /// The bones' world matrices now.
     pub fn matrices(&self) -> Vec<Mat4> {
-        let frame = self.fighter.motion(self.motion).and_then(|m| m.frames.get((self.frame as usize).min(m.frames.len().saturating_sub(1))));
-        self.fighter.rig.pose(frame, self.position(), self.yaw)
+        let Some(frame) = self.frame_at(self.frame) else {
+            return self.fighter.rig.pose(None, self.position(), self.yaw);
+        };
+        if matches!(self.state, State::Walk(_)) {
+            // the walk's travel is in `at`: keep the root over the first frame's spot, at this frame's height
+            let mut f = frame.clone();
+            if let Some(first) = self.frame_at(0) {
+                f.root = [first.root[0], frame.root[1], first.root[2]];
+            }
+            return self.fighter.rig.pose(Some(&f), self.position(), self.yaw);
+        }
+        self.fighter.rig.pose(Some(frame), self.position(), self.yaw)
     }
     /// Skinning matrices now.
     pub fn skin(&self) -> Vec<Mat4> {
@@ -151,7 +173,12 @@ impl Guest {
             let dir = if toward { 1. } else { -1. };
             let walk = if toward { moves.walk_forward } else { moves.walk_back };
             self.play(walk.unwrap_or(moves.stance), State::Walk(dir));
-            self.at += self.forward() * WALK * dir;
+            if self.frame >= self.frames() {
+                self.frame = 0;
+            }
+            let carried = walk.is_some()
+                && (Vec3::from_array(self.frame_at(self.frames() - 1).map_or([0.; 3], |f| f.root)) - Vec3::from_array(self.frame_at(0).map_or([0.; 3], |f| f.root))).with_y(0.).length() > 0.01;
+            self.at += if carried { Mat4::from_rotation_y(self.yaw).transform_vector3(self.travel(self.frame)) } else { self.forward() * WALK * dir };
         } else {
             self.play(moves.stance, State::Stand);
         }
