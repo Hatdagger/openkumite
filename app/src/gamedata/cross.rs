@@ -20,7 +20,6 @@ pub(super) enum Field {
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Action {
-    Open,
     Leave,
     Edit(Field),
     Pick(usize),
@@ -118,6 +117,8 @@ pub(crate) struct Menu {
     last_winner: Option<usize>,
     /// The Arcade ladder under way (kept across its fights).
     pub(crate) arcade: Option<arcade::Run>,
+    /// What the menu opened the picker for (Arcade and Training: a flag on the fight's command line).
+    pub(super) flow: crate::gamedata::Flow,
 }
 
 impl Menu {
@@ -205,6 +206,9 @@ impl Menu {
         args.extend(self.format().args().iter().map(|&a| a.to_owned()));
         if self.count() == 3 && self.format().squad() && self.picker.solo_left {
             args.extend(["--solo".into(), "1".into()]);
+        }
+        if let Some(flag) = self.flow.flag() {
+            args.push(flag.into())
         }
         let ai: Vec<_> = self.seats[..self.count()].iter().enumerate().filter(|(_, s)| s.cpu).map(|(i, _)| (i + 1).to_string()).collect();
         if !ai.is_empty() {
@@ -394,6 +398,25 @@ impl Screen {
     }
     pub(crate) fn open_cross(&mut self, menu: Menu, status: &Status) {
         self.cross = menu;
+        // (as the menu's side select or mode set it up: the players, 2 vs 2, the CPU's seats; back from a fight, as
+        // it was)
+        self.sides.flow = match self.sides.setup {
+            Some(_) => self.sides.flow,
+            None => self.cross.flow,
+        };
+        self.cross.flow = self.sides.flow;
+        if let Some(setup) = self.sides.setup.take() {
+            self.cross.picker.count = setup.count;
+            // (two a side: a tag battle, as the side select's boxes show; the picker's format button still cycles)
+            self.cross.picker.format = if setup.teams { picks::Format::Tag } else { picks::Format::Free };
+            for (seat, cpu) in self.cross.seats.iter_mut().zip(setup.cpu) {
+                seat.cpu = cpu;
+            }
+            // (the pads already there: no seat turns human by itself as the picker first sees them)
+            if let Some(pads) = &self.gamepads {
+                self.cross.picker.pads = pads.held().map(|h| h.is_some());
+            }
+        }
         self.go(Page::Cross, None, status);
     }
     /// A Cross-fight ended (`winner`: the side that won the match; `challenged`: player two had jumped in): an Arcade run's next fight, if it goes on.
@@ -403,6 +426,13 @@ impl Screen {
     /// An Arcade run just cleared: its champion's ending (the game, its command line), once.
     pub(crate) fn arcade_ending(&mut self) -> Option<(kumite_catalog::Game, Vec<String>)> {
         self.cross.arcade.as_mut()?.ending()
+    }
+    /// Out of the picker: back to the menu's row it came from (Versus: its side select).
+    fn leave_cross(&mut self, status: &Status) {
+        match self.sides.flow {
+            crate::gamedata::Flow::Versus => self.go(Page::Sides, None, status),
+            flow => self.go(Page::Home, Some(flow.act()), status),
+        }
     }
     pub(super) fn back_cross(&mut self, status: &Status) {
         if self.cross.arcade_waiting().is_some() {
@@ -419,13 +449,12 @@ impl Screen {
         } else if let Some(f) = self.cross.editing.take() {
             self.go(Page::Cross, Some(Act::Cross(Action::Edit(f))), status);
         } else {
-            self.go(Page::Home, Some(Act::Cross(Action::Open)), status);
+            self.leave_cross(status);
         }
     }
     pub(super) fn select_cross(&mut self, a: Action, status: &Status) {
         match a {
-            Action::Leave => self.go(Page::Home, Some(Act::Cross(Action::Open)), status),
-            Action::Open => self.commands.push(Command::Cross),
+            Action::Leave => self.leave_cross(status),
             Action::Edit(f) => {
                 self.cross.editing = Some(f);
                 let n = self.cross.selected(f);
@@ -465,6 +494,11 @@ impl Screen {
                 if let Some(s) = self.cross.entry() {
                     s.clear();
                 }
+            }
+            // (ONLINE from the menu: the lineup chosen, on to the room)
+            Action::Start if self.cross.flow == crate::gamedata::Flow::Online && !self.cross.online => {
+                self.cross.online = true;
+                self.go(Page::Cross, None, status);
             }
             Action::Start | Action::Connect(_) => {
                 let host = if let Action::Connect(host) = a { Some(host) } else { None };

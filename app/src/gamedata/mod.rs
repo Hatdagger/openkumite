@@ -16,8 +16,10 @@ pub mod progress;
 pub mod web;
 
 pub(crate) mod cross;
+mod home;
 use crate::controls::{Controls, PadButton};
 use egui::{pos2, vec2, Align2, Color32, FontFamily, FontId, Pos2, Rect, Shape, Stroke};
+pub(crate) use home::Flow;
 pub use kumite_catalog::Part;
 use kumite_catalog::{Decision, Game, Inventory, PackState};
 use progress::{clock, Kind, Progress};
@@ -213,7 +215,14 @@ pub enum Command {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Page {
     Cross,
+    /// The main menu.
     Home,
+    /// The games' conversions (MANAGE GAMES).
+    Library,
+    Options,
+    /// Versus's side select.
+    Sides,
+    /// ARCADE ORIGINAL: one game as it shipped.
     MainGame,
     Game(Part),
     /// The removal's question: of the part, or of its optional part (an index of [`optional`]).
@@ -223,6 +232,13 @@ enum Page {
 /// A row's action.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Act {
+    Arcade,
+    Versus,
+    Survival,
+    Training,
+    Online,
+    Options,
+    Library,
     UnlockCharacters,
     Cross(cross::Action),
     Part(Part),
@@ -396,6 +412,11 @@ fn text(size: f32) -> FontId {
 
 pub struct Screen {
     cross: cross::Menu,
+    /// Versus's side select, and what the picker opens for.
+    sides: home::Sides,
+    /// The keyboard's moves on the side select, and a click or tap there, since the last frame.
+    side_keys: Vec<home::Side>,
+    side_tap: Option<Pos2>,
     page: Page,
     focus: usize,
     /// The pointer, in points, and whether it moved since the last frame (hovering moves the focus only then).
@@ -460,6 +481,9 @@ impl Screen {
     pub fn new() -> Self {
         Self {
             cross: Default::default(),
+            sides: Default::default(),
+            side_keys: Vec::new(),
+            side_tap: None,
             page: Page::Home,
             focus: 0,
             pointer: None,
@@ -504,7 +528,7 @@ impl Screen {
         // On Android controller identity travels with the key event. Route
         // those keys before interpreting a d-pad as keyboard arrows.
         #[cfg(target_os = "android")]
-        if self.page == Page::Cross
+        if matches!(self.page, Page::Cross | Page::Sides)
             && let WindowEvent::KeyboardInput { device_id, event, .. } = event
             && self.gamepads.get_or_insert_with(crate::gamepad::Gamepads::new).key(*device_id, event.physical_key, event.state == ElementState::Pressed, event.repeat)
         {
@@ -584,6 +608,9 @@ impl Screen {
                 if self.page == Page::Cross && self.cross.text_key(&event.physical_key, event.text.as_deref()) {
                     return true;
                 }
+                if self.page == Page::Sides && self.side_key(&event.physical_key) {
+                    return true;
+                }
                 return self.key(&event.physical_key);
             }
             WindowEvent::HoveredFile(_) => self.hovering = true,
@@ -633,6 +660,10 @@ impl Screen {
     }
 
     fn press(&mut self) {
+        if self.page == Page::Sides {
+            self.side_tap = self.pointer;
+            return;
+        }
         self.pressed = self.hit().map(|k| (k, self.pointer.unwrap_or_default()));
         if let Some((k, _)) = self.pressed {
             self.focus = k;
@@ -657,14 +688,24 @@ impl Screen {
             self.cross_frame(ctx, status);
             return std::mem::take(&mut self.commands);
         }
+        let quiet = status.outcome.is_none() && status.job.is_none() && status.copy.is_none() && status.pending.is_none() && status.found.is_none() && !status.scanning && !self.log;
+        if self.page == Page::Sides && quiet {
+            self.sides_frame(ctx, status);
+            return std::mem::take(&mut self.commands);
+        }
         self.pads();
         let rows = self.rows(status);
-        // On entry highlight the disc that will unblock Play. Preserve explicit navigation and pointer focus.
+        // On entry highlight the disc that will unblock Play (HOME: the first way to play). Preserve explicit
+        // navigation and pointer focus.
         let acts: Vec<Act> = rows.iter().map(|r| r.act).collect();
         if acts != self.acts {
             if !self.went {
-                let next = status.decision(status.main).required_part().map(Act::Part);
-                self.focus = acts.iter().position(|act| Some(*act) == next).unwrap_or(0);
+                if self.page == Page::Home && quiet {
+                    self.focus = Self::home_focus(status, &rows);
+                } else {
+                    let next = status.decision(status.main).required_part().map(Act::Part);
+                    self.focus = acts.iter().position(|act| Some(*act) == next).unwrap_or(0);
+                }
             }
             self.acts = acts;
         }
@@ -696,8 +737,8 @@ impl Screen {
             let page = match self.page {
                 Page::Game(p) | Page::Remove(p, _) => Some(p),
                 Page::MainGame => rows.get(self.focus).and_then(|r| if let Act::ChooseMain(p) = r.act { Some(p) } else { None }),
-                Page::Cross => None,
-                Page::Home => rows.get(self.focus).and_then(|r| if let Act::Part(p) = r.act { Some(p) } else { None }),
+                Page::Cross | Page::Home | Page::Options | Page::Sides => None,
+                Page::Library => rows.get(self.focus).and_then(|r| if let Act::Part(p) = r.act { Some(p) } else { None }),
             };
             // (a disc image's: not the arcade ROM set's part)
             let first = [Part::T3, Part::T2, Part::Cs].into_iter().find(|p| !status.present(*p)).unwrap_or(Part::T3);
@@ -709,7 +750,11 @@ impl Screen {
             }
         }
         let rows = self.rows(status);
-        self.draw(ctx, status, &rows);
+        if self.page == Page::Home && quiet {
+            self.draw_home(ctx, status, &rows);
+        } else {
+            self.draw(ctx, status, &rows);
+        }
         std::mem::take(&mut self.commands)
     }
 
@@ -784,7 +829,10 @@ impl Screen {
                         Page::Home => {}
                         Page::Cross => self.back_cross(status),
                         Page::MainGame => self.go(Page::Home, Some(Act::MainGame), status),
-                        Page::Game(p) => self.go(Page::Home, Some(Act::Part(p)), status),
+                        Page::Library => self.go(Page::Home, Some(Act::Library), status),
+                        Page::Options => self.go(Page::Home, Some(Act::Options), status),
+                        Page::Sides => self.go(Page::Home, Some(Act::Versus), status),
+                        Page::Game(p) => self.go(Page::Library, Some(Act::Part(p)), status),
                         Page::Remove(p, _) => self.go(Page::Game(p), None, status),
                     }
                 }
@@ -798,6 +846,12 @@ impl Screen {
 
     /// To another page, the focus on the row with `on` (else its first).
     fn go(&mut self, page: Page, on: Option<Act>, status: &Status) {
+        // (back on the menu: each controller plays its own slot again, as the original games expect)
+        if page == Page::Home
+            && let Some(pads) = &mut self.gamepads
+        {
+            pads.seats = Default::default();
+        }
         self.page = page;
         self.focus = 0;
         self.went = true;
@@ -820,11 +874,15 @@ impl Screen {
             }
             Act::Back => match self.page {
                 Page::Remove(p, _) => self.go(Page::Game(p), None, status),
-                Page::Game(p) => self.go(Page::Home, Some(Act::Part(p)), status),
+                Page::Game(p) => self.go(Page::Library, Some(Act::Part(p)), status),
                 Page::Home => {}
                 Page::Cross => self.back_cross(status),
                 Page::MainGame => self.go(Page::Home, Some(Act::MainGame), status),
+                Page::Library => self.go(Page::Home, Some(Act::Library), status),
+                Page::Options => self.go(Page::Home, Some(Act::Options), status),
+                Page::Sides => self.go(Page::Home, Some(Act::Versus), status),
             },
+            Act::Arcade | Act::Versus | Act::Survival | Act::Training | Act::Online | Act::Options | Act::Library => self.home_act(a, status),
             Act::Cross(action) => self.select_cross(action, status),
             Act::UnlockCharacters => crate::save::toggle_characters(),
             Act::Play => self.commands.push(Command::Play),
@@ -946,7 +1004,16 @@ impl Screen {
         }
         let picking = status.picking.is_some();
         match self.page {
-            Page::Home => {
+            Page::Home => self.home_rows(status),
+            Page::Sides => Vec::new(),
+            Page::Options => {
+                let unlock = if crate::save::unlock_all_characters() { "ON" } else { "OFF" };
+                vec![
+                    Row { text: "UNLOCK ALL CHARACTERS".into(), on: !busy && !status.loading, act: Act::UnlockCharacters, right: Some((unlock.into(), if unlock == "ON" { GREEN } else { GREY })) },
+                    row("BACK", true, Act::Back),
+                ]
+            }
+            Page::Library => {
                 let mut v: Vec<Row> = Part::ALL
                     .into_iter()
                     .map(|p| {
@@ -970,17 +1037,12 @@ impl Screen {
                 if status.can.install_all {
                     v.push(row("INSTALL ALL FROM A FOLDER", !busy && !picking && !status.loading, Act::InstallAll));
                 }
-                // Selection is available before converting any game.
-                v.push(row(&format!("MAIN GAME: {}", part_title(status.main)), !busy && !status.loading, Act::MainGame));
                 if let Some(label) = status.can.import {
                     v.push(row(label, !busy && !picking && !status.loading, Act::Import));
                 }
                 if let Some(label) = status.can.import_folder {
                     v.push(row(label, !busy && !picking && !status.loading, Act::ImportFolder));
                 }
-                let unlock = if crate::save::unlock_all_characters() { "ON" } else { "OFF" };
-                v.push(row(&format!("UNLOCK ALL CHARACTERS    {unlock}"), !busy && !picking && !status.loading, Act::UnlockCharacters));
-                v.push(row("CROSS-FIGHT", !busy && !picking && !status.loading, Act::Cross(cross::Action::Open)));
                 #[cfg(not(target_arch = "wasm32"))]
                 {
                     let (text, note, on) = crate::update::view();
@@ -993,10 +1055,7 @@ impl Screen {
                     let (text, note, on) = crate::portable::view();
                     v.push(Row { text, on: on && !busy && !picking, act: Act::Portable, right: Some((note, GREY)) });
                 }
-                v.push(row("PLAY", status.decision(status.main).playable() && !busy && !status.loading, Act::Play));
-                if status.can.quit {
-                    v.push(row("QUIT", !busy, Act::Quit));
-                }
+                v.push(row("BACK", true, Act::Back));
                 v
             }
             Page::Cross => self.cross.rows(),
@@ -1088,9 +1147,12 @@ impl Screen {
             .into()
         } else {
             match self.page {
-                Page::Home => "GAME DATA".into(),
+                Page::Home => "OPENKUMITE".into(),
+                Page::Library => "MANAGE GAMES".into(),
+                Page::Options => "OPTIONS".into(),
+                Page::Sides => "VERSUS".into(),
                 Page::Cross => "CROSS-FIGHT".into(),
-                Page::MainGame => "SELECT GAME".into(),
+                Page::MainGame => "ARCADE ORIGINAL".into(),
                 Page::Game(p) => part_title(p),
                 Page::Remove(..) => "REMOVE?".into(),
             }
@@ -1207,7 +1269,9 @@ impl Screen {
             }
         } else {
             match self.page {
-                Page::Home => {
+                Page::Home | Page::Sides => {}
+                Page::Options => say(&painter, &mut y, "Settings for every game.", small, GREY),
+                Page::Library => {
                     say(&painter, &mut y, "OpenKumite plays the games you own. It converts them once, here on this device, and keeps the result. Nothing is uploaded.", small, GREY);
                     if status.loading {
                         say(&painter, &mut y, "Looking at the game data…", small, WHITE);
@@ -1222,7 +1286,7 @@ impl Screen {
                     }
                 }
                 Page::MainGame => {
-                    say(&painter, &mut y, "Choose the game to play or convert. Select a game without converted data to choose its disc.", small, GREY);
+                    say(&painter, &mut y, "Play one game as it shipped, its own arcade mode and cast. A game not converted yet asks for its disc first.", small, GREY);
                 }
                 Page::Game(p) => {
                     let pv = &status.parts[part_index(p)];
@@ -1283,7 +1347,7 @@ impl Screen {
         let grid = keys.div_ceil(cross::COLUMNS);
         let n = (rows.len() - keys + grid) as f32;
         let mut top = (y + 10.0 * u).max(screen.bottom() - 34.0 * u - n * row_h - 8.0 * u);
-        if matches!(self.page, Page::Home) && status.job.is_none() && status.outcome.is_none() && status.pending.is_none() && status.found.is_none() && !status.scanning && !self.log {
+        if matches!(self.page, Page::Library) && status.job.is_none() && status.outcome.is_none() && status.pending.is_none() && status.found.is_none() && !status.scanning && !self.log {
             top = y + 8.0 * u;
         }
         // (rows that would run under the hints: closer together)
@@ -1638,21 +1702,31 @@ mod tests {
         let mut s = Screen::new();
         let st = status();
         run(&mut s, &st);
-        // HOME: Tekken 3 first; Enter opens it; Enter again picks
+        // HOME: nothing to play yet, on MANAGE GAMES; there Tekken 3 first; Enter opens it; Enter again picks
+        assert_eq!(s.rows(&st)[s.focus].act, Act::Library);
+        s.key(&PhysicalKey::Code(KeyCode::Enter));
+        run(&mut s, &st);
+        assert_eq!(s.page, Page::Library);
         s.key(&PhysicalKey::Code(KeyCode::Enter));
         run(&mut s, &st);
         assert_eq!(s.page, Page::Game(Part::T3));
         s.key(&PhysicalKey::Code(KeyCode::Enter));
         assert_eq!(run(&mut s, &st), vec![Command::Pick(Part::T3)]);
-        // Esc back to HOME, on Tekken 3; down twice: Counter-Strike
+        // Esc back to the games, on Tekken 3; down twice: Counter-Strike
         s.key(&PhysicalKey::Code(KeyCode::Escape));
         run(&mut s, &st);
-        assert_eq!(s.page, Page::Home);
+        assert_eq!(s.page, Page::Library);
         s.key(&PhysicalKey::Code(KeyCode::ArrowDown));
         s.key(&PhysicalKey::Code(KeyCode::ArrowDown));
         s.key(&PhysicalKey::Code(KeyCode::Enter));
         run(&mut s, &st);
         assert_eq!(s.page, Page::Game(Part::Cs));
+        // Esc twice: HOME, on MANAGE GAMES
+        s.key(&PhysicalKey::Code(KeyCode::Escape));
+        s.key(&PhysicalKey::Code(KeyCode::Escape));
+        run(&mut s, &st);
+        assert_eq!(s.page, Page::Home);
+        assert_eq!(s.rows(&st)[s.focus].act, Act::Library);
     }
 
     /// The web worker reads these same synthetic inventories in web/test-launch.mjs.
@@ -1678,12 +1752,12 @@ mod tests {
             let main = game.part();
             let st = Status { main, inventory: state.inventory, ..status() };
             let mut screen = Screen::new();
+            screen.page = Page::Library;
             let rows = screen.rows(&st);
             let play = case["play"] == true;
             let name = &case["name"];
             assert_eq!(state.ready(), play, "{name}");
             assert_eq!(state.playable(), play, "{name}");
-            assert_eq!(rows.iter().any(|row| row.act == Act::Play && row.on), play, "{name}");
             run(&mut screen, &st);
             let focused = rows[screen.focus].act;
             screen.act(Act::ChooseMain(main), &st);
@@ -1776,8 +1850,11 @@ mod tests {
             if converted {
                 st.inventory.set(Part::Doa2, PackState::Available);
             }
+            s.page = Page::Library;
             run(&mut s, &st);
             assert!(s.rows(&st).iter().any(|r| r.act == Act::Part(Part::Doa2)));
+            s.page = Page::Home;
+            run(&mut s, &st);
             s.focus = s.rows(&st).iter().position(|r| r.act == Act::MainGame).unwrap();
             s.key(&PhysicalKey::Code(KeyCode::Enter));
             run(&mut s, &st);
@@ -1809,19 +1886,43 @@ mod tests {
     }
 
     #[test]
-    fn play_is_offered_only_when_the_game_can_start_and_quit_ends() {
+    fn versus_needs_two_games_and_exit_ends() {
         let mut s = Screen::new();
         let mut st = status();
         run(&mut s, &st);
-        // (PLAY not choosable: up from Tekken 3 wraps to QUIT)
-        s.key(&PhysicalKey::Code(KeyCode::ArrowUp));
+        let on = |s: &Screen, st: &Status, a: Act| s.rows(st).iter().any(|r| r.act == a && r.on);
+        assert!(!on(&s, &st, Act::Versus) && on(&s, &st, Act::MainGame));
+        // (on MANAGE GAMES: down to EXIT)
+        s.key(&PhysicalKey::Code(KeyCode::ArrowDown));
         s.key(&PhysicalKey::Code(KeyCode::Enter));
         assert_eq!(run(&mut s, &st), vec![Command::Quit]);
-        st.inventory.installed = true;
-        st.inventory.set(Part::T3, PackState::Available);
-        s.key(&PhysicalKey::Code(KeyCode::ArrowUp));
+        st.inventory.set(Part::Vf4, PackState::Available);
+        st.inventory.set(Part::Doa2, PackState::Available);
+        let mut s = Screen::new();
+        run(&mut s, &st);
+        assert_eq!(s.rows(&st)[s.focus].act, Act::MainGame);
+        assert!(on(&s, &st, Act::Versus));
+        // VERSUS: the side select; the keyboard right, Enter: the picker, P1 the CPU's, P2 the keyboard's
+        s.focus = s.rows(&st).iter().position(|r| r.act == Act::Versus).unwrap();
         s.key(&PhysicalKey::Code(KeyCode::Enter));
-        assert_eq!(run(&mut s, &st), vec![Command::Play]);
+        run(&mut s, &st);
+        assert_eq!(s.page, Page::Sides);
+        assert!(s.side_key(&PhysicalKey::Code(KeyCode::ArrowRight)));
+        s.key(&PhysicalKey::Code(KeyCode::Enter));
+        assert_eq!(run(&mut s, &st), vec![Command::Cross]);
+        assert_eq!(s.sides.setup, Some(home::Setup { count: 2, teams: false, cpu: [true, false, true, true] }));
+        s.open_cross(cross::Menu::default(), &st);
+        assert_eq!(s.page, Page::Cross);
+        // out of the picker: the side select again, as it was; Esc: the keyboard to the middle, again: HOME, on VERSUS
+        s.select_cross(cross::Action::Leave, &st);
+        assert_eq!(s.page, Page::Sides);
+        s.key(&PhysicalKey::Code(KeyCode::Escape));
+        run(&mut s, &st);
+        assert_eq!(s.page, Page::Sides);
+        s.key(&PhysicalKey::Code(KeyCode::Escape));
+        run(&mut s, &st);
+        assert_eq!(s.page, Page::Home);
+        assert_eq!(s.rows(&st)[s.focus].act, Act::Versus);
     }
 
     #[test]
@@ -1829,6 +1930,7 @@ mod tests {
         let mut s = Screen::new();
         let mut st = status();
         st.can.install_all = true;
+        s.page = Page::Library;
         assert!(s.rows(&st).iter().any(|r| r.act == Act::InstallAll && r.on));
         st.scanning = true;
         assert!(s.rows(&st).is_empty());
@@ -1874,6 +1976,7 @@ mod tests {
     fn a_click_and_a_tap_choose_the_row_under_them() {
         let mut s = Screen::new();
         let st = status();
+        s.page = Page::Library;
         run(&mut s, &st);
         let r = s.hits[1];
         s.event(&WindowEvent::CursorMoved { device_id: winit::event::DeviceId::dummy(), position: winit::dpi::PhysicalPosition::new(r.center().x as f64, r.center().y as f64) });
@@ -1893,13 +1996,14 @@ mod tests {
             }));
         }
         run(&mut s, &st);
-        assert_eq!(s.page, Page::Home);
+        assert_eq!(s.page, Page::Library);
     }
 
     #[test]
     fn a_drop_goes_to_the_game_under_the_pointer() {
         let mut s = Screen::new();
         let st = status();
+        s.page = Page::Library;
         run(&mut s, &st);
         let r = s.drop_targets.iter().find(|t| t.1 == Part::T2).unwrap().0;
         s.event(&WindowEvent::CursorMoved { device_id: winit::event::DeviceId::dummy(), position: winit::dpi::PhysicalPosition::new(r.center().x as f64, r.center().y as f64) });
@@ -2020,13 +2124,33 @@ mod tests {
         slim.parts[4] = PartView { size: 680_000_000, skipped: vec!["endings".into(), "opening".into()], skip: Some(vec!["opening".into()]), ..Default::default() };
         shots.push(("14-converted-slim", slim.clone(), vec![Nav::Down, Nav::Down, Nav::Down, Nav::Down, Nav::Go, Nav::Down], false));
         shots.push(("15-remove-music", slim, vec![Nav::Down, Nav::Down, Nav::Down, Nav::Down, Nav::Go, Nav::Down, Nav::Down, Nav::Down, Nav::Down, Nav::Go], false));
-        for (w, h, tag) in [(1280u32, 720u32, ""), (800, 360, "-phone")] {
+        // the main menu: nothing converted yet; games converted, on VERSUS; the side select
+        let mut menu = status();
+        shots.push(("0-menu-empty", menu.clone(), vec![], false));
+        for (k, p) in [Part::T3, Part::Ttt, Part::Vf4, Part::Doa2, Part::Br3, Part::Sc2].into_iter().enumerate() {
+            menu.inventory.set(p, PackState::Available);
+            menu.parts[part_index(p)].size = 1_000_000_000 + k as u64 * 300_000_000;
+        }
+        menu.inventory.installed = true;
+        shots.push(("0-menu", menu.clone(), vec![], false));
+        shots.push(("0-menu-versus", menu.clone(), vec![Nav::Down], false));
+        shots.push(("0-menu-library", menu.clone(), vec![Nav::Up, Nav::Up, Nav::Go], false));
+        shots.push(("0-sides", menu.clone(), vec![Nav::Down, Nav::Go], false));
+        for (w, h, tag) in [(1280u32, 720u32, ""), (800, 360, "-phone"), (1440, 900, "-tablet"), (900, 1400, "-portrait")] {
             let mut r = kumite_render::Renderer::headless(w, h).unwrap();
             for (name, st, navs, hover) in &shots {
                 let mut s = Screen::new();
+                if name.starts_with("0-sides") {
+                    // (the keyboard on the left, pad 2 on the right, pad 3 waiting)
+                    s.sides.present = [false, true, true, false, true];
+                }
                 let mut egui = crate::debug::EguiLayer::new(r.device(), r.overlay_format(), None);
                 // (two frames: the rows laid out, then the keys on them)
                 for k in 0..3 {
+                    if k == 2 && name.starts_with("0-sides") {
+                        s.side_keys.push(home::Side::Left);
+                        s.sides.step(1, home::Side::Right);
+                    }
                     if k == 1 {
                         s.nav.extend(navs.iter().copied());
                         if *hover {

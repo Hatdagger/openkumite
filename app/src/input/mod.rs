@@ -80,3 +80,66 @@ fn controllers() -> Hub {
         hub
     })
 }
+
+/// Which player each controller plays, as Versus's side select set it (a controller's own slot until then): the
+/// backends keep their slots (the order the pads joined) and report each one's input as its player's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Seats([usize; LOCAL_PORTS]);
+
+impl Default for Seats {
+    fn default() -> Self {
+        Self(std::array::from_fn(|k| k))
+    }
+}
+
+impl Seats {
+    /// The player of the controller in slot `raw`.
+    pub fn player(&self, raw: usize) -> usize {
+        self.0.get(raw).copied().unwrap_or(raw)
+    }
+
+    /// The slot of the controller playing `player`.
+    pub fn raw(&self, player: usize) -> usize {
+        self.0.iter().position(|&p| p == player).unwrap_or(player)
+    }
+
+    /// Per-slot values as per-player ones.
+    pub fn by_player<T: Clone + Default>(&self, raw: [T; LOCAL_PORTS]) -> [T; LOCAL_PORTS] {
+        let mut out: [T; LOCAL_PORTS] = Default::default();
+        for (k, v) in raw.into_iter().enumerate() {
+            out[self.player(k)] = v;
+        }
+        out
+    }
+
+    /// Players move: the controller that played `p` plays `to[p]` (a permutation; anything else is refused).
+    pub fn reseat(&mut self, to: [usize; LOCAL_PORTS]) -> bool {
+        let mut seen = [false; LOCAL_PORTS];
+        for &p in &to {
+            if p >= LOCAL_PORTS || std::mem::replace(&mut seen[p], true) {
+                return false;
+            }
+        }
+        for p in &mut self.0 {
+            *p = to[*p];
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod seats_tests {
+    use super::Seats;
+
+    #[test]
+    fn controllers_change_players_and_back() {
+        let mut s = Seats::default();
+        assert!(s.reseat([1, 0, 2, 3]));
+        assert_eq!((s.player(0), s.raw(0)), (1, 1));
+        assert_eq!(s.by_player([Some(10), None, Some(12), None]), [None, Some(10), Some(12), None]);
+        assert!(s.reseat([0, 3, 2, 1]));
+        assert_eq!(s.player(0), 3);
+        assert!(!s.reseat([0, 0, 2, 3]));
+        assert_eq!(s.player(0), 3);
+    }
+}

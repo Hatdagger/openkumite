@@ -18,6 +18,8 @@ pub struct Gamepads {
     rumble: [Rumble; PORTS],
     #[cfg(target_os = "macos")]
     haptics: crate::rumble_mac::Haptics,
+    /// The player each pad plays (Versus's side select).
+    pub(crate) seats: super::Seats,
 }
 
 /// A pad's motors as the DualShock's: the large one 0..255, the small one's strength 0..1.
@@ -89,6 +91,7 @@ impl Gamepads {
             rumble: Default::default(),
             #[cfg(target_os = "macos")]
             haptics: Default::default(),
+            seats: Default::default(),
         }
     }
 
@@ -115,7 +118,7 @@ impl Gamepads {
             if let EventType::ButtonPressed(b, _) = e.event {
                 let Some(b) = pad_button(b) else { continue };
                 let layout = controls.pad(player);
-                out.push((player, b, raw_menu_key(b)));
+                out.push((self.seats.player(player), b, raw_menu_key(b)));
                 let tap = layout.pad(std::iter::once(b), (0.0, 0.0)).0;
                 self.tapped[player] = merge(self.tapped[player], tap);
             }
@@ -125,6 +128,7 @@ impl Gamepads {
 
     /// Player `p`'s pad's motors this frame (the DualShock's: the large one 0..255; the small one's strength 0..1).
     pub fn rumble(&mut self, p: usize, large: u8, small: f32) {
+        let p = self.seats.raw(p);
         let mut hub = self.hub.borrow_mut();
         let Some(id) = hub.slots.dev(p) else {
             return;
@@ -185,7 +189,7 @@ impl Gamepads {
                 *output = Some(BUTTONS.into_iter().filter(|&b| pad.is_pressed(b)).filter_map(pad_button).collect());
             }
         }
-        out
+        self.seats.by_player(out)
     }
 
     /// Current pad of each player who has a gamepad, up to four (taps since the last call included).
@@ -206,7 +210,7 @@ impl Gamepads {
             *output = Some(self.steps[player].apply(merge(state, self.tapped[player]), steps));
         }
         self.tapped = [Pad::default(); PORTS];
-        out
+        self.seats.by_player(out)
     }
 }
 
