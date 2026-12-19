@@ -184,6 +184,7 @@ impl Root {
                 }
             }
             Now::Cross(game, menu) if game.leaving() && !game.suspended => {
+                menu.finish(game.result());
                 let (window, renderer, message) = game.leave();
                 let mut d = Data::new(&self.files, window, renderer);
                 game.return_pads(&mut d.screen);

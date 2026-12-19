@@ -99,6 +99,9 @@ pub(super) enum Op {
     Filter(usize),
     Setup(usize),
     Toggle(feedback::Toggle),
+    /// Match options: cycle rounds to win, cycle the round time.
+    Rounds,
+    Time,
 }
 struct Press {
     start: Pos2,
@@ -367,7 +370,7 @@ impl Menu {
         }
         if let Some(g) = self.picker.titles[i] {
             match op {
-                Move(x, y) => self.picker.titles[i] = Some(shift(g, x + y * 4, self.games.len())),
+                Move(x, y) => self.picker.titles[i] = Some(shift(g, x + y * cols as isize, self.games.len())),
                 Game(d) | Page(d) => self.picker.titles[i] = Some(shift(g, d, self.games.len())),
                 Confirm => self.change_game(i, g),
                 Title(k) => self.change_game(i, k),
@@ -376,8 +379,16 @@ impl Menu {
             }
             return;
         }
+        if matches!(op, Move(..) | Page(_) | Pick(_) | Game(_) | Title(_)) {
+            self.rolled[i] = false
+        }
         let s = self.seats[i];
         let len = self.games[s.game].fighters.len();
+        // A single-column name list: left and right switch games, like LB / RB.
+        let op = match op {
+            Move(x, 0) if cols == 1 => Game(x),
+            op => op,
+        };
         let at = match op {
             Move(x, y) => shift(s.fighter, x + y * cols as isize, len),
             Page(d) => page(s.fighter, d, len, per),
@@ -391,6 +402,7 @@ impl Menu {
                 return;
             }
             Random => {
+                self.rolled[i] = true;
                 let mut g = self.picker.random(self.games.len());
                 if self.taken(i, g) {
                     g = shift(g, 1, self.games.len())
@@ -415,6 +427,18 @@ impl Menu {
         if at != self.seats[i].fighter {
             self.seats[i].fighter = at;
             self.seats[i].costume = 0
+        }
+    }
+    /// A random fighter for seat `i`; two players keep two different games.
+    pub(super) fn reroll(&mut self, i: usize) {
+        for _ in 0..16 {
+            let g = self.picker.random(self.games.len());
+            if self.count() == 2 && self.seats[1 - i].game == g && self.games.len() > 1 {
+                continue;
+            }
+            let fighter = self.picker.random(self.games[g].fighters.len());
+            self.seats[i] = Seat { game: g, fighter, costume: 0, cpu: self.seats[i].cpu };
+            return;
         }
     }
     fn lock(&mut self, requests: [bool; MAX]) {
@@ -514,6 +538,12 @@ impl Menu {
         if self.picker.phase == Phase::Arena && self.count() == 2 {
             rows.push(("ONLINE".into(), Op::Online))
         }
+        if self.picker.phase == Phase::Fighters {
+            let rounds = if self.rules.rounds == 0 { "ENDLESS".into() } else { self.rules.rounds.to_string() };
+            rows.push((format!("ROUNDS TO WIN    {rounds}"), Op::Rounds));
+            let time = if self.rules.seconds == 0 { "NO LIMIT".into() } else { format!("{} SEC", self.rules.seconds) };
+            rows.push((format!("ROUND TIME    {time}"), Op::Time));
+        }
         rows.extend(self.picker.fx.settings());
         rows.push(("GAME DATA".into(), Op::Exit));
         rows
@@ -523,7 +553,7 @@ impl Menu {
         self.picker.ready.fill(false);
         self.picker.titles.fill(None);
     }
-    pub(super) fn dispatch(&mut self, cols: usize, per: usize, stage_cols: usize) -> Option<Action> {
+    pub(super) fn dispatch(&mut self, cols: usize, per: [usize; MAX], stage_cols: usize) -> Option<Action> {
         use Op::*;
         let mut inputs = std::mem::take(&mut self.picker.inputs);
         if inputs.is_empty() {
@@ -546,9 +576,20 @@ impl Menu {
                 }
                 _ => return None,
             }
-            if let Toggle(t) = op {
-                self.picker.fx.toggle(t, self.picker.root.as_deref());
-                return None;
+            match op {
+                Toggle(t) => {
+                    self.picker.fx.toggle(t, self.picker.root.as_deref());
+                    return None;
+                }
+                Rounds => {
+                    self.rules.rounds = ROUNDS[(ROUNDS.iter().position(|&r| r == self.rules.rounds).unwrap_or(0) + 1) % ROUNDS.len()];
+                    return None;
+                }
+                Time => {
+                    self.rules.seconds = TIMES[(TIMES.iter().position(|&t| t == self.rules.seconds).unwrap_or(0) + 1) % TIMES.len()];
+                    return None;
+                }
+                _ => {}
             }
             self.picker.settings = None;
             match op {
@@ -637,7 +678,7 @@ impl Menu {
             if op == Confirm && !self.picker.ready[i] && self.picker.titles[i].is_none() {
                 requests[i] = true
             } else {
-                self.browse(i, op, cols, per)
+                self.browse(i, op, cols, per[i])
             }
         }
         self.lock(requests);
@@ -666,6 +707,10 @@ impl Screen {
         self.hits.clear();
         self.drops.clear();
         self.pressed = None;
+        if std::mem::take(&mut self.cross.again) && self.visual_cross() {
+            self.select_cross(Action::Start, status);
+            return;
+        }
         let layout = paint::Layout::new(ctx.content_rect(), self.cross.count());
         let before = (self.cross.picker.phase, self.cross.count(), self.cross.picker.settings);
         if let Some(action) = self.cross.interact(&layout) {
@@ -692,7 +737,7 @@ mod tests {
     }
     fn frame(m: &mut Menu, inputs: &[(usize, Op)]) -> Option<Action> {
         m.picker.inputs.extend(inputs.iter().copied());
-        m.dispatch(3, 6, 5)
+        m.dispatch(3, [6; MAX], 5)
     }
     #[test]
     fn cycle_and_tap_tobal_arenas_without_other_packs() {
@@ -723,7 +768,7 @@ mod tests {
         touch(1, 120., 30., Ended);
         touch(2, 180., 245., Ended);
         assert_eq!(m.picker.inputs, [(1, Op::Move(1, 0)), (3, Op::Move(0, 1))]);
-        m.dispatch(3, 6, 5);
+        m.dispatch(3, [6; MAX], 5);
         assert_eq!(m.seats.map(|s| s.fighter), [0, 1, 0, 3]);
         assert_eq!(m.picker.ready, [false; MAX]);
         let mut touch = |x, state| m.gesture(Some(5), Some(pos2(x, 320.)), state);
@@ -848,6 +893,41 @@ mod tests {
         assert!(!m.args(Some(true)).iter().any(|s| matches!(s.as_str(), "--player3" | "--player4" | "--ai" | "--teams")));
     }
     #[test]
+    fn options_set_rounds_and_time_and_endless_rolls_random_seats_again() {
+        use Op::*;
+        let mut m = menu();
+        frame(&mut m, &[(0, Settings)]);
+        let at = |m: &Menu, op| m.options().iter().position(|o| o.1 == op).unwrap();
+        let (rounds, time) = (at(&m, Rounds), at(&m, Time));
+        frame(&mut m, &[(0, Setup(rounds))]);
+        frame(&mut m, &[(0, Setup(time))]);
+        assert_eq!(m.rules, Rules { rounds: 3, seconds: 99 });
+        assert!(m.picker.settings.is_some());
+        let args = m.args(None).join(" ");
+        assert!(args.contains("--rounds 3 --round-time 99"), "{args}");
+        for _ in 0..3 {
+            frame(&mut m, &[(0, Setup(rounds))]);
+        }
+        frame(&mut m, &[(0, Setup(time))]);
+        assert_eq!(m.rules, Rules { rounds: 0, seconds: 0 });
+        assert!(m.args(None).join(" ").contains("--rounds 1 --round-time 0"));
+        frame(&mut m, &[(0, Back)]);
+        frame(&mut m, &[(1, Random)]);
+        assert!(m.rolled[1] && !m.rolled[0]);
+        m.finish(Some(Some(1)));
+        m.finish(Some(Some(1)));
+        assert_eq!(m.streak[..2], [0, 2]);
+        assert!(m.again);
+        assert!(m.args(None).join(" ").contains("--streak 0,2 --last-winner 2"));
+        assert_ne!(m.seats[0].game, m.seats[1].game);
+        m.finish(Some(Some(0)));
+        assert_eq!(m.streak[..2], [1, 0]);
+        m.finish(None);
+        assert!(!m.again);
+        frame(&mut m, &[(1, Move(0, 1))]);
+        assert!(!m.rolled[1]);
+    }
+    #[test]
     #[ignore = "requires all local converted game packs"]
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     fn roster_art() {
@@ -942,6 +1022,64 @@ mod tests {
             }
             if !stage.is_empty() {
                 assert!(screen.cross.picker.art.preview.as_ref().is_some_and(|p| p.ready(stage)), "missing preview {stage}");
+            }
+            crate::write_png(&dir.join(format!("{name}.png")), &r.capture()?)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod mock_shots {
+    use super::*;
+    /// A picker with realistic roster sizes and no art, for layout screenshots without game packs.
+    pub(super) fn mock() -> Menu {
+        let sizes = [(Game::T3, 23), (Game::Ttt, 39), (Game::T4, 23), (Game::Vf4, 16), (Game::Doa2, 16), (Game::Br1, 14), (Game::Br2, 15), (Game::Br3, 16), (Game::Tobal2, 200), (Game::Sc2, 24)];
+        let games = sizes.map(|(game, n)| Roster {
+            game,
+            fighters: (0..n)
+                .map(|i| Character { label: format!("{} {}", game.part().kind().to_uppercase(), i + 1), choices: (1..=3).map(|o| format!("{}:{i}:{o}", game.part().kind())).collect() })
+                .collect(),
+        });
+        let stages = (0..12).map(|i| (format!("VF4 · ARENA {i}"), format!("vf4:{i}"))).collect();
+        Menu::new(games.into(), stages).with_art(std::path::Path::new("/nonexistent"))
+    }
+    #[test]
+    #[ignore = "needs a GPU (lavapipe works)"]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    fn render_mock_picker() -> anyhow::Result<()> {
+        let dir = PathBuf::from(std::env::var_os("OK_PICKER_SHOTS").unwrap_or_else(|| "target/picker".into()));
+        std::fs::create_dir_all(&dir)?;
+        let mut screen = Screen::new();
+        let status = Status::default();
+        screen.open_cross(mock(), &status);
+        screen.cross.picker.fx.still = true;
+        let mut r = kumite_render::Renderer::headless(1440, 900)?;
+        let mut egui = crate::debug::EguiLayer::new(r.device(), r.overlay_format(), None);
+        for (name, w, h, n) in
+            [("duo", 1440, 900, 2), ("triple", 1280, 720, 3), ("quad", 1920, 1080, 4), ("phone", 390, 844, 2), ("phone4", 390, 844, 4), ("wide", 844, 390, 2), ("options", 1440, 900, 2)]
+        {
+            if r.size() != [w, h] {
+                r = kumite_render::Renderer::headless(w, h)?;
+                egui = crate::debug::EguiLayer::new(r.device(), r.overlay_format(), None);
+            }
+            let m = &mut screen.cross;
+            m.picker.phase = Phase::Fighters;
+            m.set_count(n);
+            m.picker.pads.fill(true);
+            m.picker.settings = (name == "options").then_some(5);
+            m.seats[0] = Seat { game: 2, fighter: 4, ..Default::default() };
+            m.seats[1] = Seat { game: 3, fighter: 7, costume: 1, ..Default::default() };
+            m.seats[2] = Seat { game: 8, fighter: 130, ..Default::default() };
+            m.seats[3] = Seat { game: 2, fighter: 9, cpu: true, ..Default::default() };
+            crate::gamedata::install_fonts(&egui.ctx);
+            for _ in 0..3 {
+                let mut commands = Vec::new();
+                let mut frame = egui.run(None, r.size(), |ctx| {
+                    commands = screen.frame(ctx, &status);
+                });
+                screen.render(&mut r, &mut frame, &commands)?;
+                drop(frame);
             }
             crate::write_png(&dir.join(format!("{name}.png")), &r.capture()?)?;
         }

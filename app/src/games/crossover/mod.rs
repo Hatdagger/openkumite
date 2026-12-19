@@ -163,6 +163,8 @@ struct Runtime {
     renderer: Renderer,
     ui: debug::EguiLayer,
     names: [String; 2],
+    /// Consecutive wins per seat before this match (`--streak`), from the picker.
+    streak: [u32; MAX],
     stage_name: String,
     ai: [bool; MAX],
     sparring: kumite_game::crossover::sparring::Sparring,
@@ -895,6 +897,7 @@ impl Runtime {
             if let Some(s) = &self.survival {
                 survival::hud(ctx, game, s);
             }
+            overlay::streaks(ctx, &self.streak, self.party.as_ref().map_or(2, |p| p.count()));
             #[cfg(target_os = "android")]
             if let Some(pads) = controls {
                 crate::games::mobile::draw(pads, ctx, size);
@@ -1176,6 +1179,15 @@ impl Play {
         std::mem::swap(&mut self.pads, screen.gamepads.get_or_insert_with(crate::gamepad::Gamepads::new));
     }
 
+    /// How the match ended: `Some(winner)` once it is over (`Some(None)` a draw), `None` if it was left early.
+    pub(crate) fn result(&self) -> Option<Option<usize>> {
+        let run = self.run.as_ref()?;
+        if run.game.phase != CrossPhase::Over {
+            return None;
+        }
+        let wins: &[u32] = run.party.as_ref().map_or(&run.game.wins[..], |p| &p.wins[..p.count()]);
+        Some(wins.iter().position(|&w| w >= run.game.rounds))
+    }
     pub(crate) fn leaving(&self) -> bool {
         self.back
     }

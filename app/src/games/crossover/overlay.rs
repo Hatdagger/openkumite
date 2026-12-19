@@ -122,7 +122,8 @@ impl Overlay {
                         p.circle_filled(pos, 3.8 * scale, if w < g.wins[i] { Color32::GOLD } else { Color32::from_black_alpha(170) });
                     }
                 }
-                label(pos2(mid, y + 6. * scale), Align2::CENTER_CENTER, &g.clock.div_ceil(60).to_string(), 24.);
+                let clock = if g.clock > 100 * 60 { "--".into() } else { g.clock.div_ceil(60).to_string() };
+                label(pos2(mid, y + 6. * scale), Align2::CENTER_CENTER, &clock, 24.);
             }
         }
         let call = if paused {
@@ -142,6 +143,29 @@ impl Overlay {
         if !call.is_empty() {
             label(area.center() - vec2(0., 75. * scale), Align2::CENTER_CENTER, &call, 25.);
         }
+    }
+}
+
+/// Win streaks from earlier matches this session, in each player's lower corner: P1 and P3 left, P2 and P4 right.
+pub(super) fn streaks(ctx: &egui::Context, streak: &[u32; MAX], count: usize) {
+    if streak.iter().take(count).all(|&n| n == 0) {
+        return;
+    }
+    let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("cross_streak")));
+    let area = crate::hud::play_area(ctx);
+    let scale = (area.width() / 640.).min(area.height() / 360.);
+    for (i, &n) in streak.iter().enumerate().take(count) {
+        if n == 0 {
+            continue;
+        }
+        let right = i % 2 == 1;
+        let y = area.bottom() - (10. + 16. * (i / 2) as f32) * scale;
+        let at = pos2(if right { area.right() - 12. * scale } else { area.left() + 12. * scale }, y);
+        let align = if right { Align2::RIGHT_BOTTOM } else { Align2::LEFT_BOTTOM };
+        let text = format!("{n} {}", if n == 1 { "WIN" } else { "WINS" });
+        let font = FontId::proportional(14. * scale);
+        p.text(at + vec2(scale, scale), align, &text, font.clone(), Color32::BLACK);
+        p.text(at, align, &text, font, Color32::from_rgb(255, 214, 41));
     }
 }
 

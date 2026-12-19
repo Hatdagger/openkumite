@@ -50,6 +50,19 @@ struct Seat {
     costume: usize,
     cpu: bool,
 }
+/// Rounds to win (0: endless, a new match each round) and round seconds (0: no limit), in the order START's options cycle them.
+pub(super) const ROUNDS: [u32; 6] = [1, 2, 3, 4, 5, 0];
+pub(super) const TIMES: [u32; 5] = [30, 45, 60, 99, 0];
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Rules {
+    pub rounds: u32,
+    pub seconds: u32,
+}
+impl Default for Rules {
+    fn default() -> Self {
+        Self { rounds: 2, seconds: 60 }
+    }
+}
 const KEYS: &str = "1234567890qwertyuiopasdfghjkl:zxcvbnm.-/";
 pub(super) const COLUMNS: usize = 10;
 
@@ -66,6 +79,15 @@ pub(crate) struct Menu {
     editing_server: Option<bool>,
     room: String,
     signal: String,
+    rules: Rules,
+    /// Consecutive wins per seat this session, shown in the match's lower corners.
+    streak: [u32; MAX],
+    /// Seats whose fighter came from Random: they roll again before each endless round.
+    rolled: [bool; MAX],
+    /// Endless: start the next round as soon as the picker is back.
+    again: bool,
+    /// The seat that won the last finished match (`--last-winner`, 1-based in the flag).
+    last_winner: Option<usize>,
 }
 
 impl Menu {
@@ -131,6 +153,20 @@ impl Menu {
         for i in 2..self.count() {
             args.extend([format!("--player{}", i + 1), self.pick(i).to_owned()]);
         }
+        // (the match's own defaults, 2 rounds of 60 seconds, need no flags)
+        let rounds = if self.rules.rounds == 0 { 1 } else { self.rules.rounds };
+        if rounds != Rules::default().rounds {
+            args.extend(["--rounds".into(), rounds.to_string()]);
+        }
+        if self.rules.seconds != Rules::default().seconds {
+            args.extend(["--round-time".into(), self.rules.seconds.to_string()]);
+        }
+        if self.streak[..self.count()].iter().any(|&n| n > 0) {
+            args.extend(["--streak".into(), self.streak[..self.count()].iter().map(u32::to_string).collect::<Vec<_>>().join(",")]);
+        }
+        if let Some(w) = self.last_winner.filter(|&w| w < self.count()) {
+            args.extend(["--last-winner".into(), (w + 1).to_string()]);
+        }
         args.extend(self.format().args().iter().map(|&a| a.to_owned()));
         if self.count() == 3 && self.format().squad() && self.picker.solo_left {
             args.extend(["--solo".into(), "1".into()]);
@@ -140,6 +176,26 @@ impl Menu {
             args.extend(["--ai".into(), ai.join(",")]);
         }
         args
+    }
+    /// A match ended (`Some(winner seat)`, `Some(None)` a draw) or was left (`None`). Count the streak;
+    /// in endless mode roll the random seats again and queue the next round.
+    pub(crate) fn finish(&mut self, result: Option<Option<usize>>) {
+        let Some(winner) = result else {
+            self.again = false;
+            return;
+        };
+        self.last_winner = winner;
+        for (i, n) in self.streak.iter_mut().enumerate() {
+            *n = if Some(i) == winner { *n + 1 } else { 0 };
+        }
+        self.again = self.rules.rounds == 0 && self.show_picker();
+        if self.again {
+            for i in 0..self.count() {
+                if self.rolled[i] {
+                    self.reroll(i)
+                }
+            }
+        }
     }
     fn entry(&mut self) -> Option<&mut String> {
         Some(if self.editing_server? { &mut self.signal } else { &mut self.room })
