@@ -289,8 +289,8 @@ impl Squad {
             Format::Team => {}
         }
         if game.phase == Phase::Ready {
-            for side in 0..2 {
-                if let Some(health) = self.carried[side].take() {
+            for (side, carried) in self.carried.iter_mut().enumerate() {
+                if let Some(health) = carried.take() {
                     game.set_health(side, health);
                 }
             }
