@@ -23,6 +23,20 @@ pub fn group(id: &str) -> Result<usize> {
     Ok(g)
 }
 
+/// A fighter's costume (`slot` 0-3) from the pack: its model and texture pages.
+pub fn costume(root: &Path, group: usize, slot: usize) -> Result<fighters::Costume> {
+    let human = kumite_fs::read(&root.join(DIR).join("HUMAN.DAT")).context("Missing Soulcalibur HUMAN.DAT")?;
+    costume_in(&human, group, slot)
+}
+
+fn costume_in(human: &[u8], group: usize, slot: usize) -> Result<fighters::Costume> {
+    anyhow::ensure!(slot < 4, "Soulcalibur costume {slot} out of range");
+    let entries = ok_soulcalibur_dc_converter::olnk::entries(human)?;
+    let pkg = entries.get(group * fighters::SLOTS + slot).with_context(|| format!("no Soulcalibur fighter {group} costume {slot}"))?;
+    anyhow::ensure!(!pkg.is_empty(), "Soulcalibur fighter {group} has no costume {slot}");
+    fighters::costume(pkg, group, slot)
+}
+
 /// A fighter as read from the pack: its first costume's skeleton and its motions.
 pub struct Fighter {
     pub group: usize,
@@ -34,11 +48,14 @@ pub struct Fighter {
 impl Fighter {
     pub fn load(root: &Path, group: usize) -> Result<Self> {
         let human = kumite_fs::read(&root.join(DIR).join("HUMAN.DAT")).context("Missing Soulcalibur HUMAN.DAT")?;
-        let entries = ok_soulcalibur_dc_converter::olnk::entries(&human)?;
-        let pkg = entries.get(group * fighters::SLOTS).with_context(|| format!("no Soulcalibur fighter {group}"))?;
-        let costume = fighters::costume(pkg, group, 0)?;
+        let costume = costume_in(&human, group, 0)?;
         let mut skipped = 0;
-        let motions = fighters::motions(&human, group, &mut |_, _| skipped += 1)?;
+        // (Edge Master and Inferno have no motion slot of their own: they borrow others' motions, which is the
+        // per-fighter work's to map; until then they stand in their rest pose)
+        let motions = fighters::motions(&human, group, &mut |_, _| skipped += 1).unwrap_or_else(|e| {
+            log::info!("Soulcalibur fighter {group}: no motions ({e:#})");
+            Vec::new()
+        });
         if skipped > 0 {
             log::info!("Soulcalibur fighter {group}: {skipped} motions not read");
         }

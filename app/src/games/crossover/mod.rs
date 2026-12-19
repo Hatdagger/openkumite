@@ -8,6 +8,7 @@ mod load;
 mod network;
 mod preview;
 mod psx;
+mod sc1;
 mod selector;
 pub(crate) use preview::Preview;
 pub(crate) use selector::menu;
@@ -131,6 +132,7 @@ use super::soulcalibur2 as sc2;
 enum Body {
     Soul(Box<sc2::view::Player>),
     Tobal(Box<SkinnedModel>),
+    Soul1(Box<SkinnedModel>),
     Tekken(Box<SkinnedModel>),
     Virtua(Box<vf4front::SoloBody>),
     Doa(Box<Doa2Body>),
@@ -788,6 +790,14 @@ impl Runtime {
                     } else {
                         r.update_bones(m, &f.matrices());
                     }
+                    models.push(&**m);
+                }
+                (Body::Soul1(m), Fighter::Soul1(f)) => {
+                    let skin = match paired {
+                        Some(world) => f.fighter.rig.skin(world),
+                        None => f.skin(),
+                    };
+                    r.update_bones(m, &skin);
                     models.push(&**m);
                 }
                 (Body::Psx(b), Fighter::Psx(f)) => models.extend(b.draw(r, f, paired)),

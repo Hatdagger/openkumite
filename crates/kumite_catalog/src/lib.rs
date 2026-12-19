@@ -125,6 +125,8 @@ pub enum Game {
     Br3,
     Tobal2,
     Sc2,
+    /// Soulcalibur (Dreamcast): Cross-fight only, so not in the launcher's list.
+    Sc1,
 }
 
 impl Game {
@@ -138,12 +140,12 @@ impl Game {
             Self::Vf4 => Family::VirtuaFighter,
             Self::Doa2 => Family::DeadOrAlive,
             Self::Tobal2 => Family::Tobal,
-            Self::Sc2 => Family::Soulcalibur,
+            Self::Sc2 | Self::Sc1 => Family::Soulcalibur,
         }
     }
 
     pub fn from_part(part: Part) -> Option<Self> {
-        Self::ALL.into_iter().find(|game| game.part() == part)
+        Self::ALL.into_iter().chain([Self::Sc1]).find(|game| game.part() == part)
     }
 
     /// Older saves can have no selection or an unrecognized ID.
@@ -161,6 +163,7 @@ impl Game {
             Game::Doa2 => Part::Doa2,
             Game::Tobal2 => Part::Tobal2,
             Game::Sc2 => Part::Sc2,
+            Game::Sc1 => Part::Sc1,
             Game::Br1 => Part::Br1,
             Game::Br2 => Part::Br2,
             Game::Br3 => Part::Br3,

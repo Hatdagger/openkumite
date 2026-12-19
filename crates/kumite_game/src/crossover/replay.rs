@@ -21,6 +21,7 @@ pub(super) enum Presentation {
     BloodyRoar(Box<br3::State>),
     Soul(Box<crate::soulcalibur2::guest::Guest>),
     Tobal(Box<crate::tobal2::fight::guest::Guest>),
+    Soul1(Box<crate::soulcalibur1::guest::Guest>),
     Psx(Box<psx::Display>),
 }
 
@@ -33,6 +34,7 @@ impl Presentation {
             Fighter::Doa(d, _) => Self::Doa(Box::new(doa2_shown(&d.f))),
             Fighter::Soul(b) => Self::Soul(b.clone()),
             Fighter::Tobal(b) => Self::Tobal(b.clone()),
+            Fighter::Soul1(b) => Self::Soul1(b.clone()),
             Fighter::Psx(b) => Self::Psx(Box::new(b.snapshot())),
             Fighter::BloodyRoar(b) => Self::BloodyRoar(Box::new(b.state.clone())),
         }
@@ -135,6 +137,7 @@ impl Match {
                         Presentation::BloodyRoar(b) => b.position,
                         Presentation::Soul(b) => b.position(),
                         Presentation::Tobal(b) => b.position(),
+                        Presentation::Soul1(b) => b.position(),
                         Presentation::Psx(b) => b.place.position,
                         _ => Vec3::ZERO,
                     };

@@ -69,6 +69,39 @@ The guest adapter uses the same skeleton across a fighter’s costumes.
 | `sc2` | BERSERKER | — | — | 144.8 | No profile, [PS2 manual][sc2us] |
 | `sc2` | HEIHACHI | 177.8 | — | 128.6 | 5'10", [Fighter profiles][sc2chars] |
 
+
+## Soulcalibur (Dreamcast)
+
+No Soulcalibur profile has been checked yet: the **Other game** column
+repeats the Soulcalibur II profile where there is one. Names are the
+converter's working labels, still to be confirmed per fighter. The pose
+is the first frame of the fighter's first motion until its move table
+names a stance. Edge Master and Inferno have no motions of their own and
+stand in their rest pose. Each fighter's work should check its profile
+and update its row.
+
+| Pack | Picker | This game | Other game | Pose | Source checked |
+| --- | --- | ---: | ---: | ---: | --- |
+| `sc1` | Mitsurugi | — | 170.2 | 120.3 | SC1 not checked yet; SC2 5'7", [PS2 profiles][sc2ps] |
+| `sc1` | Seung Mina | — | 162.6 | 120.9 | SC1 not checked yet; SC2 5'4", [Fighter profiles][sc2chars] |
+| `sc1` | Taki | — | 170.2 | 118.1 | SC1 not checked yet; SC2 5'7", [Fighter profiles][sc2chars] |
+| `sc1` | Maxi | — | 172.7 | 126.4 | SC1 not checked yet; SC2 5'8", [Fighter profiles][sc2chars] |
+| `sc1` | Voldo | — | 182.9 | 104.1 | SC1 not checked yet; SC2 6'0", [Fighter profiles][sc2chars] |
+| `sc1` | Sophitia | — | 167.6 | 123.7 | SC1 not checked yet; SC2 5'6", [Fighter profiles][sc2chars] |
+| `sc1` | Siegfried | — | — | 132.4 | SC1 not checked yet, [PS2 manual][sc2us] |
+| `sc1` | Rock | — | — | 134.8 | SC1 not checked yet, [PS2 manual][sc2us] |
+| `sc1` | Hwangseong | — | — | 85.1 | SC1 not checked yet, [PS2 manual][sc2us] |
+| `sc1` | Ivy | — | 177.8 | 140.8 | SC1 not checked yet; SC2 5'10", [Fighter profiles][sc2chars] |
+| `sc1` | Kilik | — | 167.6 | 120.0 | SC1 not checked yet; SC2 5'6", [Fighter profiles][sc2chars] |
+| `sc1` | Xianghua | — | 152.4 | 120.4 | SC1 not checked yet; SC2 5'0", [Fighter profiles][sc2chars] |
+| `sc1` | Lizardman | — | — | 141.4 | SC1 not checked yet, [PS2 manual][sc2us] |
+| `sc1` | Yoshimitsu | — | — | 120.3 | SC1 not checked yet, [PS2 manual][sc2us] |
+| `sc1` | Edge Master | — | — | 150.4 | SC1 not checked yet, [PS2 manual][sc2us] |
+| `sc1` | Nightmare | — | 167.6 | 132.4 | SC1 not checked yet; SC2 5'6", [Fighter profiles][sc2chars] |
+| `sc1` | Astaroth | — | 193.0 | 152.4 | SC1 not checked yet; SC2 6'4", [Fighter profiles][sc2chars] |
+| `sc1` | Inferno | — | — | 155.7 | SC1 not checked yet, [PS2 manual][sc2us] |
+| `sc1` | Cervantes | — | 177.8 | 121.3 | SC1 not checked yet; SC2 5'10", [Fighter profiles][sc2chars] |
+
 [sc2us]: https://www.videogamemanual.com/PS2/Soul%20Calibur%20II%20%28USA%29.pdf
 [sc2chars]: https://www.gamespot.com/articles/soul-calibur-ii-fighter-profiles/1100-6071848/
 [sc2ps]: https://gamefaqs.gamespot.com/ps2/471044-soulcalibur2/faqs/25662

@@ -95,3 +95,7 @@ winit = { path = "vendor/winit" }
 # overflow is checked (release builds wrap, harmlessly)
 [profile.dev.package.ggrs]
 overflow-checks = false
+
+# Dreamcast disc images (.cdi, .gdi) for Soulcalibur: the fork's branch until it is merged upstream
+[patch."https://github.com/openkumite/ok_converter_common"]
+ok_converter_common = { git = "https://github.com/Hatdagger/ok_converter_common", branch = "dreamcast-images" }

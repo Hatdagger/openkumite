@@ -4038,7 +4038,7 @@ dependencies = [
 [[package]]
 name = "ok_converter_common"
 version = "0.3.0"
-source = "git+https://github.com/openkumite/ok_converter_common?branch=main#da0edae4bc5250e3b93704973f1104d3388a575a"
+source = "git+https://github.com/Hatdagger/ok_converter_common?branch=dreamcast-images#3a6be6a4ba75ef3e0e4dc564927c20a8392e4d84"
 dependencies = [
  "anyhow",
  "chd",
@@ -4282,6 +4282,7 @@ dependencies = [
  "ok_hl_cs_converter",
  "ok_q3_converter",
  "ok_soulcalibur2_converter",
+ "ok_soulcalibur_dc_converter",
  "ok_tekken2_converter",
  "ok_tekken3_arcade_converter",
  "ok_tekken3_converter",

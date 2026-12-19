@@ -171,7 +171,7 @@ impl Progress {
                     self.doing = l.trim_start_matches("[vf4] ").to_string();
                 }
             }
-            Kind::Convert(Part::Sc2 | Part::Tobal2 | Part::Br1 | Part::Br2 | Part::Br3) => {
+            Kind::Convert(Part::Sc2 | Part::Sc1 | Part::Tobal2 | Part::Br1 | Part::Br2 | Part::Br3) => {
                 if let Some((counts, step)) = l.strip_prefix('[').and_then(|line| line.split_once("] "))
                     && let Some((done, total)) = counts.split_once('/')
                     && let (Ok(done), Ok(total)) = (done.parse::<u32>(), total.parse::<u32>())

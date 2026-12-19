@@ -167,6 +167,7 @@ fn pack(part: Option<Part>) -> Result<PackVfs> {
         Some(Part::Doa2) => 23,
         Some(Part::Tobal2) => 25,
         Some(Part::Sc2) => 27,
+        Some(Part::Sc1) => 29,
         None => 6,
     };
     PackVfs::open(Box::new(Opfs(first)), Box::new(Opfs(first + 1)))
@@ -217,6 +218,7 @@ fn manifests(inventory: &mut Inventory) -> Result<kumite_packs::Manifests> {
         doa2: m(Part::Doa2)?,
         tobal2: m(Part::Tobal2)?,
         sc2: m(Part::Sc2)?,
+        sc1: m(Part::Sc1)?,
         br1: m(Part::Br1)?,
         br2: m(Part::Br2)?,
         br3: m(Part::Br3)?,
@@ -330,8 +332,13 @@ fn job(options: &str) -> Result<String> {
                         // checkpoints. Publish the index before reopening the pack.
                         out.checkpoint(&[])?;
                     }
-                    Part::Sc2 | Part::Tobal2 => {
-                        if part == Part::Sc2 {
+                    Part::Sc2 | Part::Sc1 | Part::Tobal2 => {
+                        if part == Part::Sc1 {
+                            for entry in out.list("")? {
+                                out.remove_all(&entry.name)?;
+                            }
+                            kumite_packs::soulcalibur1::convert(&disc()?, &out, &log)?;
+                        } else if part == Part::Sc2 {
                             for entry in out.list("")? {
                                 out.remove_all(&entry.name)?;
                             }
@@ -359,7 +366,7 @@ fn job(options: &str) -> Result<String> {
             // (the unpacked archive's space given back)
             let _ = Opfs(SCRATCH).truncate(0);
             // (a pack cut off is no pack: emptied; Tekken 3's goes on from its last step next time)
-            if converted.is_err() && !matches!(part, Part::T3 | Part::Sc2 | Part::Tobal2 | Part::Doa2 | Part::Br1 | Part::Br2 | Part::Br3) {
+            if converted.is_err() && !matches!(part, Part::T3 | Part::Sc2 | Part::Sc1 | Part::Tobal2 | Part::Doa2 | Part::Br1 | Part::Br2 | Part::Br3) {
                 let _ = out.remove_all("").and_then(|()| out.checkpoint(&[]));
             }
             converted?;
@@ -390,7 +397,7 @@ fn job(options: &str) -> Result<String> {
         ttt.checkpoint(&[])?;
     }
     // (the arcade, Tekken Tag Tournament, Tekken 4 and VF4 packs are not installed: nothing of the extras changes with them)
-    if [Part::Arcade.kind(), Part::Ttt.kind(), Part::T4.kind(), Part::Vf4.kind(), Part::Tobal2.kind(), Part::Sc2.kind(), Part::Br1.kind(), Part::Br2.kind(), Part::Br3.kind()]
+    if [Part::Arcade.kind(), Part::Ttt.kind(), Part::T4.kind(), Part::Vf4.kind(), Part::Tobal2.kind(), Part::Sc2.kind(), Part::Sc1.kind(), Part::Br1.kind(), Part::Br2.kind(), Part::Br3.kind()]
         .contains(&o["part"].as_str().unwrap_or_default())
     {
         return Ok(state_json()?.to_string());

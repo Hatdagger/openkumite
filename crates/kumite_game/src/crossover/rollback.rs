@@ -10,6 +10,7 @@ enum Controller {
     Beast(Box<br3::Checkpoint>),
     Soul(Box<crate::soulcalibur2::guest::Guest>),
     Tobal(Box<crate::tobal2::fight::guest::Guest>),
+    Soul1(Box<crate::soulcalibur1::guest::Guest>),
     Psx(Box<sim::Match>, psx::Place),
 }
 pub struct Checkpoint {
@@ -27,6 +28,7 @@ impl Fighter {
             Self::BloodyRoar(b) => Controller::Beast(Box::new(b.checkpoint())),
             Self::Soul(p) => Controller::Soul(p.clone()),
             Self::Tobal(p) => Controller::Tobal(p.clone()),
+            Self::Soul1(p) => Controller::Soul1(p.clone()),
             Self::Psx(p) => Controller::Psx(p.sim.clone(), p.place),
         }
     }
@@ -42,6 +44,7 @@ impl Fighter {
             (Self::BloodyRoar(g), Controller::Beast(t)) => g.rewind(t),
             (Self::Soul(g), Controller::Soul(t)) => g.clone_from(t),
             (Self::Tobal(g), Controller::Tobal(t)) => g.clone_from(t),
+            (Self::Soul1(g), Controller::Soul1(t)) => g.clone_from(t),
             (Self::Psx(g), Controller::Psx(t, p)) => {
                 g.sim.clone_from(t);
                 g.place = *p;
@@ -94,6 +97,7 @@ impl Match {
                 Fighter::BloodyRoar(b) => add(b.energy() as u64),
                 Fighter::Soul(b) => add(b.tick as u64),
                 Fighter::Tobal(b) => add(b.tick as u64),
+                Fighter::Soul1(b) => add(b.tick as u64),
                 Fighter::Psx(b) => add(b.gauge() as u64),
                 _ => {}
             }
