@@ -98,7 +98,7 @@ and update its row.
 | `sc1` | Lizardman | — | — | 141.4 | SC1 not checked yet, [PS2 manual][sc2us] |
 | `sc1` | Yoshimitsu | — | — | 120.3 | SC1 not checked yet, [PS2 manual][sc2us] |
 | `sc1` | Edge Master | — | — | 150.4 | SC1 not checked yet, [PS2 manual][sc2us] |
-| `sc1` | Nightmare | — | 167.6 | 132.4 | SC1 not checked yet; SC2 5'6", [Fighter profiles][sc2chars] |
+| `sc1` | Nightmare | 167.6 | 167.6 | 132.4 | SC1 5'6", US Dreamcast in-game Museum profile (1ST_READ.BIN, "Azure Nightmare"); SC2 5'6", [Fighter profiles][sc2chars] |
 | `sc1` | Astaroth | — | 193.0 | 152.4 | SC1 not checked yet; SC2 6'4", [Fighter profiles][sc2chars] |
 | `sc1` | Inferno | — | — | 155.7 | SC1 not checked yet, [PS2 manual][sc2us] |
 | `sc1` | Cervantes | — | 177.8 | 121.3 | SC1 not checked yet; SC2 5'10", [Fighter profiles][sc2chars] |

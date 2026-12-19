@@ -305,4 +305,40 @@ mod tests {
         println!("Xianghua pose {:.1} cm", (y(2) - (y(14) + y(17)) / 2.) * 100.);
         Ok(())
     }
+
+    /// Nightmare (group 16, NIGHTMARE in the voice-test list after YOSHIMITSU, "Azure Nightmare", 5' 6" in his
+    /// Museum profile) from your own disc: `OK_SC1_DISC=/path/disc.cdi cargo test -p kumite_game -- --ignored`.
+    /// In this game he fights in Siegfried's style: his hit records and standing list match Siegfried's (group 6)
+    /// on his own motions, so A, B, K and A+K strike, neutral A+B falls back on his A (his mot_Std_AB needs a
+    /// condition) and B+K enters the Chief Hold stance (mot_Hld_Up_Start, no hit record). Walks are left unchecked:
+    /// they come with the second motion packing.
+    #[test]
+    #[ignore]
+    fn nightmare_attacks_from_a_converted_pack() -> Result<()> {
+        let Some(disc) = std::env::var_os("OK_SC1_DISC") else {
+            return Ok(());
+        };
+        let root = std::env::temp_dir().join("ok_sc1_pack_test_f16");
+        let disc = ok_converter_common::disc::Disc::open_path(Path::new(&disc))?;
+        kumite_packs::soulcalibur1::convert(&disc, &ok_converter_common::io::StdFs(root.clone()), &|_| ())?;
+        let f = Fighter::load(&root, 16)?;
+        assert!(f.moves.known && f.moves.guard.is_some() && f.moves.hit.is_some() && f.moves.down.is_some(), "{:?}", f.moves);
+        for b in ["a", "b", "k", "a+k"] {
+            let s = f.moves.strikes.iter().find(|s| s.buttons == b).with_context(|| format!("no {b} strike"))?;
+            assert!(f.motion(s.motion).is_some_and(|m| s.live[0] <= s.live[1] && s.live[1] < m.frames.len() as u32), "{s:?}");
+            assert!(s.damage > 0 && [6, 10, 14, 17].contains(&s.bone), "{s:?}");
+        }
+        assert_eq!(f.moves.strikes.len(), 4, "{:?}", f.moves.strikes);
+        // the kicks (K and A+K) hit with a foot, Soul Edge strikes with a hand
+        for s in &f.moves.strikes {
+            assert_eq!([14, 17].contains(&s.bone), s.buttons.contains('k'), "{s:?}");
+        }
+        for m in &f.motions {
+            assert!(m.index >= 4096 || m.frames.iter().all(|x| x.root.iter().all(|v| v.abs() < 8.)), "motion {} wanders off", m.index);
+        }
+        let w = guest::Guest::load(&root, 16)?.matrices();
+        let y = |b: usize| w[b].w_axis.y;
+        println!("Nightmare pose {:.1} cm", (y(2) - (y(14) + y(17)) / 2.) * 100.);
+        Ok(())
+    }
 }
