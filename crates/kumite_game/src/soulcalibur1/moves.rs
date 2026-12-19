@@ -30,6 +30,9 @@ pub struct Strike {
     /// later hits of a strike that hits more than once, in order
     #[serde(default)]
     pub then: Vec<Hit>,
+    /// the strikes a press during this one chains into (strings), read from the strike's own follow-up list
+    #[serde(default)]
+    pub next: Vec<Strike>,
 }
 
 /// One hit of a strike: when it can land, how hard, how high and with which bone.
@@ -88,18 +91,25 @@ impl Moves {
 
     /// The strike the pressed buttons (Cross-fight bits: A 1, B 2, K 4) start, the most buttons first.
     pub fn strike(&self, buttons: u8) -> Option<&Strike> {
-        let bits = |s: &Strike| {
-            s.buttons.split('+').map(str::trim).fold(0u8, |acc, b| {
-                acc | match b {
-                    "a" => 1,
-                    "b" => 2,
-                    "k" => 4,
-                    _ => 0,
-                }
-            })
-        };
-        self.strikes.iter().filter(|s| bits(s) != 0 && buttons & bits(s) == bits(s)).max_by_key(|s| bits(s).count_ones())
+        pick(&self.strikes, buttons)
     }
+}
+
+/// A strike's button bits (Cross-fight: A 1, B 2, K 4).
+fn bits(s: &Strike) -> u8 {
+    s.buttons.split('+').map(str::trim).fold(0u8, |acc, b| {
+        acc | match b {
+            "a" => 1,
+            "b" => 2,
+            "k" => 4,
+            _ => 0,
+        }
+    })
+}
+
+/// The strike in `list` the pressed buttons start, the most buttons first.
+pub fn pick(list: &[Strike], buttons: u8) -> Option<&Strike> {
+    list.iter().filter(|s| bits(s) != 0 && buttons & bits(s) == bits(s)).max_by_key(|s| bits(s).count_ones())
 }
 
 #[cfg(test)]
@@ -121,7 +131,7 @@ mod tests {
 
     #[test]
     fn strikes_by_buttons() {
-        let s = |b: &str, m| Strike { buttons: b.into(), motion: m, live: [1, 2], damage: 1, level: mid(), bone: 0, then: Vec::new() };
+        let s = |b: &str, m| Strike { buttons: b.into(), motion: m, live: [1, 2], damage: 1, level: mid(), bone: 0, then: Vec::new(), next: Vec::new() };
         let moves = Moves { strikes: vec![s("a", 1), s("b", 2), s("a+b", 3)], ..Default::default() };
         assert_eq!(moves.strike(1).map(|s| s.motion), Some(1));
         assert_eq!(moves.strike(3).map(|s| s.motion), Some(3));
