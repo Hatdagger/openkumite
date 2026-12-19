@@ -132,7 +132,10 @@ pub(super) struct Announcers {
     /// The voice for pre-round calls and for result calls.
     pre: Option<Voice>,
     post: Option<Voice>,
+    /// Their games, for the desktop's `--report` (unread in a browser).
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub pre_title: Option<Title>,
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub post_title: Option<Title>,
 }
 
