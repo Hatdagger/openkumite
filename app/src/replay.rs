@@ -137,7 +137,8 @@ impl ReplayFile {
         use crate::room::MatchSetup;
         let pick = |(c, costume): (usize, usize)| roster.characters.get(c).is_some_and(|ch| costume < ch.costumes.len());
         self.length_ok()
-            && self.ai.iter().flatten().all(|a| a.difficulty <= 2 && a.level <= 9)
+            // (difficulty: the menus' 0..2, or Tekken Tag's table up to 4 for a match of CPUs alone)
+            && self.ai.iter().flatten().all(|a| a.difficulty <= 4 && a.level <= 9)
             && match &self.game {
                 Match::T4(t) => t.valid(),
                 Match::Fight { setup, ttt, .. } => MatchSetup::Fight(setup.clone()).numbers_valid(roster) && ttt.as_ref().is_none_or(|r| r.teams.iter().flatten().all(|&p| pick(p))),
@@ -481,7 +482,7 @@ mod tests {
                     setup.players[1] = (999, 0)
                 }
             },
-            |f| f.ai[3] = Some(AiSeat { style: Style::Classic, difficulty: 3, level: 0 }),
+            |f| f.ai[3] = Some(AiSeat { style: Style::Classic, difficulty: 5, level: 0 }),
             |f| f.ai[0] = Some(AiSeat { style: Style::Classic, difficulty: 0, level: 10 }),
         ];
         for (k, d) in damage.iter().enumerate() {

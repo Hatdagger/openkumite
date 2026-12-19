@@ -5202,7 +5202,9 @@ impl App {
                     let all = kumite_sim::ai::Style::ALL;
                     all[((self.seed >> 16) & 0x7FFF) as usize % all.len()]
                 });
-                replay::AiSeat { style, difficulty: spec.ai_difficulty, level: spec.ai_level }
+                // (CPU against CPU: the hardest the game's table has, Tekken Tag's 4 and 7 past the menus' HARD)
+                let (difficulty, level) = if spec.ai_hardest { self.ai.hardest() } else { (spec.ai_difficulty, spec.ai_level) };
+                replay::AiSeat { style, difficulty, level }
             });
         }
         // VS `--p2-cpu`: 2P the game's CPU, an AI seat like the others (so its replay has it)

@@ -20,6 +20,8 @@ struct Loader<'a> {
     br3: bool,
     cage: bool,
     audio: bool,
+    /// Every fighter is the CPU's (a match to watch): each game's CPU at its hardest.
+    hardest: bool,
 }
 impl Loader<'_> {
     fn player(&self, choice: &Choice, ai: bool) -> Result<(Fighter, Body, String)> {
@@ -83,7 +85,9 @@ impl Loader<'_> {
                 // Apply the same metre conversion to the controller and uploaded normals.
                 t.crossover_calibrate();
                 if ai {
-                    t.set_cpu([true, false], kumite_sim::t4::cpu::Level { mode: 2, difficulty: 1, stage: 7 });
+                    // (the parameters' 5 difficulties 0..4: VS's second, or the last for CPUs alone)
+                    let difficulty = if self.hardest { 4 } else { 1 };
+                    t.set_cpu([true, false], kumite_sim::t4::cpu::Level { mode: 2, difficulty, stage: 7 });
                 }
                 let body = skinned_character(renderer, &t.characters[0], usize::MAX, true);
                 Ok((Fighter::Tekken4(Box::new(t)), Body::Tekken(Box::new(body)), full.to_uppercase()))
@@ -122,7 +126,10 @@ impl Loader<'_> {
                 })?;
                 use kumite_game::dead_or_alive::doa2::action::crossover::Cross;
                 let load = if self.br3 { Cross::load_for_br3 } else { Cross::load };
-                let cross = load(&doa2_root, fighter, chr, nn, self.floor_y, ai)?;
+                let mut cross = load(&doa2_root, fighter, chr, nn, self.floor_y, ai)?;
+                if ai && self.hardest {
+                    cross.hardest_cpu();
+                }
                 let ch = Arc::new(kumite_assets::Character::load(&setup.fighters[0])?);
                 let mut bodies = doa2front::body(renderer, &ch);
                 // her drop shadow as the VF4 fighters' (make_shadow_mesh 0x2b4d20): her opaque triangles on the floor,
@@ -153,7 +160,10 @@ impl Loader<'_> {
                 Ok((controller, Body::Doa(Box::new(body)), display.into()))
             }
             Title::Br1 | Title::Br2 => {
-                let (body, controller, name) = psx::Body::load(renderer, root, title, name)?;
+                let (body, mut controller, name) = psx::Body::load(renderer, root, title, name)?;
+                if ai && self.hardest {
+                    controller.set_cpu_level(kumite_game::crossover::psx::HARDEST);
+                }
                 Ok((Fighter::Psx(Box::new(controller)), Body::Psx(Box::new(body)), name))
             }
         }
@@ -271,6 +281,8 @@ impl Runtime {
         if survival.is_some() {
             ai[1] = true;
         }
+        // CPU against CPU (every active seat the AI's): each game's CPU at its hardest difficulty
+        let hardest = ai[..picks.len()].iter().all(|&a| a);
 
         let title_id = lineup.stage.title;
         let stage_name = lineup.stage.name.as_str();
@@ -367,6 +379,7 @@ impl Runtime {
             br3,
             cage: cage_number.is_some(),
             audio: !args.iter().any(|a| a == "--mute"),
+            hardest,
         };
         let (f0, b0, n0) = loader.player(&lineup.players[0], ai[0]).context("loading player one")?;
         let (f1, b1, n1) = loader.player(&lineup.players[1], ai[1]).context("loading player two")?;
@@ -477,7 +490,7 @@ impl Runtime {
             && br3
             && let Fighter::Tekken(_, t) = &game.fighters[i]
         {
-            sparring.enable_tag_followups(tekken::ai_data(&tag)?, t.copy_seed);
+            sparring.enable_tag_followups(tekken::ai_data(&tag)?, t.copy_seed, hardest);
         }
         let script = |i: usize| -> Result<Vec<Pad>> {
             if i >= picks.len() {
@@ -635,7 +648,7 @@ fn true_ogre_strikes_and_breath_against_other_games() -> Result<()> {
     for (ogre, chop, fire) in [("t3:True Ogre", 2153, 2307), ("ttt:True Ogre", 1666, 1785)] {
         for opponent in ["br1:fox", "br2:yugo", "br3:jenny", "br3:bakuryu", "vf4:JDK"] {
             let br3 = opponent.starts_with("br3");
-            let loader = Loader { root: &root, renderer: &renderer, vf_stage: None, floor: None, floor_y: 0., br3, cage: false, audio: false };
+            let loader = Loader { root: &root, renderer: &renderer, vf_stage: None, floor: None, floor_y: 0., br3, cage: false, audio: false, hardest: false };
             let load = |id| -> Result<_> { Ok(loader.player(&Choice::parse(id)?, false)?.0) };
             let mut m = Match::new([load(ogre)?, load(opponent)?], None, false);
             let mut play = |distance: f32, breath: bool, release: bool| -> Result<()> {
@@ -695,7 +708,7 @@ fn all_games_throw_and_receive_in_both_seats() -> Result<()> {
     let mut errors = vec![];
     for (n, &(a, pa)) in roster.iter().enumerate() {
         for &(b, pb) in &roster[n + 1..] {
-            let loader = Loader { root: &root, renderer: &renderer, vf_stage: None, floor: None, floor_y: 0., br3: b.starts_with("br3"), cage: false, audio: false };
+            let loader = Loader { root: &root, renderer: &renderer, vf_stage: None, floor: None, floor_y: 0., br3: b.starts_with("br3"), cage: false, audio: false, hardest: false };
             let load = |id| -> Result<_> { Ok(loader.player(&Choice::parse(id)?, false)?.0) };
             let mut m = Match::new([load(a)?, load(b)?], None, false);
             m.spawn = [Vec3::new(-0.39, 0., 0.), Vec3::new(0.39, 0., 0.)];
@@ -770,7 +783,7 @@ fn all_games_throw_and_receive_in_both_seats() -> Result<()> {
 fn all_guest_legs_follow_a_ramp_without_changing_contacts() -> Result<()> {
     let root = PathBuf::from(std::env::var_os("OPENKUMITE_ASSETS").context("OPENKUMITE_ASSETS")?);
     let renderer = Renderer::headless(320, 180)?;
-    let loader = Loader { root: &root, renderer: &renderer, vf_stage: None, floor: None, floor_y: 0., br3: false, cage: false, audio: false };
+    let loader = Loader { root: &root, renderer: &renderer, vf_stage: None, floor: None, floor_y: 0., br3: false, cage: false, audio: false, hardest: false };
     let load = |id| -> Result<_> { Ok(loader.player(&Choice::parse(id)?, false)?.0) };
     let ramp = Arc::new(vec![Vec3::new(-4., -0.4, -4.), Vec3::new(4., 0.4, -4.), Vec3::new(0., 0., 4.)]);
     for (a, b) in [("t3:paul", "ttt:jin"), ("t4:hwoarang", "vf4:JDK"), ("doa2:kasumi", "br3:jenny"), ("br1:fox", "br2:yugo")] {

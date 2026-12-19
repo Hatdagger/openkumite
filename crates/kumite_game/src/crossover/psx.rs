@@ -26,12 +26,17 @@ pub(super) fn model_scale(title: Title) -> f32 {
     }
 }
 
+/// The CPU level of a match of CPUs alone: the games' own WATCH mode's (the frontend's `cpu_level`, M.A0 0xFF).
+pub const HARDEST: u16 = 0xFF;
+
 pub struct Guest {
     pub title: Title,
     pub data: Loaded,
     pub sim: Box<Match>,
     pub place: Place,
     cpu: bool,
+    /// The native CPU's level (0..0xFF; `Match::new`'s 0x80 unless set).
+    level: u16,
 }
 #[derive(Clone, Copy)]
 pub struct Place {
@@ -55,12 +60,13 @@ impl Guest {
     pub fn new(title: Title, data: Loaded) -> anyhow::Result<Self> {
         let sim = Box::new(Match::new(&data));
         anyhow::ensure!(sim.is_br1(0) == (title == Title::Br1) && !sim.is_br1(1), "invalid PlayStation fighter data");
-        let mut guest = Self { title, data, sim, place: Place { position: Vec3::ZERO, forward: Vec3::X, health: 10000, age: 0, partner_health: 10000 }, cpu: false };
+        let mut guest = Self { title, data, sim, place: Place { position: Vec3::ZERO, forward: Vec3::X, health: 10000, age: 0, partner_health: 10000 }, cpu: false, level: 0x80 };
         guest.prepare();
         anyhow::ensure!(guest.sim.round.state == 4, "native controller did not enter the fight");
         Ok(guest)
     }
     fn prepare(&mut self) {
+        self.sim.cpu_level = self.level;
         for _ in 0..600 {
             if self.sim.round.state == 4 {
                 break;
@@ -68,6 +74,11 @@ impl Guest {
             self.sim.tick(&self.data);
         }
         self.sim.events.clear();
+        // (the AI blocks the round's start made before the level was set)
+        self.sim.cpu_level = self.level;
+        for ai in self.sim.ai.iter_mut().flatten() {
+            ai.level = self.level;
+        }
     }
     /// Training: full health again (the life the crossover keeps for this seat).
     pub(super) fn restore_health(&mut self) {
@@ -93,6 +104,14 @@ impl Guest {
     }
     pub fn set_cpu(&mut self, on: bool) {
         self.cpu = on;
+    }
+    /// The native CPU's level from now on (BR1's AI takes it when it starts playing, BR2's at once and each round).
+    pub fn set_cpu_level(&mut self, level: u16) {
+        self.level = level;
+        self.sim.cpu_level = level;
+        for ai in self.sim.ai.iter_mut().flatten() {
+            ai.level = level;
+        }
     }
     pub fn form(&self) -> usize {
         self.sim.br1.as_ref().map_or_else(|| usize::from(self.sim.fighters[0].beast()), |b| b.fs[0].cur as usize & 1)

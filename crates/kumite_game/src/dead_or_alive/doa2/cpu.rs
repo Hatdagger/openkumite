@@ -82,6 +82,11 @@ pub fn reset(f: &mut Fight, d: [&Fighter; 2], c: &Common, side: usize) {
     a.reset();
 }
 
+/// The hardest CPU, for a match of CPUs alone (OpenKumite's): the options' last difficulty, VERY HARD ([64E520] 3:
+/// `standing`'s 3 - [64E520]), at the top level ([64E4D5] 7: the level tables' last, 0x80 >> level, 7 - level).
+pub const HARDEST_DIFFICULTY: u8 = 3;
+pub const HARDEST_LEVEL: u8 = 7;
+
 /// The input task's choice of the CPU's parameters (0x201834): [64DCE8] a 27-byte record of the table 0x3B8AB0
 /// [[64E520]] by the mode and its stage count [64E4CC] (mode 0: 0x3B8AC8), [64DBB0] / [64DB88] with it.
 pub fn params(f: &mut Fight, c: &Common) {

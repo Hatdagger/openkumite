@@ -79,6 +79,9 @@ pub struct LaunchSpec {
     pub ai_style: [Option<Style>; 4],
     pub ai_difficulty: usize,
     pub ai_level: usize,
+    /// CPU against CPU (the AI plays every seat, Force aside) with neither `--ai-difficulty` nor `--ai-level`:
+    /// the AI at its table's hardest (`AiData::hardest`) instead of `ai_difficulty` and `ai_level`.
+    pub ai_hardest: bool,
 }
 
 impl LaunchMode {
@@ -239,6 +242,7 @@ pub fn from_args(args: &[String], roster: &Roster) -> Result<Option<LaunchSpec>>
         ai_style,
         ai_difficulty: difficulty_of("--ai-difficulty", arg("--ai-difficulty").as_deref(), 2)?,
         ai_level,
+        ai_hardest: mode != LaunchMode::Force && seats > 0 && ai[..seats].iter().all(|&a| a) && arg("--ai-difficulty").is_none() && arg("--ai-level").is_none(),
     }))
 }
 

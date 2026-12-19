@@ -270,7 +270,13 @@ impl Game {
         if fight.training {
             self.training = practice::Training::new(&fight);
         }
-        fight.cpu_profile(self.cpu_level.checked_sub(1).unwrap_or(4 + self.series.cleared.min(5) as usize));
+        // (`--cpu-level`, else the series' climb; WATCH, CPU against CPU: the hardest profile)
+        let profile = match self.cpu_level.checked_sub(1) {
+            Some(level) => level,
+            None if self.mode == Mode::Watch => usize::MAX,
+            None => 4 + self.series.cleared.min(5) as usize,
+        };
+        fight.cpu_profile(profile);
         if self.mode.one_round() {
             fight.target_wins = 1;
         }
