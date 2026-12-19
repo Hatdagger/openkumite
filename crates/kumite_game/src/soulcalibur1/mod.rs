@@ -165,8 +165,7 @@ mod tests {
 
     /// Sophitia (group 5) from your own disc: `OK_SC1_DISC=/path/disc.cdi cargo test -p kumite_game -- --ignored`.
     /// Her neutral A+B (mot_Gatk_Catch, an attack-catching parry) and B+K (mot_Std_Sshield, a shield parry) have
-    /// no hit of their own, so she has no strike on them; her A+K (mot_Std_AK) is a kick. Her walks use the
-    /// second motion packing, which is not read yet.
+    /// no hit of their own, so she has no strike on them; her A+K (mot_Std_AK) is a kick.
     #[test]
     #[ignore]
     fn sophitia_attacks_from_a_converted_pack() -> Result<()> {
@@ -179,7 +178,7 @@ mod tests {
         let f = Fighter::load(&root, 5)?;
         assert!(f.moves.known && f.moves.guard.is_some() && f.moves.hit.is_some() && f.moves.down.is_some(), "{:?}", f.moves);
         assert_ne!(f.moves.stance, f.motions[0].index, "the stance comes from the table, not the first motion");
-        assert!(f.moves.walk_forward.is_none() && f.moves.walk_back.is_none(), "{:?}", f.moves);
+        // (walks: null until the second motion packing is read, PR 16; not asserted so either order of merging passes)
         for b in ["a", "b", "k", "a+k"] {
             let s = f.moves.strikes.iter().find(|s| s.buttons == b).with_context(|| format!("no {b} strike"))?;
             assert!(f.motion(s.motion).is_some_and(|m| s.live[0] <= s.live[1] && s.live[1] < m.frames.len() as u32), "{s:?}");
