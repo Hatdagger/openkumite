@@ -722,4 +722,50 @@ mod tests {
         Ok(())
     }
 
+    /// Inferno (group 18, "The Hellfire of Despair"; his Museum profile gives no height) from your own disc:
+    /// `OK_SC1_DISC=/path/disc.cdi cargo test -p kumite_game -- --ignored`. Like Edge Master he has no motion
+    /// slot: the game's round set-up (1ST_READ.BIN 0x8c02f66a) runs him through the same picker, so he draws a
+    /// lender each round from the same 17 fighters.
+    #[test]
+    #[ignore]
+    fn inferno_borrows_a_moveset_each_round() -> Result<()> {
+        use crate::crossover::Phase;
+        use glam::Vec3;
+        let Some(disc) = std::env::var_os("OK_SC1_DISC") else {
+            return Ok(());
+        };
+        let root = std::env::temp_dir().join("ok_sc1_pack_test_f18");
+        let disc = ok_converter_common::disc::Disc::open_path(Path::new(&disc))?;
+        kumite_packs::soulcalibur1::convert(&disc, &ok_converter_common::io::StdFs(root.clone()), &|_| ())?;
+        let human = kumite_fs::read(&root.join(DIR).join("HUMAN.DAT"))?;
+        let lenders = borrow::Lenders::load(&root, &human, 18)?.context("Inferno borrows")?;
+        assert_eq!(lenders.pool, [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 16, 17, 19]);
+        for &l in &lenders.pool {
+            let f = lenders.fighter(l, Some(&human)).with_context(|| format!("lender {l}"))?;
+            assert_eq!((f.group, f.moves_of), (18, l));
+            assert!(f.moves.known && f.motion(f.moves.stance).is_some() && f.moves.strikes.len() >= 3, "lender {l}: {:?}", f.moves);
+            for s in &f.moves.strikes {
+                assert!(f.motion(s.motion).is_some_and(|m| s.live[1] < m.frames.len() as u32), "lender {l}: {s:?}");
+            }
+        }
+        let mut g = guest::Guest::load(&root, 18)?;
+        let (a, b) = (Vec3::new(-1.5, 0., 0.), Vec3::new(1.5, 0., 0.));
+        let other = kumite_sim::crossover::View { position: b, ..Default::default() };
+        g.reset(a, b);
+        for round in 0..8 {
+            for _ in 0..30 + round * 7 {
+                g.step(Default::default(), &other, Vec3::X, Phase::Fight);
+            }
+            g.reset(a, b);
+        }
+        assert_eq!(g.picks.len(), 9);
+        assert!(g.picks.windows(2).all(|w| w[0] != w[1]), "{:?}", g.picks);
+        assert_eq!(g.fighter.moves_of, *g.picks.last().context("a pick")?);
+        println!("Inferno's lenders: {:?}", g.picks);
+        let w = g.matrices();
+        let y = |b: usize| w[b].w_axis.y;
+        println!("Inferno pose (as {}) {:.1} cm", g.fighter.moves_of, (y(2) - (y(14) + y(17)) / 2.) * 100.);
+        Ok(())
+    }
+
 }

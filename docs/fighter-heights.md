@@ -107,7 +107,7 @@ at or a little over their profile height from sole to crown: Seung Mina
 | `sc1` | Edge Master | 175.3 | — | 114.6 | SC1 5'9", US Dreamcast in-game Museum profile (1ST_READ.BIN, "The Master of Blades", Height pointer 0x134734); pose in Maxi's stance (his lender varies by round); no SC2 profile, [PS2 manual][sc2us] |
 | `sc1` | Nightmare | 167.6 | 167.6 | 132.4 | SC1 5'6", US Dreamcast in-game Museum profile (1ST_READ.BIN, "Azure Nightmare"); SC2 5'6", [Fighter profiles][sc2chars] |
 | `sc1` | Astaroth | 193.0 | 193.0 | 144.6 | SC1 6'4", US Dreamcast in-game Museum profile (1ST_READ.BIN, Giant Ax "Kulutues"); SC2 6'4", [Fighter profiles][sc2chars] |
-| `sc1` | Inferno | — | — | 155.7 | SC1 not checked yet, [PS2 manual][sc2us] |
+| `sc1` | Inferno | — | — | 130.3 | SC1 "Height: Unknown", US Dreamcast in-game Museum profile (1ST_READ.BIN, "The Hellfire of Despair", pointer table 0x135060); pose in Taki's stance (his lender varies by round; rest pose 155.7); SC2 has no profile either, [PS2 manual][sc2us] |
 | `sc1` | Cervantes | 177.8 | 177.8 | 131.4 | SC1 5'10", US Dreamcast in-game Museum profile (1ST_READ.BIN); SC2 5'10", [Fighter profiles][sc2chars] |
 
 [sc1us]: https://archive.org/download/SEGADreamcastManuals_201812/Soul%20Calibur%20%28USA%29_text.pdf
