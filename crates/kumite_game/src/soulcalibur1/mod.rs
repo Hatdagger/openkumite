@@ -52,13 +52,15 @@ impl Fighter {
         let mut skipped = 0;
         // (Edge Master and Inferno have no motion slot of their own: they borrow others' motions, which is the
         // per-fighter work's to map; until then they stand in their rest pose)
-        let motions = fighters::motions(&human, group, &mut |_, _| skipped += 1).unwrap_or_else(|e| {
+        let mut motions = fighters::motions(&human, group, &mut |_, _| skipped += 1).unwrap_or_else(|e| {
             log::info!("Soulcalibur fighter {group}: no motions ({e:#})");
             Vec::new()
         });
         if skipped > 0 {
             log::info!("Soulcalibur fighter {group}: {skipped} motions not read");
         }
+        // keyframed motions (walks among them) give the hands and feet; the limbs are solved for this skeleton
+        ok_soulcalibur_dc_converter::reach::solve_all(&mut motions, &costume.model);
         let moves = moves::Moves::load(root, group, &motions)?;
         Ok(Self { group, rig: rig::Rig::new(&costume.model), motions, moves })
     }
