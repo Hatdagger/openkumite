@@ -2954,6 +2954,7 @@ dependencies = [
  "ok_converter_common",
  "ok_hl_cs_converter",
  "ok_soulcalibur2_converter",
+ "ok_soulcalibur_dc_converter",
  "ok_tekken2_converter",
  "ok_tekken3_arcade_converter",
  "ok_tekken3_converter",
@@ -4104,6 +4105,14 @@ dependencies = [
  "glam",
  "ok_converter_common",
  "serde_json",
+]
+
+[[package]]
+name = "ok_soulcalibur_dc_converter"
+version = "0.1.0"
+source = "git+https://github.com/Hatdagger/ok_soulcalibur_dc_converter?rev=1695937921c6878a6bb2f648430e990104ce71aa#1695937921c6878a6bb2f648430e990104ce71aa"
+dependencies = [
+ "anyhow",
 ]
 
 [[package]]
