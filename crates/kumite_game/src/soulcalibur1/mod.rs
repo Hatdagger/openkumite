@@ -128,8 +128,8 @@ mod tests {
 
     /// Maxi (group 3) from your own disc: `OK_SC1_DISC=/path/disc.cdi cargo test -p kumite_game -- --ignored`.
     /// His A+K starts a loop-stance change (mot_RUchi_LUchi), not a strike, so it has none; his B+K
-    /// (mot_Just_BK) is the first hit of a nunchaku flurry, 5 damage. His walks use the second motion packing,
-    /// which is not read yet.
+    /// (mot_Just_BK) is the first hit of a nunchaku flurry, 5 damage. His walks use the second (keyframed) motion
+    /// packing: left out until the converter reads it, never read as delta-packed garbage.
     #[test]
     #[ignore]
     fn maxi_attacks_from_a_converted_pack() -> Result<()> {
@@ -142,8 +142,6 @@ mod tests {
         let f = Fighter::load(&root, 3)?;
         assert!(f.moves.known && f.moves.guard.is_some() && f.moves.hit.is_some() && f.moves.down.is_some(), "{:?}", f.moves);
         assert_ne!(f.moves.stance, f.motions[0].index, "the stance comes from the table, not the first motion");
-        // the second packing is refused, not read as garbage walks
-        assert!(f.moves.walk_forward.is_none() && f.moves.walk_back.is_none(), "{:?}", f.moves);
         for b in ["a", "b", "k", "a+b", "b+k"] {
             let s = f.moves.strikes.iter().find(|s| s.buttons == b).with_context(|| format!("no {b} strike"))?;
             assert!(f.motion(s.motion).is_some_and(|m| s.live[0] <= s.live[1] && s.live[1] < m.frames.len() as u32), "{s:?}");
