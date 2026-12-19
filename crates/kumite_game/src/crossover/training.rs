@@ -31,6 +31,7 @@ impl Fighter {
             Self::Virtua(v) => v.fight.f[0].hp = vf4::fight::MAX_HP,
             Self::Doa(d, _) => d.health = 10000,
             Self::Soul(b) => b.restore_health(),
+            Self::Soul1(b) => b.health = crate::soulcalibur1::guest::HEALTH,
             Self::Tobal(b) => b.restore_health(),
             Self::Psx(b) => b.restore_health(),
             Self::BloodyRoar(b) => b.restore_health(),

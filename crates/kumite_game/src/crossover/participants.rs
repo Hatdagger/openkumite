@@ -260,6 +260,7 @@ impl Fighter {
             Self::Virtua(v) => v.fight.f[0].hp = (health * vf4::fight::MAX_HP + 9999) / 10000,
             Self::Doa(d, _) => d.health = health,
             Self::Soul(b) => b.set_health(health),
+            Self::Soul1(b) => b.health = health * crate::soulcalibur1::guest::HEALTH / 10000,
             Self::Tobal(b) => b.set_health(health),
             Self::Psx(b) => b.set_health(health),
             Self::BloodyRoar(b) => b.set_health(health),
