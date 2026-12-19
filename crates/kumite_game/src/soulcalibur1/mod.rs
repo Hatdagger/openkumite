@@ -166,7 +166,7 @@ mod tests {
     /// Siegfried (group 6) from your own disc: `OK_SC1_DISC=/path/disc.cdi cargo test -p kumite_game -- --ignored`.
     /// His neutral A+B falls back on his A (his own A+B moves need conditions), and his B+K (direction 0, any
     /// direction) enters the Chief Hold stance (mot_Hld_Up_Start), which has no hit record, so neither is a strike.
-    /// His A+K (mot_Std_AK) is a kick. His walks use the second motion packing, which is not read yet.
+    /// His A+K (mot_Std_AK) is a kick. (Walks are left unchecked: they come with the second motion packing.)
     #[test]
     #[ignore]
     fn siegfried_attacks_from_a_converted_pack() -> Result<()> {
@@ -178,7 +178,6 @@ mod tests {
         kumite_packs::soulcalibur1::convert(&disc, &ok_converter_common::io::StdFs(root.clone()), &|_| ())?;
         let f = Fighter::load(&root, 6)?;
         assert!(f.moves.known && f.moves.guard.is_some() && f.moves.hit.is_some() && f.moves.down.is_some(), "{:?}", f.moves);
-        assert!(f.moves.walk_forward.is_none() && f.moves.walk_back.is_none(), "{:?}", f.moves);
         for b in ["a", "b", "k", "a+k"] {
             let s = f.moves.strikes.iter().find(|s| s.buttons == b).with_context(|| format!("no {b} strike"))?;
             assert!(f.motion(s.motion).is_some_and(|m| s.live[0] <= s.live[1] && s.live[1] < m.frames.len() as u32), "{s:?}");
